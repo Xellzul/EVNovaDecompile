@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the preferences file: GetIndString finds the engine's STR# lists there,
    a group for each resource ID and a key "S1", "S2" .. for each string */
 #include <stddef.h>
@@ -6,14 +5,13 @@
 #include "gameconst.h"
 #include "gametypes.h"
 #include "render.h"
-#include "crashlog.h"
 #include "player.h"
 #include "dialogs.h"
 #include "game.h"
 #include "gameutil.h"
 #include "stellar.h"
 
-NOVA_STATIC PrefsFileRec gPrefs;
+PrefsFileRec gPrefs;
 
 static void FlushPrefs(void);
 
@@ -46,19 +44,6 @@ void ClosePrefs(void)
 
 // FUNCTION: EVNOVA 0x004bd000
 void GetIniIndString(char *out, int32_t listID, int32_t index)
-#ifdef CEFIX /* F32.02 */
-{
-    char text[kPrefStringMax];
-
-    GetIndString((unsigned char *)text, listID, index);
-    /* CE bug: a text of 128 characters or more has a negative length here and crashes the game; an
-       empty or missing one leaves `out' as it was */
-    if (text[0] != 0) {
-        memcpy(out, &text[1], text[0]);
-        out[text[0]] = 0;
-    }
-}
-#else
 {
     char group[kPrefStringMax];
     char key[64];
@@ -75,7 +60,6 @@ void GetIniIndString(char *out, int32_t listID, int32_t index)
         }
     }
 }
-#endif
 
 // FUNCTION: EVNOVA 0x004bd090
 static void FlushPrefs(void)

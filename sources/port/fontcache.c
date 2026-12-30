@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the port's fonts: each family by its Mac name, with the GDI fonts made for it so far */
 #include <stddef.h>
 
@@ -8,7 +7,6 @@
 #include "burgerplat.h"
 #include "burger.h"
 #include "win32.h"
-#include "cefix.h"
 
 /* a GDI font at one size and style */
 typedef struct FontEntry {
@@ -24,8 +22,8 @@ typedef struct FontFamily {
 
 short systemFont;
 short timesFont;
-NOVA_STATIC LinkedList_t gFontFamilies;
-NOVA_STATIC void *gMacRomanToCP1252;
+LinkedList_t gFontFamilies;
+void *gMacRomanToCP1252;
 
 /* the Windows faces that stand for the Mac's */
 typedef struct FontMap {
@@ -51,13 +49,11 @@ void InitFonts(void)
     short scratch;
 
     LinkedListInit(&gFontFamilies);
-    GetFNum(PStrLiteral("Chicago"), &systemFont);
-    GetFNum(PStrLiteral("Times"), &timesFont);
-    GetFNum(PStrLiteral("NewYork"), &scratch);
-    GetFNum(PStrLiteral("Geneva"), &scratch);
-#ifndef CEFIX /* F08.01 */
+    GetFNum("\pChicago", &systemFont);
+    GetFNum("\pTimes", &timesFont);
+    GetFNum("\pNewYork", &scratch);
+    GetFNum("\pGeneva", &scratch);
     gMacRomanToCP1252 = iconv_open("CP1252", "MacRoman");
-#endif
 }
 
 FontMap gFontMap[kFontMapCount] = { /* 0x00575d80 */
@@ -85,11 +81,7 @@ static FontEntry *MakeFontEntry(FontFamily *family, int size, int style)
     int i;
 
     sizeInPoints = 0;
-#ifdef CEFIX /* F09.01 */
-    for (i = 0; i < kCEFontMapCount; i++) {
-#else
     for (i = 0; i < kFontMapCount; i++) {
-#endif
         if (stricmp(family->name, gFontMap[i].macName) == 0) {
             if ((style & kFontBold) != 0)
                 weight = gFontMap[i].boldWeight;
@@ -102,11 +94,7 @@ static FontEntry *MakeFontEntry(FontFamily *family, int size, int style)
             break;
         }
     }
-#ifdef CEFIX /* F09.02 */
-    if (i == kCEFontMapCount) {
-#else
     if (i == kFontMapCount) {
-#endif
         if ((style & kFontBold) != 0)
             weight = FW_BOLD;
         else

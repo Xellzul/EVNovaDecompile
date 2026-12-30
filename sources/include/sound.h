@@ -5,49 +5,37 @@
 #include "gameconst.h"
 #include "burgertypes.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
+/* engineutils.c */
 extern Boolean PlaySoundDistance(short channel, SoundRef sound, short priority,
                               FloatPoint *pos, FloatPoint *listener);
-extern void AdjustSoundVolume(void);
-extern void HandleVoiceSound(void);
-extern void LoadSounds(void);
 extern void PlaySound(SoundRef snd, short priority, short leftVol, short rightVol);
-#pragma cplusplus on
-EXTERN_CPP_BEGIN
-extern uint32_t lastMoviesTaskTime;
-extern short pendingVoiceGovt; /* 0x00735400 */
-extern short voiceResourceCount[kVoiceSets][kVoiceMessages]; /* 0x005979da */
-extern short pendingVoiceMsg;           /* 0x007353fe */
-extern short pendingVoiceParity;        /* 0x00735402 */
-EXTERN_CPP_END
-#pragma cplusplus reset
+extern void AdjustSoundVolume(void);
 
-#if !TARGET_OS_MAC || NOVA_VER > 10010
-extern void SetMovieVolume(Movie movie, short volume);
-#endif
+/* gameloop.c */
+extern void HandleVoiceSound(void);
 
+/* licensescramble.c */
+extern short ScrambleRand(void);
+
+/* music.c */
 extern void SetupIntroMusic(void);
 extern void StopIntroMusic(Boolean fade);
 extern void HandleIntroMusic(Boolean force);
-/* the engine's calls that keep the intro music fed: 1.1.1 plays it on its own thread */
-#if NOVA_VER > 10010
-#define ServiceIntroMusic(force)
-#else
-#define ServiceIntroMusic(force) HandleIntroMusic(force)
-#endif
-#pragma cplusplus on
-EXTERN_CPP_BEGIN
-extern SoundRequest warpUpSoundSpec;                 /* 0x00591a98 */
-extern SoundRequest planetSoundSpec;                 /* 0x00591ab4 */
-EXTERN_CPP_END
-#pragma cplusplus reset
-extern short ScrambleRand(void);
 
-#ifdef __cplusplus
-}
-#endif
+/* setup.c */
+extern void LoadSounds(void);
+
+/* the variables, by the file that defines them */
+
+/* initevnova.c */
+extern SoundRequest warpUpSoundSpec;
+extern SoundRequest planetSoundSpec;
+extern short voiceResourceCount[kVoiceSets][kVoiceMessages];
+extern short pendingVoiceMsg;
+extern short pendingVoiceGovt;
+extern short pendingVoiceParity;
+
+/* music.c */
+extern uint32_t lastMoviesTaskTime;
 
 #endif

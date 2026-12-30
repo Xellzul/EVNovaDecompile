@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* a disabled button is drawn with kButtonDisabled, the selected one with the hilite flag */
 #include <stddef.h>
 
@@ -12,18 +11,16 @@
 #include "gametypes.h"
 #include "stellar.h"
 
-
 /* button slots: the index into the spaceport's Rect array */
-#define kPortLeaveButton 0
-#define kPortRefuelButton 1
-#define kPortTradeButton 2
-#define kPortOutfitButton 3
+#define kPortLeaveButton    0
+#define kPortRefuelButton   1
+#define kPortTradeButton    2
+#define kPortOutfitButton   3
 #define kPortShipyardButton 4
 #define kPortMissionsButton 5
-#define kPortBarButton 6
+#define kPortBarButton      6
 
 // FUNCTION: EVNOVA 0x0049fe10
-// MAC: _TrackPlanetButtons i386 0x0002996f ppc 0x0002df5c
 short TrackPlanetButtons(Point where)
 {
     Rect box[kPortButtons];
@@ -36,14 +33,14 @@ short TrackPlanetButtons(Point where)
     short over;
     Boolean uninhabited;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(portDialog, kPortLeaveItem, &itemType, &item, &box[kPortLeaveButton]);
-    GetDialogItemRect(portDialog, kPortRefuelItem, &itemType, &item, &box[kPortRefuelButton]);
-    GetDialogItemRect(portDialog, kPortTradeItem, &itemType, &item, &box[kPortTradeButton]);
-    GetDialogItemRect(portDialog, kPortOutfitItem, &itemType, &item, &box[kPortOutfitButton]);
-    GetDialogItemRect(portDialog, kPortShipyardItem, &itemType, &item, &box[kPortShipyardButton]);
-    GetDialogItemRect(portDialog, kPortMissionsItem, &itemType, &item, &box[kPortMissionsButton]);
-    GetDialogItemRect(portDialog, kPortBarItem, &itemType, &item, &box[kPortBarButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(portDialog, kPortLeaveItem, &itemType, &item, &box[kPortLeaveButton]);
+    GetDialogItem(portDialog, kPortRefuelItem, &itemType, &item, &box[kPortRefuelButton]);
+    GetDialogItem(portDialog, kPortTradeItem, &itemType, &item, &box[kPortTradeButton]);
+    GetDialogItem(portDialog, kPortOutfitItem, &itemType, &item, &box[kPortOutfitButton]);
+    GetDialogItem(portDialog, kPortShipyardItem, &itemType, &item, &box[kPortShipyardButton]);
+    GetDialogItem(portDialog, kPortMissionsItem, &itemType, &item, &box[kPortMissionsButton]);
+    GetDialogItem(portDialog, kPortBarItem, &itemType, &item, &box[kPortBarButton]);
 
     uninhabited = (dockedPort->flags & kSpobUninhabited);
     hit = -1;
@@ -120,7 +117,6 @@ short TrackPlanetButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a0220
-// MAC: _DrawPlanetButtons i386 0x0002968d ppc 0x0002dc84
 void DrawPlanetButtons(short selected)
 {
     Rect box[kPortButtons];
@@ -130,14 +126,14 @@ void DrawPlanetButtons(short selected)
     short i;
     Boolean uninhabited;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(portDialog, kPortLeaveItem, &itemType, &item, &box[kPortLeaveButton]);
-    GetDialogItemRect(portDialog, kPortRefuelItem, &itemType, &item, &box[kPortRefuelButton]);
-    GetDialogItemRect(portDialog, kPortTradeItem, &itemType, &item, &box[kPortTradeButton]);
-    GetDialogItemRect(portDialog, kPortOutfitItem, &itemType, &item, &box[kPortOutfitButton]);
-    GetDialogItemRect(portDialog, kPortShipyardItem, &itemType, &item, &box[kPortShipyardButton]);
-    GetDialogItemRect(portDialog, kPortMissionsItem, &itemType, &item, &box[kPortMissionsButton]);
-    GetDialogItemRect(portDialog, kPortBarItem, &itemType, &item, &box[kPortBarButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(portDialog, kPortLeaveItem, &itemType, &item, &box[kPortLeaveButton]);
+    GetDialogItem(portDialog, kPortRefuelItem, &itemType, &item, &box[kPortRefuelButton]);
+    GetDialogItem(portDialog, kPortTradeItem, &itemType, &item, &box[kPortTradeButton]);
+    GetDialogItem(portDialog, kPortOutfitItem, &itemType, &item, &box[kPortOutfitButton]);
+    GetDialogItem(portDialog, kPortShipyardItem, &itemType, &item, &box[kPortShipyardButton]);
+    GetDialogItem(portDialog, kPortMissionsItem, &itemType, &item, &box[kPortMissionsButton]);
+    GetDialogItem(portDialog, kPortBarItem, &itemType, &item, &box[kPortBarButton]);
 
     uninhabited = (dockedPort->flags & kSpobUninhabited);
     live[kPortLeaveButton] = 1;

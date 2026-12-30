@@ -4,9 +4,7 @@
 
 #include "burgertypes.h"
 #include "burger.h"
-#if !TARGET_OS_MAC
 #include "win32.h"
-#endif
 
 /* the records, by name */
 struct DigitalMusicReadState_t;
@@ -18,7 +16,6 @@ struct ITControl;
 struct NetSocket;
 
 /* BurgerLib's records */
-#if !TARGET_OS_MAC
 /* the doubly-linked list */
 typedef struct LinkedListEntry_t {
     struct LinkedListEntry_t *Next;
@@ -32,7 +29,6 @@ typedef struct LinkedList_t {
     LinkedListEntry_t *Last;
     ULong Count;
 } LinkedList_t;
-#endif
 
 /* a file's local time stamp */
 typedef struct TimeDate_t {
@@ -146,16 +142,12 @@ typedef struct TimerThread {
     void *mutex;
     void *event;
     void *thread;
-#if TARGET_OS_MAC || NOVA_VER > 10006
     ULong threadId;
-#endif
     int32_t period;
     ULong armedAt;
     int32_t request;
     unsigned char armed;
-#if TARGET_OS_MAC || NOVA_VER > 10006
     unsigned char quit;
-#endif
 } TimerThread;
 
 struct PlatformTimer {
@@ -209,19 +201,8 @@ typedef void (*PlatformCallback)(void);
 #define kThreadsMain    0
 #define kThreadsOpen    1
 #define kThreadsClosing 2
-#define kThreadsBusy    28
-#define kThreadsHeld    29
-#define kThreadsLocked  30
-#define kThreadsVM      31
 extern ULong gThreadFlags;
-extern AT_FUNC int32_t ThreadsPreflight(ULong count, ULong stackSize);
-#if TARGET_OS_MAC
-extern struct ThreadRec *gCurThread;
-extern struct ThreadRec gMainThread;
-extern void ThreadYield(void);
-extern AT_FUNC ULong ThreadCountActive(void);
-#define kFrameworksFolderType 'fram' /* Folders.h, later than these Interfaces */
-#endif
+extern int32_t ThreadsPreflight(ULong count, ULong stackSize);
 
 typedef struct ZState {
     ULong magic;
@@ -229,25 +210,16 @@ typedef struct ZState {
     int32_t reserved[2]; /* stand-in: only size and place known */
 } ZState;
 
-#if TARGET_OS_MAC
-extern unsigned char gMacOSXOrLater;
-extern unsigned char gHasThreads;
-#endif
-
 /* the network */
 #define kNetFamilyNone      0
 #define kNetFamilyInet      2
 #define kNetFamilyAppleTalk 0x100
 #define kDDPAddressLen      8
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-#define kNetFamilyMask      0xfff
-#else
 #define kNetFamilyMask      0xff0fLL
-#endif
-#define kListResolver   1
-#define kListDatagram   2
-#define kListStream     3
-#define kOctets         4
+#define kListResolver       1
+#define kListDatagram       2
+#define kListStream         3
+#define kOctets             4
 
 typedef struct NetAddress {
     ULong length; /* of what follows, in bytes */
@@ -282,9 +254,6 @@ typedef struct NetSocket {
     LockData lock;
     NetProc proc;
     void *refcon;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    ULong flags;
-#endif
     MutexList *sentList;
     MutexList *freeList;
     MutexList *recvList;
@@ -299,11 +268,9 @@ typedef struct NetSocket {
     int32_t sendBytes;
     void *sendThread;
     void *recvThread;
-#if TARGET_OS_MAC || NOVA_VER > 10006
     unsigned char quit;
     unsigned char sendDone;
     unsigned char recvDone;
-#endif
     unsigned char reportReset;
 } NetSocket;
 
@@ -315,9 +282,6 @@ typedef struct NetStream {
     LockData lock;
     NetProc proc;
     void *refcon;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    ULong flags;
-#endif
     MutexList *sentList;
     MutexList *freeList;
     MutexList *recvList;
@@ -335,11 +299,9 @@ typedef struct NetStream {
     int32_t accepted;
     NetAddress acceptedPeer;
     unsigned char shutdownSend;
-#if TARGET_OS_MAC || NOVA_VER > 10006
     unsigned char quit;
     unsigned char sendDone;
     unsigned char recvDone;
-#endif
     unsigned char waitRecv;
     unsigned char waitSend;
 } NetStream;
@@ -382,9 +344,6 @@ typedef struct NetResolver {
     LockData lock;
     NetProc proc;
     void *refcon;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    ULong flags;
-#endif
     MutexList *freeList;
     MutexList *doneList;
     int32_t wanted;
@@ -393,10 +352,8 @@ typedef struct NetResolver {
     MutexList requests;
     void *thread;
     NetLookup *current;
-#if TARGET_OS_MAC || NOVA_VER > 10006
     unsigned char quit;
     unsigned char done;
-#endif
 } NetResolver;
 
 /* the file tool */
@@ -535,52 +492,31 @@ typedef struct ITTextInfo {
     int32_t maxWidth;
 } ITTextInfo;
 
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-typedef struct ITPort {
-    ITPart link;
-    CGrafPtr dc;
-    DTSysWindow window;
-    unsigned char savedDC;
-    int32_t textAlign;
-    ITTextInfo text;
-    Str255 fontFace;
-    RgnHandle clip;
-    RGBColor savedFore;
-    RGBColor savedBack;
-    PenState savedPen;
-    short savedFont;
-    short savedSize;
-    short savedFace;
-    short savedMode;
-} ITPort;
-#else
 typedef struct ITPort {
     ITPart link;
     DTSysContext dc;
     DTSysWindow window;
     unsigned char savedDC;
-    unsigned char hiliteOpen;                    /* between DT_HiliteRectBegin or RegionBegin and its End */
-    unsigned char regionOpen;                    /* between DT_DefineRegionBegin and its End */
+    unsigned char hiliteOpen;         /* between DT_HiliteRectBegin or RegionBegin and its End */
+    unsigned char regionOpen;         /* between DT_DefineRegionBegin and its End */
     unsigned char ownPen;
     unsigned char ownFont;
     unsigned char ownBrush;
-    const unsigned char *pattern;                /* the 8 x 8 fill pattern */
-    const unsigned char *penPattern;             /* NULL or the solid one: a plain pen */
+    const unsigned char *pattern;     /* the 8 x 8 fill pattern */
+    const unsigned char *penPattern;  /* NULL or the solid one: a plain pen */
     int32_t penWidth;
-    int32_t fontId;                                 /* a stock font number at reset */
+    int32_t fontId;                   /* a stock font number at reset */
     int32_t fontSize;
     ULong fontStyle;
     int32_t textAlign;
-    ITTextInfo text;                             /* GetTextMetricsA's, at reset */
-    char fontFace[0x100];                        /* the installed family, or "" */
+    ITTextInfo text;                  /* GetTextMetricsA's, at reset */
+    char fontFace[0x100];             /* the installed family, or "" */
     void *clip;
     int32_t savedIndex;
-    ULong foreColor;                             /* what a hilite puts back */
+    ULong foreColor;                  /* what a hilite puts back */
     ULong backColor;
 } ITPort;
-#endif
 
-#if !TARGET_OS_MAC
 typedef struct ITDib {
     HDC dc;
     HGDIOBJ original;
@@ -589,11 +525,6 @@ typedef struct ITDib {
     RGBQUAD colors[256];
     int32_t borrowedBits;
 } ITDib;
-#endif
-
-#define kDrawOffscreen 0     /* ITPixels.drawMethod: a GWorld copied to the window, */
-#define kDrawWindow    1     /* the buffered window itself, */
-#define kDrawScreen    2     /* a GWorld copied straight into the screen */
 
 typedef struct ITPixels {
     ITPart link;
@@ -610,24 +541,11 @@ typedef struct ITPixels {
     ITRect bounds;
     ULong rowBytes;
     unsigned char *baseAddr;                     /* while locked */
-#if TARGET_OS_MAC
-    PixMapHandle dib;
-#else
     ITDib *dib;
-#endif
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    GDHandle device;
-#else
     DTSysWindow device;                          /* the window or 0 */
-#endif
     DTSysWindow window;
-    DTSysContext drawDC;                         /* the Mac: a GWorld or a window's port */
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    ULong ctSeed;
-    ULong drawMethod;                   /* kDraw... */
-#else
+    DTSysContext drawDC;
     BitmapInfoPal8 info;
-#endif
     ITPalette palette;
     unsigned char inverse[0x2000];
 } ITPixels;
@@ -640,24 +558,10 @@ typedef struct ITPixelInfo {
     ITRect bounds;
     void *bits;
     void *otherBits;
-#if TARGET_OS_MAC
-    PixMapHandle dib;
-#else
     ITDib *dib;
-#endif
     struct ITImage *image;
     DTSysContext dc;
     struct ITImage *portImage;
-#if NOVA_VER <= 10008
-    unsigned char formatFlag;
-    unsigned char channelBits[4];
-    unsigned char shift[4];
-    unsigned char mask[4];
-    unsigned short scale[4];
-    ITPalette *palette;
-    unsigned char *inverse;
-    ULong key;
-#else
     ITPalette *palette;
     unsigned char *inverse;
     ULong key;
@@ -666,26 +570,8 @@ typedef struct ITPixelInfo {
     unsigned char mask[4];
     unsigned short scale[4];
     unsigned char formatFlag;
-#endif
 } ITPixelInfo;
 
-#if TARGET_OS_MAC
-typedef struct ITDevice {
-    ITPart link;
-    CGrafPtr dc;
-    ITRect page;
-    int32_t status;
-    int32_t pages;
-    unsigned char docOpen;
-    unsigned char pageOpen;
-    void *record;                                /* a THPrint; Carbon's a PMPrintSession */
-    void *printPort;
-#if TARGET_API_MAC_CARBON
-    void *settings;                              /* a PMPrintSettings */
-    void *format;                                /* a PMPageFormat */
-#endif
-} ITDevice;
-#else
 /* Win32's, in commdlg.h, which packs it */
 #pragma options align=packed
 typedef struct PRINTDLG {
@@ -723,7 +609,6 @@ typedef struct ITDevice {
     int32_t width;                               /* of the sheet, in points */
     int32_t height;
 } ITDevice;
-#endif
 
 typedef struct ITImage {
     struct ITImage *portSelf;
@@ -734,58 +619,37 @@ typedef struct ITImage {
     ITDevice *device;
 } ITImage;
 
-#if !TARGET_OS_MAC
 /* the caller's block for _DT_StuffMacPixMap */
 typedef struct ITImageBlock {
     ITImage image;
     ITPixels pixels;
 } ITImageBlock;
-#endif
 
 extern ITPalette gDT_DefaultPalette;
 
 /* the interface tool */
 typedef struct ControlType {
     struct ControlType *next;
-    AT_FUNC int32_t (*proc)(void *hwnd, void *dc, struct ITElement *element, void **data, ULong msg,
+    int32_t (*proc)(void *hwnd, void *dc, struct ITElement *element, void **data, ULong msg,
                          void *a, void *b);      /* an ITControlProc */
     char name[0x100];
 } ControlType;
-
-#if TARGET_API_MAC_CARBON && NOVA_VER > 10008 && NOVA_VER <= 10010
-/* 1.0.10's Carbon toolkit also reads markup in Unicode and keeps an index of languages */
-#define IT_UNICODE
-#endif
-
-#if TARGET_OS_MAC && !TARGET_CPU_68K && NOVA_VER > 10008 && NOVA_VER <= 10010
-#pragma options align=mac68k
-#endif
 
 typedef struct ITElement {
     struct ITElement *next;
     struct ITElement *child;
     int32_t tag;
     char *name;
-#if NOVA_VER <= 10008
-    ULong order;
-    ULong sourceOffset;
-#endif
     union {
         struct HashTable *attributes;
         char *text;                 /* of a text node */
     };
-#if NOVA_VER > 10008
     ULong order;
     ULong sourceOffset;
     unsigned char wide;
-#endif
 } ITElement;
 
-#if NOVA_VER <= 10008    /* 1.0.8's markup is always narrow */
-#define NodeIsWide(node) 0
-#else
 #define NodeIsWide(node) ((node)->wide)
-#endif
 
 typedef struct ITPage {
     struct ITPage *next;
@@ -793,11 +657,7 @@ typedef struct ITPage {
     ULong unk08; /* stand-in: only size and place known */
     ITElement *element;
     char name[0x100];
-#ifdef IT_UNICODE
-    unsigned short title[0x100];
-#else
     char title[0x100];
-#endif
 } ITPage;
 
 typedef struct ITInsert {
@@ -856,20 +716,13 @@ typedef struct ITKeyEvent {
     char ch;
     unsigned char key;
     unsigned char vk;
-#if NOVA_VER <= 10008
-    short code;
-#else
     ULong code;
-#endif
     ULong modifiers;
-#if TARGET_OS_MAC
-    short unk0c;                                 /* stand-in: only cleared */
-#endif
 } ITKeyEvent;
 
-typedef AT_FUNC int32_t (*ITControlProc)(void *hwnd, void *dc, ITElement *element, void **data, ULong msg,
+typedef int32_t (*ITControlProc)(void *hwnd, void *dc, ITElement *element, void **data, ULong msg,
                               void *a, void *b);
-typedef AT_FUNC int32_t (*ITWindowProc)(struct WindowNode *window, int32_t refcon, int32_t event, void *where,
+typedef int32_t (*ITWindowProc)(struct WindowNode *window, int32_t refcon, int32_t event, void *where,
                              int32_t index, const char *name);
 
 typedef struct ITControl {
@@ -891,7 +744,7 @@ typedef struct WindowNode {
     int32_t refcon;
     ITRect bounds;
     unsigned char dirty;
-    unsigned char unk21; /* stand-in: only size and place known */
+    unsigned char unk21;  /* stand-in: only size and place known */
     unsigned char closing;
     unsigned char titled;
     unsigned char unbuffered;
@@ -899,38 +752,17 @@ typedef struct WindowNode {
     unsigned char enabled;
     DTSysContext dc;
     DTSysWindow hwnd;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    void *modal;                    /* the DialogPtr of a modal view */
-#else
     unsigned char modal;
-#endif
-#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
-    short savedKind;
-#else
     void *tracking;
-#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
-    Handle colors;                  /* the window's 'wctb' */
-    short savedKind;                /* its windowKind before the toolkit's */
-#endif
-#endif
     ITImage *image;
     ITImage *buffer;
     ControlType *controlTypes;
     struct ITPreload *preloads;
     ULong preloadTicks;
     char *result;
-#if NOVA_VER <= 10008
-    struct HashTable *variables;
-    ITSource source;
-#else
-#ifdef IT_UNICODE
-    struct ITElement *localization; /* index.iml */
-    char languageHint[0x100];
-#endif
     char path[0x100];
     ITSource source;
     struct HashTable *variables;
-#endif
     ITPageTable *pages;
     ITControlList *controls;
     ITPage *page;
@@ -939,46 +771,26 @@ typedef struct WindowNode {
     void **focusables;
     ITColor fore;
     ITColor back;
-    ITRect frame;                   /* the INTERFACE's RECT, or WIDTH x HEIGHT */
+    ITRect frame;         /* the INTERFACE's RECT, or WIDTH x HEIGHT */
     ITImage *backdrop;
-#ifdef IT_UNICODE
-    unsigned short title[0x100];
-#else
     char title[0x100];
-#endif
 } WindowNode;
-
-#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
-void _IT_CheckForMissingWindows(WindowNode *window);
-#define CHECK_WINDOWS(w) _IT_CheckForMissingWindows(w)
-#else
-#define CHECK_WINDOWS(w)
-#endif
 
 /* what an input event resolved to; `followed' doubles as the window proc's "handled" */
 typedef struct ITClick {
     unsigned char followed;
     WindowNode *window;
     struct ITControl *control;
-#ifdef IT_UNICODE
-    unsigned char hasLanguage;
-    char language[0x100];
-#endif
     char link[0x400];
 } ITClick;
 
 /* a node of the markup: a tag, as against text or a comment; <!..>, <?..> and the like have their character as the tag */
 #define NodeIsTag(node)     AsByte((node)->tag > 0)
 #define NodeIsSpecial(node) AsByte((node)->tag > 2 && (node)->tag < 0x7f)
-#if TARGET_OS_MAC && !TARGET_CPU_68K && NOVA_VER > 10008 && NOVA_VER <= 10010
-#pragma options align=reset
-#endif
 
-#if !TARGET_OS_MAC
-extern AT_FUNC unsigned char MacEventToMouseEvent(HWND hwnd, UINT msg, WPARAM unused, LPARAM lParam,
+extern unsigned char MacEventToMouseEvent(HWND hwnd, UINT msg, WPARAM unused, LPARAM lParam,
                                                   ITInputEvent *event);
-extern AT_FUNC unsigned char MacEventToKeyEvent(HWND hwnd, UINT msg, WPARAM vk, ULong lParam,
+extern unsigned char MacEventToKeyEvent(HWND hwnd, UINT msg, WPARAM vk, ULong lParam,
                                                 ITKeyEvent *key);
-#endif
 
 #endif

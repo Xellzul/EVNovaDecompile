@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the Mac Resource Manager over BurgerLib's rez files */
 #include <stddef.h>
 
@@ -9,7 +8,7 @@
 #include "burgerplat.h"
 
 struct LinkedList_t *gResChain;
-NOVA_STATIC int32_t gResourcesReleased;
+int32_t gResourcesReleased;
 
 /* gResChain is the list of open files; each node's data is a RezHeader_t */
 
@@ -151,9 +150,7 @@ ResRecord *FindResourceRecordForHandle(Handle h)
     RezTypeEntry *entry;
     int32_t count;
     ResRecord *rec;
-#if NOVA_VER > 10006
     int idx;
-#endif
 
     if (gResChain == NULL)
         return NULL;
@@ -166,15 +163,9 @@ ResRecord *FindResourceRecordForHandle(Handle h)
             while (remaining != 0) {
                 count = entry->count;
                 rec = entry->first;
-#if NOVA_VER > 10006
                 idx = index;
-#endif
                 while (count != 0) {
-#if NOVA_VER <= 10006
-                    if (rec->index == index)
-#else
                     if (rec->index == idx)
-#endif
                         return rec;
                     rec++;
                     count--;

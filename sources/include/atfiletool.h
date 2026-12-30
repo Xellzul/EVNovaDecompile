@@ -6,9 +6,7 @@
 #include "burgertypes.h"
 #include "burgerplat.h"
 #include "atfilestr.h"
-#if !TARGET_OS_MAC
 #include "win32.h"
-#endif
 
 struct FTFile;
 
@@ -30,22 +28,10 @@ typedef struct FTFile {
     ULong size;
     ULong position;
     int32_t refCount;
-#ifdef AT_DEBUG
-    unsigned char traced;                        /* the debug library's */
-#endif
     unsigned char mode;
     FTProcs procs;                               /* one of the three FT_Open tables */
-#ifdef AT_DEBUG
-    char name[256];                              /* the debug library's */
-#endif
-#if TARGET_OS_MAC
-    short refNum;
-    short vRefNum;
-    int32_t dirID;
-#else
     void *hFile;                                 /* the native file, or -1 */
     char path[MAX_PATH];
-#endif
     void **memHandle;                            /* a file over a memory handle */
     struct FTFile *parent;                       /* the open file this one is a member of */
     ULong index;                                 /* its place in the parent's table */
@@ -57,13 +43,8 @@ typedef struct FolderSpec {
     struct FolderSpec **next;                    /* the registered-spec list */
     FTFile *archive;                             /* the open file of files the path leads into */
     FTFile *file;
-#if TARGET_OS_MAC
-    int32_t volumeDate;                          /* the volume's creation date */
-    FSSpec spec;
-#else
     char drive[4];                               /* "C:" */
     char path[MAX_PATH];                         /* the rest, from the root */
-#endif
 } FolderSpec;
 #define kFolderSpecSize     (sizeof(FolderSpec) + 1) /* with an empty list of names */
 #define kVolumeIndexMax     100
@@ -97,12 +78,6 @@ typedef struct FTMark {
 
 #define kArchiveHeaderSize sizeof(FTArchiveHeader)
 
-#if TARGET_OS_MAC
-typedef struct FTDirEntry {
-    int32_t id;
-    short vRefNum;
-} FTDirEntry;
-#else
 typedef struct FTDirEntry {
     ULong id[3]; /* times and sizes, to tell files apart */
 } FTDirEntry;
@@ -125,7 +100,6 @@ typedef struct BY_HANDLE_FILE_INFORMATION {
     uint32_t nFileIndexHigh;
     uint32_t nFileIndexLow;
 } BY_HANDLE_FILE_INFORMATION;
-#endif
 
 extern FolderSpec **gFT_PathList;                /* the registered specs */
 extern FTLink gFT_FileList;                      /* the open files */
@@ -163,33 +137,18 @@ FTFile *_FT_IsFileOpen(FolderSpec **spec);
 int32_t _FT_FileOpen(FolderSpec **spec, unsigned char write, FTFile *file);
 int32_t _FT_FileClose(FTFile *file);
 int32_t _FT_FileFlush(FTFile *file);
-AT_FUNC int32_t FT_FileCreate(int32_t where, FTFileInfo *info);
-AT_FUNC int32_t FT_FileOpen(int32_t where, const char *name, unsigned char write, FTFile **result);
-AT_FUNC int32_t FT_FileClose(void *ref);
-AT_FUNC int32_t FT_FileFlush(void *ref);
-AT_FUNC int32_t FT_FileRead(void *ref, ULong count, void *buffer);
-AT_FUNC int32_t FT_FileWrite(void *ref, ULong count, const void *buffer);
-AT_FUNC int32_t FT_FileGetEOF(void *ref, ULong *size);
-AT_FUNC int32_t FT_FileSetEOF(void *ref, ULong size);
+int32_t FT_FileCreate(int32_t where, FTFileInfo *info);
+int32_t FT_FileOpen(int32_t where, const char *name, unsigned char write, FTFile **result);
+int32_t FT_FileClose(void *ref);
+int32_t FT_FileFlush(void *ref);
+int32_t FT_FileRead(void *ref, ULong count, void *buffer);
+int32_t FT_FileWrite(void *ref, ULong count, const void *buffer);
+int32_t FT_FileGetEOF(void *ref, ULong *size);
+int32_t FT_FileSetEOF(void *ref, ULong size);
 int32_t FT_FileSetMark(void *ref, ULong position);
-#if NOVA_VER > 10008
 int32_t _FT_FileSaveAppend(int32_t where, const char *name, unsigned char replace, unsigned char append,
                   ULong type, ULong creator, void **handle);
-#endif
-AT_FUNC int32_t FT_VirtualFileOpen(void **handle, unsigned char mode, FTFile **result);
-#if TARGET_OS_MAC
-int32_t _FT_PathGoTo(FolderSpec **spec, int32_t folder);
-int32_t _FT_PathGoToMacFSStub(FolderSpec **spec, short vRefNum, int32_t dirID);
-int32_t _FT_FileSetFlags(FolderSpec **spec, FTFileInfo *info);
-int32_t _FT_ChunkSetFlags(FTFile *archive, const char *name, FTFileInfo *info);
-int32_t _FT_RemapError(int32_t err);
-#if TARGET_API_MAC_CARBON
-int32_t FT_FileIndex(int32_t where, ULong index, FTFileInfo *info, unsigned char flags);
-int32_t _FT_GetIndexedChunk(FTFile *archive, ULong index, FTFileInfo *info, FolderSpec **spec);
-int32_t _FT_FileIndex(FolderSpec **spec, ULong index, FTFileInfo *info, FTDirEntry *out,
-                      unsigned char flags);
-#endif
-#else
+int32_t FT_VirtualFileOpen(void **handle, unsigned char mode, FTFile **result);
 int32_t _FT_PathGoTo(void *ref, int32_t folder);
 int32_t _FT_PathGoToDrive(FolderSpec **spec, char drive, const char *dirPath);
 int32_t _FT_PathOpenPicker(FolderSpec **spec, const char *title, unsigned char folder, const ULong *types,
@@ -207,16 +166,10 @@ int32_t _FT_PathFullPath(char *dir, const char *relPath);
 int32_t _FT_PathSplitLeaf(char *path, char *leaf);
 ULong _FT_FileTimeToSeconds(const FILETIME *time);
 int32_t _FT_RemapError(ULong winError);
-#endif
 
 /* a system error is reported as it is and returned as the file tool's own */
-#ifdef AT_DEBUG
-#define THROW_REMAP(cause) \
-    do { DEBUG_REPORT(0, cause, 1, 0); err = _FT_RemapError(err); goto done; } while (0)
-#else
 #define THROW_REMAP(cause) \
     do { err = (cause); err = _FT_RemapError(err); goto done; } while (0)
-#endif
 #define THROW_IF_REMAP(cond, cause) \
     do { if (cond) THROW_REMAP(cause); } while (0)
 #define THROW_ERR_REMAP(call) \
@@ -252,6 +205,6 @@ int32_t _FT_BufferFlush(FTFile *file);
 #define kArchiveEntrySize   sizeof(FTArchiveEntry)
 #define ArchiveHeader(f)    (*(FTArchiveHeader **)(f)->archiveHeader)
 #define ArchiveEntry(f, i)  ((FTArchiveEntry *)((char *)*(f)->archiveTable \
-                             + (i) * ATFromBE32(ArchiveHeader(f)->entrySize)))
+                             + (i) * ATSwap32(ArchiveHeader(f)->entrySize)))
 
 #endif

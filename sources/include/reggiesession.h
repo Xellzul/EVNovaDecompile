@@ -35,9 +35,7 @@ typedef struct SessionEntry {
     uint32_t cancelledAt;
     unsigned char retries;
     LookupRecord *records;
-#if !TARGET_OS_MAC || NOVA_VER > 10008 /* the 1.0.8 entry has no such count: what follows is 4 lower */
     uint32_t wanted;
-#endif
     uint32_t recordCount;
     uint32_t answered;
     uint32_t updates;
@@ -132,16 +130,5 @@ typedef struct VersionEntry {
     char name[kSessionNameLen];
     struct HashTable *product;
 } VersionEntry;
-
-#if NOVA_VER <= 10008
-#if NOVA_VER <= 10006
-extern int32_t ReggieCreate(void **out, NetAddress *address, NetSocket *endpoint);
-#else
-extern int32_t ReggieCreate(SessionContext **out, void *procRef, ReggieProc proc,
-                            NetAddress *server, unsigned char tcp, const char *kind,
-                            const char *user, const char *password);
-#endif
-extern void ReggieDispose(void *ref, unsigned char graceful);
-#endif
 
 #endif

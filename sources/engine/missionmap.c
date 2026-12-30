@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* which systems the map marks for missions */
 #include "gametypes.h"
 #include "resources.h"
@@ -7,7 +6,6 @@
 #include "stellar.h"
 
 // FUNCTION: EVNOVA 0x004aa980
-// MAC: _RecalcMissionSystsForMap i386 0x0000e1b5 ppc 0x00011924
 void RecalcMissionSystsForMap(void)
 {
     short i;

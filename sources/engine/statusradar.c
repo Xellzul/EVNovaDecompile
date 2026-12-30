@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the status bar's radar */
 #include <math.h>
 #include <stddef.h>
@@ -18,13 +17,11 @@
 #include "ai.h"
 #include "game.h"
 #include "missions.h"
-#include "cefix.h"
 
 #define kRadarScale         0.03125     /* 1/32: system units to radar pixels */
 #define kRadarArrowDist     7000000.0   /* squared: farther out, an arrow shows the way back */
 
 // FUNCTION: EVNOVA 0x0045d600
-// MAC: _DrawStatusRadar i386 0x000496e0 ppc 0x000520ec
 void DrawStatusRadar(Boolean blank)
 {
     Rect dstRect;
@@ -54,21 +51,17 @@ void DrawStatusRadar(Boolean blank)
     SetGWorldContainer(&loadPort);
     CopyRect(&srcRect, &statusOffRect[kRadarRect]);
     dstRect = srcRect;
-#ifdef CEFIX /* F14.06 */
-    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-    OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
+    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - kStatusBarWidth, 0);
     if (!blank && interferenceThisFrame != 0) {
         cx = Rand(kRadarStaticFrames);
         if (staticPat[cx] != NULL)
             FillCRect(&dstRect, staticPat[cx]);
     } else {
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         if (hasIFF)
             PaintRect(&dstRect);
         else
-            CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+            CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
                      &srcRect, &dstRect, srcCopy, NULL);
         cx = (dstRect.left + dstRect.right) * 0.5;
         cy = (dstRect.top + dstRect.bottom) * 0.5;
@@ -210,14 +203,14 @@ void DrawStatusRadar(Boolean blank)
                 Accel(n - 135, 6.0f, &tip);
                 MoveTo(barb.x, barb.y);
                 LineTo(tip.x, tip.y);
-                ForeColor(blackColor);
+                RGBForeColor(blackColor);
             }
         }
     }
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
     if (preventStatusCopy == 0)
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+        CopyBits(GetGWCPixMap(&loadPort),
+                 GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                  &dstRect, &dstRect, srcCopy, NULL);
 }

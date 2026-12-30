@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* CopyBits from 8 bits to 16: srcCopy, and srcOr that leaves out index 0 */
 #include "gametypes.h"
 #include "macport.h"

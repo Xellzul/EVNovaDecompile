@@ -21,7 +21,7 @@ typedef struct DSBUFFERDESC {
     GUID guid3DAlgorithm;
 } DSBUFFERDESC;
 
-#if defined(__cplusplus) && NOVA_VER > 10006
+#ifdef __cplusplus
 
 /* classes in C++, as the SDK's DECLARE_INTERFACE gives them: a method call loads `this' and then the vtable through it */
 struct IDirectSound {
@@ -60,21 +60,6 @@ struct IDirectSoundBuffer {
     virtual int32_t __stdcall Restore(void) = 0;
 };
 
-/* the SDK's macros: a call reads the same in C and in C++ */
-#define IDirectSound_Release(p) (p)->Release()
-#define IDirectSound_CreateSoundBuffer(p, a, b, c) (p)->CreateSoundBuffer(a, b, c)
-#define IDirectSound_SetCooperativeLevel(p, a, b) (p)->SetCooperativeLevel(a, b)
-#define IDirectSoundBuffer_Release(p) (p)->Release()
-#define IDirectSoundBuffer_GetCurrentPosition(p, a, b) (p)->GetCurrentPosition(a, b)
-#define IDirectSoundBuffer_GetFormat(p, a, b, c) (p)->GetFormat(a, b, c)
-#define IDirectSoundBuffer_GetStatus(p, a) (p)->GetStatus(a)
-#define IDirectSoundBuffer_Lock(p, a, b, c, d, e, f, g) (p)->Lock(a, b, c, d, e, f, g)
-#define IDirectSoundBuffer_Play(p, a, b, c) (p)->Play(a, b, c)
-#define IDirectSoundBuffer_SetFormat(p, a) (p)->SetFormat(a)
-#define IDirectSoundBuffer_SetVolume(p, a) (p)->SetVolume(a)
-#define IDirectSoundBuffer_SetFrequency(p, a) (p)->SetFrequency(a)
-#define IDirectSoundBuffer_Stop(p) (p)->Stop()
-#define IDirectSoundBuffer_Unlock(p, a, b, c, d) (p)->Unlock(a, b, c, d)
 
 #else
 
@@ -128,21 +113,6 @@ typedef struct IDirectSoundBuffer {
     DSoundBufferVtbl *vtbl;
 } IDirectSoundBuffer;
 
-#define IDirectSound_Release(p) (p)->vtbl->Release(p)
-#define IDirectSound_CreateSoundBuffer(p, a, b, c) (p)->vtbl->CreateSoundBuffer(p, a, b, c)
-#define IDirectSound_SetCooperativeLevel(p, a, b) (p)->vtbl->SetCooperativeLevel(p, a, b)
-#define IDirectSoundBuffer_Release(p) (p)->vtbl->Release(p)
-#define IDirectSoundBuffer_GetCurrentPosition(p, a, b) (p)->vtbl->GetCurrentPosition(p, a, b)
-#define IDirectSoundBuffer_GetFormat(p, a, b, c) (p)->vtbl->GetFormat(p, a, b, c)
-#define IDirectSoundBuffer_GetStatus(p, a) (p)->vtbl->GetStatus(p, a)
-#define IDirectSoundBuffer_Lock(p, a, b, c, d, e, f, g) (p)->vtbl->Lock(p, a, b, c, d, e, f, g)
-#define IDirectSoundBuffer_Play(p, a, b, c) (p)->vtbl->Play(p, a, b, c)
-#define IDirectSoundBuffer_SetFormat(p, a) (p)->vtbl->SetFormat(p, a)
-#define IDirectSoundBuffer_SetVolume(p, a) (p)->vtbl->SetVolume(p, a)
-#define IDirectSoundBuffer_SetFrequency(p, a) (p)->vtbl->SetFrequency(p, a)
-#define IDirectSoundBuffer_Stop(p) (p)->vtbl->Stop(p)
-#define IDirectSoundBuffer_Unlock(p, a, b, c, d) (p)->vtbl->Unlock(p, a, b, c, d)
-
 #endif
 
 /* WAVEFORMATEX's format tags */
@@ -162,7 +132,6 @@ typedef struct IDirectSoundBuffer {
 #define DSBPLAY_LOOPING              0x00000001
 #define DSBSTATUS_PLAYING            0x00000001
 #define DSBSTATUS_LOOPING            0x00000004
-#define DSSCL_NORMAL                 1
 #define DSSCL_PRIORITY               2
 
 typedef int32_t (__stdcall *DirectSoundCreateProc)(void *guid, IDirectSound **out,
@@ -173,37 +142,28 @@ extern "C" {
 #endif
 
 /* one voice */
-#if NOVA_VER <= 10006
-#pragma pack(push, 2)
-#endif
 typedef struct PrivSound_t {
     Word8 *SoundPtr;
-    Word32 SoundLength;                          /* these three as in RawSound_t too; the driver reads none */
+    Word32 SoundLength;        /* these three as in RawSound_t too; the driver reads none */
     Word32 LoopStart;
     Word32 LoopEnd;
-    void (*Proc)(void *data);                    /* called when the voice stops */
+    void (*Proc)(void *data);  /* called when the voice stops */
     void *Data;
     struct RezHeader_t *SampleRezHeader;
-    ULong *CookiePtr;                            /* the caller's cookie, reset on stop */
-    int32_t SampleResource;                         /* resource number, or -1 */
+    ULong *CookiePtr;          /* the caller's cookie, reset on stop */
+    int32_t SampleResource;    /* resource number, or -1 */
     Word DataType;
     Word32 SampleRate;
     Word Pan;
     Word Volume;
-    int32_t unk34; /* stand-in: unused in BurgerLib */
+    int32_t unk34;             /* stand-in: unused in BurgerLib */
     struct IDirectSoundBuffer *SampleHandle;
     WAVEFORMATEX Format;
 } PrivSound_t;
-#if NOVA_VER <= 10006
-#pragma pack(pop)
-#endif
 
 typedef int32_t (*SoundProc)(PrivSound_t *sound, void *data);
 
-extern PrivSound_t BurgerSamples[kMaxVoices + 1]; /* 0x0086e8c8 */
-#if NOVA_VER <= 10006
-extern IDirectSoundBuffer *MyDirectSoundBuffer; /* the primary buffer */
-#endif
+extern PrivSound_t BurgerSamples[kMaxVoices + 1];
 extern int32_t SoundIterator(SoundProc proc, void *data, int32_t cookie, int32_t firstOnly);
 
 #ifdef __cplusplus

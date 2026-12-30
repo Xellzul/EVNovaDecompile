@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* PaintRect, InvertRect, EraseRect and FrameRect */
 
 #include <stddef.h>
@@ -18,25 +17,15 @@ void PaintRect(const Rect *r)
 void InvertRect(const Rect *r)
 {
     short top;
-#if NOVA_VER > 10006
     short portLeft;
     short portBottom;
     short portRight;
-#endif
     short bottom;
     short left;
-#if NOVA_VER > 10006
     short portTop;
-#endif
     short right;
-#if NOVA_VER <= 10006
-    uint32_t width;
-    int rows;
-    int height;
-#else
     int32_t width;
     int32_t height;
-#endif
     int32_t rowBytes;
     int32_t pixelSize;
     unsigned char *p;
@@ -50,7 +39,6 @@ void InvertRect(const Rect *r)
     left = r->left;
     bottom = r->bottom;
     right = r->right;
-#if NOVA_VER > 10006
     portTop = CurrentGrafPort->pix.bounds.top;
     if (top < portTop)
         top = portTop;
@@ -63,29 +51,17 @@ void InvertRect(const Rect *r)
     portRight = CurrentGrafPort->pix.bounds.right;
     if (right > portRight)
         right = portRight;
-#endif
 
     width = right - left;
-#if NOVA_VER <= 10006
-    rows = bottom - top;
-    height = rows;
-#else
     height = bottom - top;
     if (height <= 0 || width <= 0)
         return;
-#endif
 
     rowBytes = CurrentGrafPort->pix.image.RowBytes;
     pixelSize = CurrentGrafPort->pix.pixelSize;
-#if NOVA_VER <= 10006
-    p = CurrentGrafPort->pix.image.ImagePtr +
-        top * rowBytes +
-        left * pixelSize / 8;
-#else
     p = CurrentGrafPort->pix.image.ImagePtr +
         (top - portTop) * rowBytes +
         (left - portLeft) * pixelSize / 8;
-#endif
     rowBytes -= width * pixelSize / 8;
 
     if (height != 0 && width != 0) {
@@ -154,9 +130,6 @@ void FrameRect(const Rect *r)
     int32_t height;
     int rowBytes;
     int32_t pixelSize;
-#if NOVA_VER <= 10006
-    Rect box;
-#else
     short portTop;
     short portLeft;
     short portBottom;
@@ -165,7 +138,6 @@ void FrameRect(const Rect *r)
     short left;
     short bottom;
     short right;
-#endif
     unsigned char *p;
     unsigned char rb;
     unsigned char gb;
@@ -181,20 +153,6 @@ void FrameRect(const Rect *r)
         return;
 
     fg = &CurrentGrafPort->foreColor;
-#if NOVA_VER <= 10006
-    box = *r;
-    if (box.top < CurrentGrafPort->pix.bounds.top)
-        box.top = CurrentGrafPort->pix.bounds.top;
-    if (box.left < CurrentGrafPort->pix.bounds.left)
-        box.left = CurrentGrafPort->pix.bounds.left;
-    if (box.bottom > CurrentGrafPort->pix.bounds.bottom)
-        box.bottom = CurrentGrafPort->pix.bounds.bottom;
-    if (box.right > CurrentGrafPort->pix.bounds.right)
-        box.right = CurrentGrafPort->pix.bounds.right;
-
-    height = box.bottom - box.top;
-    width = box.right - box.left;
-#else
     top = r->top;
     left = r->left;
     bottom = r->bottom;
@@ -214,20 +172,14 @@ void FrameRect(const Rect *r)
 
     height = bottom - top;
     width = right - left;
-#endif
     if (height <= 0 || width <= 0)
         return;
 
     rowBytes = CurrentGrafPort->pix.image.RowBytes;
     pixelSize = CurrentGrafPort->pix.pixelSize;
     p = CurrentGrafPort->pix.image.ImagePtr +
-#if NOVA_VER <= 10006
-        box.top * rowBytes +
-        box.left * pixelSize / 8;
-#else
         (top - portTop) * rowBytes +
         (left - portLeft) * pixelSize / 8;
-#endif
     rowBytes -= width * pixelSize / 8;
 
     switch (pixelSize) {

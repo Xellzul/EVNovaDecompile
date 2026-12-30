@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the port's QuickDraw: the blitters and CopyBits, ports, rects, lines and ovals, pictures and cicns */
 #include <time.h>
 #include <math.h>
@@ -7,12 +6,11 @@
 #include <string.h>
 
 #include "macport.h"
+#include "render.h"
 #include "game.h"
 #include "stellar.h"
 #include "shipobj.h"
 #include "gametypes.h"
-#include "gameconst.h"
-#include "cefix.h"
 #include "burger.h"
 #include "spriteworld.h"
 #include "burgerplat.h"
@@ -113,45 +111,6 @@ void CopyBitsScale8(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
     }
 }
 
-#if NOVA_VER <= 10006
-// WIN106: 0x004d6720
-void CopyBitsScale16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
-                     int32_t xStep, int32_t yStep, int32_t xFrac, int32_t yFrac)
-{
-    int32_t width;
-    int32_t height;
-    unsigned short *dstP;
-    int32_t srcRow;
-    int32_t n;
-    unsigned short *srcP;
-    int32_t dstRow;
-    int32_t x;
-    unsigned char *srcBase;
-
-    width = dstRect->right - dstRect->left;
-    height = dstRect->bottom - dstRect->top;
-    srcBase = PixelAddr(src, srcRect, 2);
-    srcRow = src->image.RowBytes;
-    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
-    dstRow = dst->image.RowBytes - width * 2;
-    if (width != 0 && height != 0) {
-        do {
-            n = width;
-            srcP = (unsigned short *)(srcBase + (yFrac >> 16) * srcRow);
-            x = xFrac;
-            do {
-                *dstP = srcP[x >> 16];
-                dstP++;
-                x += xStep;
-                n--;
-            } while (n != 0);
-            PixAddBytes(dstP, dstRow);
-            yFrac += yStep;
-            height--;
-        } while (height != 0);
-    }
-}
-#else
 /* a shrunk picture's pixel is the average of the ones it covers */
 // FUNCTION: EVNOVA 0x004b7cb0
 void CopyBitsScale16Average(PixMapPtr srcBits, PixMapPtr dstBits, Rect *srcRect,
@@ -276,7 +235,6 @@ void CopyBitsScale16Average(PixMapPtr srcBits, PixMapPtr dstBits, Rect *srcRect,
         }
     }
 }
-#endif
 
 // FUNCTION: EVNOVA 0x004b81e0
 void CopyBitsScale24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
@@ -428,39 +386,23 @@ typedef void (*BlitProc)(PixMapPtr srcBits, PixMapPtr dstBits,
 #define BP (BlitProc)
 
 /* by the source's bytes per pixel, then the destination's */
-NOVA_STATIC BlitProc copyBitsProcs[5][5] = { /* 0x00575b28 same-size srcCopy */
+BlitProc copyBitsProcs[5][5] = { /* 0x00575b28 same-size srcCopy */
     { NULL, NULL, NULL, NULL, NULL },
     { NULL, BP CopyBitsNone, BP CopyBitsCopy8, BP CopyBitsNone, BP CopyBitsNone },
-#ifdef CEFIX /* F10.02-06 */
-    { NULL, BP CopyBitsNone, BP CopyBitsCopy16, BP CopyBitsNone, BP CE_Blit16 },
-    { NULL, BP CopyBitsNone, BP CE_Blit24, BP CopyBitsNone, BP CE_Blit24 },
-    { NULL, BP CopyBitsNone, BP CE_Blit32, BP CopyBitsNone, BP CE_Blit32 }
-#else
     { NULL, BP CopyBitsNone, BP CopyBitsCopy16, BP CopyBitsNone, BP CopyBitsNone },
     { NULL, BP CopyBitsNone, BP CopyBitsCopy24, BP CopyBitsNone, BP CopyBitsNone },
     { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone }
-#endif
 };
 
-NOVA_STATIC BlitProc scaleBitsCopyProcs[5][5] = { /* 0x00575b8c scaled srcCopy */
+BlitProc scaleBitsCopyProcs[5][5] = { /* 0x00575b8c scaled srcCopy */
     { NULL, NULL, NULL, NULL, NULL },
     { NULL, BP CopyBitsNone, BP CopyBitsScale8, BP CopyBitsNone, BP CopyBitsNone },
-#ifdef CEFIX /* F10.07-12 */
-    { NULL, BP CopyBitsNone, BP CE_Blit16, BP CopyBitsNone, BP CE_Blit16 },
-    { NULL, BP CopyBitsNone, BP CE_Blit24, BP CopyBitsNone, BP CE_Blit24 },
-    { NULL, BP CopyBitsNone, BP CE_Blit32, BP CopyBitsNone, BP CE_Blit32 }
-#else
-#if NOVA_VER <= 10006
-    { NULL, BP CopyBitsNone, BP CopyBitsScale16, BP CopyBitsNone, BP CopyBitsNone },
-#else
     { NULL, BP CopyBitsNone, BP CopyBitsScale16Average, BP CopyBitsNone, BP CopyBitsNone },
-#endif
     { NULL, BP CopyBitsNone, BP CopyBitsScale24, BP CopyBitsNone, BP CopyBitsNone },
     { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone }
-#endif
 };
 
-NOVA_STATIC BlitProc copyBitsAddOverProcs[5][5] = { /* 0x00575bf0 same-size addOver */
+BlitProc copyBitsAddOverProcs[5][5] = { /* 0x00575bf0 same-size addOver */
     { NULL, NULL, NULL, NULL, NULL },
     { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone },
     { NULL, BP CopyBitsNone, BP CopyBitsAddOver16, BP CopyBitsNone, BP CopyBitsNone },
@@ -468,7 +410,7 @@ NOVA_STATIC BlitProc copyBitsAddOverProcs[5][5] = { /* 0x00575bf0 same-size addO
     { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone }
 };
 
-NOVA_STATIC BlitProc copyBitsAdMaxProcs[5][5] = { /* 0x00575c54 same-size adMax */
+BlitProc copyBitsAdMaxProcs[5][5] = { /* 0x00575c54 same-size adMax */
     { NULL, NULL, NULL, NULL, NULL },
     { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone },
     { NULL, BP CopyBitsNone, BP CopyBitsAdMax16, BP CopyBitsNone, BP CopyBitsNone },
@@ -492,16 +434,9 @@ void CopyBits(BitMapPtr srcBits, BitMapPtr dstBits, const Rect *srcRect,
     BlitProc proc;
     int32_t scaled;
     int32_t dstWidth;
-#if NOVA_VER <= 10006
-    int32_t delta;
-#endif
 
     xStep = 0;
     yStep = 0;
-#if NOVA_VER <= 10006
-    xFrac = 0;
-    yFrac = 0;
-#endif
     if (srcBits == NULL || dstBits == NULL || srcRect == NULL || dstRect == NULL)
         return;
 
@@ -543,32 +478,6 @@ void CopyBits(BitMapPtr srcBits, BitMapPtr dstBits, const Rect *srcRect,
         }
     }
 
-#if NOVA_VER <= 10006
-    if (dst.left < dstBits->bounds.left) {
-        delta = dstBits->bounds.left - dst.left;
-        if (!(char)scaled)
-            src.left += delta;
-        dst.left += delta;
-        xFrac = xStep * delta;
-    }
-    if (dst.top < dstBits->bounds.top) {
-        delta = dstBits->bounds.top - dst.top;
-        if (!(char)scaled)
-            src.top += delta;
-        dst.top += delta;
-        yFrac = yStep * delta;
-    }
-    if (dst.right > dstBits->bounds.right) {
-        delta = dst.right - dstBits->bounds.right;
-        src.right -= delta;
-        dst.right -= delta;
-    }
-    if (dst.bottom > dstBits->bounds.bottom) {
-        delta = dst.bottom - dstBits->bounds.bottom;
-        src.bottom -= delta;
-        dst.bottom -= delta;
-    }
-#else
     if (src.top < srcBits->bounds.top) {
         dst.top += ((dstRect->bottom - dstRect->top) * (srcBits->bounds.top - src.top))
                    / (srcRect->bottom - srcRect->top);
@@ -613,7 +522,6 @@ void CopyBits(BitMapPtr srcBits, BitMapPtr dstBits, const Rect *srcRect,
 
     xFrac = xStep >> 1;
     yFrac = yStep >> 1;
-#endif
 
     if (dst.left >= dst.right || dst.top >= dst.bottom)
         return;
@@ -622,19 +530,12 @@ void CopyBits(BitMapPtr srcBits, BitMapPtr dstBits, const Rect *srcRect,
             || src.bottom > srcBits->bounds.bottom)
         return;
 
-#if NOVA_VER <= 10006
-    xFrac += xStep >> 1;
-    yFrac += yStep >> 1;
-#endif
     proc(srcBits, dstBits, &src, &dst, xStep, yStep, xFrac, yFrac);
 }
 
 // FUNCTION: EVNOVA 0x004b8a70
 BitMapPtr GetPortBitMapForCopyBits(CGrafPtr port)
 {
-#if NOVA_VER <= 10006
-    return &port->pix;
-#else
     BitMapPtr bits;
 
     if (port == NULL)
@@ -642,7 +543,6 @@ BitMapPtr GetPortBitMapForCopyBits(CGrafPtr port)
     else
         bits = &port->pix;
     return bits;
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004b8a90
@@ -676,22 +576,8 @@ void DisposeWindow(WindowRef window)
 {
 }
 
-#if NOVA_VER <= 10006
-// WIN106: 0x004d6ed0
-void (SelectWindow)(CWindowPtr window)
-{
-}
-
-// WIN106: 0x004d6ee0
-void (BringToFront)(CWindowPtr window)
-{
-}
-#endif
-
 CGrafPort windowPort;
-#if NOVA_VER > 10006
 RGBColor blackRGB;
-#endif
 char paramString0[256];
 char paramString1[256];
 char paramString2[256];
@@ -702,14 +588,12 @@ unsigned char gammaLUT[32];
 CGrafPtr OpenGamePort(Rect *bounds, const unsigned char *title)
 {
     memset(&windowPort, 0, sizeof(windowPort));
-#if NOVA_VER > 10006
     if (Win95MainWindow != NULL) {
         MoveWindow((HWND)Win95MainWindow, bounds->left, bounds->top,
                    bounds->right - bounds->left, bounds->bottom - bounds->top, 1);
         UpdateWindow((HWND)Win95MainWindow);
         SetFocus((HWND)Win95MainWindow);
     }
-#endif
     LockVideoPage();
     windowPort.pnSize.h = windowPort.pnSize.v = 1;
     windowPort.pix.pixelSize = PixelSizeOf(VideoColorDepth);
@@ -761,15 +645,11 @@ void GetIndString(unsigned char *str, int strListID, int index)
     unsigned char *base;
 
     str[0] = 0;
-#if NOVA_VER > 10006
-#ifndef CEFIX /* F32.01 */
     GetIniIndString((char *)str, strListID, index); /* the ini file's string goes first */
     if (str[0] != 0) {
         CtoPstr((char *)str);
         return;
     }
-#endif
-#endif
     h = GetResource(kStringListType, strListID);
     if (h == NULL)
         return;
@@ -778,11 +658,7 @@ void GetIndString(unsigned char *str, int strListID, int index)
     entry = base;
     count = SwapEndianShort(&((StringListRec *)base)->count);
     entry += 2;
-#if NOVA_VER <= 10006
-    if (index <= count) {
-#else
     if (index != 0 && index <= count) {
-#endif
         while (--index != 0)
             entry += *entry + 1;
         memcpy(str, entry, *entry + 1);
@@ -957,11 +833,7 @@ PicHandle LoadPictResource(int picID, char gamma)
 // FUNCTION: EVNOVA 0x004b9050
 PicHandle GetPicture(int picID)
 {
-#ifdef CEFIX /* F10.01 */
-    return LoadPictResource(picID, 0);
-#else
     return LoadPictResource(picID, 1);
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004b9060
@@ -1033,26 +905,11 @@ void CopyMaskScale16(PixMapPtr srcBits, PixMapPtr maskBits, PixMapPtr dstBits,
     height = dstRect->bottom - dstRect->top;
 
     srcRow = srcBits->image.RowBytes;
-#if NOVA_VER <= 10006
-    srcBase = srcBits->image.ImagePtr
-        + srcRect->top * srcRow
-        + srcRect->left * 2;
-#else
     srcBase = srcBits->image.ImagePtr
         + (srcRect->top - srcBits->bounds.top) * srcRow
         + (srcRect->left - srcBits->bounds.left) * 2;
-#endif
 
     maskRow = maskBits->image.RowBytes;
-#if NOVA_VER <= 10006
-    maskBase = maskBits->image.ImagePtr
-        + maskRect->top * maskRow
-        + maskRect->left * 2;
-
-    dstP = (unsigned short *)(dstBits->image.ImagePtr
-        + dstRect->top * dstBits->image.RowBytes
-        + dstRect->left * 2);
-#else
     maskBase = maskBits->image.ImagePtr
         + (maskRect->top - maskBits->bounds.top) * maskRow
         + (maskRect->left - maskBits->bounds.left) * 2;
@@ -1060,7 +917,6 @@ void CopyMaskScale16(PixMapPtr srcBits, PixMapPtr maskBits, PixMapPtr dstBits,
     dstP = (unsigned short *)(dstBits->image.ImagePtr
         + (dstRect->top - dstBits->bounds.top) * dstBits->image.RowBytes
         + (dstRect->left - dstBits->bounds.left) * 2);
-#endif
     dstRow = dstBits->image.RowBytes - width * 2;
 
     if (width != 0 && height != 0) {
@@ -1142,26 +998,18 @@ typedef void (*BlitMaskProc)(PixMapPtr srcBits, PixMapPtr maskBits,
 #define MP (BlitMaskProc)
 
 /* the same two indexes; the mask's depth is ignored */
-NOVA_STATIC BlitMaskProc copyMaskProcs[5][5] = { /* 0x00575cb8 */
+BlitMaskProc copyMaskProcs[5][5] = { /* 0x00575cb8 */
     { NULL, NULL, NULL, NULL, NULL },
     { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
-#ifdef CEFIX /* F10.13 */
-    { NULL, MP CopyMaskNone, MP CopyMask16, MP CopyMaskNone, MP CE_Blit16Mask },
-#else
     { NULL, MP CopyMaskNone, MP CopyMask16, MP CopyMaskNone, MP CopyMaskNone },
-#endif
     { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
     { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone }
 };
 
-NOVA_STATIC BlitMaskProc scaleMaskProcs[5][5] = { /* 0x00575d1c */
+BlitMaskProc scaleMaskProcs[5][5] = { /* 0x00575d1c */
     { NULL, NULL, NULL, NULL, NULL },
     { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
-#ifdef CEFIX /* F10.14-15 */
-    { NULL, MP CopyMaskNone, MP CE_Blit16Mask, MP CopyMaskNone, MP CE_Blit16Mask },
-#else
     { NULL, MP CopyMaskNone, CopyMaskScale16, MP CopyMaskNone, MP CopyMaskNone },
-#endif
     { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
     { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone }
 };
@@ -1370,15 +1218,9 @@ void LineTo(short h, short v)
     }
     yStep = CurrentGrafPort->pix.image.RowBytes;
     dy = y1 - y0;
-#if NOVA_VER <= 10006
-    p = (unsigned short *)(CurrentGrafPort->pix.image.ImagePtr
-                           + CurrentGrafPort->pix.image.RowBytes * y0
-                           + x0 * 2);
-#else
     p = (unsigned short *)(CurrentGrafPort->pix.image.ImagePtr +
         (y0 - boundsTop) * CurrentGrafPort->pix.image.RowBytes +
         (x0 - CurrentGrafPort->pix.bounds.left) * 2);
-#endif
     if (wide)
         rowAdvance = CurrentGrafPort->pix.image.RowBytes - penW * 2;
 
@@ -1582,14 +1424,10 @@ void LineTo(short h, short v)
 // FUNCTION: EVNOVA 0x004ba2f0
 void MoveTo(short h, short v)
 {
-#ifdef CEFIX /* F12.83 */
-    CE_MoveTo(h, v);
-#else
     if (CurrentGrafPort == NULL)
         return;
     CurrentGrafPort->pnLoc.h = h;
     CurrentGrafPort->pnLoc.v = v;
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004ba320
@@ -1819,12 +1657,10 @@ void PaintOval(const Rect *r)
 }
 
 // FUNCTION: EVNOVA 0x004bb860
-#if NOVA_VER > 10006
 char RectInRgn(const Rect *r, RgnHandle rgn)
 {
     return 1;
 }
-#endif
 
 /* the bitmap's row 0 is the top one; 16 bits are 555, so that port's depth is 15 */
 // FUNCTION: EVNOVA 0x004bb870
@@ -1834,9 +1670,7 @@ OSErr NewGWorld(GWorldPtr *out, int depth, const Rect *bounds, GDHandle theGDH)
     CGrafPtr gw;
     HDC screenDC;
 
-#if NOVA_VER > 10006
     /* BUG: no default, so any other depth stores an uninitialised bitCount */
-#endif
     switch (depth) {
     case 8:
         bitCount = 8;
@@ -1847,10 +1681,6 @@ OSErr NewGWorld(GWorldPtr *out, int depth, const Rect *bounds, GDHandle theGDH)
     case 32:
         bitCount = 32;
         break;
-#if NOVA_VER <= 10006
-    default:
-        return -1;
-#endif
     }
     gw = (CGrafPtr)AllocAPointer(sizeof(CGrafPort));
     gw->pix.bounds = *bounds;
@@ -1944,20 +1774,16 @@ CGrafPtr GetCWindowGrafPort(CWindowPtr window)
 }
 
 // FUNCTION: EVNOVA 0x004bbab0
-#if NOVA_VER > 10006
 void SetPortWindowPort(WindowRef window)
 {
     SetPort(GetCWindowGrafPort(window));
 }
-#endif
 
-#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x004bbad0
 GDHandle GetGWorldDevice(GWorldPtr port)
 {
     return NULL;
 }
-#endif
 
 // FUNCTION: EVNOVA 0x004bbae0
 PixMapPtr GetCWindowPixMap(CWindowPtr window)
@@ -1987,14 +1813,6 @@ void GetTime(DateTimeRec *dtr)
     dtr->second = t->tm_sec;
     dtr->dayOfWeek = t->tm_wday + 1;
 }
-
-#if NOVA_VER <= 10006 /* later the QuickTime library's own */
-// WIN106: 0x004d93a0
-void GetDateTime(uint32_t *seed)
-{
-    *seed = time(NULL);
-}
-#endif
 
 // FUNCTION: EVNOVA 0x004bbb80
 CIconHandle GetCIcon(short iconID)
@@ -2053,24 +1871,9 @@ void NumToString(int32_t value, unsigned char *str)
 {
     char text[256];
 
-#ifdef CEFIX /* F21.16 */
-    CE_NumberToAscii(text, value, 0);
-#else
     ToAscii(text, value, 0);
-#endif
     CStr2PStr((char *)str, text);
 }
-
-#if NOVA_VER <= 10006
-// WIN106: 0x004d95f0
-void StringToNum(const unsigned char *str, int32_t *value)
-{
-    char text[256];
-
-    PStr2CStr(text, str);
-    *value = AsciiToLongWord2(text, NULL);
-}
-#endif
 
 // FUNCTION: EVNOVA 0x004bbd20
 GDHandle GetGDevice(void)
@@ -2101,11 +1904,7 @@ PixPatHandle GetPixPat(short id)
     if (h != NULL) {
         pat = (Image_t *)AllocAPointer(sizeof(Image_t));
         LockAHandle(h);
-#ifdef CEFIX /* F18.01 */
-        err = CE_ImageParsePPat(pat, *h);
-#else
         err = ImageParsePPat(pat, (Word8 *)*h);
-#endif
         UnlockAHandle(h);
         ReleaseResource(h);
         if (err != 0) {
@@ -2208,9 +2007,7 @@ short Alert(short alertID, void *filterProc)
     else
         sprintf(message, "%s %s %s", paramString0, paramString1, paramString2);
     OkAlertMessage("", message);
-#if NOVA_VER > 10006
     return 1;
-#endif
 }
 
 /* finalTicks is ignored */
@@ -2274,7 +2071,7 @@ int32_t ReplaceInHandle(char **h, int32_t offset, const char *find, int32_t find
 }
 
 // FUNCTION: EVNOVA 0x004bc2a0
-AT_FUNC SoundRef ST_LoadSndResource(short id)
+SoundRef ST_LoadSndResource(short id)
 {
     char **h;
     void **copy;

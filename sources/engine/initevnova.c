@@ -1,5 +1,29 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
-/* the game's start and its main loop; damage; ships, fleets, escorts, shots, boxes and asteroids made */
+/* the game's start, its main loop, damage, and everything that appears in space. What stands where, in the order of the file:
+   the start                           InitEVNova, called by WinMain
+   the main loop                       PlayGame, called by the main screen; DoPlayGameWork is one frame, PrepareAllSprites draws one while time stands still
+   damage to a ship                    DamageShip
+   the ships of a system               DeleteAllComputerShips, SetupShipsInSystem
+   new ships                           RandomShipSpawn to EnterMoreShips
+   escorts and fighters                RespawnEscort, LaunchFighter
+   cargo thrown out                    JettisonCargo, SpawnBox, SpawnScoopableBox
+   shots                               SpawnShot, SpawnShotSubmunitions
+   explosions and smoke                CreateExplosion, SpawnExplod, SpawnSmoke
+   asteroids                           CreateAsteroids, SpawnAsteroid, SpawnSubAsteroid
+   a stellar's defenders               SpawnStellarDefenseShip
+   damage on its way                   SufficentTargetedDamage, CalculateTargetedDamage
+   escorts: jump, hire, landing, pay   MakeEscortsHyperWithParent to DoEscortPayment
+   a day of dominated stellars         DoStellarTimePassage
+   persons                             SpawnPerson
+   a ship captured                     DoShipCapture
+   disasters; fuel at a landing        DisasterHandler, DoAutoRefuel
+   fleets                              SpawnFleet, GenericRandomShipSpawn, HyperSpawnFleet
+   voices and hails                    SpeakVoiceMessage, ShowPersonHailQuote
+   bounty hunters                      SpawnBountyHunter
+   what a shot may hit                 ShotCanHitShip
+   particles, outfits given, beams     SpawnParticles, GrantOutfitItem, SpawnBeam
+   ranks                               ActivateRank, DeactivateRank
+   escape pods                         SpawnEscapePod
+   revoked licence codes               CheckForPiratedCodes */
 #include <stdlib.h>
 #include <math.h>
 #include <stddef.h>
@@ -8,9 +32,7 @@
 #include "macport.h"
 #include "burgermath.h"
 #include "burger.h"
-#if !TARGET_OS_MAC
 #include "win32.h"
-#endif
 #include "shipobj.h"
 #include "resources.h"
 #include "gameconst.h"
@@ -27,9 +49,8 @@
 #include "ships.h"
 #include "space.h"
 #include "stellar.h"
-#include "cefix.h"
 #include "gametypes.h"
-#include "../mac/include/rt3_ev_nova.h"
+#include "rt3_ev_nova.h"
 /* this file's copies of the static steps in rt3_ev_nova.h */
 // FUNCTION: EVNOVA 0x00416090 RegScramA
 // FUNCTION: EVNOVA 0x004160a0 RegScramB
@@ -37,10 +58,6 @@
 // FUNCTION: EVNOVA 0x004160d0 RegScramF
 // FUNCTION: EVNOVA 0x004160e0 RegScramD
 // FUNCTION: EVNOVA 0x004160f0 RegScramE
-#if TARGET_OS_MAC
-#include "../mac/include/ASWRegistrationCarbonAPI.h"
-#include "../mac/include/macengine.h"
-#endif
 
 /* a ship that appears disabled; the test itself has kDisableArmorFraction */
 #define kTenthArmor         0.1
@@ -60,120 +77,340 @@
 #define kAlertDrawOpen      24
 #define kAlertInterfaceOpen 25
 #define kAlertPlugMismatch  27
-#define kAlertNeedsMemory   28
 #define kAlertPiratedCode   50
-#define kAlertSupportFolder 53
 
 #define kEventLoopTicks     10
-
-#define kMemoryReserve      10000000 /* bytes to be free beside the ship sprites */
 
 short oldVolume;
 short pluginCount;
 Rect backUpdateRect;
-NOVA_STATIC uint32_t lastSmokeUpdateTime;
+uint32_t lastSmokeUpdateTime;
 uint32_t lastKeypressTime;
 uint32_t lastEventLoopTime;
-#if NOVA_VER > 10010
-unsigned char useLegacyRenderingPipeline;
-#endif
-#if !TARGET_OS_MAC
-#include "../engine/globals.inc"
-#endif
-
-EXTERN_C_BEGIN
-
-#if NOVA_VER > 10010
-/* called by the handler of the open-application AppleEvent */
-// MAC: _EVPlatformInit i386 0x0003a064 ppc 0x00040454
-int EVPlatformInit(void)
-{
-    int32_t err;
-
-    crashlog_print("opening platform tool");
-    err = PlatformOpen();
-    if (err != 0) {
-        FatalStartupError(kAlertPlatformOpen);
-        goto fail;
-    }
-    crashlog_print("opening file tool");
-    err = FT_Open();
-    if (err != 0) {
-        FatalStartupError(kAlertFileOpen);
-        goto fail;
-    }
-    crashlog_print("opening draw tool");
-    err = DT_Open();
-    if (err != 0) {
-        FatalStartupError(kAlertDrawOpen);
-        goto fail;
-    }
-    crashlog_print("opening interface tool");
-    err = IT_Open();
-    if (err != 0) {
-        FatalStartupError(kAlertInterfaceOpen);
-        goto fail;
-    }
-    crashlog_print("opening sound tool");
-    err = ST_Open(8, 0);
-    oldVolume = ST_GetSysVolume();
-    return err;
-fail:
-    LogNumber("fail: ", err);
-    ExitToShell();
-    return err;
-}
-#endif
-
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-#define InitEVNova main /* the program's own main there */
-#endif
+ShipObj *shipData;
+ShipRec *shipClass;
+SpobRecord *stellarData;
+SpobRecord *dockedPort;
+SystRecord *systemData;
+WeapRecord *weaponStats;
+BoomSlot *explodData;
+SmokeSlot *smokeData;
+BoomRecord *explodType;
+BeamRecord *beamData; /* 0x005912c4 */
+OutfRecord *outfitSystem;
+DudeRecord *dudeData;
+GovtRecord *govtData;
+PersRecord *personData;
+AsteroidObj *asteroidData; /* 0x005912d8 */
+RoidRecord asteroidType[kMaxRoidTypes];
+OopsRecord *disasterData;
+NebuRecord *nebulaData;
+FletRecord *fleetData;
+BoxObj *boxData; /* 0x005914a8 */
+PodObj *podData;
+ShotObj *shotData; /* 0x005914b0 */
+MissionRecord *currentMissions; /* 0x005914b4 */
+MissionState *currentMissionObjectives;
+JunkRecord *junkData;
+CronRecord *cronEvent;
+RankRecord *rankData;
+StarSlot *starData; /* 0x005914c8 */
+Boolean *missionBit;
+Settings settings;
+KeyPrefs keyPrefs;
+SoundRef warpUpSnd[2];
+SoundRef warpOutSnd;
+SoundRef redAlertSnd;
+SoundRef beepSnd[kBeepSounds];
+SoundRef shotSnd[kShotSounds]; /* 0x00591574 */
+SoundRef explodSnd[kMaxExplodTypes];
+SoundRef hardDockSnd;
+SoundRef airlockSnd;
+SoundRef klaxxonSnd;
+SoundRef escapePodSnd;
+SoundRef cloakSnd[2];
+SoundRef voiceSnd;
+SoundRef clickSnd;
+SoundRef missionSnd;
+SoundRequest warpUpSoundSpec; /* 0x00591a98 */
+SoundRequest planetSoundSpec; /* 0x00591ab4 */
+SpriteRec *navTargetSprite[kMaxNavTargets];
+SpriteRec *weapTargetSprite[4];
+SpriteRec *doubleTimeSprite;
+SpriteRec *alertSprite;
+SpriteRec *cursorSprite;
+SpriteRec *masterShipSprite[kMaxShipTypes];
+SpriteRec *masterShipGlowSprite[kMaxShipTypes];
+SpriteRec *masterShipShieldSprite[kMaxShipTypes];
+SpriteRec *masterStarSprite;
+SpriteRec *masterShipLightSprite[kMaxShipTypes];
+SpriteRec *masterShipWeaponSprite[kMaxShipTypes];
+SpriteRec *masterShipAltSprite[kMaxShipTypes];
+SpriteRec *masterStellarSprite[kMasterStellarSprites];
+SpriteRec *masterExplodSprite[kMaxExplodTypes];
+SpriteRec *masterShotSprite[kMaxWeapTypes];
+SpriteRec *masterAsteroidSprite[kMaxRoidTypes];
+SpriteRec *masterSmokeSprite[kMaxSmokeSets];
+SpriteRec *menuRolloverSprite;
+SpriteRec *stellarSprite[kStellarSprites];
+SpriteRec *masterBoxSprite[kBoxSprites];
+SpriteRec *menuButtonSprite[kMainButtons];
+SpriteRec *masterWeapTargetSprite;
+SpriteRec *masterNavTargetSprite;
+SpriteLayerRec *shipLayer;
+SpriteLayerRec *stellarLayer;
+SpriteLayerRec *explodLayer;
+SpriteLayerRec *shotLayer;
+SpriteLayerRec *guidedShotLayer;
+SpriteLayerRec *pointDefenseLayer;
+SpriteLayerRec *targetLayer;
+SpriteLayerRec *asteroidLayer;
+SpriteLayerRec *smokeLayer;
+SpriteLayerRec *disabledShipLayer;
+SpriteLayerRec *boxLayer;
+SpriteLayerRec *starLayer;
+SpriteLayerRec *turretedShotLayer;
+SpriteLayerRec *escortLayer;
+SpriteWorldPtr gSpriteWorld;
+SWFrameRec *floatingMapFrame;
+SWFrameRec *floatingEscortMenuFrame;
+CWindowPtr gWind;
+Boolean statusRedraw[kStatusRedrawCount];
+Boolean gameLoaded;
+Boolean gameInProgress;
+Boolean killShots;
+Boolean killBoxes;
+Boolean killExplods;
+Boolean killAsteroids;
+Boolean killSmoke;
+Boolean mBarHidden;
+Boolean strictPlay;
+Boolean weapLawFlag;
+Boolean smuggleFlag;
+Boolean fadePending[2];
+Boolean doubleTime;
+Boolean seenIntroScreen;
+Boolean playerThreatened;
+Boolean oldPlayerThreatened;
+Boolean gPause;
+Boolean gQuit;
+Boolean cheatsActive;
+Boolean gameFrozen;
+Boolean ignoreKeys;
+Boolean updateSmokeThisFrame; /* 0x00596d3d */
+Boolean gRequestQuit;
+int32_t unusedLong; /* stand-in: only the size and the place are known */
+PicHandle targetInfoPic[kMaxShipTypes];
+GWorldContainer statusOffPort;
+GWorldContainer loadPort;
+GWorldContainer maskPort;
+int32_t myDirID;
+uint32_t tix;
+uint32_t floatingMapStartTime;
+uint32_t lastMouseMoveTime;
+uint32_t lastEscortMenuTime;
+uint32_t lastFrameTime;
+int32_t startupMemoryFree;
+int32_t lastFPSUpdateTime;
+uint32_t lastLoMemWarningTime;
+uint32_t lastCursorAnimTime;
+short smokeCount;
+short frameCounter;
+int32_t dataFileRefNum;
+int32_t dataFileResNum;
+short lastShipAIDispatched;
+short totalDaysPlayed;
+short cursorHidden;
+short gARef;
+short selTradeItem;
+short portDemand[kCargoTypes];
+short basePrice[10];    /* kCargoTypes of them are used */
+short tradePrice[10];   /* two junk goods follow the cargo types; the last two are spare */
+short voiceResourceCount[kVoiceSets][kVoiceMessages]; /* 0x005979da */
+short oldDepth;
+short myVRef;
+short dockPermission;
+short dockTarget;
+short commCount;
+short dockedPortItems[kMaxOutfits];
+short dockedPortShipTypes[kMaxShipTypes];
+short dockedPortMissions[kMissionLists][kMaxMissions];
+short shipSystems[kMaxOutfits];
+MapScroll mapScroll;
+ShortPoint screenCenter;
+FloatPoint playerMaxVel;
+FloatPoint lastFramePlayerPos;
+unsigned char playerName[256];
+unsigned char lastPlayerName[256];
+unsigned char playerNickname[256];
+unsigned char shipName[256];
+unsigned char weapName[kMaxWeapTypes][256];
+unsigned char shipyardLongNames[kMaxShipTypes][256];
+unsigned char shipHelpRequests[kHelpCount][256];
+unsigned char legalStatusStrings[kLegalLast + 1][256];
+unsigned char outfitShortNames[kMaxOutfits][256];
+unsigned char shipyardShortNames[kMaxShipTypes][256];
+unsigned char ratingStrings[kRatingLast + 1][256];
+unsigned char govtTargStrings[kMaxGovts][256];
+unsigned char lcOutfitName[kMaxOutfits][256];
+unsigned char lcPluralOutfitName[kMaxOutfits][256];
+unsigned char cargoName[kMaxCargo][256];
+unsigned char statusCargoName[kCargoTypes][256];
+unsigned char cargoAbbrev[kMaxCargo][256];
+unsigned char lcCargoName[kMaxCargo][256];
+unsigned char govtShortNames[kMaxGovts][256];
+unsigned char shipCommNames[kMaxShipTypes][256];
+unsigned char shipMovieFilenames[kMaxShipTypes][256];
+unsigned char descMovieName[256];
+unsigned char govtMediumNames[kMaxGovts][256];
+unsigned char tonString[256];
+unsigned char tonsString[256];
+unsigned char fuelString[kFuelStrings][256];
+unsigned char shieldString[kShieldStrings][256];
+unsigned char armorString[kArmorStrings][256];
+unsigned char newbieString[kNewbieStrings][256];
+unsigned char creditString[256];
+unsigned char creditsString[256];
+char creditCString[32];
+char creditsCString[32];
+char descTextPtr[8192];
+char commMsg[2048]; /* 0x0073130c */
+char textShowString[8192];
+char datePrefix[16];
+char dateSuffix[16];
+RGBColor bkgndGreen;
+RGBColor brightGreen;
+RGBColor dimGreen;
+RGBColor dimmerGreen;
+RGBColor rgbWhite;
+RGBColor playerPaint;
+RGBColor rgbLightGrey;
+RGBColor rgbMedGrey;
+RGBColor rgbDarkGrey;
+RGBColor rgbLessDarkGrey;
+RGBColor rgbRealDarkGrey;
+RGBColor rgbRealDarkBlue;
+RGBColor rgbBlack;
+PixPatHandle staticPat[kRadarStaticFrames];
+Rect commRect;
+Rect spriteClipRect;
+Rect floatingMapRect;
+Rect escortMenuRect;
+RgnHandle tempRgn;
+short playerRecord[kMaxSystems];
+short newKeyPrefs[40];  /* kPrefsKeys of them are used */
+short alertSpritePending;
+short missionSoundID;
+short playerGender;
+short lastMissionStellar;
+short missionRandom[kMaxMissions];
+short descResourcePictId;
+short gSoundVolume;
+short antiEscortDelay;
+short globalPriceFlux[2];
+short localPriceFlux[2];
+short pendingVoiceMsg; /* 0x007353fe */
+short pendingVoiceGovt; /* 0x00735400 */
+short pendingVoiceParity; /* 0x00735402 */
+short hyperRoute[kMaxHyperRoute];
+int32_t playerKills;
+double gSpeedMult;
+double userSpeedSetting;
+GameDate gameTime;
+DateTimeRec lastDayPlayed;
+GameDate scenarioStartDate;
+GDHandle mainScreenDevice;
+Boolean showMMMWarning;
+Boolean inBackground;
+Boolean miningShipsActive;
+Boolean miningBoxesActive;
+Boolean gravitySourcesPresent;
+Boolean showFPS;
+float navTargetExpand;
+float weapTargetExpand;
+float destructCount;
+float playerRepairInhibit;
+float hyperGamma;
+Boolean leetMode;
+Boolean keyPressedThisFrame;
+unsigned char hypergateMapMode;
+Boolean redrawEscortMenu;
+Boolean screenFaded;
+Boolean playerIsLanded;
+Boolean playerKilledByHector; /* 0x007354aa */
+Boolean quickKeyCheckResult;
+Point lastMousePos;
+short descFlags;
+short showFloatingMap;
+short escortMenuOnscreen;
+short recentActivatedRank;
+short descRankGovt[kDescRankGovts];
+short fpsCounter;
+short cursorAlpha;
+short jumpSoundLength[2];
+short playerEscortOrders[kEscortTypes];
+short lastIntfResourceID;
+short hypergateMapModeStellar;
+unsigned char absquatulateStr[256];
+int32_t gSystemVersion;
+UnsignedWide lastFrameMicroseconds;
+Rect statusOffRect[8];
+RGBColor statusColor[kStatusColors];
+RGBColor menuTextColor[2];
+RGBColor floatingBorderColor;
+RGBColor escortMenuColor;
+unsigned short ldefColors[3][3];
+short statusFontID;
+short statusFontSize[2];
+short buttonFontID;
+short buttonFontSize;
+short menuFontID;
+short menuTextSize;
+short smallTextFont;
+short smallTextSize;
+float playerShieldCapacity;
+float playerShieldRechargeRate;
+float playerArmorCapacity;
+float playerArmorRechargeRate;
+float playerFuelCapacity;
+float playerTurnRate;
+float playerAccelRate;
+float playerMaxSpeed;
+float playerIonizeMax;
+float playerDeionizeRate;
+float playerABFuelUsage;
+short playerHasAfterburner;
+short playerHasDensityScanner;
+short playerHasIFF;
+short playerAntiInterference;
+short playerEffectiveMurk;
+short playerCanTargetUntargetableShips;
+short playerCanTargetCloakedShips;
+short playerHasInertialDamper;
+short playerResistsGravity;
+short playerResistsDeadlyStellars;
+short playerHasAreaCloak;
+short playerSabotaged;
+Boolean playerHasIllegalJunk;
+Boolean playerHasIllegalOutfits;
+Boolean allReinforcementsInhibited;
+Boolean playerHasTribbles;
+Boolean playerHasPerishableJunk;
+unsigned long long fakeLicenseCode;
+short gameIsRegisteredIndex;
+short gameIsHackedIndex;
 
 // FUNCTION: EVNOVA 0x00416100
-// MAC: _InitEVNova i386 0x0004666c ppc 0x0004eb44
 void InitEVNova(void)
-#if NOVA_VER <= 10010
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    int32_t qtVersion;
-#if NOVA_REV == 1
-    ComponentDescription cd;
-#endif
-#endif
     unsigned char alertText[256];
-#if TARGET_OS_MAC
-    FSSpec licenseSpec;
-#endif
-#if NOVA_VER <= 10002
-    Boolean mismatch0;
-    Boolean mismatch1;
-#elif NOVA_VER <= 10008
-    Boolean mismatch[kPiratedCodeCount];
-#else
     Boolean hit[kPiratedCodeCount];
-#endif
     long grow;
-#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
-    uint32_t memNeeded;
-#endif
-#if !TARGET_OS_MAC && NOVA_VER > 10006
     int32_t qtVersion;
     ComponentDescription cd;
-#endif
     int32_t err;
-#if TARGET_OS_MAC
-    GDHandle device;
-    PixMapHandle pixMap;
-#endif
     unsigned long long key;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    int i;
-#else
     short i;
-#endif
-#if NOVA_VER <= 10001
-    short pluginCount;
-#endif
 
     gameLoaded = gameInProgress = 0;
     preventStatusCopy = 0;
@@ -181,74 +418,29 @@ void InitEVNova(void)
     gSpriteWorld = 0;
     screenFaded = 0;
 
-#if TARGET_OS_MAC
-    SetupToolbox();
-    CarbonHackInit();
-#else
-#if NOVA_VER <= 10006
-    KeyboardInit();
-    MouseInit();
-    ScrambleRand();
-#else
     ScrambleRand();
     PlatformOpen();
     KeyboardInit();
     MouseInit();
-#endif
     InitMemory();
     SetDefaultPrefixs();
     OpenPrefs();
-#endif
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    crashlog_open("9:debuglog.txt");
-#else
     crashlog_open("debuglog.txt");
-#endif
     crashlog_print("game engine was compiled ");
     crashlog_print(kBuildDate);
-#if NOVA_VER <= 10000
-    crashlog_print("\n\n");
-#else
     crashlog_print("\n");
-#endif
-#if NOVA_VER > 10001
     gameIsRegisteredIndex = Rand(kMaxShipTypes);
-#endif
-#if NOVA_VER > 10000
     crashlog_print("game engine version is ");
     crashlog_print(kGameVersion);
-#if NOVA_VER > 10006
-#if !TARGET_OS_MAC
     crashlog_print(" Windows");
-#elif TARGET_API_MAC_CARBON
-    crashlog_print(" Carbon");
-#elif TARGET_CPU_68K
-    crashlog_print(" 68k");
-#else
-    crashlog_print(" PPC");
-#endif
-#endif
     crashlog_print("\n\n");
-#endif
-#if NOVA_VER > 10001
     gameIsHackedIndex = Rand(kMaxShipTypes);
-#endif
 
     crashlog("opening data files & loading prefs");
     InitDataFiles();
-#ifdef CEFIX /* F20.01 */
-    CE_ReadX2Hotkey();
-#endif
     LoadPrefs();
-#if TARGET_OS_MAC
-    Microseconds((UnsignedWide *)&fakeLicenseCode);
-#else
-#if NOVA_VER <= 10006
-    fakeLicenseCode = ReadTickMicroseconds();
-#else
     fakeLicenseCode = TimerGetMicroseconds();
-#endif
     Gestalt(kQuickTimeGestalt, &qtVersion);
     if (qtVersion < kQuickTime5) {
         ShowTheCursor();
@@ -257,7 +449,6 @@ void InitEVNova(void)
         ExitToShell();
     }
 
-#if NOVA_VER > 10006 || NOVA_REV == 1
     cd.componentType = kRLEDecompressor;
     cd.componentSubType = kRLECodec;
     cd.componentManufacturer = kAppleManufacturer;
@@ -269,20 +460,10 @@ void InitEVNova(void)
                        "EV Nova requires QuickTime v5.0 or newer with the Internet Extras component.  You can install the component from the QuickTime settings panel, under Update Check.");
         ExitToShell();
     }
-#endif
-#endif
 
     crashlog("initializing monitor");
-#ifdef CEFIX /* F03.01 */
-    CE_InitializeMonitor();
-#else
     SetupMonitor();
-#endif
-#if TARGET_OS_MAC
-    CheckSystem();
-#else
     ResetScreenRect();
-#endif
 
     crashlog("initializing QuickTime");
     err = EnterMovies();
@@ -291,25 +472,11 @@ void InitEVNova(void)
 
     crashlog("building trig table");
     BuildTrigTable();
-#if !TARGET_OS_MAC
     if (settings.gamma > kMaxGamma)
         settings.gamma = kDefaultGamma;
     BuildGammaRamp(settings.gamma * 10.0 + 70.0);
-#endif
     gWind = 0;
     SavePrefs();
-
-#if TARGET_OS_MAC
-    if (AltKeyCheck() && AreWeFrontProcess()) {
-        crashlog("showing prefs dialog before window creation");
-        smallTextFont = kFontIDGeneva;
-        smallTextSize = 9;
-        DoPrefsDialog();
-        settings.windowed = settings.windowedPending;
-    }
-    device = GetMainDevice();
-    pixMap = (*device)->gdPMap; /* unused */
-#endif
 
     crashlog("opening platform tool");
     err = PlatformOpen();
@@ -363,91 +530,30 @@ void InitEVNova(void)
 
     key = shipData[kLicenseCodeShip].licenseCode;
 
-#if NOVA_VER > 10001
-#if NOVA_VER <= 10004
-    pluginCount = CountEVPlugins(gARef, "\pNova Plug-Ins", kPlugInFileType);
-#elif TARGET_OS_MAC
-    pluginCount = CountEVPlugins(gARef, "\pNova Plug-Ins", kPlugInFileType, 0);
-#elif NOVA_VER <= 10006
-    pluginCount = CountEVPlugins("9:Nova Plug-Ins", "rez");
-#else
-#ifdef CEFIX /* F07.14 */
-    pluginCount = CE_CountPlugIns("Nova Plug-Ins", ".rez", 0);
-#else
     pluginCount = CountEVPlugins("Nova Plug-Ins", ".rez", 0);
-#endif
-#endif
-#endif
     OpenDataFiles();
-#if NOVA_VER <= 10004
-    pluginCount = CountEVPlugins(gARef, "\pNova Plug-Ins", kPlugInFileType);
-#elif TARGET_OS_MAC
-    pluginCount = CountEVPlugins(gARef, "\pNova Plug-Ins", kPlugInFileType, 0);
-#elif NOVA_VER > 10006
     pluginCount = CountEVPlugins("Nova Plug-Ins", ".rez", 0);
-#endif
-#if TARGET_OS_MAC || NOVA_VER > 10006 /* 1.0.6 has it after SetupWind */
     if (pluginCount != 0) {
         if ((IS_REGISTERED() == 0) != (pluginCount == 0)) { /* pluginCount is set: the registration alone decides */
             ShowTheCursor();
             NoteRuntimeError(alertText, kAlertPlugMismatch);
         }
     }
-#endif
     FadeScreenOut();
 
-#if NOVA_VER <= 10002
-    CodeMismatch(mismatch0, key, 0, 0);
-    CodeMismatch(mismatch1, key, 1, 1);
-#elif NOVA_VER <= 10008
-    CHECK_ALL_CODES(mismatch, key);
-#else
     FIND_PIRATED_CODES(hit, key);
-#endif
 
-#if NOVA_VER <= 10002
-        if (!mismatch0 || !mismatch1) {
-#elif NOVA_VER <= 10008
-    for (i = 0; i < kPiratedCodeCount; i++)
-        if (mismatch[i] == 0) {
-#else
     for (i = 0; i < kPiratedCodeCount; i++)
         if (hit[i] != 0) {
-#endif
-#if TARGET_OS_MAC
-            strcpy((char *)alertText, "EV Nova");
-            strcat((char *)alertText, " License");
-            CtoPstr((char *)alertText);
-            if (FSMakeFSSpec(prefsVRefNum, prefsDirID, alertText, &licenseSpec) == noErr)
-                FSpDelete(&licenseSpec);
-#elif NOVA_VER <= 10006
-            char path[2048];
-
-            strcpy(path, "EV Nova");
-            strcat(path, " License");
-            strcat(path, ".lcs");
-            FT_FileDelete(-3, path);
-#else
             FT_FileDelete(-3, "EV Nova License.lcs");
-#endif
-#if NOVA_VER > 10002
             break;
-#endif
         }
 
     cursorHidden = 0;
     if (settings.windowed == 0)
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        OSCursorHide();
-#else
         HideTheCursor();
-#endif
     SetupGameMenus();
     CheckForPiratedCodes();
-#if !TARGET_API_MAC_CARBON && (TARGET_OS_MAC || NOVA_VER <= 10006)
-    if (settings.windowed == 0)
-        HideControlStrip();
-#endif
     ST_Open(8, 0);
     oldVolume = ST_GetSysVolume();
 
@@ -457,15 +563,6 @@ void InitEVNova(void)
 
     crashlog("creating window");
     SetupWind();
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    pluginCount = CountEVPlugins("9:Nova Plug-Ins", "rez");
-    if (pluginCount != 0) {
-        if ((IS_REGISTERED() == 0) != (pluginCount == 0)) { /* pluginCount is set: the registration alone decides */
-            ShowTheCursor();
-            NoteRuntimeError(alertText, kAlertPlugMismatch);
-        }
-    }
-#endif
 
     crashlog("initializing sprite world");
     SetupSpriteWorld();
@@ -492,10 +589,8 @@ void InitEVNova(void)
     InitObjects();
     IterateInGameEventLoop(kEventLoopTicks);
 
-#if NOVA_VER > 10000
     crashlog("initializing buttons");
     InitButtons();
-#endif
 
     crashlog("loading object data");
     LoadObjectData();
@@ -507,11 +602,6 @@ void InitEVNova(void)
 
     crashlog("propagating mission bit effects");
     PropagateMissionBitEffects();
-#if NOVA_VER <= 10000
-
-    crashlog("initializing buttons");
-    InitButtons();
-#endif
     IterateInGameEventLoop(kEventLoopTicks);
 
     HideAmbrosiaLogo();
@@ -530,48 +620,6 @@ void InitEVNova(void)
     LoadSprites();
 
     crashlog("checking memory");
-#if TARGET_OS_MAC
-    grow = 0x7fffffff;
-    startupMemoryFree = MaxMem(&grow);
-#endif
-#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
-    memNeeded = PreflightMemoryUsageTotal() + kMemoryReserve;
-    crashlog_print("free memory before loading ship sprites: ");
-    crashlog_print_num(startupMemoryFree);
-    crashlog_print(" bytes\n");
-    crashlog_print("memory needed for ship sprites: ");
-    crashlog_print_num(memNeeded);
-    crashlog_print(" bytes\n");
-    if (memNeeded > startupMemoryFree) {
-        if (settings.shipAnimations || settings.engineGlows || settings.weaponEffects
-                || settings.runningLights)
-            DoPrefsDialog();
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
-                 GetCWindowPortRect((WindowRef)gWind), GetCWindowPortRect((WindowRef)gWind),
-                 srcCopy, GetCWindowVisRgn((WindowRef)gWind));
-        memNeeded = PreflightMemoryUsageTotal() + kMemoryReserve;
-        if (memNeeded > startupMemoryFree) {
-            GetIndString(alertText, kRuntimeErrorStrList, kAlertNeedsMemory);
-            ParamText(alertText, "\p", "\p", "\p");
-            StopAlert(128, 0);
-            SWExitSpriteWorld();
-            ExitMovies();
-            CarbonHackCleanup();
-            DisposeGammaTools();
-            ST_Close();
-            RT3_Close();
-            IT_Close();
-            DT_Close();
-            FT_Close();
-            PlatformClose();
-            crashlog("out of memory bailout complete");
-            crashlog("\n\n- end of log -");
-            crashlog_close();
-            ExitToShell();
-        }
-    }
-#endif
 
     crashlog("loading ship sprites");
     LoadShipSprites();
@@ -605,293 +653,19 @@ void InitEVNova(void)
     DoMainScreen();
 
     crashlog("main screen disposed");
-#else
-{
-    unsigned char alertText[256];
-    Boolean hit[kPiratedCodeCount];
-    long long key;
-    Size grow;
-    char *path;
-    char *envPath;
-    char *dir;
-    CFStringRef envStr;
-    CFStringRef absStr;
-    CFURLRef url;
-    short i;
-
-    SetResLoad(true);
-    gameLoaded = gameInProgress = 0;
-    preventStatusCopy = 0;
-    gWind = 0;
-    gSpriteWorld = 0;
-    screenFaded = 0;
-
-    SetupToolbox();
-    CarbonHackInit();
-    gameIsRegisteredIndex = Rand(kMaxShipTypes);
-    gameIsHackedIndex = Rand(kMaxShipTypes);
-
-    crashlog_print("initializing arrays\n");
-    InitArrays();
-    IterateInGameEventLoop(kEventLoopTicks);
-
-    crashlog_print("opening data files\n");
-    LOAD_LICENSE_CODE();
-    LOAD_LICENSE_NAME();
-    IterateInGameEventLoop(kEventLoopTicks);
-    LOAD_LICENSE_COPIES();
-    IterateInGameEventLoop(kEventLoopTicks);
-
-    LoadPrefs(1);
-    if (AltKeyCheck() && AreWeFrontProcess()) {
-        crashlog_print("showing prefs dialog before window creation\n");
-        smallTextFont = kFontIDGeneva;
-        smallTextSize = 9;
-        DoPrefsDialog();
-        settings.windowed = settings.windowedPending;
-        LoadPrefs(1);
-    }
-    IterateInGameEventLoop(kEventLoopTicks);
-
-    UPDATE_REGISTERED();
-    if (shipClass[gameIsRegisteredIndex].registered) {
-        envPath = getenv("EVNOVA_SUPPORT_FOLDER_PATH");
-        if (envPath != NULL) {
-            novaSupportFolder = malloc(sizeof(FSRef));
-            envStr = CFStringCreateFromString(envPath, strlen(envPath));
-            if (envStr != NULL) {
-                absStr = relative2absolute(envStr);
-                if (absStr != NULL) {
-                    url = CFURLCreateWithFileSystemPath(kCFAllocatorDefault, absStr,
-                                                        kCFURLPOSIXPathStyle, true);
-                    if (url != NULL) {
-                        if (!CFURLGetFSRef(url, novaSupportFolder)) {
-                            free(novaSupportFolder);
-                            novaSupportFolder = NULL;
-                        }
-                        CFRelease(url);
-                    }
-                    CFRelease(absStr);
-                }
-                CFRelease(envStr);
-            }
-        }
-        if (KeyCheck(SC_LEFTSHIFT) && AreWeFrontProcess()) { /* Shift */
-            SelectNovaSupport();
-            CountEVPlugins(*novaSupportFolder, 0);
-        }
-        if (novaSupportFolder != NULL && shipClass[gameIsRegisteredIndex].registered == 0) {
-            ShowTheCursor();
-            NoteRuntimeError(alertText, kAlertSupportFolder);
-            free(novaSupportFolder);
-            novaSupportFolder = NULL;
-        }
-    }
-    InitDataFiles();
-    VerifyResourceChecksums();
-    if (EVInstallEndianFlippers() == 0) {
-        if (novaSupportFolder != NULL) {
-            dir = malloc(512);
-            FSRefMakePath(novaSupportFolder, (UInt8 *)dir, 512);
-            path = malloc(strlen(dir) + 13); /* BUG: no room for the NUL */
-            sprintf(path, "%s/debuglog.txt", dir);
-            free(dir);
-        }
-        /* BUG: path is never set when there is no support folder */
-        crashlog_open(path);
-        if (path != NULL)
-            free(path);
-        crashlog_print("game engine was compiled ");
-        crashlog_print(kBuildDate);
-        crashlog_print("\n");
-        crashlog_print("game engine version is ");
-        crashlog_print(kGameVersion);
-#if TARGET_RT_LITTLE_ENDIAN
-        crashlog_print(" x86");
-#else
-        crashlog_print(" PPC");
-#endif
-        crashlog_print("\n");
-        crashlog_print("\n");
-
-        crashlog_print("opening data files & loading prefs\n");
-        Microseconds(&fakeLicenseCode);
-
-        crashlog_print("initializing monitor\n");
-        SetupMonitor();
-        CheckSystem();
-
-        crashlog_print("initializing QuickTime\n");
-        if (EnterMovies() != 0)
-            FatalStartupError(kAlertQuickTime);
-
-        crashlog_print("building trig table\n");
-        BuildTrigTable();
-        gWind = 0;
-        GetMainDevice();
-        InitColors();
-        UPDATE_REGISTERED();
-        SetupDialogs();
-
-        key = shipData[kLicenseCodeShip].licenseCode;
-
-        pluginCount = CountEVPlugins(pluginsFolder, kPlugInFileType);
-        OpenDataFiles();
-        pluginCount = CountEVPlugins(pluginsFolder, kPlugInFileType);
-        if (pluginCount != 0) {
-            if (shipClass[gameIsRegisteredIndex].registered == 0) {
-                ShowTheCursor();
-                NoteRuntimeError(alertText, kAlertPlugMismatch);
-            }
-        }
-
-        FIND_PIRATED_CODES(hit, key);
-
-        for (i = 0; i < kPiratedCodeCount; i++) {
-            if (hit[i] != 0) {
-                HFSUniStr255 uniName;
-                FSRef prefRef;
-                FSRef licRef;
-
-                HFSNameGetUnicodeName("\pEV Nova License", kTextEncodingUnknown, &uniName);
-                if (FSFindFolder(kOnSystemDisk, kPreferencesFolderType, kCreateFolder, &prefRef) == noErr
-                        && FSMakeFSRefUnicode(&prefRef, uniName.length, uniName.unicode,
-                                              kTextEncodingUnknown, &licRef) == noErr)
-                    FSDeleteObject(&licRef);
-                break;
-            }
-        }
-
-        cursorHidden = 0;
-        if (settings.windowed == 0)
-            HideTheCursor();
-        CheckForPiratedCodes();
-        if (!screenFaded)
-            FadeScreenOut();
-
-        crashlog_print("loading sounds\n");
-        LoadSounds();
-        SWEnterSpriteWorld();
-
-        crashlog_print("creating window\n");
-        SetupWind();
-
-        crashlog_print("initializing sprite world\n");
-        SetupSpriteWorld();
-        inBackground = 0;
-        AdjustSoundVolume();
-
-        crashlog_print("creating offscreen buffers\n");
-        InitOffscreen();
-
-        crashlog_print("starting music\n");
-        SetupIntroMusic();
-        SpawnIntroMusicThread();
-        ShowAmbrosiaLogo();
-        FadeScreenIn();
-        IterateInGameEventLoop(60);
-
-        crashlog_print("initializing strings\n");
-        LoadStrings();
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        crashlog_print("initializing status bar\n");
-        InitStatus();
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        crashlog_print("initializing objects\n");
-        InitObjects();
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        crashlog_print("initializing buttons\n");
-        InitButtons();
-
-        crashlog_print("loading object data\n");
-        LoadObjectData();
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        crashlog_print("loading mission data\n");
-        InitMissions();
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        crashlog_print("propagating mission bit effects\n");
-        PropagateMissionBitEffects();
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        FadeScreenOut();
-        HideAmbrosiaLogo();
-        UPDATE_REGISTERED();
-
-        crashlog_print("showing splash screen\n");
-        ShowSplashScreen();
-        FadeScreenIn();
-        IterateInGameEventLoop(kEventLoopTicks);
-        InitIntroProgressBar();
-
-        crashlog_print("loading sprites\n");
-        LoadSprites();
-
-        crashlog_print("checking memory\n");
-        grow = 0x7fffffff;
-        startupMemoryFree = MaxMem(&grow);
-
-        crashlog_print("loading ship sprites\n");
-        LoadShipSprites();
-
-        crashlog_print("configuring sprites\n");
-        InitSprites();
-
-        crashlog_print("initializing player\n");
-        ResetPlayer(1);
-        ResetPlayerRecord(1);
-        gameLoaded = gameInProgress = 0;
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        crashlog_print("initializing main screen\n");
-        FadeScreenOut();
-        DisposeIntroProgressBar();
-        InitMainScreen();
-
-        crashlog_print("opening last pilot file\n");
-        OpenLastPilotFile();
-        IterateInGameEventLoop(kEventLoopTicks);
-
-        crashlog_print("propagating mission bit effects\n");
-        PropagateMissionBitEffects();
-        gameLoaded = 1;
-
-        crashlog_print("---");
-        gPause = 1;
-        DoMainScreen();
-    }
-
-    crashlog_print("main screen disposed\n");
-#endif
     RT3_CHECK_LICENSE_BLOCK2(grow);
     if (grow) {
-#if !TARGET_OS_MAC
         if (settings.windowed == 0)
             ReleaseVideo();
-#endif
-#if NOVA_VER > 10010
-        ASWReg_ShowDialogWithOptions(true, true);
-#elif NOVA_VER <= 10006
-        RT3_DisplayNotice(1);
-#else
         RT3_DisplayNotice(1, 0);
-#endif
     }
 
     FadeScreenOut();
     ShowTheCursor();
-#if !TARGET_OS_MAC
     KeyboardDestroy();
     MouseDestroy();
-#endif
     Bye();
-#if !TARGET_OS_MAC
     ClosePrefs();
-#endif
 }
 
 /* MyProfile's timers, named in PlayGame */
@@ -919,14 +693,10 @@ void InitEVNova(void)
 
 /* the game, from the main screen until gPause or gQuit; one turn of the loop is one frame */
 // FUNCTION: EVNOVA 0x00417600
-// MAC: _PlayGame i386 0x000457ba ppc 0x0004da00
 void PlayGame(void)
 {
     unsigned char str[256];
     FloatPoint scroll;
-#if TARGET_OS_MAC
-    Rect box;
-#endif
     unsigned char numStr[256];
     DateTimeRec d;
     short doIt;
@@ -947,21 +717,13 @@ void PlayGame(void)
     PrepareAllSprites();
     RefreshWindowBuffer();
     SWUpdateSpriteWorld(gSpriteWorld, 1);
-#if NOVA_VER > 10010
-    if (useLegacyRenderingPipeline)
-#endif
-        RefreshSAT();
-#if NOVA_VER <= 10010
+    RefreshSAT();
     FadeScreenIn();
-#endif
     lastLoMemWarningTime = 0;
     CheckLoMem();
     lastSmokeUpdateTime = ReadTick();
     lastEventLoopTime = ReadTick();
     lastKeypressTime = ReadTick();
-#if NOVA_VER > 10010
-    FadeScreenIn();
-#endif
     AdjustSoundVolume();
     MyProfileInit();
     MyProfileSetName(kProfGameLoop, "game loop");
@@ -993,24 +755,6 @@ void PlayGame(void)
 
     while (gQuit == 0 && gPause == 0) {
         MyProfileEnter(kProfGameLoop);
-#if TARGET_OS_MAC
-#if NOVA_VER > 10010
-        if (useLegacyRenderingPipeline && gSpriteWorld->mainSWGDH != NULL) {
-#else
-        if (gSpriteWorld->mainSWGDH != NULL) {
-#endif
-            if ((*(*gSpriteWorld->mainSWGDH)->gdPMap)->pixelSize != gSpriteWorld->pixelDepth) {
-                gPause = 1;
-                break;
-            }
-            box = (*(*gSpriteWorld->mainSWGDH)->gdPMap)->bounds;
-            if (box.right - box.left != mainDeviceInitBounds.right - mainDeviceInitBounds.left
-                    || box.bottom - box.top != mainDeviceInitBounds.bottom - mainDeviceInitBounds.top) {
-                gPause = 1;
-                break;
-            }
-        }
-#endif
         HandleTimeAdjustment();
         keyPressedThisFrame = 0;
         if (inBackground == 0) {
@@ -1056,11 +800,6 @@ void PlayGame(void)
                 HandleMouse();
                 MyProfileExit(kProfPreDraw);
                 MyProfileEnter(kProfDrawing);
-#if TARGET_API_MAC_CARBON
-                MyProfileEnter(kProfLocking);
-                LockPortBits(GetCWindowGrafPort(gWind));
-                MyProfileExit(kProfLocking);
-#endif
                 MyProfileEnter(kProfProcessSW);
                 SWProcessSpriteWorld(gSpriteWorld);
                 MyProfileExit(kProfProcessSW);
@@ -1070,15 +809,7 @@ void PlayGame(void)
                 MyProfileEnter(kProfPostAnimate);
                 PostAnimateHandler();
                 MyProfileExit(kProfPostAnimate);
-#if TARGET_API_MAC_CARBON
-                MyProfileEnter(kProfLocking);
-                UnlockPortBits(GetCWindowGrafPort(gWind));
-                QDFlushPortBuffer(GetCWindowGrafPort(gWind), 0);
-                MyProfileExit(kProfLocking);
-#endif
-#if !TARGET_OS_MAC
                 ScreenEndScene();
-#endif
                 MyProfileExit(kProfDrawing);
                 MyProfileEnter(kProfPostDraw);
                 if (KeyCheck(keyPrefs.pause)) {
@@ -1101,8 +832,7 @@ void PlayGame(void)
                 if (frameCounter > 1024) {
                     frameCounter = 0;
                     if (d.day == 30 && d.month == 6 && commCount <= 0)
-                        DisplayCommLiteral("Happy birthday Matt",
-                                           5, 3, 9, &rgbDarkGrey, 0, 0);
+                        DisplayComm((char *)"\pHappy birthday Matt", 5, 3, 9, &rgbDarkGrey, 0, 0);
                     RT3_CHECK_LICENSE_BLOCK1(doIt);
                     if (doIt) {
                         shipData[0].credits *= 0.1;
@@ -1127,11 +857,7 @@ void PlayGame(void)
                 missionSoundID = -1;
                 if (ST_IsSoundPlaying(warpUpSnd[1]) != 0) {
                     doubleTime = 1;
-#ifdef CEFIX /* F20.02 */
-                } else if (GetKeyState(ceX2Hotkey) & 1) {
-#else
                 } else if (CapsLockIsOn()) {
-#endif
                     if (abs(AngularDifference(shipData[0].heading,
                                 shipData[0].desiredHeading)) <= 10
                             && ST_IsSoundPlaying(warpUpSnd[0]) != 0) {
@@ -1147,37 +873,6 @@ void PlayGame(void)
                     gameFrozen = 0;
                 if (keyPressedThisFrame != 0)
                     lastKeypressTime = ReadTick();
-#if TARGET_OS_MAC
-#if !TARGET_API_MAC_CARBON
-                if (shipData[0].jumpTimer <= 0.0f || shipData[0].active == 0) {
-                    if (Button() || (QuickKeyCheck(SC_Q) && QuickKeyCheck(SC_LEFTALT))) {
-                        IterateInGameEventLoop(kEventLoopTicks);
-                        lastEventLoopTime = ReadTick();
-                    } else if (settings.windowed != 0) {
-                        if (settings.yieldEvents != 0) {
-                            IterateInGameEventLoop(1);
-                            lastEventLoopTime = ReadTick();
-                        }
-                    } else if (settings.yieldEvents != 0) {
-                        IterateInGameEventLoop(1);
-                        lastEventLoopTime = ReadTick();
-                    }
-                }
-#else
-                if (shipData[0].jumpTimer <= 0.0f || shipData[0].active == 0) {
-                    if (ReadTick() > lastEventLoopTime + 30
-                            || (QuickKeyCheck(SC_Q) && QuickKeyCheck(SC_LEFTALT))) { /* Command-Q */
-                        if (QuickKeyCheck(SC_Q) && QuickKeyCheck(SC_LEFTALT))
-                            IterateInGameEventLoop(kEventLoopTicks);
-                        else
-                            IterateInGameEventLoop(1);
-                        lastEventLoopTime = ReadTick();
-                    }
-                } else {
-                    BusyIdle();
-                }
-#endif
-#else
                 if (shipData[0].jumpTimer <= 0.0f || shipData[0].active == 0) {
                     if (ReadTick() - lastEventLoopTime > 30) {
                         IterateInGameEventLoop(1);
@@ -1186,7 +881,6 @@ void PlayGame(void)
                 } else {
                     BusyIdle();
                 }
-#endif
                 MyProfileExit(kProfPostDraw);
             } else {
                 SWUpdateSpriteWorld(gSpriteWorld, 0);
@@ -1203,7 +897,7 @@ void PlayGame(void)
         }
         if (absquatulateStr[0] != 0) {
             PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
-            DisplayCommText((char *)absquatulateStr, 500, 0, kCommTextSize, &rgbWhite, 0, 0);
+            DisplayComm((char *)absquatulateStr, 500, 0, kCommTextSize, &rgbWhite, 0, 0);
             RedrawComm(1);
             absquatulateStr[0] = 0;
         }
@@ -1216,13 +910,12 @@ void PlayGame(void)
     playerKilledByHector = 0;
     FlushEvents(everyEvent - diskMask, 0);
     SWSetPortToWindow(gSpriteWorld);
-    ForeColor(blackColor);
-    PaintRect(GetCWindowPortRect((WindowRef)gWind));
+    RGBForeColor(blackColor);
+    PaintRect(GetCWindowPortRect(gWind));
 }
 
 /* one frame; advance: missions, AI and status move on too */
 // FUNCTION: EVNOVA 0x004186b0
-// MAC: _DoPlayGameWork i386 0x00043de5 ppc 0x0004bbe4
 void DoPlayGameWork(Boolean advance)
 {
     short i;
@@ -1383,7 +1076,6 @@ void DoPlayGameWork(Boolean advance)
 
 /* places all sprites while time stands still */
 // FUNCTION: EVNOVA 0x00419210
-// MAC: _PrepareAllSprites i386 0x0003a75a ppc 0x00040d04
 void PrepareAllSprites(void)
 {
     Boolean wasFrozen;
@@ -1422,16 +1114,11 @@ void PrepareAllSprites(void)
 #define kMaxJumpCharge          20.0f
 #define kShieldOvershoot        0.1
 #define kPlayerKnockbackScale   1.8
-#if NOVA_VER <= 10000
-#define kProvocationScale       1.5
-#else
 #define kProvocationScale       1.75
-#endif
 #define kAnnoyanceThreshold     50.0f
 
 /* the parameters: ships.h */
 // FUNCTION: EVNOVA 0x004192d0
-// MAC: _DamageShip i386 0x0003a807 ppc 0x00040df8
 void DamageShip(ShipObj *ship, FloatPoint *from, short impact, short armorDmg,
                 short shieldDmg, short attacker, Boolean fromAttack, Boolean deliberate,
                 unsigned char disableOnly, Boolean clampArmor,
@@ -1494,14 +1181,10 @@ void DamageShip(ShipObj *ship, FloatPoint *from, short impact, short armorDmg,
                 && (shipClass[ship->type].flags & kShipPlanetType) == 0) {
             AdjustedAccel(angle, (float)impact / (float)shipClass[ship->type].mass,
                           &ship->vel, shipClass[ship->type].maxSpeed);
-#if NOVA_VER <= 10004
-            SpeedLimit(&ship->vel, ShipMaxSpeed(ship));
-#else
             if (ship->index == 0 && abOn != 0 && gravitySourcesPresent == 0)
                 SpeedLimit(&ship->vel, ShipMaxSpeed(ship) * kPlayerKnockbackScale);
             else
                 SpeedLimit(&ship->vel, ShipMaxSpeed(ship));
-#endif
         }
     }
 
@@ -1549,23 +1232,9 @@ void DamageShip(ShipObj *ship, FloatPoint *from, short impact, short armorDmg,
     if (enemy && ship->defenseStellar == -1 && ship->persType < kPersCaptainHector) {
         if (IsDisabled(ship) && !wasDisabled)
             SlapWithPenalty(shipData->curSystem, ship->govt, kCrimeDisabling, ship->specialMission);
-#if NOVA_VER <= 10000
-        if (ship->armor < 0.0f) {
-#elif NOVA_VER <= 10001
-        if (ship->armor < 0.0f && !ShipIsDerelict(ship)) {
-#elif NOVA_VER <= 10004
-        if (ship->armor < 0.0f && wasDying == 0 && !ShipIsDerelict(ship)) {
-#else
         if (ship->armor <= 0.0f && wasDying == 0 && !ShipIsDerelict(ship)) {
-#endif
             SlapWithPenalty(shipData->curSystem, ship->govt, kCrimeKilling, ship->specialMission);
-#if NOVA_VER <= 10000
-            if (playerKills + shipClass[ship->type].strength > 0
-                    && playerKills + shipClass[ship->type].strength < 32000)
-                playerKills += shipClass[ship->type].strength;
-#else
             AddToPlayerKills(shipClass[ship->type].strength);
-#endif
         }
     }
 
@@ -1586,12 +1255,7 @@ void DamageShip(ShipObj *ship, FloatPoint *from, short impact, short armorDmg,
                 currentMissions[ship->specialMission].specialShipsDisabled++;
             }
         }
-#if NOVA_VER <= 10000
-        if (ship->parentShip == 0 && ship->specialMission >= 0
-                && ship->specialMission < kMaxActiveMissions) {
-#else
         if (ship->parentShip == 0 && ship->specialMission == -1) {
-#endif
             if (ship->aiType == kAITypeFighter)
                 ship->formerEscort = kFormerFighter;
             else if (ship->hired != 0)
@@ -1736,11 +1400,7 @@ void DamageShip(ShipObj *ship, FloatPoint *from, short impact, short armorDmg,
                 if (hostile && (ship->govt >= 0 && ship->govt < kMaxGovts
                         && attacker == 0
                         && govtData[ship->govt].penalties[kCrimeShooting] <= 0
-#if NOVA_VER <= 10000
-                        && Rand(25) != 0))
-#else
                         && Rand(4) != 0))
-#endif
                     hostile = 0;
                 if (attacker == 0 && ship->annoyance < kAnnoyanceThreshold)
                     hostile = 0;
@@ -1887,7 +1547,6 @@ void DamageShip(ShipObj *ship, FloatPoint *from, short impact, short armorDmg,
 
 /* force: his escorts too; keepPlayer is ignored */
 // FUNCTION: EVNOVA 0x0041ad50
-// MAC: _DeleteAllComputerShips i386 0x0003bf5f ppc 0x00042594
 void DeleteAllComputerShips(Boolean force, Boolean keepPlayer)
 {
     short i;
@@ -1934,7 +1593,6 @@ void DeleteAllComputerShips(Boolean force, Boolean keepPlayer)
 
 /* at an arrival or a take-off: escorts, ships of missions, traffic; full: escorts are as new */
 // FUNCTION: EVNOVA 0x0041af90
-// MAC: _SetupShipsInSystem i386 0x00042b61 ppc 0x0004a668
 void SetupShipsInSystem(short sys, unsigned char full)
 {
     float total;
@@ -2127,7 +1785,6 @@ void SetupShipsInSystem(short sys, unsigned char full)
 
 /* a ship of the system's dudes, anywhere; reserve: slots to be left free; the slot, -1: none */
 // FUNCTION: EVNOVA 0x0041ba80
-// MAC: _RandomShipSpawn i386 0x0003c0f3 ppc 0x00042798
 short RandomShipSpawn(short sys, short reserve)
 {
     short slot;
@@ -2232,11 +1889,9 @@ short RandomShipSpawn(short sys, short reserve)
             shipData[slot].animTimer = 0;
             shipData[slot].sellOnLanding = 0;
             shipData[slot].upgradeOnLanding = 0;
-#if NOVA_VER > 10000
             shipData[slot].fuelRegenState = -1;
             shipData[slot].escortMayAttack = 0;
             shipData[slot].voiceClass = Rand(2);
-#endif
             for (i = 0; i < kJamTypes; i++)
                 shipData[slot].jamming[i] = -1;
             if (shipData[slot].govt != -1 &&
@@ -2271,7 +1926,6 @@ short RandomShipSpawn(short sys, short reserve)
 
 /* a ship, a person or a fleet that arrives by a jump */
 // FUNCTION: EVNOVA 0x0041c710
-// MAC: _HyperShipSpawn i386 0x0004291a ppc 0x0004a36c
 short HyperShipSpawn(short sys)
 {
     short slot;
@@ -2324,7 +1978,6 @@ short HyperShipSpawn(short sys)
 
 /* a ship of this dude, for auxiliary ships and defenders of stellars */
 // FUNCTION: EVNOVA 0x0041c9f0
-// MAC: _SpecificDudeSpawn i386 0x0003d0eb ppc 0x00043c0c
 short SpecificDudeSpawn(short dude, short sys, short reserve,
                         unsigned char allowAll)
 {
@@ -2357,7 +2010,6 @@ short SpecificDudeSpawn(short dude, short sys, short reserve,
 
 /* a special ship of a mission */
 // FUNCTION: EVNOVA 0x0041cf40
-// MAC: _MissionDudeSpawn i386 0x0003cd3b ppc 0x00043784
 short MissionDudeSpawn(short dude, short wantType, short sys, short mission)
 {
     short slot;
@@ -2383,10 +2035,8 @@ short MissionDudeSpawn(short dude, short wantType, short sys, short mission)
             pick = currentMissions[mission].specialShipPreselectType;
         else {
             pick = SelectShipFieldFromDude(&dudeData[dude], 0);
-#if NOVA_VER > 10000
             if (pick == -1)
                 pick = SelectShipFieldFromDude(&dudeData[dude], 1);
-#endif
         }
         if (pick >= 0 && pick <= kDudeShipSlots) {
             shipData[slot].specialMission = mission;
@@ -2441,7 +2091,6 @@ short MissionDudeSpawn(short dude, short wantType, short sys, short mission)
 
 /* from time to time: traffic, fleets, and what missions and stellars still have to send */
 // FUNCTION: EVNOVA 0x0041d6e0
-// MAC: _EnterMoreShips i386 0x00043459 ppc 0x0004b11c
 void EnterMoreShips(short sys)
 {
     FloatPoint spot;
@@ -2586,11 +2235,7 @@ void EnterMoreShips(short sys)
                 && Rand(kFleetProbRange) + 1 <= systemData[sys].fleetProbTotal) {
                 pick = SelectFleetFromSystem(&systemData[sys]);
                 if (pick != -1)
-#if NOVA_VER > 10001
                     HyperSpawnFleet(sys, pick, -1, 1);
-#else
-                    HyperSpawnFleet(sys, pick, 1);
-#endif
                 else
                     roll = 0;
             } else {
@@ -2632,17 +2277,9 @@ void EnterMoreShips(short sys)
                 && shipClass[shipData[n].type].inherentAI <= kAITypeBraveTrader)
                 cargo += shipClass[shipData[n].type].cargo;
         if (cargo >= kEscortCargoHeavy)
-#if NOVA_VER > 10001
             HyperSpawnFleet(shipData[0].curSystem, kEscortFleetHeavy, kAITypeInterceptor, 1);
-#else
-            HyperSpawnFleet(shipData[0].curSystem, kEscortFleetHeavy, 1);
-#endif
         else if (cargo >= kEscortCargoLight)
-#if NOVA_VER > 10001
             HyperSpawnFleet(shipData[0].curSystem, kEscortFleetLight, kAITypeInterceptor, 1);
-#else
-            HyperSpawnFleet(shipData[0].curSystem, kEscortFleetLight, 1);
-#endif
     } else {
         antiEscortDelay--;
     }
@@ -2650,7 +2287,6 @@ void EnterMoreShips(short sys)
 
 /* puts an escort beside the player again; full: as new */
 // FUNCTION: EVNOVA 0x0041e240
-// MAC: _RespawnEscort i386 0x0003d4b8 ppc 0x00044098
 void RespawnEscort(ShipObj *ship, unsigned char full)
 {
     short i;
@@ -2697,7 +2333,6 @@ void RespawnEscort(ShipObj *ship, unsigned char full)
 /* weapType is a bay weapon of the parent: its ammoType is the ship */
 
 // FUNCTION: EVNOVA 0x0041e640
-// MAC: _LaunchFighter i386 0x0003d62d ppc 0x00044238
 unsigned char LaunchFighter(ShipObj *parent, short weapType)
 {
     short slot;
@@ -2705,16 +2340,8 @@ unsigned char LaunchFighter(ShipObj *parent, short weapType)
     short n;
     short inaccuracy;
 
-#if NOVA_VER <= 10000
-    if (weapType == -1)
-#else
     if (weapType < 0 || weapType > kMaxWeapTypes) /* BUG: admits kMaxWeapTypes, one past weaponStats */
-#endif
-#if NOVA_VER <= 10002
-        return;
-#else
         return 0;
-#endif
     slot = GenericRandomShipSpawn(parent->curSystem, kSpawnReserve);
     if (slot != -1) {
         shipData[slot].active = 1;
@@ -2775,9 +2402,7 @@ unsigned char LaunchFighter(ShipObj *parent, short weapType)
         shipData[slot].escortOrder = -1;
         shipData[slot].sellOnLanding = 0;
         shipData[slot].upgradeOnLanding = 0;
-#if NOVA_VER > 10000
         shipData[slot].fuelRegenState = -1;
-#endif
         shipData[slot].escortMayAttack = 0;
         shipData[slot].voiceClass = Rand(2);
         shipData[slot].shield = ShipShieldCapacity(&shipData[slot]);
@@ -2851,7 +2476,6 @@ unsigned char LaunchFighter(ShipObj *parent, short weapType)
 
 /* withMissions: that of missions too, which then fail */
 // FUNCTION: EVNOVA 0x0041f330
-// MAC: _JettisonCargo i386 0x0003dffd ppc 0x00044e9c
 void JettisonCargo(Boolean withMissions)
 {
     short boxes;
@@ -2883,19 +2507,13 @@ void JettisonCargo(Boolean withMissions)
         for (k = 0; k < kMaxActiveMissions; k++) {
             if (currentMissionObjectives[k].active != 0 && currentMissions[k].cargoLoaded != 0
                 && currentMissions[k].cargoType != -1 && currentMissions[k].cargoQty >= 0
-#if NOVA_VER > 10000
                 && currentMissions[k].canAbort != 0
-#endif
                 ) {
                 total += currentMissions[k].cargoQty;
                 share += currentMissions[k].cargoQty;
                 currentMissions[k].cargoLoaded = 0;
-#if NOVA_VER <= 10000
-                if ((currentMissions[k].flags & kMissionHidden) == 0) {
-#else
                 if ((currentMissions[k].flags & kMissionHidden) == 0
                     && playerIsLanded == 0) {
-#endif
                     GetIndString(text, kGameStrList, kStrMissionFailed);
                     DisplayComm((char *)text, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
                     toldMission = 1;
@@ -2924,9 +2542,7 @@ void JettisonCargo(Boolean withMissions)
             else
                 units = portion * escortCargo;
             if (units > 0.0) {
-#if NOVA_VER > 10000
                 if (playerIsLanded == 0)
-#endif
                 {
                     boxes = units / kUnitsPerBox;
                     if (boxes <= 0)
@@ -2942,11 +2558,7 @@ void JettisonCargo(Boolean withMissions)
     }
     for (i = 0; i <= kLastCommodity; i++)
         shipData[0].cargo[i] = 0;
-#if NOVA_VER <= 10000
-    if (total > 0) {
-#else
     if (total > 0 && playerIsLanded == 0) {
-#endif
         PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
         if (!toldMission) {
             if (withMissions)
@@ -2960,7 +2572,6 @@ void JettisonCargo(Boolean withMissions)
 }
 
 // FUNCTION: EVNOVA 0x0041f800
-// MAC: _SpawnBox i386 0x0003dd74 ppc 0x00044b44
 void SpawnBox(short from)
 {
     short slot;
@@ -3004,7 +2615,6 @@ void SpawnBox(short from)
 
 /* what an asteroid leaves */
 // FUNCTION: EVNOVA 0x0041fb50
-// MAC: _SpawnScoopableBox i386 0x0003e3c5 ppc 0x00045328
 void SpawnScoopableBox(FloatPoint *pos, short cargoType, short pict)
 {
     short slot;
@@ -3043,7 +2653,6 @@ void SpawnScoopableBox(FloatPoint *pos, short cargoType, short pict)
 }
 
 // FUNCTION: EVNOVA 0x0041fd30
-// MAC: _SpawnShot i386 0x0003e550 ppc 0x00045560
 short SpawnShot(short ship, short target, short weapType, Boolean isSub)
 {
     short slot;
@@ -3051,9 +2660,7 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
     short roll;
     short angle;
     short side;
-#if NOVA_VER > 10004
     short lane;
-#endif
     Boolean intercept;
 
     if (weapType < 0 || weapType >= kMaxWeapTypes) {
@@ -3074,9 +2681,7 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
     if (slot == -1) {
         return -1;
     }
-#if NOVA_VER > 10004
     side = 0;
-#endif
 
     /* from the ship, with its course and speed */
     if (ship >= 0 && ship < kMaxShips && !isSub) {
@@ -3201,20 +2806,11 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
     }
 
     if (ship >= 0 && ship < kMaxShips && !isSub) {
-#if NOVA_VER <= 10004
-        if (target != -1)
-            ModifyShotStartPosition(&shipData[ship], &shotData[slot].pos, weapType,
-                                    &shipData[target].pos);
-        else
-            ModifyShotStartPosition(&shipData[ship], &shotData[slot].pos, weapType, NULL);
-#else
         if (target != -1)
             lane = ModifyShotStartPosition(&shipData[ship], &shotData[slot].pos, weapType,
                                            &shipData[target].pos);
         else
             lane = ModifyShotStartPosition(&shipData[ship], &shotData[slot].pos, weapType, NULL);
-#endif
-#if NOVA_VER > 10004
         if (weaponStats[weapType].inaccuracy < 0 && lane != -1
                 && weaponStats[weapType].exitType >= 0 && weaponStats[weapType].exitType <= kWeapExits - 1) {
             roll = shipClass[shipData[ship].type].weapPos[weaponStats[weapType].exitType][lane].h;
@@ -3223,7 +2819,6 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
             else if (roll > 0)
                 side = 1;
         }
-#endif
         if (intercept)
             shotData[slot].angle = CalcLeadAngle(&shipData[ship], &shipData[target], weapType,
                                                  &shotData[slot].pos);
@@ -3241,15 +2836,8 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
         }
     }
 
-
-#if NOVA_VER <= 10001
-    if ((weaponStats[shotData[slot].weapType].guidance != kGuidanceFreefall
-            && weaponStats[shotData[slot].weapType].guidance != kGuidanceRocket) || ship != 0) {
-#else
     if ((weaponStats[shotData[slot].weapType].guidance != kGuidanceFreefall
             && weaponStats[shotData[slot].weapType].guidance != kGuidanceRocket) || ship > 0) {
-#endif
-#if NOVA_VER > 10004
         if (ship >= 0 && ship < kMaxShips && side != 0) {
             float f;
             if (side == 1) {
@@ -3268,7 +2856,6 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
             Accel(f, weaponStats[weapType].speed100, &shotData[slot].vel);
         }
         else
-#endif
             Accel(shotData[slot].angle, weaponStats[weapType].speed100, &shotData[slot].vel);
     }
 
@@ -3287,11 +2874,7 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
 
     /* firing this weapon destroys the ship */
     if (weaponStats[shotData[slot].weapType].ammoType == kWeapAmmoSelfDestruct &&
-#if NOVA_VER <= 10001
-        ship != -1 && !isSub) {
-#else
         ship >= 0 && ship < kMaxShips && !isSub) {
-#endif
         shipData[ship].shield = 0;
         shipData[ship].armor = 0;
         statusRedraw[kRedrawTarg] = 1;
@@ -3333,7 +2916,6 @@ short SpawnShot(short ship, short target, short weapType, Boolean isSub)
 }
 
 // FUNCTION: EVNOVA 0x00420d30
-// MAC: _SpawnShotSubmunitions i386 0x0003f1d5 ppc 0x00046360
 void SpawnShotSubmunitions(ShotObj *shot, short target)
 {
     short subType;
@@ -3374,15 +2956,10 @@ void SpawnShotSubmunitions(ShotObj *shot, short target)
         shotData[slot].subDepth = shot->subDepth + 1;
         shotData[slot].angle = shot->angle;
 
-#if NOVA_VER <= 10000
-        if ((weaponStats[shot->weapType].flags2 & kWeapSubsSeekNearest) != 0
-                && weaponStats[shot->weapType].guidance != kGuidancePointDef) {
-#else
         if (weaponStats[shot->weapType].guidance == kGuidancePointDef) {
             shotData[slot].target = shot->target;
         }
         else if ((weaponStats[shot->weapType].flags2 & kWeapSubsSeekNearest) != 0) {
-#endif
             shotData[slot].target = -1;
             shotData[slot].target = FindNearestValidShotTarget(&shotData[slot]);
             if (shotData[slot].target == -1)
@@ -3402,13 +2979,11 @@ void SpawnShotSubmunitions(ShotObj *shot, short target)
             shotData[slot].angle += weaponStats[shot->weapType].subTheta
                    - Rand(weaponStats[shot->weapType].subTheta * 2 + 1);
         }
-#if NOVA_VER > 10004
         else if (weaponStats[shot->weapType].subTheta < 0) {
             shotData[slot].angle -= abs(weaponStats[shot->weapType].subTheta)
                           * (weaponStats[shot->weapType].subCount - 1) / 2;
             shotData[slot].angle += abs(weaponStats[shot->weapType].subTheta) * n;
         }
-#endif
         if (shotData[slot].angle < 0.0f)
             shotData[slot].angle += kFullCircleF;
         if (shotData[slot].angle >= kFullCircleF)
@@ -3435,7 +3010,6 @@ void SpawnShotSubmunitions(ShotObj *shot, short target)
 #define kSmallAngleBase         8
 
 // FUNCTION: EVNOVA 0x004211d0
-// MAC: _CreateExplosion i386 0x0003f698 ppc 0x000468cc
 void CreateExplosion(FloatPoint pt, short type, short size, Boolean sound)
 {
     FloatPoint pos;
@@ -3469,7 +3043,6 @@ void CreateExplosion(FloatPoint pt, short type, short size, Boolean sound)
 
 /* one picture of an explosion; CreateExplosion makes the whole */
 // FUNCTION: EVNOVA 0x00421500
-// MAC: _SpawnExplod i386 0x0003f5dc ppc 0x000467e8
 void SpawnExplod(FloatPoint pos, short owner, short type, short delay)
 {
     short i;
@@ -3489,7 +3062,6 @@ void SpawnExplod(FloatPoint pos, short owner, short type, short delay)
 }
 
 // FUNCTION: EVNOVA 0x004215d0
-// MAC: _SpawnSmoke i386 0x0003f927 ppc 0x00046ba4
 void SpawnSmoke(FloatPoint pos, short type, short sprite)
 {
     short i;
@@ -3498,22 +3070,14 @@ void SpawnSmoke(FloatPoint pos, short type, short sprite)
         return;
     for (i = 0; i < kMaxSmoke; i++) {
         if (smokeData[i].timer < 0.0f) {
-#if NOVA_VER <= 10004
-            if (masterSmokeSprite[type] != 0) { /* BUG: the sprite set is ignored */
-#else
             if (masterSmokeSprite[sprite] != 0) {
-#endif
                 smokeData[i].type = type;
                 smokeData[i].timer = 0;
                 smokeData[i].angle = 0;
                 smokeData[i].pos.x = pos.x;
                 smokeData[i].pos.y = pos.y;
-#if NOVA_VER <= 10004
-                SWCloneFramesFromMaster(smokeData[i].sprite, masterSmokeSprite[type]);
-#else
                 SWCloneFramesFromMaster(smokeData[i].sprite, masterSmokeSprite[sprite]);
                 SWLockSprite(smokeData[i].sprite);
-#endif
                 break;
             }
         }
@@ -3522,7 +3086,6 @@ void SpawnSmoke(FloatPoint pos, short type, short sprite)
 
 /* all those of the system, around the player */
 // FUNCTION: EVNOVA 0x004216b0
-// MAC: _CreateAsteroids i386 0x0003fa05 ppc 0x00046ca8
 void CreateAsteroids(void)
 {
     short i;
@@ -3545,23 +3108,18 @@ void CreateAsteroids(void)
     }
 }
 
-#ifdef CEFIX /* F01.01 */
-#define kNotLicensed 1
-#else
 #define kNotLicensed 0
-#endif
 
 /* a good license code has an odd number of bits set */
 #define CHECK_LICENSE_PARITY(hacked) \
     do { \
-        LICENSE_OK ok = 0; \
+        Boolean ok = 0; \
         CODE_PARITY(ok, shipData[kLicenseCodeShip].licenseCode); \
         hacked = (shipData[kLicenseCopiesShip].licenseCopies != kNotLicensed && !ok) \
-            ? LICENSE_YES : LICENSE_NO; \
+            ? (unsigned char)1 : (unsigned char)0; \
     } while (0)
 
 // FUNCTION: EVNOVA 0x00421830
-// MAC: _SpawnAsteroid i386 0x0003a233 ppc 0x000406a0
 void SpawnAsteroid(Boolean fromEdge)
 {
     float radius;
@@ -3583,32 +3141,20 @@ void SpawnAsteroid(Boolean fromEdge)
     if (active >= w)
         return;
 
-#if NOVA_VER <= 10001
-    CHECK_LICENSE_PARITY(gameIsHacked);
-#else
     CHECK_LICENSE_PARITY(shipClass[gameIsHackedIndex].hacked);
-#endif
 
     for (i = 0; i < kMaxAsteroids; i++) {
         if (asteroidData[i].active == 0) {
             asteroidData[i].active = 1;
 
             w = screenCenter.h + 128;
-#ifdef CEFIX /* F26.01 */
-            h = screenCenter.v;
-#else
             h = screenCenter.v + 128;
-#endif
 
             if (fromEdge != 0) {
-#ifdef CEFIX /* F26.02-03 */
-                radius = h;
-#else
                 if (w > h)
                     radius = w * 0.7;
                 else
                     radius = h * 0.7;
-#endif
                 if (radius < 2.0f)
                     radius = 2.0f;
 
@@ -3649,7 +3195,6 @@ void SpawnAsteroid(Boolean fromEdge)
 
 /* a piece of one that was destroyed */
 // FUNCTION: EVNOVA 0x00421e60
-// MAC: _SpawnSubAsteroid i386 0x0003fbc7 ppc 0x00046ef4
 void SpawnSubAsteroid(FloatPoint *pos, short type)
 {
     short i;
@@ -3673,7 +3218,6 @@ void SpawnSubAsteroid(FloatPoint *pos, short type)
 }
 
 // FUNCTION: EVNOVA 0x00421fd0
-// MAC: _SpawnStellarDefenseShip i386 0x0003d2c9 ppc 0x00043e50
 short SpawnStellarDefenseShip(short stellar)
 {
     short ship;
@@ -3703,9 +3247,7 @@ short SpawnStellarDefenseShip(short stellar)
             Accel(shipData[ship].heading, ShipMaxSpeed(&shipData[ship]),
                   &shipData[ship].vel);
             AIMakeShipAttackPlayer(&shipData[ship]);
-#if NOVA_VER > 10000
             stellarData[stellar].defenseActive = 1;
-#endif
         }
     }
     return ship;
@@ -3713,7 +3255,6 @@ short SpawnStellarDefenseShip(short stellar)
 
 /* the shots under way are enough to destroy it */
 // FUNCTION: EVNOVA 0x004221d0
-// MAC: _SufficentTargetedDamage i386 0x0003fd22 ppc 0x000470f8
 Boolean SufficentTargetedDamage(ShipObj *ship)
 {
     if (ship->incomingDamage >= (ship->shield + ship->armor) * 1.05)
@@ -3723,7 +3264,6 @@ Boolean SufficentTargetedDamage(ShipObj *ship)
 
 /* sets incomingDamage */
 // FUNCTION: EVNOVA 0x00422210
-// MAC: _CalculateTargetedDamage i386 0x0003a153 ppc 0x00040554
 void CalculateTargetedDamage(void)
 {
     short i;
@@ -3747,7 +3287,6 @@ void CalculateTargetedDamage(void)
 #define kNudgeSpread      50
 
 // FUNCTION: EVNOVA 0x00422340
-// MAC: _MakeEscortsHyperWithParent i386 0x0003fd54 ppc 0x0004714c
 void MakeEscortsHyperWithParent(ShipObj *ship)
 {
     short i;
@@ -3763,27 +3302,8 @@ void MakeEscortsHyperWithParent(ShipObj *ship)
     }
 }
 
-#if NOVA_VER > 10010
-/* unused */
-// MAC: _MakeEscortsCancelJump i386 0x0003fdeb ppc 0x00047218
-void MakeEscortsCancelJump(ShipObj *ship)
-{
-    short i;
-
-    for (i = 1; i < kMaxShips; i++) {
-        if (shipData[i].active != 0 && shipData[i].parentShip == ship->index &&
-            shipData[i].defenseStellar == -1) {
-            shipData[i].jumpTimer = 0;
-            shipData[i].targetShip = -2;
-            AIMakeEscortFlyInForm(&shipData[i]);
-        }
-    }
-}
-#endif
-
 /* fromSpob: the stellar where it was hired; -1: beside the player */
 // FUNCTION: EVNOVA 0x00422400
-// MAC: _SpawnEscort i386 0x0003fe5b ppc 0x000472bc
 short SpawnEscort(short shipType, short fromSpob)
 {
     short slot;
@@ -3808,9 +3328,7 @@ short SpawnEscort(short shipType, short fromSpob)
         shipData[slot].auxMission = -1;
         shipData[slot].upgradeOnLanding = 0;
         shipData[slot].sellOnLanding = 0;
-#if NOVA_VER > 10000
         shipData[slot].fuelRegenState = -1;
-#endif
         shipData[slot].escortOrder = -1;
         for (j = 0; j < kJamTypes; j++)
             shipData[slot].jamming[j] = -1;
@@ -3839,7 +3357,6 @@ short SpawnEscort(short shipType, short fromSpob)
 
 /* those to be sold or upgraded, then a day's pay */
 // FUNCTION: EVNOVA 0x004229d0
-// MAC: _DoEscortLand i386 0x0004031f ppc 0x00047904
 void DoEscortLand(void)
 {
     short i;
@@ -3966,7 +3483,6 @@ void DoEscortLand(void)
 
 /* who is unpaid leaves */
 // FUNCTION: EVNOVA 0x004232d0
-// MAC: _DoEscortPayment i386 0x00040111 ppc 0x00047658
 void DoEscortPayment(short days)
 {
     short i;
@@ -4022,13 +3538,7 @@ void DoEscortPayment(short days)
     if (numDismissed > 0) {
         if (hyperGamma >= 0.0) {
             hyperGamma = -1.0f;
-#if !TARGET_OS_MAC
             FadeGammaTo(100, 0);
-#elif NOVA_VER <= 10010 && TARGET_API_MAC_CARBON
-            SetGamma(gScreenRef, &gOrigGamma);
-#elif NOVA_VER <= 10010
-            GammaFadeTo(kMainScreen, 100, 0);
-#endif
         }
         strcpy(textShowString, "");
         if (numDismissed == 1) {
@@ -4038,14 +3548,12 @@ void DoEscortPayment(short days)
         }
         statusRedraw[kRedrawCargo] = 1;
         ShowTextDialog(0, 0, 0);
-        RefreshBehindDialog();
         DrawStatus();
     }
 }
 
 /* one day of dominated stellars: tribute */
 // FUNCTION: EVNOVA 0x00423540
-// MAC: _DoStellarTimePassage i386 0x00040867 ppc 0x00047ee8
 void DoStellarTimePassage(void)
 {
     short i;
@@ -4062,14 +3570,13 @@ void DoStellarTimePassage(void)
 
 /* linkSyst of a person or a fleet from here on: the systems of these governments */
 #define kLinkIndependent 9999   /* of a person: kLinkGovt + govt -1 */
-#define kLinkGovt       10000
-#define kLinkAllies     15000
-#define kLinkNotGovt    20000
-#define kLinkEnemies    25000
-#define kLinkTop        30000
+#define kLinkGovt        10000
+#define kLinkAllies      15000
+#define kLinkNotGovt     20000
+#define kLinkEnemies     25000
+#define kLinkTop         30000
 
 // FUNCTION: EVNOVA 0x004235c0
-// MAC: _SpawnPerson i386 0x000408d5 ppc 0x00047f84
 short SpawnPerson(short sys, Boolean noDisabled, short person)
 {
     short i;
@@ -4080,14 +3587,9 @@ short SpawnPerson(short sys, Boolean noDisabled, short person)
     Boolean eligible[kMaxPersons];
 
     n = 0;
-#if NOVA_VER <= 10002
-    if (person >= 0 && person < kMaxPersons) {
-        for (i = 0; i < kPersCaptainHector; i++)
-#else
     eligible[kMaxPersons - 1] = 0;
     if (person >= 0 && person < kPersCaptainHector) {
         for (i = 0; i < kPersCaptainHector; i++)
-#endif
             eligible[i] = 0;
         eligible[person] = 1;
         n = 1;
@@ -4227,7 +3729,6 @@ short SpawnPerson(short sys, Boolean noDisabled, short person)
 
 /* the player takes ship for his own and his old one follows as an escort; asEscort is always 0 */
 // FUNCTION: EVNOVA 0x00423fa0
-// MAC: _DoShipCapture i386 0x00041120 ppc 0x0004889c
 void DoShipCapture(ShipObj *ship, Boolean asEscort)
 {
     unsigned char buf[256];
@@ -4331,14 +3832,10 @@ void DoShipCapture(ShipObj *ship, Boolean asEscort)
                      &playerPaint.blue);
         for (i = 0; i <= kLastCommodity; i++)
             shipData[0].cargo[i] = ship->cargo[i];
-#if NOVA_VER <= 10002
-        shipData[0].fuel = Rand(ShipFuelCapacity(shipData));
-#else
         if (ShipFuelCapacity(shipData) > 0)
             shipData[0].fuel = Rand(ShipFuelCapacity(shipData));
         else
             shipData[0].fuel = 0;
-#endif
         shipData[0].aiType = -1;
         shipData[0].parentShip = -1;
         shipData[0].govt = -1;
@@ -4369,15 +3866,11 @@ void DoShipCapture(ShipObj *ship, Boolean asEscort)
             if (ship->weap[w].count > 0 && shipData[0].weap[w].count <= 0)
                 shipData[0].weap[w].count = ship->weap[w].count;
             if (ship->weap[w].ammo > 0 && shipData[0].weap[w].ammo <= 0) {
-#if NOVA_VER <= 10004
-                shipData[0].weap[w].ammo = ship->weap[w].ammo;
-#else
                 if (weaponStats[w].guidance == kGuidanceBay) {
                     shipData[0].weap[w].ammo = ship->weap[w].ammo;
                 } else if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes) {
                     shipData[0].weap[weaponStats[w].ammoType].ammo = ship->weap[w].ammo;
                 }
-#endif
             }
         }
         for (w = 0; w < kMaxOutfits; w++) {
@@ -4402,7 +3895,6 @@ void DoShipCapture(ShipObj *ship, Boolean asEscort)
 
 /* one day of the disasters */
 // FUNCTION: EVNOVA 0x00424f90
-// MAC: _DisasterHandler i386 0x00041ab9 ppc 0x00049324
 void DisasterHandler(void)
 {
     short i;
@@ -4458,7 +3950,6 @@ void DisasterHandler(void)
 
 /* buys fuel at a landing, with the outfit for it */
 // FUNCTION: EVNOVA 0x004250f0
-// MAC: _DoAutoRefuel i386 0x00041bc5 ppc 0x0004949c
 void DoAutoRefuel(void)
 {
     Boolean found;
@@ -4468,13 +3959,6 @@ void DoAutoRefuel(void)
 
     found = 0;
     for (i = 0; i < kMaxOutfits; i++) {
-#if NOVA_VER <= 10000
-        if ((outfitSystem[i].modType[0] == kOutfModAutoRefuel
-                || outfitSystem[i].modType[1] == kOutfModAutoRefuel) && shipSystems[i] > 0) {
-            found = 1;
-            break;
-        }
-#else
         if (shipSystems[i] > 0) {
             for (j = 0; j < kOutfMods; j++) {
                 if (outfitSystem[i].modType[j] == kOutfModAutoRefuel) {
@@ -4483,7 +3967,6 @@ void DoAutoRefuel(void)
                 }
             }
         }
-#endif
     }
 
     amount = ShipFuelCapacity(shipData);
@@ -4503,7 +3986,6 @@ void DoAutoRefuel(void)
 
 /* one of the fleets that may appear in sys */
 // FUNCTION: EVNOVA 0x00425280
-// MAC: _SpawnFleet i386 0x00042704 ppc 0x0004a164
 void SpawnFleet(short sys, unsigned char arriving)
 {
     short i;
@@ -4547,11 +4029,7 @@ void SpawnFleet(short sys, unsigned char arriving)
     if (count > 0) {
         pick = Rand(kMaxFleets);
         if (ok[pick]) {
-#if NOVA_VER > 10001
             HyperSpawnFleet(sys, pick, -1, arriving);
-#else
-            HyperSpawnFleet(sys, pick, arriving);
-#endif
             return;
         }
     }
@@ -4559,7 +4037,6 @@ void SpawnFleet(short sys, unsigned char arriving)
 
 /* only a free slot, cleared, at a random place; the caller says what ship it is */
 // FUNCTION: EVNOVA 0x004254b0
-// MAC: _GenericRandomShipSpawn i386 0x0003c89f ppc 0x0004314c
 short GenericRandomShipSpawn(short sys, short reserve)
 {
     short n;
@@ -4639,9 +4116,7 @@ short GenericRandomShipSpawn(short sys, short reserve)
         shipData[slot].seesCloaked[0] = -1;
         shipData[slot].seesCloaked[1] = -1;
         shipData[slot].decloaksWhenHit = -1;
-#if NOVA_VER > 10000
         shipData[slot].fuelRegenState = -1;
-#endif
         for (k = 0; k < kJamTypes; k++)
             shipData[slot].jamming[k] = -1;
         if (shipData[slot].govt != -1 &&
@@ -4662,13 +4137,8 @@ short GenericRandomShipSpawn(short sys, short reserve)
 
 /* this fleet; arriving: by a jump */
 // FUNCTION: EVNOVA 0x004259b0
-// MAC: _HyperSpawnFleet i386 0x00041c8d ppc 0x0004960c
-#if NOVA_VER > 10001
 void HyperSpawnFleet(short sys, short fleet, short aiType,
                      unsigned char arriving)
-#else
-void HyperSpawnFleet(short sys, short fleet, unsigned char arriving)
-#endif
 {
     short i;
     float speed;
@@ -4680,9 +4150,6 @@ void HyperSpawnFleet(short sys, short fleet, unsigned char arriving)
     short stellar;
     FloatPoint pt;
     unsigned char buf[256];
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    char cbuf[256];
-#endif
     short esc;
     Boolean digit;
 
@@ -4695,11 +4162,9 @@ void HyperSpawnFleet(short sys, short fleet, unsigned char arriving)
     if (slot != -1) {
         shipData[slot].type = fleetData[fleet].leadShipType;
         shipData[slot].govt = fleetData[fleet].govt;
-#if NOVA_VER > 10001
         if (aiType != -1)
             shipData[slot].aiType = aiType;
         else
-#endif
             shipData[slot].aiType = shipClass[shipData[slot].type].inherentAI;
         shipData[slot].shield = shipClass[shipData[slot].type].shield;
         shipData[slot].armor = shipClass[shipData[slot].type].armor;
@@ -4744,12 +4209,10 @@ void HyperSpawnFleet(short sys, short fleet, unsigned char arriving)
             count = fleetData[fleet].escortMin[j] +
                     Rand(fleetData[fleet].escortMax[j] -
                          fleetData[fleet].escortMin[j] + 1);
-#if NOVA_VER > 10004
             if (fleetData[fleet].escortTypes[j] == -1)
                 count = 0;
             else if (shipClass[fleetData[fleet].escortTypes[j]].canAppear == 0)
                 count = 0;
-#endif
             if (count > 0) {
                 for (k = 0; k < count; k++) {
                     esc = GenericRandomShipSpawn(sys, kSpawnReserve);
@@ -4802,12 +4265,7 @@ void HyperSpawnFleet(short sys, short fleet, unsigned char arriving)
         }
         AICalcFormationPositions(&shipData[slot], 1);
         if (arriving && fleetData[fleet].quoteStrList > 0) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            GetRandomIndString((unsigned char *)cbuf, fleetData[fleet].quoteStrList);
-            CStr2PStr((char *)buf, cbuf);
-#else
             GetRandomIndString(buf, fleetData[fleet].quoteStrList);
-#endif
             digit = 0;
             for (j = 1; j <= buf[0]; j++) {
                 if (buf[j] == '#') {
@@ -4827,7 +4285,6 @@ void HyperSpawnFleet(short sys, short fleet, unsigned char arriving)
 
 /* HandleVoiceSound plays it */
 // FUNCTION: EVNOVA 0x00426ce0
-// MAC: _SpeakVoiceMessage i386 0x00044558 ppc 0x0004c3cc
 void SpeakVoiceMessage(short msg, short govt, short parity)
 {
     pendingVoiceMsg = msg;
@@ -4840,15 +4297,10 @@ void SpeakVoiceMessage(short msg, short govt, short parity)
 #define kHailCommFrames   420
 
 // FUNCTION: EVNOVA 0x00426d10
-// MAC: _ShowPersonHailQuote i386 0x0004457e ppc 0x0004c3f4
 void ShowPersonHailQuote(short persID)
 {
     PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
-#if NOVA_VER <= 10008 /* BUG: a plug-in's quote goes to the buffer the strcpy below overwrites */
-    if (!LoadPluginString(persID + kHailQuoteResBase, briefingTextPtr))
-#else
     if (!LoadPluginString(persID + kHailQuoteResBase, parseBuffer))
-#endif
         GetIndString((unsigned char *)parseBuffer, kHailQuoteStrList, persID);
     PtoCstr((unsigned char *)parseBuffer);
     ParseTextDescription();
@@ -4861,7 +4313,6 @@ void ShowPersonHailQuote(short persID)
 
 /* at times, after a player who dominates stellars */
 // FUNCTION: EVNOVA 0x00426dd0
-// MAC: _SpawnBountyHunter i386 0x00044661 ppc 0x0004c4c4
 void SpawnBountyHunter(void)
 {
     short i;
@@ -4903,7 +4354,6 @@ void SpawnBountyHunter(void)
 
 /* by whose shot it is and what it may hit */
 // FUNCTION: EVNOVA 0x00426ef0
-// MAC: _ShotCanHitShip i386 0x0004477e ppc 0x0004c60c
 Boolean ShotCanHitShip(ShotObj *shot, ShipObj *ship)
 {
     short reachesPlayer;
@@ -4919,10 +4369,8 @@ Boolean ShotCanHitShip(ShotObj *shot, ShipObj *ship)
     if (shot->life > 0.0f && ship->type != kShipTypeEscapePod) {
         if (shot->owner == ship->index)
             return 0;
-#if NOVA_VER > 10001
         if (shot->guidanceState == kShotStateHeld)
             return 0;
-#endif
         if (ship->persType == kPersCaptainHector)
             return 0;
 
@@ -5000,12 +4448,8 @@ Boolean ShotCanHitShip(ShotObj *shot, ShipObj *ship)
                 return 0;
         } else {
             if (shot->target >= 0 && shot->target < kMaxShips
-#if NOVA_VER <= 10001
-                    && ship->index != shot->target && ship->parentShip != shot->target)
-#else
                     /* BUG: defenseStellar is a stellar, shot->target a ship's slot */
                     && ship->index != shot->target && ship->defenseStellar != shot->target)
-#endif
                 return 0;
         }
 
@@ -5034,7 +4478,6 @@ Boolean ShotCanHitShip(ShotObj *shot, ShipObj *ship)
 #define kFixedOne 256.0f /* NewParticle's fixed point: 8 bits of fraction */
 
 // FUNCTION: EVNOVA 0x004274d0
-// MAC: _SpawnParticles i386 0x00044b70 ppc 0x0004cad4
 void SpawnParticles(short x, short y, float speed, short spreadPct,
                   short minLife, short maxLife, int32_t color, short shade,
                   short count, short jitter)
@@ -5069,30 +4512,21 @@ void SpawnParticles(short x, short y, float speed, short spreadPct,
 #define kMapGovtClassBase 1000  /* a map's value from -1000 down: all systems of a government class */
 
 // FUNCTION: EVNOVA 0x00427770
-// MAC: _GrantOutfitItem i386 0x00044d4f ppc 0x0004cd00
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-void GrantOutfitItem(int outfit)
-#else
 void GrantOutfitItem(short outfit)
-#endif
 {
     short i;
     short s;
     short k;
     short govtClass;
     Boolean paintSet;
-#if NOVA_VER > 10000
     Boolean fakeID;
-#endif
 
     if (outfit < 0 || outfit >= kMaxOutfits)
         return;
     boughtMap = 0;
     boughtID = 0;
     paintSet = 0;
-#if NOVA_VER > 10000
     fakeID = 0;
-#endif
     for (i = 0; i < kOutfMods; i++) {
         if (outfitSystem[outfit].modType[i] == kOutfModMap) {
             if (outfitSystem[outfit].modVal[i] > 0) {
@@ -5133,24 +4567,16 @@ void GrantOutfitItem(short outfit)
             break;
         }
     }
-#if NOVA_VER > 10000
     for (i = 0; i < kOutfMods; i++) {
         if (outfitSystem[outfit].modType[i] == kOutfModFakeID) {
             fakeID = 1;
             break;
         }
     }
-#endif
     if (boughtMap == 0) {
         if (!paintSet) {
-#if NOVA_VER <= 10000
-            if (outfitSystem[outfit].modType[0] == kOutfModFakeID
-                    || outfitSystem[outfit].modType[1] == kOutfModFakeID) {
-                /* BUG: i is the index the last loop ended with */
-#else
             if (fakeID) {
                 for (i = 0; i < kOutfMods; i++)
-#endif
                     if (outfitSystem[outfit].modType[i] == kOutfModFakeID) {
                         for (s = 0; s < kMaxSystems; s++) {
                             if (systemData[s].loaded != 0) {
@@ -5174,30 +4600,11 @@ void GrantOutfitItem(short outfit)
 }
 
 // FUNCTION: EVNOVA 0x00427a90
-// MAC: _SpawnBeam i386 0x00044ff3 ppc 0x0004d048
 void SpawnBeam(short ship, short target, short weapType, short angle, short lane, short targetIsShot)
 {
     short i;
 
     for (i = 0; i < kMaxBeams; i++) {
-#if NOVA_VER <= 10009
-#if NOVA_VER > 10006
-        if (shipData[ship].weap[weapType].count == 1
-                && beamData[i].state <= 0
-#else
-        if (beamData[i].state <= 0
-#endif
-                && beamData[i].owner == ship
-                && beamData[i].target == target
-                && beamData[i].weapType == weapType
-                && beamData[i].frame == 0
-                && beamData[i].targetIsShot == targetIsShot
-                && beamData[i].lane
-                    == (shipData[ship].weapGroupLane[weaponStats[weapType].exitType] + (kExitLanes - 1)) % kExitLanes) {
-            beamData[i].state = weaponStats[weapType].lifetime;
-            return;
-        }
-#endif
         if (beamData[i].state < -1) {
             beamData[i].state = weaponStats[weapType].lifetime;
             beamData[i].frame = 0;
@@ -5227,15 +4634,7 @@ void SpawnBeam(short ship, short target, short weapType, short angle, short lane
                 shipData[ship].weapGroupLane[weaponStats[weapType].exitType] =
                     (shipData[ship].weapGroupLane[weaponStats[weapType].exitType] + 1) % kExitLanes;
             }
-#if NOVA_VER <= 10000
-            if (weaponStats[weapType].guidance == kGuidanceTurretBeam
-                    || weaponStats[weapType].guidance == kGuidancePDBeam)
-                beamData[i].target = target;
-            else
-                beamData[i].target = -1;
-#else
             beamData[i].target = target;
-#endif
             beamData[i].disableOnly = WeaponDisableOnly(weapType);
             if (beamData[i].disableOnly == 0 && ship > 0 && targetIsShot != 1 && target != -1
                     && !IsDisabled(&shipData[target])
@@ -5247,7 +4646,6 @@ void SpawnBeam(short ship, short target, short weapType, short angle, short lane
 }
 
 // FUNCTION: EVNOVA 0x00427df0
-// MAC: _ActivateRank i386 0x000452f0 ppc 0x0004d358
 void ActivateRank(RankRecord *rank)
 {
     short i;
@@ -5289,7 +4687,6 @@ void ActivateRank(RankRecord *rank)
 }
 
 // FUNCTION: EVNOVA 0x00427f40
-// MAC: _DeactivateRank i386 0x0004541e ppc 0x0004d53c
 void DeactivateRank(RankRecord *rank)
 {
     short i;
@@ -5330,7 +4727,6 @@ void DeactivateRank(RankRecord *rank)
 }
 
 // FUNCTION: EVNOVA 0x00428090
-// MAC: _SpawnEscapePod i386 0x00045547 ppc 0x0004d704
 void SpawnEscapePod(ShipObj *ship)
 {
     short i;
@@ -5363,81 +4759,29 @@ void SpawnEscapePod(ShipObj *ship)
 
 /* a published licence code ends the game */
 // FUNCTION: EVNOVA 0x00428260
-// MAC: _CheckForPiratedCodes i386 0x000456cd ppc 0x0004d910
 void CheckForPiratedCodes(void)
 {
     long long keys[kPiratedCodeCount] = { PIRATED_CODES };
-#if NOVA_VER <= 10000
-    DateTimeRec date;
-    unsigned long now;
-    unsigned long start;
-    unsigned long week;
-#else
     unsigned char msg[256];
-#if !TARGET_OS_MAC && NOVA_VER <= 10006 && NOVA_REV == 0
-    char text[256];
-#endif
-#endif
     short i;
     unsigned long long licenseCode;
     Boolean mismatch = 1;
 
-#if NOVA_VER <= 10000
-    date.month = 3;
-    date.day = 21;
-    date.year = 2002;
-    date.hour = 0;
-    date.minute = 0;
-    date.second = 0;
-    date.dayOfWeek = 0;
-    DateToSeconds(&date, &start);
-    GetDateTime(&now);
-    week = 7L * 24 * 60 * 60;
-    if (now >= start && now <= start + week)
-        return;
-#endif
     for (i = 0; i < kPiratedCodeCount; i++) {
         licenseCode = RT3_GetLicenseCode();
         CompareLicenseCodes(mismatch, licenseCode, keys[i]);
         if (!mismatch) {
-#if NOVA_VER > 10000
             FadeScreenIn();
-#if NOVA_VER > 10001
             ShowTheCursor();
-#endif
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            GetIniIndString((char *)msg, kRuntimeErrorStrList, kAlertPiratedCode);
-#else
             GetIndString(msg, kRuntimeErrorStrList, kAlertPiratedCode);
-#endif
-#endif
-#if TARGET_OS_MAC
-#if NOVA_VER <= 10000
-            ParamText("\pError: Invalid license code.", "\p", "\p", "\p");
-#else
-            ParamText(msg, "\p", "\p", "\p");
-#endif
-            StopAlert(128, NULL);
-#else
-#if NOVA_VER == 10006 && NOVA_REV == 1
-            OkAlertMessage("", (char *)msg);
-#elif NOVA_VER <= 10006 /* BUG: the message is made and never shown */
-            CStr2PStr(text, (char *)msg);
-#else
             OkAlertMessage("", PtoCstr(msg));
-#endif
-#endif
             ExitToShell();
         }
     }
 }
 
-#ifdef __cplusplus
 /* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x00428330
 void CrtInitHook1(void)
 {
 }
-#endif
-
-EXTERN_C_END

@@ -1,0 +1,14 @@
+# The members of Apple's qtmlClient.lib that the exe has among our objects, in its order. The second column gives a member's
+# functions other names: the exe holds QuickTime's own DisposeGWorld, GetPixBaseAddr, GetGWorldDevice and GetGWorldPixMap
+# beside the port's.
+GestaltShim.obj
+ThingWin32Glue.obj
+MoviesWin32Glue.obj
+OSUtilsShim.obj
+ClientToolboxAPI.obj
+QuickdrawShim.obj
+ICMWin32Glue.obj
+FilesShim.obj
+QDOffScreenShim.obj	_DisposeGWorld=_QTDisposeGWorld,_GetPixBaseAddr=_QTGetPixBaseAddr,_GetGWorldDevice=_QTGetGWorldDevice,_GetGWorldPixMap=_QTGetGWorldPixMap
+TextUtilsShim.obj
+QTLoadLibraryUtils.obj

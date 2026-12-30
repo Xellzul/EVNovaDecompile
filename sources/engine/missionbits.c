@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the set strings of missions, ships and outfits, run by parser.c */
 #include <stdio.h>
 
@@ -7,10 +6,7 @@
 #include "player.h"
 #include "game.h"
 
-EXTERN_C_BEGIN
-
 // FUNCTION: EVNOVA 0x00448020
-// MAC: _EvalMissionBitSetString i386 0x00099dc5 ppc 0x000a5b94
 void EvalMissionBitSetString(char *expr)
 {
     if (strlen(expr) == 0)
@@ -21,7 +17,6 @@ void EvalMissionBitSetString(char *expr)
 }
 
 // FUNCTION: EVNOVA 0x00448050
-// MAC: _EvalCurrentMissionBitSetString i386 0x00099a43 ppc 0x000a5748
 void EvalCurrentMissionBitSetString(char *expr, short mission)
 {
     if (strlen(expr) == 0)
@@ -34,7 +29,6 @@ void EvalCurrentMissionBitSetString(char *expr, short mission)
 }
 
 /* unused */
-// MAC: _DumpMissionBitLog i386 0x00099df1 ppc 0x000a5bf4
 void DumpMissionBitLog(void)
 {
     FILE *log;
@@ -59,5 +53,3 @@ void DumpMissionBitLog(void)
     }
     fclose(log);
 }
-
-EXTERN_C_END

@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the comm, haggle, plunder and escort dialogs */
 #include <stddef.h>
 #include <string.h>
@@ -30,56 +29,42 @@
 DialogPtr commDialog;
 DialogPtr haggleDialog;
 DialogPtr plunderDialog;
-#if NOVA_VER > 10006
 short selShipCommEmotion;
-#endif
 short haggleMode;
-NOVA_STATIC short responseRandom;
+short responseRandom;
 short adviceRandom;
-NOVA_STATIC short adviceDisasterRandom;
-NOVA_STATIC short playerStudliness;
+short adviceDisasterRandom;
+short playerStudliness;
 short salvageType;
-NOVA_STATIC short salvageQty;
+short salvageQty;
 short salvageAmmoType;
-NOVA_STATIC short salvageAmmoQty;
+short salvageAmmoQty;
 short salvageFuelQty;
 short captureOdds;
 short bribeRandom;
 int32_t salvageCredits;
-NOVA_STATIC int32_t initialHaggleVal;
-NOVA_STATIC int32_t haggleVal;
-NOVA_STATIC float bribeFlux;
+int32_t initialHaggleVal;
+int32_t haggleVal;
+float bribeFlux;
 Boolean hatesPlayer;
-#if NOVA_VER > 10006
 Boolean mustPayForEscort;
-#endif
-NOVA_STATIC Boolean willTakeBribe;
-NOVA_STATIC Boolean hasDemandedTribute;
-NOVA_STATIC Boolean commShipXeno;
-NOVA_STATIC Boolean releaseCommEscort;
+Boolean willTakeBribe;
+Boolean hasDemandedTribute;
+Boolean commShipXeno;
+Boolean releaseCommEscort;
 Boolean canUpgradeEscort;
 Boolean canSellEscort;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-/* the first Windows port's order of these five */
-static unsigned char commResponseString[256];
-static unsigned char adviceString[256];
-static unsigned char stellarTypeStr[256];
-static unsigned char shipClassStr[256];
-static unsigned char shipGovtStr[256];
-#endif
-NOVA_STATIC PicHandle commShipPic;
-NOVA_STATIC PicHandle commBackgroundPic;
-NOVA_STATIC PicHandle haggleBackgroundPic;
-NOVA_STATIC PicHandle plunderBackgroundPic;
+PicHandle commShipPic;
+PicHandle commBackgroundPic;
+PicHandle haggleBackgroundPic;
+PicHandle plunderBackgroundPic;
 ShipObj *commShip;
-NOVA_STATIC unsigned char commResponseString[256];
-NOVA_STATIC unsigned char adviceString[256];
-NOVA_STATIC unsigned char stellarTypeStr[256];
-NOVA_STATIC unsigned char shipClassStr[256];
-#if NOVA_VER > 10006
+unsigned char commResponseString[256];
+unsigned char adviceString[256];
+unsigned char stellarTypeStr[256];
+unsigned char shipClassStr[256];
 unsigned char shipSubtitleStr[256];
-#endif
-NOVA_STATIC unsigned char shipGovtStr[256];
+unsigned char shipGovtStr[256];
 short commDialogMode;
 
 #define kShipCommDlogID         1007
@@ -128,7 +113,6 @@ short commDialogMode;
 #define kHaggleRefused          2
 
 // FUNCTION: EVNOVA 0x0047e470
-// MAC: _DoCommDialog i386 0x000956d5 ppc 0x000a1380
 void DoCommDialog(short shipIndex)
 {
     short r;
@@ -138,22 +122,13 @@ void DoCommDialog(short shipIndex)
     short itemHit;
     Boolean hasMission;
     Boolean wontTalk;
-#if NOVA_VER > 10001
     Boolean cantTalk;
-#endif
     Boolean done;
     Boolean canAskEscort;
     Boolean canAskHelp;
     Boolean noBribe;
     Boolean missionPending;
     short halfH;
-#if TARGET_OS_MAC
-    short itemType;
-    Handle item;
-    Rect box;
-#elif NOVA_VER <= 10006
-    Rect box;
-#endif
     done = 0;
     if (screenFaded)
         return;
@@ -171,9 +146,7 @@ void DoCommDialog(short shipIndex)
     hasDemandedTribute = 0;
     releaseCommEscort = 0;
     wontTalk = 0;
-#if NOVA_VER > 10001
     cantTalk = 0;
-#endif
     noBribe = 0;
     if (commShip->govt == -1)
         willTakeBribe = 1;
@@ -186,13 +159,11 @@ void DoCommDialog(short shipIndex)
             willTakeBribe = 1;
         if ((govtData[commShip->govt].flags2 & kGovtNotTalkative) != 0)
             wontTalk = 1;
-#if NOVA_VER > 10001
         if ((govtData[commShip->govt].flags2 & kGovtSilent) != 0)
             cantTalk = 1;
         if (shipClass[commShip->type].inherentGovtB != -1
             && (govtData[shipClass[commShip->type].inherentGovtB].flags2 & kGovtSilent) != 0)
             cantTalk = 1;
-#endif
         if (commShip->aiType >= kAITypeWarship
             && (govtData[commShip->govt].flags & kGovtPlunders) != 0)
             noBribe = 1;
@@ -224,57 +195,29 @@ void DoCommDialog(short shipIndex)
     commShipXeno = 0;
     if (commShip->govt != -1 && (govtData[commShip->govt].flags & kGovtXenophobic) != 0)
         commShipXeno = 1;
-#if NOVA_VER <= 10000
-    pictID = shipClass[commShip->type].spriteIndex + kShipyardPictBase;
-#else
     pictID = shipClass[commShip->type].shipyardPictID;
-#endif
     if (commShip->persType != -1 && personData[commShip->persType].hailPict >= kFirstResourceID)
         pictID = personData[commShip->persType].hailPict;
     commShipPic = GetPicture(pictID);
     if (commShip->govt != -1)
         pstrcpy(shipGovtStr, govtShortNames[commShip->govt]);
     else
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        pstrcpy(shipGovtStr, (unsigned char *)"\0");
-#else
         pstrcpy(shipGovtStr, "\p");
-#endif
     pstrcpy(shipClassStr, shipCommNames[commShip->type]);
     PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
     ShowTheCursor();
     hasMission = 0;
     if (commShip->specialMission != -1
         && currentMissionObjectives[commShip->specialMission].active != 0
-#if NOVA_VER > 10003
         && currentMissions[commShip->specialMission].specialShipBehavior == kShipBehavProtectPlayer)
         hasMission = 1;
-#else
-        ) {
-#if NOVA_VER > 10002
-        currentMissions[commShip->specialMission].specialShipBehavior = kShipBehavProtectPlayer; /* BUG: hailing any mission ship makes it an escort */
-#else
-        if (currentMissions[commShip->specialMission].specialShipBehavior == kShipBehavProtectPlayer)
-            ; /* BUG: an empty statement, so a ship of any mission counts */
-#endif
-        hasMission = 1;
-    }
-#endif
     LoadAdvice();
     LoadResponse(kReplyChannelOpen);
-#if NOVA_VER <= 10000
-    if (commShip->specialMission != -1 && !IsDisabled(commShip)) {
-#else
     if (commShip->specialMission != -1 && !IsDisabled(commShip) && !wontTalk) {
-#endif
         if (currentMissionObjectives[commShip->specialMission].active != 0) {
             if (currentMissions[commShip->specialMission].specialShipGoal == kMissionGoalDestroy)
                 LoadResponse(kReplyWhatDoYouWant);
-#if NOVA_VER <= 10000
-            if (currentMissions[commShip->specialMission].specialShipGoal == kMissionGoalEscort) {
-#else
             else if (currentMissions[commShip->specialMission].specialShipGoal == kMissionGoalEscort) {
-#endif
                 LoadResponse(kReplyGladToSeeYou);
                 PtoCstr(commResponseString);
                 pstrcpy(buf, shipName);
@@ -288,11 +231,7 @@ void DoCommDialog(short shipIndex)
             if (currentMissions[commShip->specialMission].specialShipBehavior == kShipBehavProtectPlayer)
                 LoadResponse(kReplyEscort);
         }
-#if NOVA_VER <= 10000
-    } else if (!IsDisabled(commShip)) {
-#else
     } else if (!IsDisabled(commShip) && !wontTalk) {
-#endif
         if (ExtendedIsThreatToPlayer(commShip))
             LoadResponse(kReplyWhatDoYouWant);
         else if (commShip->parentShip == 0) {
@@ -305,9 +244,7 @@ void DoCommDialog(short shipIndex)
         else
             LoadResponse(kReplyWhatDoYouWant);
     }
-#if TARGET_OS_MAC || NOVA_VER > 10006
     commDialog = NULL;
-#endif
     commDialog = GetNewDialog(kShipCommDlogID, CommDialogUpdate, CommFilter);
     if (commDialog == NULL)
         return;
@@ -352,11 +289,7 @@ void DoCommDialog(short shipIndex)
                     LoadResponse(kReplyGoodbye);
                     InvalDialogItem(commDialog, kCommInfoItem);
                     DrawCommDialogButtons(-1);
-#if NOVA_VER <= 10001
-                } else if (!wontTalk) {
-#else
                 } else if (!cantTalk) {
-#endif
                     DrawCommDialogButtons(-1);
                     if (ExtendedIsThreatToPlayer(commShip)) {
                         missionPending = 0;
@@ -502,11 +435,7 @@ void DoCommDialog(short shipIndex)
         if (itemHit == kCommAdviceItem) {
             PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
             DrawCommDialogButtons(-1);
-#if NOVA_VER <= 10000
-            if (IsDisabled(commShip))
-#else
             if (IsDisabled(commShip) || wontTalk)
-#endif
                 LoadResponse(kReplyNoResponse);
             else if (ExtendedIsThreatToPlayer(commShip))
                 LoadResponse(kReplyWasteOfTime);
@@ -527,13 +456,8 @@ void DoCommDialog(short shipIndex)
         commBackgroundPic = NULL;
     }
     if (commShipPic != NULL) {
-#if TARGET_OS_MAC
-        HPurge((Handle)commShipPic);
-#endif
         QDReleaseResource(commShipPic);
-#if NOVA_VER > 10008
         commShipPic = NULL;
-#endif
     }
     PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
     if (releaseCommEscort) {
@@ -546,18 +470,16 @@ void DoCommDialog(short shipIndex)
         AIMakeShipLeave(commShip);
         statusRedraw[kRedrawCargo] = 1;
     }
-    GetDialogHalfSize(commDialog, r, halfH, &box);
+    GetDialogHalfSize(commDialog, r, halfH);
     DisposeDialogNoFlash(commDialog);
     commDialog = NULL;
     gSpeedMult = 0;
     commShip->hailed = 1;
     commShip = NULL;
     SWSetPortToWindow(gSpriteWorld);
-    RefreshBehindDialog();
 }
 
 // FUNCTION: EVNOVA 0x0047f9c0
-// MAC: _DoShipCommPayment i386 0x000920f3 ppc 0x0009dd38
 short DoShipCommPayment(void)
 {
     short answer;
@@ -579,26 +501,20 @@ short DoShipCommPayment(void)
 }
 
 // FUNCTION: EVNOVA 0x0047fa40
-// MAC: _CommFilter i386 0x000908ed ppc 0x0009c440
-pascal Boolean CommFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean CommFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
-    FilterKey key;
-#if NOVA_VER > 10002
+    int key;
     Boolean wontTalk;
-#endif
 
     if (ev->what == kKeyDown) {
-        key = FilterKeyOf(ev);
-#if NOVA_VER <= 10010
+        key = ev->message & charCodeMask;
         key = tolower(key);
-#endif
-        if (IsReturnKey(key) || key == kEKey || key == kEscapeKey) {
+        if (IsReturnChar(key) || key == 'e' || key == kEscapeChar) {
             *itemHit = kCommCloseItem;
             return 1;
         }
-#if NOVA_VER > 10002
         wontTalk = 0;
         if (commShip != NULL) {
             if (commShip->govt != -1) {
@@ -606,28 +522,19 @@ pascal Boolean CommFilter(int32_t unused, EventRecord *ev, short *itemHit)
                     wontTalk = 1;
             }
         }
-#endif
-#if NOVA_VER <= 10002
-        if (key == kRKey) {
-            *itemHit = kCommRequestItem;
-            return 1;
-        }
-#else
         if (!wontTalk) {
-            if (key == kRKey) {
+            if (key == 'r') {
                 *itemHit = kCommRequestItem;
                 return 1;
             }
         }
-#endif
-        if (key == kGKey) {
+        if (key == 'g') {
             *itemHit = kCommAdviceItem;
             return 1;
         }
     }
     if (ev->what == kMouseDown) {
         where = ev->where;
-        GlobalToLocal(&where);
         CommDialogUpdate();
         button = TrackCommDialogButtons(where);
         if (button >= 0 && button <= kCommButtons) {
@@ -638,15 +545,12 @@ pascal Boolean CommFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(commDialog));
         CommDialogUpdate();
-        EndUpdate(GetDialogWindow(commDialog));
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x0047fb70
-// MAC: _CommDialogUpdate i386 0x000903f5 ppc 0x0009c014
 void CommDialogUpdate(void)
 {
     Rect bounds;
@@ -657,89 +561,73 @@ void CommDialogUpdate(void)
     unsigned char text[255]; /* BUG: a 255-character commResponseString overruns text by one */
 
     SetGWorldContainer(&loadPort);
-    ForeColor(blackColor);
-    PaintDialogBackground(commDialog, commBackgroundPic, &bounds);
+    RGBForeColor(blackColor);
+    PaintDialogBackground(commDialog, commBackgroundPic);
     DrawCommDialogButtons(-1);
-    GetDialogItemRect(commDialog, kCommPictItem, &itemType, &item, &box);
+    GetDialogItem(commDialog, kCommPictItem, &itemType, &item, &box);
     if (commShipPic != NULL) {
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         DrawPicHandle(commShipPic, &box);
     }
-    GetDialogItemRect(commDialog, kCommInfoItem, &itemType, &item, &box);
-    ForeColor(blackColor);
+    GetDialogItem(commDialog, kCommInfoItem, &itemType, &item, &box);
+    RGBForeColor(blackColor);
     PaintRect(&box);
     RGBForeColor(&rgbMedGrey);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-#if NOVA_VER <= 10000
-    MoveTo(box.left, box.top + 15);
-    DrawIndString(kGameStrList, kStrClass);
-    DrawLiteral("  ");
-#else
     MoveTo(box.left, box.top + 12);
     DrawIndString(kGameStrList, kStrClass);
     MoveTo(box.left + 35, box.top + 12);
-#endif
-    ForeColor(whiteColor);
+    RGBForeColor(whiteColor);
     if (commShip->persType == kPersCaptainHector) {
-        DrawLiteral("Ambrosia Mascot");
+        DrawString("\pAmbrosia Mascot");
     } else {
         DrawString(shipClassStr);
-#if NOVA_VER > 10000
         if (shipGovtStr[0] != 0) {
             MoveTo(box.left + 35, box.top + 25);
-            DrawLiteral("(");
+            DrawString("\p(");
             DrawString(shipGovtStr);
-            DrawLiteral(")");
+            DrawString("\p)");
         }
-#endif
     }
-#if NOVA_VER <= 10000
-    MoveTo(box.left, box.top + 33);
-#else
     MoveTo(box.left, box.top + 40);
-#endif
     RGBForeColor(&rgbMedGrey);
     if (ExtendedIsThreatToPlayer(commShip)) {
         DrawIndString(kGameStrList, kStrStatus);
-        DrawLiteral("  ");
-        ForeColor(redColor);
+        DrawString("\p  ");
+        RGBForeColor(redColor);
         TextFace(1);
         DrawIndString(kGameStrList, kStrHostile);
         TextFace(0);
     } else if (commShip->parentShip == 0 && !releaseCommEscort) {
         DrawIndString(kGameStrList, kStrStatus);
-#if NOVA_VER <= 10000
-        DrawLiteral("  ");
-#else
         MoveTo(box.left + 35, box.top + 40);
-#endif
         RGBForeColor(&brightGreen);
         if (commShip->hired != 0)
             DrawIndString(kGameStrList, kStrHiredEscort);
         else
             DrawIndString(kGameStrList, kStrEscort);
     }
-    ForeColor(blackColor);
-    GetDialogItemRect(commDialog, kCommReplyItem, &itemType, &item, &box);
+    RGBForeColor(blackColor);
+    GetDialogItem(commDialog, kCommReplyItem, &itemType, &item, &box);
     pstrcpy(text, commResponseString);
     PtoCstr(text);
     InsetRect(&box, 1, 1);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    ForeColor(whiteColor);
+    RGBForeColor(whiteColor);
     PaintRect(&box);
     textBox = box;
     InsetRect(&textBox, 4, 2);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     strcpy(briefingTextPtr, (char *)text);
     MungeBriefing(0, -1);
     TETextBox(briefingTextPtr, strlen(briefingTextPtr), &textBox, 0);
     InvertRect(&box);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(commDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(commDialog, NULL, DialogPortRect(commDialog, &bounds));
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(commDialog, NULL);
 }
 
 #define kStellarCommDlogID      1009
@@ -773,7 +661,6 @@ void CommDialogUpdate(void)
 #define kTributePenaltyCount    5       /* the demand counts as so many kills */
 
 // FUNCTION: EVNOVA 0x00480030
-// MAC: _DoPlanetCommDialog i386 0x00096949 ppc 0x000a25ac
 void DoPlanetCommDialog(short stellar)
 {
     short itemHit;
@@ -784,13 +671,6 @@ void DoPlanetCommDialog(short stellar)
     Boolean done;
     short halfH;
     short answer;
-#if TARGET_OS_MAC
-    short itemType;
-    Handle item;
-    Rect box;
-#elif NOVA_VER <= 10006
-    Rect box;
-#endif
 
     done = 0;
     if (screenFaded)
@@ -802,12 +682,7 @@ void DoPlanetCommDialog(short stellar)
         return;
     }
     responseRandom = Rand(5);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    adviceRandom = -1;
-    adviceDisasterRandom = -1;
-#else
     adviceRandom = adviceDisasterRandom = -1;
-#endif
     commShip = NULL;
     n = shipData->credits * 0.000001;
     if (n <= 0)
@@ -840,28 +715,12 @@ void DoPlanetCommDialog(short stellar)
         hatesPlayer = 0;
     else
         hatesPlayer = 1;
-#if NOVA_VER <= 10000
-    if (hatesPlayer) {
-        for (i = 0; i < kMaxRanks; i++) {
-            if (rankData[i].active != 0 && rankData[i].loaded != 0
-                && (rankData[i].flags & kRankCanAlwaysLand) != 0
-                && GovtAllies(stellarData[shipData->targetStellar].govt, rankData[i].govt)) {
-                hatesPlayer = 0;
-                break;
-            }
-        }
-    }
-    if (hatesPlayer && stellarData[shipData->targetStellar].govt != -1
-        && govtData[stellarData[shipData->targetStellar].govt].iffScrambled != 0)
-        hatesPlayer = 0;
-#else
     if (hatesPlayer && stellarData[shipData->targetStellar].govt != -1) {
         if (PlayerBlessedByGovt(stellarData[shipData->targetStellar].govt, kBlessCanLand))
             hatesPlayer = 0;
         else if (govtData[stellarData[shipData->targetStellar].govt].iffScrambled != 0)
             hatesPlayer = 0;
     }
-#endif
     willTakeBribe = 0;
     if (bribeRandom < 0)
         bribeRandom = Rand(100);
@@ -1008,35 +867,20 @@ void DoPlanetCommDialog(short stellar)
                                 stellarData[shipData->targetStellar].minStatus - 1;
                         SlapWithPenalty(shipData->curSystem,
                                      stellarData[shipData->targetStellar].govt, kCrimeKilling, -1);
-#if NOVA_VER <= 10001
-                        if (playerKills < shipClass[0].strength * kTributeMinKills && !cheatsActive) {
-#else
                         if (playerKills < kTributeMinKills && !cheatsActive) {
-#endif
                             SetDialogGWorld(commDialog);
                             LoadStellarResponse(kStellarReplyLaugh);
                             RedrawDialog(commDialog);
-#if NOVA_VER <= 10000
-                        } else {
-                            for (i = 0; i <= kTributePenaltyCount - 1; i++)
-                                SlapWithPenalty(shipData->curSystem,
-                                             stellarData[shipData->targetStellar].govt, kCrimeKilling, -1);
-                        if (hasDemandedTribute
-                                   || stellarData[shipData->targetStellar].defShipsLeft > 0
-#else
                         } else if (hasDemandedTribute
                                    || stellarData[shipData->targetStellar].defShipsLeft > 0
-#endif
                                    || stellarData[shipData->targetStellar].defenseActive != 0) {
                             SetDialogGWorld(commDialog);
                             LoadStellarResponse(kStellarReplyDefiance);
                             RedrawDialog(commDialog);
                             if (stellarData[shipData->targetStellar].defenseActive == 0) {
-#if NOVA_VER > 10000
                                 for (i = 0; i <= kTributePenaltyCount - 1; i++)
                                     SlapWithPenalty(shipData->curSystem,
                                                  stellarData[shipData->targetStellar].govt, kCrimeKilling, -1);
-#endif
                                 if (stellarData[shipData->targetStellar].defCount <= kDefWaveEncoded) {
                                     n = stellarData[shipData->targetStellar].defShipsLeft;
                                     stellarData[shipData->targetStellar].defShipsLeft = 0;
@@ -1053,11 +897,9 @@ void DoPlanetCommDialog(short stellar)
                                     SpawnStellarDefenseShip(shipData->targetStellar);
                             }
                         } else {
-#if NOVA_VER > 10000
                             for (i = 0; i <= kTributePenaltyCount - 1; i++)
                                 SlapWithPenalty(shipData->curSystem,
                                              stellarData[shipData->targetStellar].govt, kCrimeKilling, -1);
-#endif
                             if ((stellarData[shipData->targetStellar].flags & kSpobIsStation) != 0)
                                 GetIndString(commResponseString, kStellarReplyStrList,
                                              kStrStationPaysTribute);
@@ -1076,9 +918,6 @@ void DoPlanetCommDialog(short stellar)
                             SetDialogGWorld(commDialog);
                             RedrawDialog(commDialog);
                         }
-#if NOVA_VER <= 10000
-                        }
-#endif
                         hasDemandedTribute = 1;
                     }
                 }
@@ -1094,57 +933,53 @@ void DoPlanetCommDialog(short stellar)
         commBackgroundPic = NULL;
     }
     PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
-    GetDialogHalfSize(commDialog, n, halfH, &box);
+    GetDialogHalfSize(commDialog, n, halfH);
     DisposeDialogNoFlash(commDialog);
     commDialog = NULL;
     gSpeedMult = 0;
     SWSetPortToBackground(gSpriteWorld);
     SetSystemBackgroundColor();
     PaintRect(&gSpriteWorld->windRect);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
-    RefreshBehindDialog();
     RedrawStatus(1);
     RedrawComm(0);
 }
 
 // FUNCTION: EVNOVA 0x00481140
-// MAC: _PlanetCommFilter i386 0x000911a9 ppc 0x0009cc58
-pascal Boolean PlanetCommFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean PlanetCommFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
 
     if (ev->what == kKeyDown) {
-        FilterKey key;
+        int key;
 
-        key = FilterKeyOf(ev);
-#if NOVA_VER <= 10010
+        key = ev->message & charCodeMask;
         key = tolower(key);
-#endif
-        if (IsReturnKey(key) || key == kEKey || key == kEscapeKey) {
+        if (IsReturnChar(key) || key == 'e' || key == kEscapeChar) {
             *itemHit = kStellarCloseItem;
             return 1;
         }
-        if (key == kOKey || key == kBKey) {
+        if (key == 'o' || key == 'b') {
             if (hatesPlayer) {
                 *itemHit = kStellarGreetItem;
                 return 1;
             }
         }
-        if (key == kGKey) {
+        if (key == 'g') {
             if (!hatesPlayer) {
                 *itemHit = kStellarGreetItem;
                 return 1;
             }
         }
-        if (key == kDKey || key == kTKey) {
+        if (key == 'd' || key == 't') {
             if (stellarData[shipData->targetStellar].dominated == 0) {
                 *itemHit = kStellarTributeItem;
                 return 1;
             }
         }
-        if (key == kRKey) {
+        if (key == 'r') {
             if (stellarData[shipData->targetStellar].dominated != 0
                 && (stellarData[shipData->targetStellar].flags2 & kSpobAlwaysDominated) == 0) {
                 *itemHit = kStellarTributeItem;
@@ -1154,7 +989,6 @@ pascal Boolean PlanetCommFilter(int32_t unused, EventRecord *ev, short *itemHit)
     }
     if (ev->what == kMouseDown) {
         where = ev->where;
-        GlobalToLocal(&where);
         PlanetCommDialogUpdate();
         button = TrackPlanetCommDialogButtons(where);
         if (button >= 0 && button <= kStellarCommButtons - 1) {
@@ -1165,15 +999,12 @@ pascal Boolean PlanetCommFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(commDialog));
         PlanetCommDialogUpdate();
-        EndUpdate(GetDialogWindow(commDialog));
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x004812c0
-// MAC: _PlanetCommDialogUpdate i386 0x00090a98 ppc 0x0009c618
 void PlanetCommDialogUpdate(void)
 {
     Rect bounds;
@@ -1189,27 +1020,27 @@ void PlanetCommDialogUpdate(void)
 
     SetRGB(rgbGold, 0xffff, 0x6666, 0);
     SetGWorldContainer(&loadPort);
-    ForeColor(blackColor);
-    PaintDialogBackground(commDialog, commBackgroundPic, &bounds);
+    RGBForeColor(blackColor);
+    PaintDialogBackground(commDialog, commBackgroundPic);
     DrawPlanetCommDialogButtons(-1);
-    GetDialogItemRect(commDialog, kStellarReplyItem, &itemType, &item, &box);
-    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(commDialog)))) {
+    GetDialogItem(commDialog, kStellarReplyItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetCWindowVisRgn(FrontWindow(commDialog)))) {
         strncpy((char *)text, (char *)commResponseString, 254);
         PtoCstr(text);
         TextFont(smallTextFont);
         TextSize(smallTextSize);
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         InsetRect(&box, 1, 1);
         PaintRect(&box);
         textBox = box;
         InsetRect(&textBox, 4, 2);
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         TETextBox(text, strlen((char *)text), &textBox, 0);
         InvertRect(&box);
     }
-    GetDialogItemRect(commDialog, kStellarPictItem, &itemType, &item, &box);
-    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(commDialog)))) {
-        ForeColor(blackColor);
+    GetDialogItem(commDialog, kStellarPictItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetCWindowVisRgn(FrontWindow(commDialog)))) {
+        RGBForeColor(blackColor);
         for (i = 0; i < kStellarSprites; i++) {
             if (stellarSprite[i]->isVisible != 0
                 && stellarSprite[i]->userData == shipData->targetStellar) {
@@ -1222,21 +1053,21 @@ void PlanetCommDialogUpdate(void)
         textBox.top = textBox.bottom = (box.top + box.bottom) / 2;
         /* BUG: when the stellar has no sprite the size is unset and i is past the end */
         InsetRect(&textBox, -spriteWidth / 2, -spriteHeight / 2);
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
+        CopyBits(GetGWCPixMap(&loadPort),
+                 GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
                  &textBox, &textBox, srcCopy, NULL);
         BlitPixieRLEDrawProc(stellarSprite[i]->curFrameP, gSpriteWorld->workFrameP,
                              &stellarSprite[i]->curFrameP->frameRect, &textBox);
-        CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
-                 GWorldContainerBits(&loadPort),
+        CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
+                 GetGWCPixMap(&loadPort),
                  &textBox, &textBox, srcCopy, NULL);
     }
-    GetDialogItemRect(commDialog, kStellarInfoItem, &itemType, &item, &box);
-    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(commDialog)))) {
+    GetDialogItem(commDialog, kStellarInfoItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetCWindowVisRgn(FrontWindow(commDialog)))) {
         TextFont(smallTextFont);
         TextSize(smallTextSize);
         MoveTo(box.left, box.top + 12);
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         DrawString((StringPtr)stellarData[shipData->targetStellar].name);
         MoveTo(box.left, box.top + 26);
         RGBForeColor(&rgbMedGrey);
@@ -1245,14 +1076,14 @@ void PlanetCommDialogUpdate(void)
             MoveTo(box.left, box.top + 42);
             RGBForeColor(&rgbMedGrey);
             DrawIndString(kGameStrList, kStrStatus);
-            DrawLiteral("  ");
+            DrawString("\p  ");
             RGBForeColor(&rgbLightGrey);
             DrawIndString(kGameStrList, kStrUninhabited);
         } else if (stellarData[shipData->targetStellar].dominated != 0) {
             MoveTo(box.left, box.top + 42);
             RGBForeColor(&rgbMedGrey);
             DrawIndString(kGameStrList, kStrStatus);
-            DrawLiteral("  ");
+            DrawString("\p  ");
             RGBForeColor(&brightGreen);
             if (stellarData[shipData->targetStellar].flags2 & kSpobAlwaysDominated)
                 DrawIndString(kGameStrList, kStrOwned);
@@ -1262,13 +1093,13 @@ void PlanetCommDialogUpdate(void)
             MoveTo(box.left, box.top + 42);
             RGBForeColor(&rgbMedGrey);
             DrawIndString(kGameStrList, kStrStatus);
-            DrawLiteral("  ");
+            DrawString("\p  ");
             TextFace(1);
             if (playerRecord[shipData->curSystem] >= 0) {
                 RGBForeColor(&rgbGold);
                 DrawIndString(kGameStrList, kStrForbidden);
             } else {
-                ForeColor(redColor);
+                RGBForeColor(redColor);
                 DrawIndString(kGameStrList, kStrHostile);
             }
             TextFace(0);
@@ -1276,9 +1107,8 @@ void PlanetCommDialogUpdate(void)
     }
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(commDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(commDialog, GetWindowVisRgn(FrontWindow(commDialog)),
-                         DialogPortRect(commDialog, &bounds));
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(commDialog, GetCWindowVisRgn(FrontWindow(commDialog)));
 }
 
 #define kShipCommStrList    3000
@@ -1313,7 +1143,6 @@ void PlanetCommDialogUpdate(void)
 #define kAdviceKinds        4
 
 // FUNCTION: EVNOVA 0x004819d0
-// MAC: _LoadAdvice i386 0x0009133c ppc 0x0009ce20
 void LoadAdvice(void)
 {
     unsigned char text[256];
@@ -1457,14 +1286,8 @@ void LoadAdvice(void)
                         (dudeData[commShip->dude].adviceFlags & kDudeStringMask) + kDudeStrings);
         if (h != NULL) {
             LockAHandle(h);
-#if TARGET_OS_MAC
-            BlockMove(*h, &strCount, sizeof(strCount));
-            UnlockAHandle(h);
-            HPurge(h);
-#else
             strCount = SwapEndianShort((const unsigned short *)*h);
             UnlockAHandle(h);
-#endif
             ReleaseResource(h);
         }
         if (strCount > 0) { /* BUG: unset when there is no such STR# */
@@ -1523,7 +1346,6 @@ void LoadAdvice(void)
 #define kHaggleTextItem       3
 
 // FUNCTION: EVNOVA 0x00482280
-// MAC: _DoHaggleDialog i386 0x00091e67 ppc 0x0009d9e4
 short DoHaggleDialog(Boolean raise, short chance)
 {
     short itemHit;
@@ -1538,9 +1360,6 @@ short DoHaggleDialog(Boolean raise, short chance)
     short destV;
     short halfW;
     short halfH;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Rect box;
-#endif
 
     done = 0;
     if (raise)
@@ -1553,16 +1372,10 @@ short DoHaggleDialog(Boolean raise, short chance)
     else
         canHaggle = 0;
 
-#if TARGET_OS_MAC || NOVA_VER > 10006
     haggleDialog = NULL;
-#endif
     haggleDialog = GetNewDialog(kHaggleDlogID, HaggleDialogUpdate, HaggleFilter);
     if (haggleDialog == NULL)
-#if NOVA_VER <= 10002
-        return; /* BUG: no value is returned */
-#else
         return 0;
-#endif
 
     haggleBackgroundPic = GetPicture(kHagglePictID);
     CenterWindow(FrontWindow(haggleDialog), gWind);
@@ -1609,42 +1422,39 @@ short DoHaggleDialog(Boolean raise, short chance)
         QDReleaseResource(haggleBackgroundPic);
         haggleBackgroundPic = NULL;
     }
-    GetDialogHalfSize(haggleDialog, halfW, halfH, &box);
-    destH = srcH = (GetCWindowPortRect((WindowRef)gWind)->left + GetCWindowPortRect((WindowRef)gWind)->right) / 2;
-    destV = srcV = (GetCWindowPortRect((WindowRef)gWind)->top + GetCWindowPortRect((WindowRef)gWind)->bottom) / 2;
+    GetDialogHalfSize(haggleDialog, halfW, halfH);
+    destH = srcH = (GetCWindowPortRect(gWind)->left + GetCWindowPortRect(gWind)->right) / 2;
+    destV = srcV = (GetCWindowPortRect(gWind)->top + GetCWindowPortRect(gWind)->bottom) / 2;
     DisposeDialogNoFlash(haggleDialog);
     haggleDialog = NULL;
-    RefreshBehindDialog();
     return result;
 }
 
 // FUNCTION: EVNOVA 0x004825d0
-// MAC: _HaggleFilter i386 0x00091d9d ppc 0x0009d8e8
-pascal Boolean HaggleFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean HaggleFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
 
     if (ev->what == kKeyDown) {
-        FilterKey key;
+        int key;
 
-        key = FilterKeyOf(ev);
-        if (IsReturnKey(key)) {
+        key = ev->message & charCodeMask;
+        if (IsReturnChar(key)) {
             *itemHit = kItemDone;
             return 1;
         }
-        if (key == kAKey) {
+        if (key == 'a') {
             *itemHit = kItemDone;
             return 1;
         }
-        if (key == kLKey) {
+        if (key == 'l') {
             *itemHit = kItemHaggle;
             return 1;
         }
     }
     if (ev->what == kMouseDown) {
-        CopyPoint(where, ev->where);
-        GlobalToLocal(&where);
+        where = ev->where;
         HaggleDialogUpdate();
         button = TrackHaggleButtons(where);
         if (button == 0) {
@@ -1659,15 +1469,12 @@ pascal Boolean HaggleFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(haggleDialog));
         HaggleDialogUpdate();
-        EndUpdate(GetDialogWindow(haggleDialog));
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x004826a0
-// MAC: _HaggleDialogUpdate i386 0x00091b65 ppc 0x0009d6ac
 void HaggleDialogUpdate(void)
 {
     Rect bounds;
@@ -1678,46 +1485,45 @@ void HaggleDialogUpdate(void)
     SetGWorldContainer(&loadPort);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    ForeColor(blackColor);
-    PaintDialogBackground(haggleDialog, haggleBackgroundPic, &bounds);
-    GetDialogItemRect(haggleDialog, kHaggleTextItem, &itemType, &item, &box);
-    ForeColor(whiteColor);
+    RGBForeColor(blackColor);
+    PaintDialogBackground(haggleDialog, haggleBackgroundPic);
+    GetDialogItem(haggleDialog, kHaggleTextItem, &itemType, &item, &box);
+    RGBForeColor(whiteColor);
     MoveTo(box.left + kTextInsetH, box.top + kTextBaseline);
     if (haggleMode == kHaggleMission) {
-        DrawLiteral("The pay for having completed this mission is ");
+        DrawString("\pThe pay for having completed this mission is ");
     } else if (haggleMode == kHaggleRaise) {
         DrawIndString(kGameStrList, kStrIllPayYou);
-        DrawLiteral(" ");
+        DrawString("\p ");
     } else if (haggleMode == kHaggleLower) {
         if (shipData->targetShip != -1)
             DrawIndString(kGameStrList, kStrPayMe);
         else
             DrawIndString(kGameStrList, kStrPayUs);
-        DrawLiteral(" ");
+        DrawString("\p ");
     }
     DrawCommaNumber(haggleVal);
-    DrawLiteral(" ");
+    DrawString("\p ");
     if (haggleVal > 1)
         DrawString(creditsString);
     else
         DrawString(creditString);
-    DrawLiteral(".");
-    ForeColor(blackColor);
+    DrawString("\p.");
+    RGBForeColor(blackColor);
     DrawHaggleButtons(-1);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(haggleDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(haggleDialog, GetWindowVisRgn(FrontWindow(haggleDialog)), &bounds);
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(haggleDialog, GetCWindowVisRgn(FrontWindow(haggleDialog)));
 }
 
 /* each reply has five wordings */
-#define kReplyWordings      5
-#define kLastReply          37      /* the last group of STR# 3000; the next list has one more */
+#define kReplyWordings       5
+#define kLastReply           37                      /* the last group of STR# 3000; the next list has one more */
 #define kMoreShipCommStrList (kShipCommStrList + 1)
-#define kMoreRepliesBias    (1 - (kLastReply + 1) * kReplyWordings)
+#define kMoreRepliesBias     (1 - (kLastReply + 1) * kReplyWordings)
 
 // FUNCTION: EVNOVA 0x004828c0
-// MAC: _LoadResponse i386 0x00090a0b ppc 0x0009c590
 void LoadResponse(short which)
 {
     if (which <= kLastReply)
@@ -1728,7 +1534,6 @@ void LoadResponse(short which)
 }
 
 // FUNCTION: EVNOVA 0x00482910
-// MAC: _LoadStellarResponse i386 0x00090a65 ppc 0x0009c5ec
 void LoadStellarResponse(short which)
 {
     GetIndString(commResponseString, kStellarReplyStrList, which * kReplyWordings + responseRandom + 1);
@@ -1750,22 +1555,12 @@ void LoadStellarResponse(short which)
 #define kMaxCaptureOdds         75
 #define kOddsJitter             11
 #define kOddsJitterMid          5
-#if NOVA_VER <= 10000
-#define kPlunderCrewFactor      8.0
-#else
 #define kPlunderCrewFactor      10.0
-#endif
 
-#if TARGET_OS_MAC
-#define ShowPlunderMessage(text) \
-    (DisplayComm((char *)text, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0), RefreshSAT())
-#else
 #define ShowPlunderMessage(text) \
     DisplayComm((char *)text, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0)
-#endif
 
 // FUNCTION: EVNOVA 0x00482940
-// MAC: _DoPlunderDialog i386 0x0009302b ppc 0x0009ef7c
 void DoPlunderDialog(void)
 {
     short pers;
@@ -1798,22 +1593,14 @@ void DoPlunderDialog(void)
             count = 0;
             for (i = 0; i < kMaxOutfits; i++) {
                 if (outfitSystem[i].itemClass == personData[pers].grantClass
-#if NOVA_VER <= 10003
-                    && !HasMaxOfItem(i, 0))
-#else
                     && !HasMaxOfItem(i, 0, 0))
-#endif
                     count++;
             }
             if (count > 0) {
                 do {
                     i = Rand(kMaxOutfits);
                 } while (outfitSystem[i].itemClass != personData[pers].grantClass
-#if NOVA_VER <= 10003
-                         || HasMaxOfItem(i, 0));
-#else
                          || HasMaxOfItem(i, 0, 0));
-#endif
                 qty = (Rand(51) + 50) * personData[pers].grantCount / 100.0;
                 if (qty <= 0)
                     qty = 1;
@@ -1858,9 +1645,7 @@ void DoPlunderDialog(void)
     }
 
     ShowTheCursor();
-#if TARGET_OS_MAC || NOVA_VER > 10006
     plunderDialog = NULL;
-#endif
     plunderDialog = GetNewDialog(kPlunderDlogID, PlunderDialogUpdate, PlunderFilter);
     if (plunderDialog == NULL)
         return;
@@ -1971,9 +1756,7 @@ void DoPlunderDialog(void)
             PlunderDialogUpdate();
             ShipStatsToSystemInfo();
             found = -1;
-#if NOVA_VER > 10003
             if (salvageAmmoType != -1)
-#endif
                 for (i = 0; i < kMaxOutfits; i++) {
                     if (outfitSystem[i].modType[0] == kOutfModAmmo
                         && salvageAmmoType == outfitSystem[i].modVal[0]) {
@@ -1981,17 +1764,11 @@ void DoPlunderDialog(void)
                         break;
                     }
                 }
-#if NOVA_VER <= 10003
-            if (found != -1 && salvageAmmoType != -1) {
-#else
             if (found != -1) {
-#endif
                 qty = 0;
                 for (;;) {
                     if (ShipFreeMass() < outfitSystem[found].mass || qty >= salvageAmmoQty
-#if NOVA_VER > 10003
                         || HasMaxOfItem(found, 0, 0) != 0
-#endif
                        )
                         break;
                     shipData->weap[salvageAmmoType].ammo++;
@@ -2047,7 +1824,6 @@ void DoPlunderDialog(void)
                     else
                         DisplayComm((char *)fuelString[kFuelAllTaken], kCommFrames, 0,
                                     kCommTextSize, &rgbWhite, 0, 0);
-                    RefreshBehindDialog();
                 } else {
                     ShowPlunderMessage(fuelString[kFuelCannotStore]);
                 }
@@ -2067,13 +1843,7 @@ void DoPlunderDialog(void)
             if (shipData[shipData->targetShip].govt != -1
                 && (govtData[shipData[shipData->targetShip].govt].flags & kGovtAlwaysDisabled) != 0)
                 captureOdds = -1;
-#if NOVA_VER <= 10000
-            if (shipClass[shipData->type].crew <= 0)
-                captureOdds = -1;
-            if ((Rand(100) <= captureOdds * gameIsRegistered || cheatsActive != 0)
-#else
             if ((Rand(100) <= captureOdds || cheatsActive != 0)
-#endif
                 && captureOdds > 0) {
                 if (Rand(10) == 0) {
                     done = 1;
@@ -2086,14 +1856,10 @@ void DoPlunderDialog(void)
                 } else {
                     PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
                     if (CanHireEscorts()) {
-#if NOVA_VER <= 10000
-                        assigned = DoCapturedShipAssignmentDialog();
-#else
                         if (shipClass[shipData->type].crew > 0)
                             assigned = DoCapturedShipAssignmentDialog();
                         else
                             assigned = 0;
-#endif
                         if (assigned) {
                             done = 1;
                             GetIndString(text, kGameStrList, kStrRenameCapturedShip);
@@ -2140,9 +1906,7 @@ void DoPlunderDialog(void)
                             shipData[shipData->targetShip].targetShip = -1;
                             shipData[shipData->targetShip].sellOnLanding = 0;
                             shipData[shipData->targetShip].upgradeOnLanding = 0;
-#if NOVA_VER > 10000
                             shipData[shipData->targetShip].fuelRegenState = -1;
-#endif
                             AISetup(&shipData[shipData->targetShip]);
                             AIShipCapturedByPlayer(&shipData[shipData->targetShip]);
                             for (i = 0; i < kJamTypes; i++)
@@ -2181,12 +1945,10 @@ void DoPlunderDialog(void)
     DisposeDialogNoFlash(plunderDialog);
     plunderDialog = NULL;
     SWSetPortToWindow(gSpriteWorld);
-    RefreshBehindDialog();
     ResetPlayerPrecalcedValues();
 }
 
 /* unused */
-// MAC: _EvalPlayerStudliness i386 0x00092190 ppc 0x0009ddf0
 void EvalPlayerStudliness(void)
 {
     ShipObj *ship;
@@ -2206,7 +1968,6 @@ void EvalPlayerStudliness(void)
 }
 
 // FUNCTION: EVNOVA 0x00484230
-// MAC: _SetPlunderValues i386 0x00092219 ppc 0x0009debc
 void SetPlunderValues(void)
 {
     short count;
@@ -2214,13 +1975,8 @@ void SetPlunderValues(void)
     short n;
     short i;
     short j;
-#if NOVA_VER <= 10006
-    short strength;
-    short crew;
-#else
     int32_t strength;
     int32_t crew;
-#endif
     Boolean ok;
 
     if (shipData[shipData->targetShip].dude != -1)
@@ -2248,14 +2004,7 @@ void SetPlunderValues(void)
     if (salvageCredits <= 0)
         salvageCredits = -1;
 
-#if NOVA_VER <= 10000
-    if ((shipClass[shipData[shipData->targetShip].type].flags3 & kShipScoopsDebris) != 0) {
-        salvageType = kCargoIndustrial;
-        salvageQty = shipData[shipData->targetShip].cargo[kCargoIndustrial];
-    } else if ((flags & (0xffff & ~kDudeCarriesMoney)) != 0) {
-#else
     if ((flags & (0xffff & ~kDudeCarriesMoney)) != 0) { /* BUG: kDudeCargoMask is meant: hangs when no cargo flag is set */
-#endif
         ok = 0;
         while (!ok) {
             salvageType = Rand(7); /* 6 is no cargo: drawn again */
@@ -2283,19 +2032,15 @@ void SetPlunderValues(void)
     } else {
         salvageType = -1;
     }
-#if NOVA_VER > 10000
     if (salvageQty <= 0)
         salvageType = -1;
     if (salvageType == -1)
         salvageQty = 0;
-#endif
 
     count = 0;
     for (i = 0; i < kMaxWeapTypes; i++) {
         if (shipData[shipData->targetShip].weap[i].ammo > 0
-#if NOVA_VER > 10004
             && weaponStats[i].guidance != kGuidanceBay
-#endif
             && PlayerCanUseAmmoType(i))
             count++;
     }
@@ -2303,9 +2048,7 @@ void SetPlunderValues(void)
         for (;;) {
             n = Rand(kMaxWeapTypes);
             if (shipData[shipData->targetShip].weap[n].ammo > 0
-#if NOVA_VER > 10004
                 && weaponStats[n].guidance != kGuidanceBay
-#endif
                 && PlayerCanUseAmmoType(n)) {
                 salvageAmmoType = n;
                 salvageAmmoQty = shipData[shipData->targetShip].weap[n].ammo;
@@ -2355,43 +2098,32 @@ void SetPlunderValues(void)
     if (captureOdds > kMaxCaptureOdds)
         captureOdds = kMaxCaptureOdds;
 
-#if NOVA_VER > 10004
     if (shipData[shipData->targetShip].govt != -1
         && (govtData[shipData[shipData->targetShip].govt].flags & kGovtAlwaysDisabled) != 0)
         captureOdds = 0;
-#endif
-#if NOVA_VER <= 10000
-    if (shipClass[shipData->type].crew <= 0)
-        captureOdds = 0;
-#else
     if (!IS_REGISTERED())
         captureOdds = 0;
-#endif
-#if NOVA_VER > 10001
     if (!CanHireEscorts())
         captureOdds = 0;
-#endif
 }
 
 // FUNCTION: EVNOVA 0x00484c20
-// MAC: _PlunderFilter i386 0x00092f20 ppc 0x0009ee40
-pascal Boolean PlunderFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean PlunderFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
 
     if (ev->what == kKeyDown) {
-        FilterKey key;
+        int key;
 
-        key = FilterKeyOf(ev);
+        key = ev->message & charCodeMask;
         if (IsDoneKey(key)) {
             *itemHit = kPlunderAbortItem;
             return 1;
         }
     }
     if (ev->what == kMouseDown) {
-        CopyPoint(where, ev->where);
-        GlobalToLocal(&where);
+        where = ev->where;
         PlunderDialogUpdate();
         button = TrackPlunderButtons(where);
         if (button == 0) {
@@ -2422,15 +2154,12 @@ pascal Boolean PlunderFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(plunderDialog));
         PlunderDialogUpdate();
-        EndUpdate(GetDialogWindow(plunderDialog));
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x00484d30
-// MAC: _PlunderDialogUpdate i386 0x000928b4 ppc 0x0009e884
 void PlunderDialogUpdate(void)
 {
     short itemType;
@@ -2438,21 +2167,17 @@ void PlunderDialogUpdate(void)
     Rect bounds;
     Rect box;
     unsigned char text[256];
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    int i;
-#else
     short i;
-#endif
     short j;
     Boolean found;
 
     SetGWorldContainer(&loadPort);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    ForeColor(blackColor);
-    PaintDialogBackground(plunderDialog, plunderBackgroundPic, &bounds);
-    GetDialogItemRect(plunderDialog, kPlunderTextItem, &itemType, &item, &box);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
+    PaintDialogBackground(plunderDialog, plunderBackgroundPic);
+    GetDialogItem(plunderDialog, kPlunderTextItem, &itemType, &item, &box);
+    RGBForeColor(blackColor);
     PaintRect(&box);
     RGBForeColor(&rgbLightGrey);
     MoveTo(box.left, box.top + 12);
@@ -2466,22 +2191,22 @@ void PlunderDialogUpdate(void)
         text[1] = toupper(text[1]);
     }
     DrawString(text);
-    DrawLiteral(":");
+    DrawString("\p:");
     MoveTo(box.left, box.top + 56);
     DrawIndString(kGameStrList, kStrAmmoColon);
     MoveTo(box.left + 50, box.top + 28);
     if (salvageType != -1) {
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         NumToString(salvageQty, text);
         DrawString(text);
-        DrawLiteral(" ");
+        DrawString("\p ");
         if (salvageQty > 1)
             DrawString(tonsString);
         else
             DrawString(tonString);
-        DrawLiteral(" ");
+        DrawString("\p ");
         DrawIndString(kGameStrList, kStrOf);
-        DrawLiteral(" ");
+        DrawString("\p ");
         DrawString(lcCargoName[salvageType]);
     } else {
         RGBForeColor(&rgbMedGrey);
@@ -2489,7 +2214,7 @@ void PlunderDialogUpdate(void)
     }
     MoveTo(box.left + 50, box.top + 42);
     if (salvageCredits > 0) {
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         DrawCommaNumber(salvageCredits);
     } else {
         RGBForeColor(&rgbMedGrey);
@@ -2497,10 +2222,10 @@ void PlunderDialogUpdate(void)
     }
     MoveTo(box.left + 50, box.top + 56);
     if (salvageAmmoType != -1) {
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         NumToString(salvageAmmoQty, text);
         DrawString(text);
-        DrawLiteral(" ");
+        DrawString("\p ");
         found = 0;
         for (i = 0; i < kMaxOutfits; i++) {
             for (j = 0; j < kOutfMods; j++) {
@@ -2526,7 +2251,7 @@ void PlunderDialogUpdate(void)
     DrawString(fuelString[kFuelEnergyLabel]);
     MoveTo(box.left + 50, box.top + 70);
     if (salvageFuelQty > 0) {
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         DrawCommaNumber(salvageFuelQty);
     } else {
         RGBForeColor(&rgbMedGrey);
@@ -2536,23 +2261,21 @@ void PlunderDialogUpdate(void)
     RGBForeColor(&rgbLightGrey);
     DrawIndString(kGameStrList, kStrCaptureOdds);
     MoveTo(box.left + 195, box.top + 70);
-    ForeColor(whiteColor);
+    RGBForeColor(whiteColor);
     NumToString(captureOdds, text);
     DrawString(text);
-    DrawLiteral("%");
-#if NOVA_VER > 10000
+    DrawString("\p%");
     if (!IS_REGISTERED()) {
-        DrawLiteral("  (");
+        DrawString("\p  (");
         DrawIndString(kNagStrList, kStrUnregistered);
-        DrawLiteral(")");
+        DrawString("\p)");
     }
-#endif
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     DrawPlunderButtons(-1);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(plunderDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(plunderDialog, GetWindowVisRgn(FrontWindow(plunderDialog)), &bounds);
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(plunderDialog, GetCWindowVisRgn(FrontWindow(plunderDialog)));
 }
 
 /* the escort dialog uses the comm dialog's globals */
@@ -2568,7 +2291,6 @@ void PlunderDialogUpdate(void)
 #define kEscortInfoItem         12
 
 // FUNCTION: EVNOVA 0x004853a0
-// MAC: _DoEscortDialog i386 0x000951ee ppc 0x000a0eb4
 void DoEscortDialog(ShipObj *ship)
 {
     short itemHit;
@@ -2580,11 +2302,7 @@ void DoEscortDialog(ShipObj *ship)
     commShip = ship;
     pstrcpy(shipClassStr, shipCommNames[commShip->type]);
     PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
-#if NOVA_VER <= 10000
-    commShipPic = GetPicture(shipClass[commShip->type].spriteIndex + kShipyardPictBase);
-#else
     commShipPic = GetPicture(shipClass[commShip->type].shipyardPictID);
-#endif
     ShowTheCursor();
 
     commDialog = NULL;
@@ -2600,15 +2318,10 @@ void DoEscortDialog(ShipObj *ship)
     if (commShip->hired == 0)
         canSellEscort = 1;
 
-#if NOVA_VER <= 10000
-    if (shipClass[commShip->type].upgradeTo != -1)
-        canUpgradeEscort = 1;
-#else
     if (shipClass[commShip->type].upgradeTo >= 0 && shipClass[commShip->type].upgradeTo < kMaxShipTypes) {
         if (EvalMissionBitTestString(shipClass[shipClass[commShip->type].upgradeTo].availability))
             canUpgradeEscort = 1;
     }
-#endif
 
     done = 0;
     commDialogMode = kCommModeEscort;
@@ -2659,13 +2372,8 @@ void DoEscortDialog(ShipObj *ship)
     } while (!done);
 
     if (commShipPic != NULL) {
-#if TARGET_OS_MAC
-        HPurge((Handle)commShipPic);
-#endif
         QDReleaseResource(commShipPic);
-#if NOVA_VER > 10008
         commShipPic = NULL;
-#endif
     }
 
     PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
@@ -2688,49 +2396,42 @@ void DoEscortDialog(ShipObj *ship)
         commBackgroundPic = NULL;
     }
     SWSetPortToWindow(gSpriteWorld);
-    RefreshBehindDialog();
 }
 
 // FUNCTION: EVNOVA 0x00485840
-// MAC: _EscortFilter i386 0x000950e9 ppc 0x000a0d7c
-pascal Boolean EscortFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean EscortFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
 
     if (ev->what == kKeyDown) {
-        FilterKey key;
+        int key;
 
-        key = FilterKeyOf(ev);
+        key = ev->message & charCodeMask;
         if (IsDoneKey(key)) {
             *itemHit = kEscortCloseItem;
             return 1;
         }
-#if NOVA_VER > 10004
-#if NOVA_VER <= 10010
         key = tolower(key);
-#endif
-        if (key == kUKey) {
+        if (key == 'u') {
             *itemHit = kEscortUpgradeItem;
             return 1;
         }
-        if (key == kSKey) {
+        if (key == 's') {
             *itemHit = kEscortSellItem;
             return 1;
         }
-        if (key == kRKey) {
+        if (key == 'r') {
             *itemHit = kEscortReleaseItem;
             return 1;
         }
-        if (key == kCKey) {
+        if (key == 'c') {
             *itemHit = kEscortCloseItem;
             return 1;
         }
-#endif
     }
     if (ev->what == kMouseDown) {
         where = ev->where;
-        GlobalToLocal(&where);
         EscortDialogUpdate();
         button = TrackEscortButtons(where);
         if (button == 0) {
@@ -2753,37 +2454,31 @@ pascal Boolean EscortFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(commDialog));
         EscortDialogUpdate();
-        EndUpdate(GetDialogWindow(commDialog));
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x00485970
-// MAC: _EscortDialogUpdate i386 0x00094a1b ppc 0x000a06c0
 void EscortDialogUpdate(void)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Rect bounds;
-#endif
     Rect box;
     short itemType;
     Handle item;
     unsigned char text[256];
 
     SetGWorldContainer(&loadPort);
-    ForeColor(blackColor);
-    PaintDialogBackground(commDialog, commBackgroundPic, &bounds);
+    RGBForeColor(blackColor);
+    PaintDialogBackground(commDialog, commBackgroundPic);
     DrawEscortButtons(-1);
-    GetDialogItemRect(commDialog, kEscortPictItem, &itemType, &item, &box);
-    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(commDialog)))) {
-        ForeColor(blackColor);
+    GetDialogItem(commDialog, kEscortPictItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetCWindowVisRgn(FrontWindow(commDialog)))) {
+        RGBForeColor(blackColor);
         DrawPicHandle(commShipPic, &box);
     }
-    GetDialogItemRect(commDialog, kEscortInfoItem, &itemType, &item, &box);
-    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(commDialog)))) {
-        ForeColor(blackColor);
+    GetDialogItem(commDialog, kEscortInfoItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetCWindowVisRgn(FrontWindow(commDialog)))) {
+        RGBForeColor(blackColor);
         PaintRect(&box);
         RGBForeColor(&rgbMedGrey);
         TextFont(smallTextFont);
@@ -2793,8 +2488,8 @@ void EscortDialogUpdate(void)
             DrawIndString(kGameStrList, kStrHiredEscort);
         else
             DrawIndString(kGameStrList, kStrCapturedEscort);
-        DrawLiteral(":");
-        ForeColor(whiteColor);
+        DrawString("\p:");
+        RGBForeColor(whiteColor);
         MoveTo(box.left + 3, box.top + 27);
         DrawString(shipClassStr);
         pstrcpy(text, shipClass[commShip->type].subtitle);
@@ -2802,11 +2497,11 @@ void EscortDialogUpdate(void)
             MoveTo(box.left + 3, box.top + 41);
             DrawString(text);
         }
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
     }
-    GetDialogItemRect(commDialog, kEscortTextItem, &itemType, &item, &box);
-    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(commDialog)))) {
-        ForeColor(blackColor);
+    GetDialogItem(commDialog, kEscortTextItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetCWindowVisRgn(FrontWindow(commDialog)))) {
+        RGBForeColor(blackColor);
         PaintRect(&box);
         TextFont(smallTextFont);
         TextSize(smallTextSize);
@@ -2818,11 +2513,11 @@ void EscortDialogUpdate(void)
             } else {
                 RGBForeColor(&rgbMedGrey);
                 DrawIndString(kGameStrList, kStrUpgradeCost);
-                DrawLiteral(" ");
+                DrawString("\p ");
                 MoveTo(box.left + 70, box.top + 12);
-                ForeColor(whiteColor);
+                RGBForeColor(whiteColor);
                 DrawCommaNumber(shipClass[commShip->type].escUpgradeCost);
-                DrawLiteral(" ");
+                DrawString("\p ");
                 if (shipClass[commShip->type].escUpgradeCost == 1)
                     DrawString(creditString);
                 else
@@ -2840,11 +2535,11 @@ void EscortDialogUpdate(void)
             } else {
                 RGBForeColor(&rgbMedGrey);
                 DrawIndString(kGameStrList, kStrSellPrice);
-                DrawLiteral(" ");
+                DrawString("\p ");
                 MoveTo(box.left + 70, box.top + 28);
-                ForeColor(whiteColor);
+                RGBForeColor(whiteColor);
                 DrawCommaNumber(shipClass[commShip->type].tradeIn);
-                DrawLiteral(" ");
+                DrawString("\p ");
                 if (shipClass[commShip->type].tradeIn == 1)
                     DrawString(creditString);
                 else
@@ -2855,21 +2550,21 @@ void EscortDialogUpdate(void)
             MoveTo(box.left, box.top + 42);
             RGBForeColor(&rgbMedGrey);
             DrawIndString(kGameStrList, kStrPay);
-            DrawLiteral(" ");
+            DrawString("\p ");
             MoveTo(box.left + 30, box.top + 42);
-            ForeColor(whiteColor);
+            RGBForeColor(whiteColor);
             DrawCommaNumber(shipClass[commShip->type].cost * 0.01);
-            DrawLiteral(" ");
+            DrawString("\p ");
             if (shipClass[commShip->type].cost * 0.01 == 1.0)
                 DrawString(creditString);
             else
                 DrawString(creditsString);
-            DrawLiteral(" ");
+            DrawString("\p ");
             DrawIndString(kGameStrList, kStrPerDay);
         }
     }
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(commDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(commDialog, GetWindowVisRgn(FrontWindow(commDialog)), &bounds);
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(commDialog, GetCWindowVisRgn(FrontWindow(commDialog)));
 }

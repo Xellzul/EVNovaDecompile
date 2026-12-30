@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
 /* data globals that no other file defines */
 #include "macport.h"
 #include "gametypes.h"
@@ -8,7 +7,6 @@
 #include "burgerchan.h"
 #include "burgerddraw.h"
 #include "reggiesession.h"
-#include "crashlog.h"
 #include "render.h"
 #include "ships.h"
 #include "game.h"
@@ -18,21 +16,18 @@
 #include "gameutil.h"
 #include "missions.h"
 #include "stellar.h"
-#include "cefix.h"
+
+extern "C" {
 
 void *Win95MainWindow;
 int gDisableUpdatesMode;
 uint32_t ScreenWidth;
 uint32_t ScreenHeight;
 uint32_t VideoWidth;
-SpriteRec *gSWCurrentSpriteBeingDrawn;
+SpriteRec *gSWCurrentSpriteBeingDrawn; /* 0x00870da8 */
 char gNeedUpdateFlag;
 
-#if NOVA_VER <= 10006 /* no portcolors.c there: InitColors sets the two */
-RGBColor rgbRed;
-RGBColor rgbCyan;
-#endif
-Word8 ResourceJustLoaded;
+Word8 ResourceJustLoaded; /* 0x00870e11 */
 
 /* COMMON data of BurgerLib members the exe links: no live code reads it, the link keeps it. */
 #define kJoystickCount  4
@@ -75,12 +70,7 @@ Word DebugTraceFlag;
 Word32 MasterRezHeader[9];
 
 /* COMMON cells of the exe that no code reads */
-#if NOVA_VER > 10006
 void *gNT_LookupCache;
 void *BurgerSndGameApp;
-#endif
 
-#if NOVA_VER <= 10006
-unsigned char spareByte20; /* V106 stand-in: only the size and the place are known */
-int32_t unused30; /* V106 stand-in: only the size and the place are known */
-#endif
+}

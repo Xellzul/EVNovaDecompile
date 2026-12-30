@@ -3,54 +3,13 @@
 #include "int32.h"
 #include "gameconst.h"
 
-/* the C++-linkage declarations of the win build's C++ files; the mac build is C only */
-#if defined(__MWERKS__) && !TARGET_OS_MAC
-#define EXTERN_CPP_BEGIN extern "C++" {
-#define EXTERN_CPP_END }
-#define EXTERN_C_BEGIN extern "C" {
-#define EXTERN_C_END }
-#else
-#define EXTERN_CPP_BEGIN
-#define EXTERN_CPP_END
-#define EXTERN_C_BEGIN
-#define EXTERN_C_END
-#endif
-
-/* the Toolbox flag type: the port's is signed, Carbon's unsigned char */
-#if !TARGET_OS_MAC
+/* signed; the Toolbox's own is unsigned */
 typedef char Boolean;
-#endif
-/* what a yes-or-no helper returns: an int in the first Windows port, a byte everywhere else */
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-typedef int Bool;
-#else
-typedef unsigned char Bool;
-#endif
-
-/* the calling convention of the Toolbox's own calls and callbacks: another one on the 68k alone */
-#if !TARGET_OS_MAC
-#define pascal
-#endif
-#define SW_FUNC pascal /* SpriteWorld's word for it */
-#define SW_68K TARGET_CPU_68K
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* points, strings, dates, colours and rectangles */
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#pragma pack(push, 1)
-#endif
 
 typedef struct FloatPoint {
     float                  x;
     float                  y;
 } FloatPoint;
-
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#pragma pack(pop)
-#endif
 
 typedef struct ShortPoint {
     short                  h;
@@ -64,40 +23,13 @@ typedef struct AnimDelta {
     short                  height;
 } AnimDelta;
 
-#if !TARGET_OS_MAC
 typedef unsigned char Str255[256];
 typedef unsigned char Str15[16];
-#endif
-
-typedef struct MStr63 {
-    char c[63];
-} MStr63;
-
-typedef struct MStr64 {
-    char c[64];
-} MStr64;
-
-typedef struct MStr252 {
-    char c[252];
-} MStr252;
-
-typedef struct MStr254 {
-    char c[254];
-} MStr254;
-
-typedef struct MStr255 {
-    char c[0xff];
-} MStr255;
-
-typedef struct MStr256 {
-    char c[256];
-} MStr256;
 
 typedef struct StringListRec {
     unsigned short count;
 } StringListRec;
 
-#if !TARGET_OS_MAC
 typedef struct UnsignedWide {
     uint32_t          lo;
     uint32_t          hi;
@@ -112,32 +44,9 @@ typedef struct DateTimeRec {
     short                  second;
     short                  dayOfWeek;
 } DateTimeRec;
-#endif
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-typedef struct IntRect {
-    int left;
-    int top;
-    int right;
-    int bottom;
-} IntRect;
-
-/* the game's clock: BurgerLib's TimeDate_t with DateTimeRec's names */
-typedef struct GameDate {
-    unsigned int   year;
-    unsigned short milliseconds;
-    unsigned char  month;
-    unsigned char  day;
-    unsigned char  dayOfWeek;
-    unsigned char  hour;
-    unsigned char  minute;
-    unsigned char  second;
-} GameDate;
-#else
 typedef DateTimeRec GameDate;
-#endif
 
-#if !TARGET_OS_MAC
 #pragma options align=packed
 typedef struct RGBColor {
     unsigned short         red;
@@ -152,16 +61,13 @@ typedef struct Rect {
     short                  right;
 } Rect;
 #pragma options align=reset
-#endif
 
 typedef struct UpdateRectStruct {
     Rect                   updateRect;
     struct UpdateRectStruct *nextRectStructP;
 } UpdateRectStruct, *UpdateRectStructPtr;
 
-#if !TARGET_OS_MAC
 typedef struct DialogRecord *DialogPtr;
-#endif
 
 /* the resource files' tables */
 typedef struct ResRecord {
@@ -192,19 +98,12 @@ typedef struct RezHeader_t {
     uint32_t          typeCount;
 } RezHeader_t;
 
-#if !TARGET_OS_MAC
 typedef struct Image_t *PicHandle;
-#endif
 
 typedef struct PictCacheSlot {
     short picID;
     uint32_t stamp;
 } PictCacheSlot;
-
-/* the game's records; win 1.0.6 packs them */
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#pragma options align=packed
-#endif
 
 typedef struct StarSlot {
     struct SpriteRec       *sprite;
@@ -388,9 +287,7 @@ typedef struct WeapRecord {
     float                  partVel[kPartShades];
     float                  hitPartVel;
     float                  guidedTurn;           /* degrees a frame */
-#if NOVA_VER > 10004
     float                  totalRange;           /* pixels, submunitions included */
-#endif
     short                  particles;
     short                  partLifeMin;
     short                  partLifeMax;
@@ -442,9 +339,6 @@ typedef struct RoidRecord {
 
 /* the live preferences; PrefsRecord is their file image */
 typedef struct Settings {
-#if NOVA_VER > 10010
-    int32_t reserved; /* stand-in: only the size and the place are known */
-#endif
     Boolean introMusic;
     Boolean voicesOn;
     Boolean clipping;
@@ -461,16 +355,10 @@ typedef struct Settings {
     unsigned char runningLights;
     Boolean ambientSounds;
     unsigned char showMapBorders;
-#if NOVA_VER > 10000
     Boolean noHyperGamma;
     Boolean noVersionCheck;
-#endif
     short volume;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    unsigned char gamma;
-#elif !TARGET_OS_MAC || NOVA_VER > 10010
     short gamma;
-#endif
 } Settings;
 
 #pragma options align=packed
@@ -494,19 +382,14 @@ typedef struct PrefsRecord {
     short parallaxStars;
     short planetSounds;
     short showInfluence;
-#if NOVA_VER > 10000
     short noHyperGamma;
     short noVersionCheck;
-#endif
-#if !TARGET_OS_MAC
     short gamma;
     short reserved[7];
-#else
-    short reserved[8];
-#endif
 } PrefsRecord;
 #pragma options align=reset
 
+/* how far an accepted mission is */
 typedef struct MissionState {
     Boolean                active;
     Boolean                travelObjComplete;
@@ -516,13 +399,7 @@ typedef struct MissionState {
     DateTimeRec            dueDate;
 } MissionState;
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#pragma options align=reset
-#endif
-
-#if !TARGET_OS_MAC
 #pragma options align=packed
-#endif
 
 /* an accepted mission, misnIndex says which; the pilot file holds sixteen */
 typedef struct MissionRecord {
@@ -590,9 +467,7 @@ typedef struct MissionRecord {
     char                   name[256];
 } MissionRecord;
 
-#if !TARGET_OS_MAC
 #pragma options align=reset
-#endif
 
 /* an offerable mission */
 typedef struct MissionAvailRec {
@@ -696,10 +571,10 @@ enum {
     kBet1000ButtonLabel,
     kBet5000ButtonLabel,
     kMissionBBSButtonLabel,
-    kMinusButtonLabel,      /* "-" */
+    kMinusButtonLabel,         /* "-" */
     kPlusButtonLabel,
     kScrollUpButtonLabel,      /* "^" */
-    kScrollDownButtonLabel,      /* "&" */
+    kScrollDownButtonLabel,    /* "&" */
     kCloseChannelButtonLabel,
     kGreetingsButtonLabel,
     kRequestAssistButtonLabel,
@@ -719,7 +594,7 @@ enum {
     kCargoButtonLabel,
     kExtrasButtonLabel,
     kHonorsButtonLabel,
-    kPlunderCargoButtonLabel,      /* "Cargo", the plunder dialog's */
+    kPlunderCargoButtonLabel,  /* "Cargo", the plunder dialog's */
     kCreditsButtonLabel,
     kAmmoButtonLabel,
     kEnergyButtonLabel,
@@ -740,9 +615,7 @@ enum {
     kHelpButtonLabel,
     kBetButtonLabel,
     kFindButtonLabel,
-#if NOVA_VER > 10000
     kJettisonButtonLabel,
-#endif
     kButtonLabelCount
 };
 
@@ -752,8 +625,6 @@ enum {
 #define kButtonPicture              (-3)
 
 /* the game's state */
-#pragma cplusplus on
-EXTERN_CPP_BEGIN
 extern MapScroll mapScroll;
 extern unsigned char hypergateMapMode;
 extern ShortPoint menuButtonPos[];
@@ -796,11 +667,5 @@ extern unsigned char shipHelpRequests[kHelpCount][256];
 extern unsigned char buttonLabel[kButtonLabelCount][256];
 extern char datePrefix[16];
 extern char dateSuffix[16];
-EXTERN_CPP_END
-#pragma cplusplus reset
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the port's events and QuickDraw state calls, and the fill under PaintRect and EraseRect */
 #include <stddef.h>
 
@@ -7,7 +6,6 @@
 #include "render.h"
 #include "spriteworld.h"
 #include "dialogs.h"
-#include "cefix.h"
 
 CGrafPtr CurrentGrafPort; /* 0x00870064 */
 
@@ -67,14 +65,9 @@ void TextFont(short font)
 // FUNCTION: EVNOVA 0x004b6920
 void TextSize(short size)
 {
-#ifdef CEFIX /* F12.82 */
-    /* CE bug: a crash without a current port; in play there always is one */
-    CurrentGrafPort->txSize = CE_Scale(size);
-#else
     if (CurrentGrafPort == NULL)
         return;
     CurrentGrafPort->txSize = size;
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004b6940
@@ -84,18 +77,6 @@ void TextFace(short face)
         return;
     CurrentGrafPort->txFace = face;
 }
-
-#if NOVA_VER <= 10006
-/* the same as DrawIndString */
-// WIN106: 0x004d5b80
-void DrawIndStr(short strListID, short index)
-{
-    Str255 str;
-
-    GetIndString(str, strListID, index);
-    DrawString(str);
-}
-#endif
 
 // FUNCTION: EVNOVA 0x004b6960
 int32_t Color2Index(const RGBColor *color)
@@ -133,9 +114,6 @@ void FillRectWithColor(const Rect *r, const RGBColor *color)
     unsigned char bb;
     uint32_t pixel;
     int32_t w;
-#if NOVA_VER <= 10006
-    Rect box;
-#else
     short top;
     short portTop;
     short left;
@@ -144,23 +122,9 @@ void FillRectWithColor(const Rect *r, const RGBColor *color)
     short right;
     short portRight;
     short portLeft;
-#endif
 
     if (r == NULL)
         return;
-#if NOVA_VER <= 10006
-    box = *r;
-    if (box.top < CurrentGrafPort->pix.bounds.top)
-        box.top = CurrentGrafPort->pix.bounds.top;
-    if (box.left < CurrentGrafPort->pix.bounds.left)
-        box.left = CurrentGrafPort->pix.bounds.left;
-    if (box.bottom > CurrentGrafPort->pix.bounds.bottom)
-        box.bottom = CurrentGrafPort->pix.bounds.bottom;
-    if (box.right > CurrentGrafPort->pix.bounds.right)
-        box.right = CurrentGrafPort->pix.bounds.right;
-    height = box.bottom - box.top;
-    width = box.right - box.left;
-#else
     top = r->top;
     left = r->left;
     bottom = r->bottom;
@@ -179,17 +143,12 @@ void FillRectWithColor(const Rect *r, const RGBColor *color)
         right = portRight;
     height = bottom - top;
     width = right - left;
-#endif
     if (height <= 0 || width <= 0)
         return;
     rowBytes = CurrentGrafPort->pix.image.RowBytes;
     depth = CurrentGrafPort->pix.pixelSize;
     dst = CurrentGrafPort->pix.image.ImagePtr +
-#if NOVA_VER <= 10006
-          box.top * rowBytes + box.left * depth / 8;
-#else
           (top - portTop) * rowBytes + (left - portLeft) * depth / 8;
-#endif
     rowBytes -= width * depth / 8;
     switch (depth) {
     case 8:

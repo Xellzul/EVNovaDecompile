@@ -1,10 +1,7 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* swaps a resource by a list of endianswap.h's kinds */
 #include "int32.h"
 #include "gametypes.h"
 #include "endianswap.h"
-
-EXTERN_C_BEGIN
 
 // FUNCTION: EVNOVA 0x004ce660
 void SwapEndianByDescriptor(unsigned char *data, unsigned short *desc)
@@ -61,5 +58,3 @@ void SwapEndianByDescriptor(unsigned char *data, unsigned short *desc)
         desc++;
     }
 }
-
-EXTERN_C_END

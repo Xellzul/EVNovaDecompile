@@ -1,14 +1,4 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
-/* setup.c -- SpriteWorld and sprite setup, loading, cleanup and game-state reset */
-#if NOVA_VER > 10010
-#define IMPLICIT_RESOURCEEXISTS
-#define IMPLICIT_SWGWORLDS
-#endif
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#define SW_LINEWIN(n) ((n) < 400 ? (n) - 21 : (n) < 500 ? (n) - 19 : (n))
-#elif NOVA_VER <= 10009
-#define SW_LINEWIN(n) ((n) - 2)
-#endif
+/* SpriteWorld and sprite setup, loading, cleanup and game-state reset */
 #include <math.h>
 #include <stddef.h>
 
@@ -21,7 +11,6 @@
 #include "crashlog.h"
 #include "spriteworld.h"
 #include "dialogs.h"
-#include "cefix.h"
 #include "shipobj.h"
 #include "resources.h"
 #include "space.h"
@@ -33,30 +22,12 @@
 #include "player.h"
 #include "ships.h"
 #include "sound.h"
-#if NOVA_VER <= 10001
-/* the file the sprite resources come from */
-extern short spriteInfoResFile;
-extern short spriteResFile;
-extern short oldResFile;
-#endif
-#if TARGET_OS_MAC
-#include "../mac/include/macengine.h"
-#endif
 
-/* the resource type names in the log lines: UTF-8 in 1.1.1, MacRoman before it */
-#if NOVA_VER > 10010
-#define kSpinTypeName "sp\xc3\xafn"
-#define kShanTypeName "sh\xc3\xa4n"
-#else
+/* the resource type names in the log lines, in MacRoman */
 #define kSpinTypeName "sp\x95n"
 #define kShanTypeName "sh\x8an"
-#endif
 
-#if TARGET_OS_MAC && NOVA_VER <= 10004
-#define kSmokeSets          8       /* and how many are loaded */
-#else
 #define kSmokeSets          2
-#endif
 #define kSmokeFrames        8
 
 /* spïn */
@@ -70,13 +41,13 @@ extern short oldResFile;
 #define kShotSpinBase       3000
 
 /* cicn */
-#define kSmokeCicnBase      1000
-#define kNavTargetCicnID    10000
-#define kWeapTargetCicnID   10008
-#define kRedMapArrowCicnID  15000
+#define kSmokeCicnBase       1000
+#define kNavTargetCicnID     10000
+#define kWeapTargetCicnID    10008
+#define kRedMapArrowCicnID   15000
 #define kGreenMapArrowCicnID 15001
-#define kAlertCicnID        18000
-#define kDoubleTimeCicnID   20000
+#define kAlertCicnID         18000
+#define kDoubleTimeCicnID    20000
 
 /* PICT, ppat */
 #define kTargetPictBase     3000
@@ -109,16 +80,7 @@ extern short oldResFile;
 /* kRuntimeErrorStrList: fatal errors */
 #define kSpriteWorldAlert   36
 #define kModeFailAlert      37
-#define kSmallScreenAlert   38      /* asks */
 #define kNoMemoryAlert      39
-#define kNeedsMacOSAlert    40
-#define kNeedsCarbonLibAlert 41
-#define kNeedsQuickTimeAlert 42
-#define kMonitorFailAlert   43
-#define kSetModeFailAlert   44
-#define kMonitorToolAlert   45
-#define kNoDepthAlert       46
-#define kSetDepthFailAlert  47
 
 /* kErrorStrList */
 #define kStrResNotFound     1
@@ -137,281 +99,6 @@ extern short oldResFile;
 #define kMinWidth           800
 #define kMinHeight          600
 
-#if TARGET_OS_MAC
-// MAC: _SetupToolbox i386 0x0001b389 ppc 0x0001f3f8
-void SetupToolbox(void)
-{
-    short i;
-
-#if !TARGET_API_MAC_CARBON
-    InitGraf(&qd.thePort);
-    InitFonts();
-    InitWindows();
-    InitMenus();
-    TEInit();
-    InitDialogs(NULL);
-#endif
-    InitCursor();
-    FlushEvents(everyEvent, 0);
-#if !TARGET_API_MAC_CARBON
-    MaxApplZone();
-    for (i = 0; i < 6; i++)
-        MoreMasters();
-#elif NOVA_VER <= 10010
-    for (i = 0; i < 6; i++)
-        MoreMasterPointers(64);
-#else
-    for (i = 0; i < 6; i++)
-        MoreMasterPointers(128);
-#endif
-    Rand(0);
-}
-#endif
-
-#if NOVA_VER > 10010
-/* 1.1.1's Bye repeats this */
-// MAC: _DestroySpriteWorld i386 0x000240a7 ppc 0x00028450
-void DestroySpriteWorld(void)
-{
-    int32_t i;
-    int32_t j;
-
-    SetPort(GetCWindowGrafPort(gWind));
-    DisposeButtons();
-    ShowTheMenuBar();
-
-    for (i = 0; i < kMaxShips; i++) {
-        if (shipData[i].sprite)
-            DisposeClonedSprite(&shipData[i].sprite);
-        if (shipData[i].altSprite)
-            DisposeClonedSprite(&shipData[i].altSprite);
-        if (shipData[i].glowSprite)
-            DisposeClonedSprite(&shipData[i].glowSprite);
-        if (shipData[i].lightSprite)
-            DisposeClonedSprite(&shipData[i].lightSprite);
-        if (shipData[i].weapSprite)
-            DisposeClonedSprite(&shipData[i].weapSprite);
-        if (shipData[i].shieldSprite)
-            DisposeClonedSprite(&shipData[i].shieldSprite);
-    }
-    for (i = 0; i < kMaxPods; i++) {
-        if (podData[i].sprite)
-            DisposeClonedSprite(&podData[i].sprite);
-    }
-    for (i = 0; i < kMaxShipTypes; i++) {
-        if (masterShipSprite[i])
-            SWDisposeSprite(&masterShipSprite[i]);
-        if (masterShipGlowSprite[i])
-            SWDisposeSprite(&masterShipGlowSprite[i]);
-        if (masterShipLightSprite[i])
-            SWDisposeSprite(&masterShipLightSprite[i]);
-        if (masterShipWeaponSprite[i])
-            SWDisposeSprite(&masterShipWeaponSprite[i]);
-        if (masterShipAltSprite[i])
-            SWDisposeSprite(&masterShipAltSprite[i]);
-        if (masterShipShieldSprite[i])
-            SWDisposeSprite(&masterShipShieldSprite[i]);
-        if (shipClass[i].frameAngles != NULL)
-            DeallocAPointer(shipClass[i].frameAngles);
-    }
-    for (i = 0; i < kStellarSprites; i++) {
-        if (stellarSprite[i] != NULL)
-            DeallocAPointer(stellarSprite[i]);
-    }
-    for (i = 0; i < kMasterStellarSprites; i++) {
-        if (masterStellarSprite[i] != NULL) {
-            if (masterStellarSprite[i]->frameArray != NULL) {
-                for (j = 0; j < masterStellarSprite[i]->numFrames; j++) {
-                    DeallocAPointer(masterStellarSprite[i]->frameArray[j]);
-                    masterStellarSprite[i]->frameArray[j] = NULL;
-                }
-                masterStellarSprite[i]->numFrames = 0;
-                DeallocAPointer(masterStellarSprite[i]->frameArray);
-                masterStellarSprite[i]->frameArray = NULL;
-            }
-            SWDisposeSprite(&masterStellarSprite[i]);
-        }
-    }
-    for (i = 0; i < kMaxExplods; i++) {
-        if (explodData[i].sprite)
-            DisposeClonedSprite(&explodData[i].sprite);
-    }
-    for (i = 0; i < kMaxExplodTypes; i++) {
-        if (masterExplodSprite[i])
-            SWDisposeSprite(&masterExplodSprite[i]);
-    }
-    for (i = 0; i < kMaxShots; i++) {
-        if (shotData[i].sprite)
-            DisposeClonedSprite(&shotData[i].sprite);
-    }
-    for (i = 0; i < kMaxWeapTypes; i++) {
-        if (masterShotSprite[i])
-            SWDisposeSprite(&masterShotSprite[i]);
-    }
-    for (i = 0; i < kMaxSmoke; i++) {
-        if (smokeData[i].sprite)
-            DisposeClonedSprite(&smokeData[i].sprite);
-    }
-    for (i = 0; i < kMaxSmokeSets; i++) {
-        if (masterSmokeSprite[i])
-            SWDisposeSprite(&masterSmokeSprite[i]);
-    }
-    for (i = 0; i < kMaxAsteroids; i++) {
-        if (asteroidData[i].sprite)
-            DisposeClonedSprite(&asteroidData[i].sprite);
-    }
-    for (i = 0; i < kMaxRoidTypes; i++) {
-        if (masterAsteroidSprite[i])
-            SWDisposeSprite(&masterAsteroidSprite[i]);
-    }
-    for (i = 0; i < kMainButtons; i++) {
-        if (menuButtonSprite[i])
-            SWDisposeSprite(&menuButtonSprite[i]);
-    }
-    if (menuRolloverSprite != NULL)
-        SWDisposeSprite(&menuRolloverSprite);
-    for (i = 0; i < kMaxBoxes; i++) {
-        if (boxData[i].sprite)
-            DisposeClonedSprite(&boxData[i].sprite);
-    }
-    for (i = 0; i < kBoxSprites; i++) {
-        if (masterBoxSprite[i])
-            SWDisposeSprite(&masterBoxSprite[i]);
-    }
-    for (i = 0; i < kMaxStars; i++) {
-        if (starData[i].sprite)
-            DisposeClonedSprite(&starData[i].sprite);
-    }
-    if (masterStarSprite != NULL)
-        SWDisposeSprite(&masterStarSprite);
-    if (alertSprite != NULL)
-        SWDisposeSprite(&alertSprite);
-    if (doubleTimeSprite != NULL)
-        SWDisposeSprite(&doubleTimeSprite);
-    if (cursorSprite != NULL)
-        SWDisposeSprite(&cursorSprite);
-    for (i = 0; i < kMaxNavTargets; i++) {
-        if (navTargetSprite[i])
-            DisposeClonedSprite(&navTargetSprite[i]);
-    }
-    for (i = 0; i < kMaxNavTargets; i++) {
-        if (weapTargetSprite[i])
-            DisposeClonedSprite(&weapTargetSprite[i]);
-    }
-    if (masterNavTargetSprite != NULL)
-        SWDisposeSprite(&masterNavTargetSprite);
-    if (masterWeapTargetSprite != NULL)
-        SWDisposeSprite(&masterWeapTargetSprite);
-    if (redMapArrow != NULL)
-        DisposeCIcon(redMapArrow);
-    if (greenMapArrow != NULL)
-        DisposeCIcon(greenMapArrow);
-
-    DisposeParticles();
-    SWDisposeFrame(&floatingMapFrame);
-    SWDisposeFrame(&floatingEscortMenuFrame);
-
-    if (gSpriteWorld->pixelDepth == 8)
-        Dispose8BitAlphaTable();
-    for (i = 0; i < kRadarStaticFrames; i++) {
-        if (staticPat[i] != NULL)
-            DisposePixPat(staticPat[i]);
-    }
-    for (i = 0; i < kMaxShipTypes; i++) {
-        if (targetInfoPic[i] != NULL) {
-            QDReleaseResource(targetInfoPic[i]);
-            targetInfoPic[i] = NULL;
-        }
-    }
-
-    if (shipLayer != NULL)
-        SWDisposeSpriteLayer(&shipLayer);
-    if (stellarLayer != NULL)
-        SWDisposeSpriteLayer(&stellarLayer);
-    if (explodLayer != NULL)
-        SWDisposeSpriteLayer(&explodLayer);
-    if (shotLayer != NULL)
-        SWDisposeSpriteLayer(&shotLayer);
-    if (guidedShotLayer != NULL)
-        SWDisposeSpriteLayer(&guidedShotLayer);
-    if (pointDefenseLayer != NULL)
-        SWDisposeSpriteLayer(&pointDefenseLayer);
-    if (targetLayer != NULL)
-        SWDisposeSpriteLayer(&targetLayer);
-    if (asteroidLayer != NULL)
-        SWDisposeSpriteLayer(&asteroidLayer);
-    if (smokeLayer != NULL)
-        SWDisposeSpriteLayer(&smokeLayer);
-    if (disabledShipLayer != NULL)
-        SWDisposeSpriteLayer(&disabledShipLayer);
-    if (escortLayer != NULL)
-        SWDisposeSpriteLayer(&escortLayer);
-    if (boxLayer != NULL)
-        SWDisposeSpriteLayer(&boxLayer);
-    if (starLayer != NULL)
-        SWDisposeSpriteLayer(&starLayer);
-    if (turretedShotLayer != NULL)
-        SWDisposeSpriteLayer(&turretedShotLayer);
-    if (gSpriteWorld != NULL) {
-        if (gSpriteWorld->deadSpriteLayerP != NULL)
-            SWDisposeSpriteLayer(&gSpriteWorld->deadSpriteLayerP);
-        SWDisposeFrame(&gSpriteWorld->backFrameP);
-        SWDisposeFrame(&gSpriteWorld->workFrameP);
-        SWDisposeFrame(&gSpriteWorld->extraBackFrameP);
-    }
-
-    if (gSpriteWorld != NULL)
-        DeallocAPointer(gSpriteWorld);
-    SWExitSpriteWorld();
-
-    DisposeGWorldContainer(&loadPort);
-    DisposeGWorldContainer(&statusOffPort);
-    if (tempRgn != NULL)
-        DisposeRgn(tempRgn);
-
-    DeallocAPointer(shipData);
-    DeallocAPointer(shotData);
-    DeallocAPointer(govtData);
-    DeallocAPointer(dudeData);
-    DeallocAPointer(beamData);
-    DeallocAPointer(stellarData);
-    DeallocAPointer(systemData);
-    DeallocAPointer(shipClass);
-    DeallocAPointer(weaponStats);
-    DeallocAPointer(explodData);
-    DeallocAPointer(explodType);
-    DeallocAPointer(smokeData);
-    DeallocAPointer(outfitSystem);
-    DeallocAPointer(personData);
-    DeallocAPointer(asteroidData);
-    DeallocAPointer(disasterData);
-    DeallocAPointer(nebulaData);
-    DeallocAPointer(fleetData);
-    DeallocAPointer(boxData);
-    DeallocAPointer(podData);
-    DeallocAPointer(junkData);
-    DeallocAPointer(cronEvent);
-    DeallocAPointer(rankData);
-    DeallocAPointer(starData);
-    DeallocAPointer(missionBit);
-    DeallocAPointer(currentMissions);
-    DeallocAPointer(currentMissionObjectives);
-}
-
-/* CheckSystem repeats its body */
-// MAC: _changeWindowModes i386 0x0001b402 ppc 0x0001f480
-void changeWindowModes(void)
-{
-    CGRect bounds;
-
-    bounds = CGDisplayBounds(CGMainDisplayID());
-    mainWindRect.top = bounds.origin.x; /* BUG: x and y are swapped; both are 0 on the main display */
-    mainWindRect.left = bounds.origin.y;
-    mainWindRect.bottom = bounds.size.height;
-    mainWindRect.right = bounds.size.width;
-}
-#endif
-
 #define LogAndReportError(text, kind, id, err) \
     (LogNumber(text, id), \
      ReportSpriteLoadError(kind, id, err))
@@ -420,25 +107,18 @@ void changeWindowModes(void)
      ReportSpriteLoadError(kSpriteError, 0, err))
 
 // FUNCTION: EVNOVA 0x004ab980
-// MAC: _SetupSpriteWorld i386 0x00021b3a ppc 0x00025fac
 void SetupSpriteWorld(void)
 {
     short i;
     short err;
-#if TARGET_OS_MAC || NOVA_VER > 10006
     Str255 str;
-#endif
     Rect windRect;
     RGBColor color;
 
     mBarHidden = 1;
     windRect = mainWindRect;
-#ifdef CEFIX /* F14.18 */
-    windRect.right -= ceStatusBarWidth;
-#else
     windRect.right -= kStatusBarWidth;
-#endif
-    SetPortWindowPort((WindowRef)gWind);
+    SetPortWindowPort(gWind);
     err = SWCreateSpriteWorldFromWindow(&gSpriteWorld, gWind, &windRect, &windRect, 0);
     if (err != noErr) {
         FadeScreenIn();
@@ -446,13 +126,11 @@ void SetupSpriteWorld(void)
         ST_Close();
         ExitToShell();
     }
-    if (useLegacyRenderingPipeline) {
-        if (gSpriteWorld->pixelDepth != 8 && gSpriteWorld->pixelDepth != 16) {
-            FadeScreenIn();
-            NoteRuntimeError(str, kModeFailAlert);
-            ST_Close();
-            ExitToShell();
-        }
+    if (gSpriteWorld->pixelDepth != 8 && gSpriteWorld->pixelDepth != 16) {
+        FadeScreenIn();
+        NoteRuntimeError(str, kModeFailAlert);
+        ST_Close();
+        ExitToShell();
     }
 
     SWCreateSpriteLayer(&starLayer);
@@ -488,46 +166,21 @@ void SetupSpriteWorld(void)
     SWSetLayerCallBack(stellarLayer, BeamDrawOffscreenCallback);
     SWSetLayerCallBack(targetLayer, BeamDrawCallback);
     SWSetSpriteWorldMaxFPS(gSpriteWorld, 0);
-#if TARGET_API_MAC_CARBON
-    SWSetSpriteWorldScreenDrawProc(gSpriteWorld, SWCopyBitsDrawProc);
-#endif
 
     crashlog("creating scratch frames");
-#if NOVA_VER > 10000
     windRect.top = 0;
     windRect.left = 0;
     windRect.right = (mainWindRect.right - mainWindRect.left) * 0.25;
     if (windRect.right < 200)
         windRect.right = 200;
     windRect.bottom = windRect.right;
-#else
-    SetRect(&windRect, 0, 0, 200, 200);
-#endif
     SWCreateFrame(GetGDevice(), &floatingMapFrame, &windRect, gSpriteWorld->pixelDepth, 1);
     SWLockFrame(floatingMapFrame);
-#if NOVA_VER > 10000
     floatingMapRect = windRect;
-#else
-    SetRect(&floatingMapRect, 0, 0, 200, 200);
-#endif
-#ifdef CEFIX /* F14.19 */
     OffsetRect(&floatingMapRect,
             GetCWindowPortRect(gWind)->right - GetCWindowPortRect(gWind)->left
-            - (windRect.right - windRect.left + ceStatusBarWidth + 16), 150);
-#elif NOVA_VER > 10000
-    OffsetRect(&floatingMapRect,
-            GetCWindowPortRect((WindowRef)gWind)->right - GetCWindowPortRect((WindowRef)gWind)->left
             - (windRect.right - windRect.left + 210), 150);
-#else
-    OffsetRect(&floatingMapRect,
-            GetCWindowPortRect((WindowRef)gWind)->right - GetCWindowPortRect((WindowRef)gWind)->left
-            - 410, 150);
-#endif
-#ifdef CEFIX /* F12.79 */
-    SetRect(&windRect, 0, 0, CE_Scale(160), CE_Scale(120));
-#else
     SetRect(&windRect, 0, 0, 160, 120);
-#endif
     SWCreateFrame(GetGDevice(), &floatingEscortMenuFrame, &windRect, gSpriteWorld->pixelDepth, 1);
     SWLockFrame(floatingEscortMenuFrame);
     escortMenuRect = floatingEscortMenuFrame->frameRect;
@@ -536,16 +189,13 @@ void SetupSpriteWorld(void)
 
     color.red = color.green = color.blue = 0;
     SWSetBackgroundColor(gSpriteWorld, &color);
-#if TARGET_OS_MAC
-    BlitPixieDitherInit();
-#endif
     SWSetPostEraseCallBack(gSpriteWorld, PostEraseCallback);
     SWSetPostDrawCallBack(gSpriteWorld, PostDrawCallback);
     SWSetSpriteWorldMaxFPS(gSpriteWorld, 0);
     SWLockSpriteWorld(gSpriteWorld);
     SWSetPortToWindow(gSpriteWorld);
-    ForeColor(blackColor);
-    PaintRect(GetCWindowPortRect((WindowRef)gWind));
+    RGBForeColor(blackColor);
+    PaintRect(GetCWindowPortRect(gWind));
 
     spriteClipRect = windRect;
     spriteClipRect.top -= 75;
@@ -566,13 +216,9 @@ void SetupSpriteWorld(void)
     for (i = 0; i < kMaxWeapTypes; i++)
         masterShotSprite[i] = 0;
 
-#ifdef CEFIX /* F25.01 */
-    err = InitParticles(100000, 0);
-#else
     err = InitParticles(1024, 0);
-#endif
     if (err != noErr)
-        EV_ASSERT_FAIL("Setup.c", 307, 583);
+        SWAssertFail("Setup.c", 307);
     SWSetPortToBackground(gSpriteWorld);
     if (gSpriteWorld->pixelDepth == 8) {
         err = Construct8BitAlphaTable();
@@ -584,106 +230,12 @@ void SetupSpriteWorld(void)
 }
 
 // FUNCTION: EVNOVA 0x004ac380
-// MAC: _SetupWind i386 0x0001b462 ppc 0x0001f524
 void SetupWind(void)
 {
-#if TARGET_OS_MAC
-    Rect bounds;
-#if NOVA_VER > 10010
-    int32_t window;
-#elif TARGET_API_MAC_CARBON
-    short width, height;
-#endif
-#if NOVA_VER <= 10000
-    Str255 msg;
-#endif
-
-    fullScreenRestore = NULL;
-#if NOVA_VER <= 10000
-    if (mainWindRect.right - mainWindRect.left < kMinWidth
-            || mainWindRect.bottom - mainWindRect.top < kMinHeight) {
-        GetIndString(msg, kRuntimeErrorStrList, kSmallScreenAlert);
-        if (!EVYesNoDialog(msg))
-            ExitToShell();
-    }
-#endif
-    if (settings.windowed) {
-        bounds = mainWindRect;
-        if (mainWindRect.right - mainWindRect.left > 832
-                && mainWindRect.bottom - mainWindRect.top > 624)
-            SetRect(&mainWindRect, 0, 0, 832, 604);
-        else if (mainWindRect.right - mainWindRect.left > 800
-                && mainWindRect.bottom - mainWindRect.top > 600)
-            SetRect(&mainWindRect, 0, 0, 800, 580);
-        else {
-            mainWindRect.left += 5;
-            mainWindRect.right -= 5;
-            mainWindRect.top += 45;
-            mainWindRect.bottom -= 5;
-        }
-        bounds.top += 20;
-        CenterRect(&mainWindRect, &bounds);
-        if (mainWindRect.bottom - mainWindRect.top < 600)
-            OffsetRect(&mainWindRect, 0, 8);
-#if !TARGET_API_MAC_CARBON
-        gWind = (CWindowPtr)NewCWindow(NULL, &mainWindRect, "\pEV Nova", false, documentProc, NULL, true, -1);
-#else
-        CreateNewWindow(kDocumentWindowClass, kWindowCloseBoxAttribute, &mainWindRect, &gWind);
-#if NOVA_VER > 10010
-        window = QDGetNativeWindowFromPort(GetWindowPort(gWind));
-        CGSSetWindowDepthLimit(_CGSDefaultConnection(), window, 3);
-        CGSSetWindowDepth(_CGSDefaultConnection(), window, 3);
-#endif
-        SetWTitle(gWind, "\pEV Nova");
-#endif
-        OffsetRect(&mainWindRect, -mainWindRect.left, -mainWindRect.top);
-    } else {
-#if NOVA_VER > 10010
-        bounds = mainWindRect;
-        CreateNewWindow(kPlainWindowClass, kWindowNoAttributes, &mainWindRect, &gWind);
-        window = QDGetNativeWindowFromPort(GetWindowPort(gWind));
-        CGSSetWindowDepthLimit(_CGSDefaultConnection(), window, 3);
-        CGSSetWindowDepth(_CGSDefaultConnection(), window, 3);
-#elif TARGET_API_MAC_CARBON
-        CreateNewWindow(kPlainWindowClass, kWindowNoAttributes, &mainWindRect, &gWind);
-        height = width = 0;
-        BeginFullScreen(&fullScreenRestore, NULL, &width, &height, NULL, &rgbBlack, 0);
-#else
-        gWind = (CWindowPtr)NewCWindow(NULL, &mainWindRect, "\pEV Nova", false, plainDBox, NULL, true, -1);
-#endif
-    }
-#if NOVA_VER <= 10010
-    crashlog_print("main window rect: ("); /* BUG: bounds is unset when full screen */
-    crashlog_print_num(bounds.left);
-    crashlog_print(", ");
-    crashlog_print_num(bounds.top);
-    crashlog_print(", ");
-    crashlog_print_num(bounds.right);
-    crashlog_print(", ");
-    crashlog_print_num(bounds.bottom);
-    crashlog_print(")\n");
-#endif
-    ShowWindowNoFlash((WindowRef)gWind);
-    SetPort((GrafPtr)GetCWindowGrafPort((WindowRef)gWind));
-    ForeColor(blackColor);
-    PaintRect(GetCWindowPortRect((WindowRef)gWind));
-    SelectWindow((WindowRef)gWind);
-    BringToFront((WindowRef)gWind);
-    if (!useLegacyRenderingPipeline)
-        QDFlushPortBuffer(GetCWindowGrafPort(gWind), NULL);
-    if (settings.windowed == 0) {
-        HideTheMenuBar();
-        mBarHidden = 1;
-    }
-    screenCenter.h = (GetCWindowPortRect((WindowRef)gWind)->right
-            - GetCWindowPortRect((WindowRef)gWind)->left - kStatusBarWidth) * 0.5;
-    screenCenter.v = (GetCWindowPortRect((WindowRef)gWind)->bottom
-            - GetCWindowPortRect((WindowRef)gWind)->top) * 0.5;
-#else
     Rect bounds;
 
     fullScreenRestore = NULL;
-    gWind = OpenGamePort(&mainWindRect, PStrLiteral("EV Nova"));
+    gWind = OpenGamePort(&mainWindRect, "\pEV Nova");
     bounds = mainWindRect;
     crashlog_print("main window rect: (");
     crashlog_print_num(bounds.left);
@@ -694,148 +246,118 @@ void SetupWind(void)
     crashlog_print(", ");
     crashlog_print_num(bounds.bottom);
     crashlog_print(")\n");
-    (ShowWindowNoFlash)(gWind); /* in brackets: the function, past macport.h's empty macro */
+    ShowWindowNoFlash(gWind);
     SetPortWindowPort(gWind);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     PaintRect(GetCWindowPortRect(gWind));
-#if NOVA_VER <= 10006
-    (SelectWindow)(gWind);
-    (BringToFront)(gWind);
-#endif
     if (settings.windowed == 0) {
         HideTheMenuBar();
         mBarHidden = 1;
     }
-#ifdef CEFIX /* F14.20 */
-    screenCenter.h = (GetCWindowPortRect(gWind)->right - GetCWindowPortRect(gWind)->left - ceStatusBarWidth)
-            * 0.5;
-#else
     screenCenter.h = (GetCWindowPortRect(gWind)->right - GetCWindowPortRect(gWind)->left - kStatusBarWidth)
             * 0.5;
-#endif
     screenCenter.v = (GetCWindowPortRect(gWind)->bottom - GetCWindowPortRect(gWind)->top) * 0.5;
-#endif
 }
 
 #define AllocFailed(var) (!(void *)(var))
 
 // FUNCTION: EVNOVA 0x004ac560
-// MAC: _InitArrays i386 0x0001b796 ppc 0x0001f8b4
 void InitArrays(void)
 {
-#if TARGET_OS_MAC
-    Str255 msg;
-    Str255 num;
-#endif
-
     shipData = (ShipObj *)AllocAPointer(sizeof(ShipObj) * kMaxShips);
     if (AllocFailed(shipData))
-        EV_ASSERT_FAIL("Setup.c", 438, 747);
+        SWAssertFail("Setup.c", 438);
     stellarData = (SpobRecord *)AllocAPointer(sizeof(SpobRecord) * kMaxStellars);
     if (AllocFailed(stellarData))
-        EV_ASSERT_FAIL("Setup.c", 439, 748);
+        SWAssertFail("Setup.c", 439);
     systemData = (SystRecord *)AllocAPointer(sizeof(SystRecord) * kMaxSystems);
     if (AllocFailed(systemData))
-        EV_ASSERT_FAIL("Setup.c", 440, 749);
+        SWAssertFail("Setup.c", 440);
     shipClass = (ShipRec *)AllocAPointer(sizeof(ShipRec) * kMaxShipTypes);
     if (AllocFailed(shipClass))
-        EV_ASSERT_FAIL("Setup.c", 441, 750);
+        SWAssertFail("Setup.c", 441);
     weaponStats = (WeapRecord *)AllocAPointer(sizeof(WeapRecord) * kMaxWeapTypes);
     if (AllocFailed(weaponStats))
-        EV_ASSERT_FAIL("Setup.c", 442, 751);
+        SWAssertFail("Setup.c", 442);
     explodData = (BoomSlot *)AllocAPointer(sizeof(BoomSlot) * kMaxExplods);
     if (AllocFailed(explodData))
-        EV_ASSERT_FAIL("Setup.c", 443, 752);
+        SWAssertFail("Setup.c", 443);
     explodType = (BoomRecord *)AllocAPointer(sizeof(BoomRecord) * kMaxExplodTypes);
     if (AllocFailed(explodType))
-        EV_ASSERT_FAIL("Setup.c", 444, 753);
+        SWAssertFail("Setup.c", 444);
     smokeData = (SmokeSlot *)AllocAPointer(sizeof(SmokeSlot) * kMaxSmoke);
     if (AllocFailed(smokeData))
-        EV_ASSERT_FAIL("Setup.c", 445, 754);
+        SWAssertFail("Setup.c", 445);
     beamData = (BeamRecord *)AllocAPointer(sizeof(BeamRecord) * kMaxBeams);
     if (AllocFailed(beamData))
-        EV_ASSERT_FAIL("Setup.c", 446, 755);
+        SWAssertFail("Setup.c", 446);
     outfitSystem = (OutfRecord *)AllocAPointer(sizeof(OutfRecord) * kMaxOutfits);
     if (AllocFailed(outfitSystem))
-        EV_ASSERT_FAIL("Setup.c", 447, 756);
+        SWAssertFail("Setup.c", 447);
     dudeData = (DudeRecord *)AllocAPointer(sizeof(DudeRecord) * kMaxDudes);
     if (AllocFailed(dudeData))
-        EV_ASSERT_FAIL("Setup.c", 448, 757);
+        SWAssertFail("Setup.c", 448);
     govtData = (GovtRecord *)AllocAPointer(sizeof(GovtRecord) * kMaxGovts);
     if (AllocFailed(govtData))
-        EV_ASSERT_FAIL("Setup.c", 449, 758);
+        SWAssertFail("Setup.c", 449);
     personData = (PersRecord *)AllocAPointer(sizeof(PersRecord) * kMaxPersons);
     if (AllocFailed(personData))
-        EV_ASSERT_FAIL("Setup.c", 450, 759);
+        SWAssertFail("Setup.c", 450);
     asteroidData = (AsteroidObj *)AllocAPointer(sizeof(AsteroidObj) * kMaxAsteroids);
     if (AllocFailed(asteroidData))
-        EV_ASSERT_FAIL("Setup.c", 451, 760);
+        SWAssertFail("Setup.c", 451);
     disasterData = (OopsRecord *)AllocAPointer(sizeof(OopsRecord) * kMaxDisasters);
     if (AllocFailed(disasterData))
-        EV_ASSERT_FAIL("Setup.c", 452, 761);
+        SWAssertFail("Setup.c", 452);
     nebulaData = (NebuRecord *)AllocAPointer(sizeof(NebuRecord) * kMaxNebulae);
     if (AllocFailed(nebulaData))
-        EV_ASSERT_FAIL("Setup.c", 453, 762);
+        SWAssertFail("Setup.c", 453);
     fleetData = (FletRecord *)AllocAPointer(sizeof(FletRecord) * kMaxFleets);
     if (AllocFailed(fleetData))
-        EV_ASSERT_FAIL("Setup.c", 454, 763);
+        SWAssertFail("Setup.c", 454);
     boxData = (BoxObj *)AllocAPointer(sizeof(BoxObj) * kMaxBoxes);
     if (AllocFailed(boxData))
-        EV_ASSERT_FAIL("Setup.c", 455, 764);
+        SWAssertFail("Setup.c", 455);
     podData = (PodObj *)AllocAPointer(sizeof(PodObj) * kMaxPods);
     if (AllocFailed(podData))
-        EV_ASSERT_FAIL("Setup.c", 456, 765);
+        SWAssertFail("Setup.c", 456);
     shotData = (ShotObj *)AllocAPointer(sizeof(ShotObj) * kMaxShots);
     if (AllocFailed(shotData))
-        EV_ASSERT_FAIL("Setup.c", 457, 766);
+        SWAssertFail("Setup.c", 457);
     junkData = (JunkRecord *)AllocAPointer(sizeof(JunkRecord) * kMaxJunks);
     if (AllocFailed(junkData))
-        EV_ASSERT_FAIL("Setup.c", 458, 767);
+        SWAssertFail("Setup.c", 458);
     cronEvent = (CronRecord *)AllocAPointer(sizeof(CronRecord) * kMaxCrons);
     if (AllocFailed(cronEvent))
-        EV_ASSERT_FAIL("Setup.c", 459, 768);
+        SWAssertFail("Setup.c", 459);
     rankData = (RankRecord *)AllocAPointer(sizeof(RankRecord) * kMaxRanks);
     if (AllocFailed(rankData))
-        EV_ASSERT_FAIL("Setup.c", 460, 769);
+        SWAssertFail("Setup.c", 460);
     starData = (StarSlot *)AllocAPointer(sizeof(StarSlot) * kMaxStars);
     if (AllocFailed(starData))
-        EV_ASSERT_FAIL("Setup.c", 461, 770);
+        SWAssertFail("Setup.c", 461);
     missionBit = (Boolean *)AllocAPointer(sizeof(Boolean) * kMaxMissionBits);
     if (AllocFailed(missionBit))
-        EV_ASSERT_FAIL("Setup.c", 462, 771);
+        SWAssertFail("Setup.c", 462);
     currentMissions = (MissionRecord *)AllocAPointer(sizeof(MissionRecord) * kMaxActiveMissions);
     if (AllocFailed(currentMissions))
-        EV_ASSERT_FAIL("Setup.c", 463, 772);
+        SWAssertFail("Setup.c", 463);
     currentMissionObjectives = (MissionState *)AllocAPointer(sizeof(MissionState) * kMaxActiveMissions);
     if (AllocFailed(currentMissionObjectives))
-        EV_ASSERT_FAIL("Setup.c", 464, 773);
-#if TARGET_OS_MAC
-    if (EVBugResourceFieldTest(kEBugShowStack)) {
-        strcpy((char *)msg, "After creating arrays, stackspace is ");
-        NumToString(StackSpace(), num);
-        PtoCstr(num);
-        strcat((char *)msg, (char *)num);
-        strcat((char *)msg, " bytes");
-        CtoPstr((char *)msg);
-        DebugStr(msg);
-    }
-#endif
+        SWAssertFail("Setup.c", 464);
 }
 
 // FUNCTION: EVNOVA 0x004ac950
-// MAC: _InitOffscreen i386 0x0001bd21 ppc 0x0001fe24
 void InitOffscreen(void)
 {
-#if TARGET_OS_MAC || NOVA_VER > 10006
     unsigned char msg[256];
-#endif
     Rect r;
 
-    CopyRect(&r, GetCWindowPortRect((WindowRef)gWind));
+    CopyRect(&r, GetCWindowPortRect(gWind));
     OffsetRect(&r, -r.left, -r.top);
     CreateGWorldContainer(&loadPort, GetMainDevice(), 0, &r);
     if (loadPort.world == NULL) {
-        HideWindow((WindowRef)gWind);
+        HideWindow(gWind);
         ShowTheMenuBar();
         ShowTheCursor();
         FadeScreenIn();
@@ -843,14 +365,10 @@ void InitOffscreen(void)
         ST_Close();
         ExitToShell();
     }
-#ifdef CEFIX /* F14.21 */
-    r.right = r.left + ceStatusBarWidth;
-#else
     r.right = r.left + kStatusBarWidth;
-#endif
     CreateGWorldContainer(&statusOffPort, GetMainDevice(), 0, &r);
     if (statusOffPort.world == NULL) {
-        HideWindow((WindowRef)gWind);
+        HideWindow(gWind);
         ShowTheMenuBar();
         ShowTheCursor();
         FadeScreenIn();
@@ -868,28 +386,17 @@ void InitOffscreen(void)
 #define kFirstExplodID       300
 #define kHighPriority        32000
 
-/* 1.1.1 logs no shutdown steps */
-#if NOVA_VER > 10010
-#define ByeLog(s)
-#else
-#define ByeLog(s) crashlog(s)
-#endif
-
 // FUNCTION: EVNOVA 0x004acac0
-// MAC: _Bye i386 0x00024b6b ppc 0x00029044
 void Bye(void)
 {
     short i;
     short j;
 
-    ByeLog("doing cleanup");
+    crashlog("doing cleanup");
     DisposeIntroProgressBar();
     FlushEvents(everyEvent - diskMask, 0);
-#if NOVA_VER > 10010
-    CancelMusicThread();
-#endif
 
-    ByeLog("disposing sounds");
+    crashlog("disposing sounds");
     ST_HaltSound(0);
     if (warpUpSnd[0] != NULL)
         ST_DisposeSound(warpUpSnd[0]);
@@ -928,12 +435,12 @@ void Bye(void)
     if (voiceSnd != NULL)
         ST_DisposeSound(voiceSnd);
 
-    ByeLog("disposing buttons");
-    SetPortWindowPort((WindowRef)gWind);
+    crashlog("disposing buttons");
+    SetPortWindowPort(gWind);
     DisposeButtons();
     ShowTheMenuBar();
 
-    ByeLog("disposing sprites");
+    crashlog("disposing sprites");
     for (i = 0; i < kMaxShips; i++) {
         if (shipData[i].sprite)
             DisposeClonedSprite(&shipData[i].sprite);
@@ -1061,12 +568,12 @@ void Bye(void)
     if (greenMapArrow != NULL)
         DisposeCIcon(greenMapArrow);
 
-    ByeLog("disposing particles");
+    crashlog("disposing particles");
     DisposeParticles();
     SWDisposeFrame(&floatingMapFrame);
     SWDisposeFrame(&floatingEscortMenuFrame);
 
-    ByeLog("disposing patterns & picts");
+    crashlog("disposing patterns & picts");
     if (gSpriteWorld->pixelDepth == 8)
         Dispose8BitAlphaTable();
     for (i = 0; i < kRadarStaticFrames; i++) {
@@ -1076,13 +583,11 @@ void Bye(void)
     for (i = 0; i < kMaxShipTypes; i++) {
         if (targetInfoPic[i] != NULL) {
             QDReleaseResource(targetInfoPic[i]);
-#if NOVA_VER > 10008
             targetInfoPic[i] = NULL;
-#endif
         }
     }
 
-    ByeLog("disposing sprite layers");
+    crashlog("disposing sprite layers");
     if (shipLayer != NULL)
         SWDisposeSpriteLayer(&shipLayer);
     if (stellarLayer != NULL)
@@ -1117,25 +622,19 @@ void Bye(void)
         SWDisposeFrame(&gSpriteWorld->backFrameP);
         SWDisposeFrame(&gSpriteWorld->workFrameP);
         SWDisposeFrame(&gSpriteWorld->extraBackFrameP);
-#if NOVA_VER <= 10010
         SWDisposeWindowFrame(&gSpriteWorld->windowFrameP);
-#endif
     }
 
-    ByeLog("disposing sprite world");
+    crashlog("disposing sprite world");
     if (gSpriteWorld != NULL)
         DeallocAPointer(gSpriteWorld);
     SWExitSpriteWorld();
 
-    ByeLog("disposing offscreen buffers");
+    crashlog("disposing offscreen buffers");
     DisposeGWorldContainer(&loadPort);
     DisposeGWorldContainer(&statusOffPort);
-#if TARGET_OS_MAC
-    if (tempRgn != NULL)
-        DisposeRgn(tempRgn);
-#endif
 
-    ByeLog("disposing array pointers");
+    crashlog("disposing array pointers");
     DeallocAPointer(shipData);
     DeallocAPointer(shotData);
     DeallocAPointer(govtData);
@@ -1164,101 +663,40 @@ void Bye(void)
     DeallocAPointer(currentMissions);
     DeallocAPointer(currentMissionObjectives);
 
-    ByeLog("disposing dialog buffer");
+    crashlog("disposing dialog buffer");
     DisposeDialogs();
-#if TARGET_API_MAC_CARBON
-    if (fullScreenRestore != NULL)
-        EndFullScreen(fullScreenRestore, 0);
-#endif
 
-#if !TARGET_API_MAC_CARBON
-    ByeLog("disposing window");
-#endif
-    HideWindow((WindowRef)gWind);
-#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
-    CloseWindow((WindowRef)gWind);
-#else
+    crashlog("disposing window");
+    HideWindow(gWind);
     DisposeWindow(gWind);
-#endif
     gWind = NULL;
 
-    ByeLog("closing QuickTime");
+    crashlog("closing QuickTime");
     ExitMovies();
 
-    ByeLog("carbon cleanup");
-#if TARGET_OS_MAC
-    CarbonHackCleanup();
-    ShowCursor();
-#else
+    crashlog("carbon cleanup");
     ShowTheCursor();
-#endif
-#if NOVA_VER > 10010
-    FadeScreenIn();
-#endif
 
-#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
-    ByeLog("closing RezLib");
-    if (gScreenRef != kNoScreen) {
-        FadeToGamma(gScreenRef, &gOrigGamma, 0.1f);
-        DisposeScreenRef(gScreenRef);
-    }
-#else
-    ByeLog("closing MT");
-#endif
-#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
-    FadeScreenIn();
-    DisposeGammaTools();
-#endif
+    crashlog("closing MT");
 
-    ByeLog("closing other tools");
+    crashlog("closing other tools");
     ST_Close();
     RT3_Close();
     IT_Close();
     DT_Close();
     FT_Close();
     PlatformClose();
-#if NOVA_VER > 10010
-    free(novaSupportFolder);
-#else
-#if !TARGET_API_MAC_CARBON
     crashlog("showing control strip");
     RestoreControlStrip();
-#endif
     crashlog("clean exit");
     crashlog("\n\n- end of log -");
     crashlog_close();
     ExitToShell();
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004ad7c0
-// MAC: _InitColors i386 0x0001be73 ppc 0x0001ff78
 void InitColors(void)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    bkgndGreen.red = 0;
-    bkgndGreen.blue = 0;
-    bkgndGreen.green = 0x2200;
-    dimGreen.red = 0;
-    dimGreen.blue = 0;
-    dimGreen.green = 0x9900;
-    dimmerGreen.red = 0;
-    dimmerGreen.blue = 0;
-    dimmerGreen.green = 0x6666;
-    brightGreen.red = brightGreen.blue = 0;
-    brightGreen.green = 0xffff;
-    rgbWhite.red = rgbWhite.green = rgbWhite.blue = 0xffff;
-    rgbDarkGrey.red = rgbDarkGrey.green = rgbDarkGrey.blue = 0x4000;
-    rgbRealDarkGrey.red = rgbRealDarkGrey.green = rgbRealDarkGrey.blue = 0xfa0;
-    SetRGB(rgbMedGrey, 0x8000, 0x8000, 0x8000);
-    SetRGB(rgbLessDarkGrey, 0x4e20, 0x4e20, 0x4e20);
-    SetRGB(rgbLightGrey, 0xc000, 0xc000, 0xc000);
-    SetRGB(rgbRealDarkBlue, 0, 0, 0x428f);
-    SetRGB(rgbBlack, 0, 0, 0);
-    rgbRed.red = 0xffff;
-    rgbRed.green = rgbRed.blue = 0;
-    SetRGB(rgbCyan, 0, 0xffff, 0xffff);
-#else
     bkgndGreen.red = bkgndGreen.blue = 0;
     bkgndGreen.green = 0x2200;
     dimGreen.red = dimGreen.blue = 0;
@@ -1271,18 +709,14 @@ void InitColors(void)
     rgbDarkGrey.red = rgbDarkGrey.green = rgbDarkGrey.blue = 0x4000;
     rgbRealDarkGrey.red = rgbRealDarkGrey.green = rgbRealDarkGrey.blue = 0xfa0;
     rgbMedGrey.red = rgbMedGrey.green = rgbMedGrey.blue = 0x8000;
-#if NOVA_VER > 10000
     rgbLessDarkGrey.red = rgbLessDarkGrey.green = rgbLessDarkGrey.blue = 0x4e20;
-#endif
     rgbLightGrey.red = rgbLightGrey.green = rgbLightGrey.blue = 0xc000;
     rgbRealDarkBlue.red = rgbRealDarkBlue.green = 0;
     rgbRealDarkBlue.blue = 0x428f;
     rgbBlack.red = rgbBlack.green = rgbBlack.blue = 0;
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004ad960
-// MAC: _LoadSprites i386 0x00020541 ppc 0x00024ca0
 void LoadSprites(void)
 {
     short spriteID, maskID;
@@ -1292,10 +726,6 @@ void LoadSprites(void)
     short i;
     short savedResFile;
 
-#if NOVA_VER <= 10001
-    spriteResFile = CurResFile();
-    oldResFile = spriteResFile;
-#endif
     savedResFile = 0;
     for (i = 0; i < kMaxWeapTypes; i++) {
         if (GetSpriteInfo(i + kShotSpinBase, &spriteID, &maskID, &xSize, &ySize, &xTiles, &yTiles)) {
@@ -1553,10 +983,6 @@ void LoadSprites(void)
 
     for (i = 0; i < kMaxShipTypes; i++) {
         targetInfoPic[i] = GetPicture(i + kTargetPictBase);
-#if TARGET_OS_MAC && NOVA_VER > 10000
-        if (targetInfoPic[i] != NULL)
-            HNoPurge((Handle)targetInfoPic[i]);
-#endif
     }
 
     for (i = 0; i < kRadarStaticFrames; i++)
@@ -1573,9 +999,6 @@ void LoadSprites(void)
             if (err != noErr)
                 LogAndReportError("error converting sprite to RLE, " kSpinTypeName " ID ",
                                   kRLEConvertError, i * kSmokeFrames + kSmokeCicnBase, err);
-#if NOVA_VER <= 10004
-            masterSmokeSprite[i]->rleDataH = masterSmokeSprite[i]->frameArray[0]->rleDataH;
-#endif
         } else
             masterSmokeSprite[i] = 0;
     }
@@ -1603,13 +1026,9 @@ void LoadSprites(void)
 
     redMapArrow = GetCIcon(kRedMapArrowCicnID);
     greenMapArrow = GetCIcon(kGreenMapArrowCicnID);
-#if NOVA_VER <= 10001
-    UseResFile(spriteResFile);
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004aeda0
-// MAC: _LoadShipSprites i386 0x00023e3e ppc 0x000281a4
 void LoadShipSprites(void)
 {
     short k;
@@ -1628,12 +1047,11 @@ void LoadShipSprites(void)
     }
 
     for (shipType = 0; shipType < kMaxShipTypes; shipType++) {
-        ServiceIntroMusic(0);
+        HandleIntroMusic(0);
         count = LoadExtendedShipSprites(shipType);
         if (count > 0) {
             DeltaIntroProgressBar(1.0);
 
-#if NOVA_VER > 10000
             if (targetInfoPic[shipType]) {
                 shipClass[shipType].targetPictID = shipType;
             } else {
@@ -1654,20 +1072,6 @@ void LoadShipSprites(void)
                     LogNamedWarning(shipClass[shipType].name, shipType, "lacks shipyard picture\n");
                 }
             }
-#else
-            if (shipType != kShipTypeEscapePod) {
-                if (crashlog_isactive()) {
-                    if (targetInfoPic[shipClass[shipType].spriteIndex] == 0) {
-                        LogNamedWarning(shipClass[shipType].name, shipType, "lacks target picture\n");
-                    }
-                    if (shipClass[shipType].buyRandom != 0 || shipClass[shipType].hireRandom != 0) {
-                        if (!ResourceExists(kPictType, shipClass[shipType].spriteIndex + kShipyardPictBase)) {
-                            LogNamedWarning(shipClass[shipType].name, shipType, "lacks shipyard picture\n");
-                        }
-                    }
-                }
-            }
-#endif
         }
 
         IterateInGameEventLoop(1);
@@ -1677,7 +1081,6 @@ void LoadShipSprites(void)
 #define kCommArea 29470 /* square pixels: the narrower the window, the higher the box */
 
 // FUNCTION: EVNOVA 0x004af020
-// MAC: _InitSprites i386 0x0001eda2 ppc 0x0002365c
 void InitSprites(void)
 {
     FloatPoint vel;
@@ -1720,7 +1123,7 @@ void InitSprites(void)
         if ((shipClass[i].shanFlags & kShanSkewCorrect) && shipClass[i].framesPer > 0) {
             shipClass[i].frameAngles = (short *)AllocAPointer(shipClass[i].framesPer * sizeof(short));
             if (shipClass[i].frameAngles == NULL)
-                EV_ASSERT_FAIL("Setup.c", 1740, 2035);
+                SWAssertFail("Setup.c", 1740);
             step = 360.0 / (float)shipClass[i].framesPer;
             for (j = 0; j < shipClass[i].framesPer; j++) {
                 angle = step * (float)j;
@@ -1742,7 +1145,7 @@ void InitSprites(void)
     IterateInGameEventLoop(1);
 
     for (i = kMaxShips - 1; i >= 0; i--) {
-        ServiceIntroMusic(0);
+        HandleIntroMusic(0);
         err = SWCloneSprite(masterShipSprite[0], &shipData[i].sprite, NULL);
         if (err != noErr)
             LogAndReportCloneError("ship base", i, err);
@@ -1838,7 +1241,7 @@ void InitSprites(void)
     for (i = 0; i < kMasterStellarSprites; i++)
         masterStellarSprite[i] = NULL;
 
-    ServiceIntroMusic(0);
+    HandleIntroMusic(0);
     LoadMasterStellarSprite(0);
 
     for (i = 0; i < kStellarSprites; i++) {
@@ -1853,7 +1256,7 @@ void InitSprites(void)
         SWLockSprite(stellarSprite[i]);
     }
 
-    ServiceIntroMusic(0);
+    HandleIntroMusic(0);
 
     for (i = 0; i < kMaxExplods; i++) {
         err = SWCloneSprite(masterExplodSprite[0], &explodData[i].sprite, NULL);
@@ -1871,7 +1274,7 @@ void InitSprites(void)
         SWLockSprite(explodData[i].sprite);
     }
 
-    ServiceIntroMusic(0);
+    HandleIntroMusic(0);
 
     for (i = 0; i < kMaxShots; i++) {
         err = SWCloneSprite(masterShotSprite[0], &shotData[i].sprite, NULL);
@@ -1885,7 +1288,7 @@ void InitSprites(void)
         SWLockSprite(shotData[i].sprite);
     }
 
-    ServiceIntroMusic(0);
+    HandleIntroMusic(0);
 
     for (i = 0; i < kMaxBoxes; i++) {
         err = SWCloneSprite(masterBoxSprite[0], &boxData[i].sprite, NULL);
@@ -1932,9 +1335,6 @@ void InitSprites(void)
             SWSetCurrentFrameIndex(smokeData[i].sprite, 0);
             SWSetSpriteVisible(smokeData[i].sprite, 0);
             SWSetSpriteDrawProc(smokeData[i].sprite, BlitPixieRLETranslucentDrawProc);
-#if NOVA_VER <= 10004
-            smokeData[i].sprite->rleDataH = masterSmokeSprite[0]->rleDataH;
-#endif
             SWLockSprite(smokeData[i].sprite);
         }
     } else {
@@ -1942,7 +1342,7 @@ void InitSprites(void)
             smokeData[i].sprite = NULL;
     }
 
-    ServiceIntroMusic(0);
+    HandleIntroMusic(0);
 
     for (i = 0; i < kMaxAsteroids; i++) {
         err = SWCloneSprite(masterAsteroidSprite[0], &asteroidData[i].sprite, NULL);
@@ -1999,14 +1399,13 @@ void InitSprites(void)
         SWLockSprite(cursorSprite);
     }
 
-    ServiceIntroMusic(0);
+    HandleIntroMusic(0);
 
     SWAddSprite(targetLayer, alertSprite);
     SWSetCurrentFrameIndex(alertSprite, 0);
     SWSetSpriteVisible(alertSprite, 0);
     SWSetSpriteDrawProc(alertSprite, BlitPixieRLETranslucentDrawProc);
-    if (useLegacyRenderingPipeline)
-        SWLockSprite(alertSprite);
+    SWLockSprite(alertSprite);
     SWSetSpriteLocation(alertSprite, screenCenter.h * 2 - GetSpriteXSize(alertSprite), 0);
 
     SWAddSprite(targetLayer, doubleTimeSprite);
@@ -2027,42 +1426,22 @@ void InitSprites(void)
     SWLockSpriteLayer(explodLayer);
     SWLockSpriteLayer(targetLayer);
 
-    ServiceIntroMusic(0);
+    HandleIntroMusic(0);
 
-#ifdef CEFIX /* F12.80-81 */
-    commRect.left = GetCWindowPortRect(gWind)->left + 25;
-    commRect.right = GetCWindowPortRect(gWind)->right - ceStatusBarWidth - 50;
-    commRect.bottom = GetCWindowPortRect(gWind)->bottom - 5;
-    commRect.top = commRect.bottom - CE_Scale(26) - 4;
-    /* CE bug: a division whose result nobody uses: the game crashes when the message line has no width */
-    if (commRect.right - commRect.left == 0)
-        RaiseException(kCEIntDivideByZero, 0, 0, NULL);
-#else
-    SetRect(&commRect, GetCWindowPortRect((WindowRef)gWind)->left + 25,
-            GetCWindowPortRect((WindowRef)gWind)->bottom - 5,
-            GetCWindowPortRect((WindowRef)gWind)->right - (kStatusBarWidth + 50),
-            GetCWindowPortRect((WindowRef)gWind)->bottom - 5);
+    SetRect(&commRect, GetCWindowPortRect(gWind)->left + 25,
+            GetCWindowPortRect(gWind)->bottom - 5,
+            GetCWindowPortRect(gWind)->right - (kStatusBarWidth + 50),
+            GetCWindowPortRect(gWind)->bottom - 5);
     commRect.top -= kCommArea / (commRect.right - commRect.left);
-#endif
-#if TARGET_OS_MAC
-    tempRgn = NewRgn();
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004b0740
-// MAC: _LoadSounds i386 0x0001c036 ppc 0x000201a4
 void LoadSounds(void)
 {
     short msg;
     short i;
     short set;
-#if TARGET_OS_MAC
-    SoundComponentData info;
-    uint32_t frames;
-    uint32_t offset;
-#else
     RawSound_t info;
-#endif
     Handle h;
 
     for (set = 0; set < kVoiceSets; set++) {
@@ -2083,14 +1462,9 @@ void LoadSounds(void)
         jumpSoundLength[msg] = kDefaultLoopTicks;
         h = GetResource(kSoundType, msg + kFirstResourceID);
         if (h != NULL) {
-#if TARGET_OS_MAC
-            ParseSndHeader((SndListHandle)h, &info, &frames, &offset);
-            jumpSoundLength[msg] = info.sampleCount * kTicksPerSecond / ((info.sampleRate >> 16) & 0xffff);
-#else
             LockAHandle(h);
             if (ParseSoundFileImage(&info, (Word8 *)*h, GetAHandleSize(h)) == 0)
                 jumpSoundLength[msg] = info.SampleCount * kTicksPerSecond / info.SampleRate;
-#endif
             ReleaseResource(h);
         }
     }
@@ -2139,7 +1513,6 @@ void LoadSounds(void)
 #define kStellarSpinResBase 1000
 
 // FUNCTION: EVNOVA 0x004b0a30
-// MAC: _LoadMasterStellarSprite i386 0x0001eb72 ppc 0x00023474
 void LoadMasterStellarSprite(short type)
 {
     short spriteID, maskID, xSize, ySize, xTiles, yTiles;
@@ -2179,20 +1552,7 @@ void LoadMasterStellarSprite(short type)
 #define kRoidGrey           0x8012   /* an asteroid's colour in 256 colours */
 #define kRoidPixel          0x1ce7   /* and in thousands */
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#define InitRect(r, x1, y1, x2, y2) \
-    { \
-        r.left = x1; \
-        r.top = y1; \
-        r.right = x2; \
-        r.bottom = y2; \
-    }
-#else
-#define InitRect(r, x1, y1, x2, y2) SetRect(&r, x1, y1, x2, y2)
-#endif
-
 // FUNCTION: EVNOVA 0x004b0c20
-// MAC: _InitObjects i386 0x0001c2e5 ppc 0x000204b8
 void InitObjects(void)
 {
     short i, j, k;
@@ -2383,11 +1743,7 @@ void InitObjects(void)
         systemData[i].reinforceDaysLeft = 0;
         systemData[i].reinforceInterval = 0;
         systemData[i].reinforceTimer = 0.0f;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        strncpy((char *)systemData[i].name, "\0", 31);
-#else
         strncpy((char *)systemData[i].name, (char *)"\p", 31);
-#endif
     }
 
     for (i = 0; i < kMaxDudes; i++) {
@@ -2454,15 +1810,9 @@ void InitObjects(void)
         for (j = 0; j < kJunkPorts; j++) {
             junkData[i].boughtAt[j] = -1;
             junkData[i].soldAt[j] = -1;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            pstrcpy(junkData[i].name, (unsigned char *)"\0");
-            pstrcpy((unsigned char *)junkData[i].abbrev, (unsigned char *)"\0");
-            pstrcpy((unsigned char *)junkData[i].lcName, (unsigned char *)"\0");
-#else
             pstrcpy(junkData[i].name, "\p");
             pstrcpy((unsigned char *)junkData[i].abbrev, "\p");
             pstrcpy((unsigned char *)junkData[i].lcName, "\p");
-#endif
         }
     }
 
@@ -2539,13 +1889,13 @@ void InitObjects(void)
     allReinforcementsInhibited = 0;
     alertSpritePending = -1;
     dockPermission = dockTarget = -1;
-    GetCurrentDate(&gameTime);
+    GetTime(&gameTime);
     gameTime.year += kGameYearOffset;
-    CopyLiteral(lastPlayerName, "");
-    CopyLiteral(playerName, "No Name");
-    CopyLiteral(shipName, "No Name");
+    pstrcpy(lastPlayerName, "\p");
+    pstrcpy(playerName, "\pNo Name");
+    pstrcpy(shipName, "\pNo Name");
     descResourcePictId = 0;
-    CopyLiteral(descMovieName, "");
+    pstrcpy(descMovieName, "\p");
     leetMode = 0;
     escortMenuOnscreen = 0;
     showFloatingMap = -1;
@@ -2554,22 +1904,16 @@ void InitObjects(void)
     recentActivatedRank = -1;
     lastCursorAnimTime = 0;
     lastFrameTime = 0;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    lastFrameMicroseconds = ReadTickMicroseconds();
-#elif TARGET_OS_MAC
-    lastFrameMicroseconds.lo = lastFrameMicroseconds.hi = 0;
-#else
     Microseconds(&lastFrameMicroseconds);
-#endif
-    InitRect(statusOffRect[kRadarRect], 30, 8, 163, 142);
-    InitRect(statusOffRect[kShieldRect], 99, 155, 173, 161);
-    InitRect(statusOffRect[kArmorRect], 99, 170, 173, 176);
-    InitRect(statusOffRect[kFuelRect], 99, 185, 173, 191);
-    InitRect(statusOffRect[kNavRect], 9, 204, 184, 239);
-    InitRect(statusOffRect[kWeapRect], 9, 251, 184, 268);
-    InitRect(statusOffRect[kTargRect], 9, 280, 184, 395);
-    InitRect(statusOffRect[kCargoRect], 9, 407, 184, 495);
-    InitRect(progressDefRect, -95, -15, 95, 15);
+    SetRect(&statusOffRect[kRadarRect], 30, 8, 163, 142);
+    SetRect(&statusOffRect[kShieldRect], 99, 155, 173, 161);
+    SetRect(&statusOffRect[kArmorRect], 99, 170, 173, 176);
+    SetRect(&statusOffRect[kFuelRect], 99, 185, 173, 191);
+    SetRect(&statusOffRect[kNavRect], 9, 204, 184, 239);
+    SetRect(&statusOffRect[kWeapRect], 9, 251, 184, 268);
+    SetRect(&statusOffRect[kTargRect], 9, 280, 184, 395);
+    SetRect(&statusOffRect[kCargoRect], 9, 407, 184, 495);
+    SetRect(&progressDefRect, -95, -15, 95, 15);
     SetRGB(statusColor[kBrightTextColor], 0xffff, 0xffff, 0xffff);
     SetRGB(statusColor[kDimTextColor], 0x7fff, 0x7fff, 0x7fff);
     SetRGB(statusColor[kBrightRadarColor], 0xffff, 0xffff, 0xffff);
@@ -2581,24 +1925,15 @@ void InitObjects(void)
     SetRGB(menuTextColor[0], 0xffff, 0, 0);
     SetRGB(menuTextColor[1], 0x84d0, 0, 0);
     statusFontID = 0;
-#if NOVA_VER <= 10006 || (TARGET_OS_MAC && NOVA_VER <= 10010) /* BUG: overwritten by the next line */
-    statusFontSize[0] = 12;
-#endif
     statusFontSize[0] = 11;
     menuFontID = kFontIDGeneva;
     menuTextSize = 9;
     playerIsLanded = 0;
     ignoreKeys = 0;
-    GetFNum(PStrLiteral("Geneva"), &smallTextFont);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    smallTextSize = 10;
-#else
+    GetFNum("\pGeneva", &smallTextFont);
     smallTextSize = 9;
-#endif
-#if NOVA_VER > 10003
     hypergateMapMode = 0;
     hypergateMapModeStellar = -1;
-#endif
 }
 
 #define kStartingCredits  10000
@@ -2610,7 +1945,6 @@ void InitObjects(void)
 #define kFreeSlot         (-1.0f) /* a timer below 0: unused */
 
 // FUNCTION: EVNOVA 0x004b3350
-// MAC: _ResetPlayer i386 0x0001d40d ppc 0x000219c8
 void ResetPlayer(Boolean newPilot)
 {
     short i;
@@ -2730,11 +2064,7 @@ void ResetPlayer(Boolean newPilot)
 
     for (j = 0; j < kMaxActiveMissions; j++) {
         if (currentMissionObjectives[j].active != 0)
-#if NOVA_VER > 10000
             AbortMission(j, 0);
-#else
-            AbortMission(j);
-#endif
         currentMissionObjectives[j].active = 0;
     }
     for (j = 0; j < kMaxMissions; j++)
@@ -2784,7 +2114,6 @@ void ResetPlayer(Boolean newPilot)
 }
 
 // FUNCTION: EVNOVA 0x004b4220
-// MAC: _ResetPlayerRecord i386 0x0001db70 ppc 0x0002231c
 void ResetPlayerRecord(Boolean newPilot)
 {
     short i;
@@ -2811,87 +2140,6 @@ void ResetPlayerRecord(Boolean newPilot)
     recentActivatedRank = -1;
 }
 
-#if TARGET_OS_MAC
-#define kMinSystemVersion    0x810       /* Mac OS 8.1 */
-#define kMinCarbonVersion    0x131       /* CarbonLib 1.3.1, before Mac OS X */
-#define kMinQuickTimeVersion 0x3000000   /* QuickTime 3.0 */
-
-// MAC: _CheckSystem i386 0x0001dc00 ppc 0x000223e8
-void CheckSystem(void)
-{
-    Str255 msg;
-    int32_t response;
-    OSErr err;
-#if NOVA_VER > 10010
-    CGRect bounds;
-#endif
-
-    err = Gestalt(gestaltSystemVersion, &gSystemVersion);
-    crashlog_print("system software version is ");
-    sprintf((char *)msg, "%04X", gSystemVersion);
-    crashlog_print((char *)msg);
-    crashlog_print("\n");
-    if (gSystemVersion < kMinSystemVersion || err != noErr) {
-        FadeScreenIn();
-        NoteRuntimeError(msg, kNeedsMacOSAlert);
-        ShowTheMenuBar();
-        ST_Close();
-        ExitToShell();
-    }
-#if TARGET_API_MAC_CARBON
-    if (gSystemVersion < kMacOSXSystemVersion) {
-        Gestalt(gestaltCarbonVersion, &response);
-        if (response < kMinCarbonVersion) {
-            FadeScreenIn();
-            NoteRuntimeError(msg, kNeedsCarbonLibAlert);
-            ShowTheMenuBar();
-            ST_Close();
-            ExitToShell();
-        }
-    }
-#endif
-    oldDepth = 8;
-    err = Gestalt(gestaltQuickTimeVersion, &response);
-    if (response < kMinQuickTimeVersion || err != noErr) {
-        FadeScreenIn();
-        NoteRuntimeError(msg, kNeedsQuickTimeAlert);
-        ShowTheMenuBar();
-        ST_Close();
-        ExitToShell();
-    }
-#if NOVA_VER > 10010
-    bounds = CGDisplayBounds(CGMainDisplayID());
-    mainWindRect.top = bounds.origin.x; /* BUG: x and y are swapped; both are 0 on the main display */
-    mainWindRect.left = bounds.origin.y;
-    mainWindRect.bottom = bounds.size.height;
-    mainWindRect.right = bounds.size.width;
-#else
-    mainWindRect = (*mainScreenDevice)->gdRect;
-#if NOVA_VER > 10000
-    if (mainWindRect.right - mainWindRect.left < kMinWidth
-            || mainWindRect.bottom - mainWindRect.top < kMinHeight) {
-        GetIndString(msg, kRuntimeErrorStrList, kSmallScreenAlert);
-        if (!EVYesNoDialog(msg))
-            ExitToShell();
-    }
-#endif
-#endif
-}
-
-/* unused */
-// MAC: _BailCheck i386 0x0001ddd0 ppc 0x000225e0
-void BailCheck(void)
-{
-    if (KeyCheck(SC_ESCAPE)) {
-        FlushEvents(everyEvent - diskMask, 0);
-        ShowTheMenuBar();
-        ST_Close();
-        ExitToShell();
-    }
-}
-#endif
-
-#if !TARGET_OS_MAC
 // FUNCTION: EVNOVA 0x004b42f0
 void ResetScreenRect(void)
 {
@@ -2900,9 +2148,7 @@ void ResetScreenRect(void)
     mainWindRect.bottom = ScreenHeight;
     mainWindRect.right = ScreenWidth;
 }
-#endif
 
-#if !TARGET_OS_MAC || NOVA_VER <= 10010
 // FUNCTION: EVNOVA 0x004b4320
 void DefaultPrefs(void)
 {
@@ -2911,11 +2157,7 @@ void DefaultPrefs(void)
     if (gSpriteWorld != NULL)
         depth = gSpriteWorld->pixelDepth;
     else
-#if TARGET_OS_MAC
-        depth = (*(*GetMainDevice())->gdPMap)->pixelSize;
-#else
         depth = 16;
-#endif
 
     settings.introMusic = 1;
     settings.voicesOn = 1;
@@ -2930,14 +2172,8 @@ void DefaultPrefs(void)
     settings.engineGlows = 1;
     settings.parallaxStars = 1;
     settings.ambientSounds = 1;
-#if NOVA_VER > 10000
     settings.noHyperGamma = 0;
-#if !TARGET_OS_MAC && NOVA_VER > 10006
     settings.noVersionCheck = 1;
-#else
-    settings.noVersionCheck = 0;
-#endif
-#endif
     settings.showMapBorders = 0;
     if (depth >= 16) {
         settings.weaponEffects = 1;
@@ -2946,15 +2182,9 @@ void DefaultPrefs(void)
         settings.weaponEffects = 0;
         settings.runningLights = 0;
     }
-#if !TARGET_OS_MAC
     settings.gamma = kDefaultGamma;
-#endif
     showMMMWarning = 1;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    pstrcpy(lastPlayerName, (unsigned char *)"\0");
-#else
     pstrcpy(lastPlayerName, "\p");
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004b4400
@@ -2968,17 +2198,9 @@ void DefaultKeys(void)
     keyPrefs.land                 = SC_L;
     keyPrefs.dismiss              = SC_RETURN;
     keyPrefs.faceTarget           = SC_A;
-#if TARGET_OS_MAC
-    keyPrefs.clearTarget          = SC_TILDE;
-#else
     keyPrefs.clearTarget          = SC_N;
-#endif
     keyPrefs.map                  = SC_M;
-#if TARGET_OS_MAC
-    keyPrefs.targetNext           = SC_TAB;
-#else
     keyPrefs.targetNext           = SC_TILDE;
-#endif
     keyPrefs.targetNearest        = SC_R;
     keyPrefs.hyperspace           = SC_H;
     keyPrefs.nextSystem           = SC_BACKSLASH;
@@ -2998,24 +2220,13 @@ void DefaultKeys(void)
     keyPrefs.cheatSpawn           = SC_INSERT;   /* the Mac's Help key */
     keyPrefs.cheatKill            = SC_DELETE;
     keyPrefs.cheatRevive          = SC_HOME;
-#ifdef CEFIX /* F21.11-13 */
-    keyPrefs.cheatArmor = kCEScanNone;
-    keyPrefs.cheatDamage = kCEScanNone;
-    keyPrefs.cheatAmmo = SC_F6;
-#else
     keyPrefs.cheatArmor           = SC_PAGEUP;
     keyPrefs.cheatDamage          = SC_PAGEDOWN;
     keyPrefs.cheatAmmo            = SC_KEYPADASTERISK;
-#endif
     keyPrefs.cheatCredits         = SC_4;
     keyPrefs.cheatSpare           = SC_END;
-#ifdef CEFIX /* F21.14-15 */
-    keyPrefs.cheatShipNext = SC_PAGEUP;
-    keyPrefs.cheatShipPrev = SC_PAGEDOWN;
-#else
     keyPrefs.cheatShipNext        = SC_KEYPADPLUS;
     keyPrefs.cheatShipPrev        = SC_KEYPADMINUS;
-#endif
     keyPrefs.missions             = SC_I;
     keyPrefs.cloak                = SC_U;
     keyPrefs.toggleFPS            = SC_F12;
@@ -3033,286 +2244,12 @@ void DefaultKeys(void)
     keyPrefs.escortOrder[2]       = SC_V;
     keyPrefs.escortOrder[3]       = SC_C;
 }
-#endif
 
 #define kModeDepth        15
 
 // FUNCTION: EVNOVA 0x004b45e0
-// MAC: _SetupMonitor i386 0x0001e699 ppc 0x00022fcc
 void SetupMonitor(void)
 {
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-#if TARGET_API_MAC_CARBON
-    OSStatus err;
-    RLInfo setting;
-    short depths;
-
-    mainScreenDevice = GetMainDevice();
-    crashlog("getting available window positioning bounds");
-    GetAvailableWindowPositioningBounds(mainScreenDevice, &screenMinusDockRect);
-    crashlog("opening RezLib");
-    gScreenRef = NewScreenRef(NULL, &err);
-    if (err != 0) {
-        LogNumber("NewScreenRef returned ", err);
-        FatalStartupError(kMonitorFailAlert);
-    }
-    setting._unused = 0;
-    err = GetCurrentSetting(gScreenRef, &setting);
-    if (err != 0) {
-        LogNumber("GetCurrentSetting returned ", err);
-        FatalStartupError(kMonitorFailAlert);
-    }
-    startupDepth = (*(*mainScreenDevice)->gdPMap)->pixelSize;
-    crashlog_print("main display at startup was ");
-    crashlog_print_num(setting.width);
-    crashlog_print("x");
-    crashlog_print_num(setting.height);
-    crashlog_print(" / ");
-    crashlog_print_num(startupDepth);
-    crashlog_print(" bits / ");
-    crashlog_print_num(setting.refreshRate >> 16);
-    crashlog_print(" Hz\n");
-    if (startupDepth != 8 && startupDepth != 16) {
-        depths = GetColorDepthsAtThisResolution(gScreenRef);
-        err = GetGamma(gScreenRef, &gFadeGamma);
-        if (err != 0) {
-            LogNumber("GetGamma returned ", err);
-            FatalStartupError(kMonitorFailAlert);
-        }
-        err = 0;
-        if (depths & 16) {
-            crashlog("switching to 16 bits");
-            err = SetColorDepth(gScreenRef, 16);
-            Delay(30, &tix);
-            if (err != 0) {
-                LogNumber("SetColorDepth returned ", err);
-            }
-        } else if (depths & 8) {
-            crashlog("switching to 8 bits");
-            err = SetColorDepth(gScreenRef, 8);
-            Delay(30, &tix);
-            if (err != 0) {
-                LogNumber("SetColorDepth returned ", err);
-            }
-        } else
-            FatalStartupError(kNoDepthAlert);
-        if (err != 0) {
-            LogNumber("SetColorDepth returned ", err);
-            FatalStartupError(kSetDepthFailAlert);
-        }
-    }
-    GetGamma(gScreenRef, &gOrigGamma);
-    mainScreenDevice = GetMainDevice();
-    if ((*(*mainScreenDevice)->gdPMap)->pixelSize != 8
-            && (*(*mainScreenDevice)->gdPMap)->pixelSize != 16)
-        FatalStartupError(kModeFailAlert);
-    mainDeviceInitBounds = (*(*mainScreenDevice)->gdPMap)->bounds;
-    InitCluts();
-#else
-    VTRequest wanted;
-    VTRequest current;
-    uint32_t ticks = 0;
-    short err;
-
-    crashlog("opening monitor tool");
-    err = MT_Open();
-    if (err != noErr) {
-        LogNumber("MT_Open returned ", err);
-        FatalStartupError(kMonitorToolAlert);
-    }
-    mainScreenDevice = GetMainDevice();
-    MemoryClear(&wanted, sizeof(VTRequest));
-    err = MT_GetMode(kMainScreen, &current);
-    if (err == noErr) {
-        crashlog_print("main display at startup was ");
-        crashlog_print_num(current.width);
-        crashlog_print("x");
-        crashlog_print_num(current.height);
-        crashlog_print(" / ");
-        crashlog_print_num(current.depth);
-        crashlog_print(" bits / ");
-        crashlog_print_num(current.rate);
-        crashlog_print(" Hz\n");
-        wanted.rate = current.rate;
-        wanted.rateRule = kVTExact;
-        wanted.depth = current.depth;
-        wanted.width = current.width;
-        wanted.height = current.height;
-    } else {
-        crashlog_print("MT_GetMode returned ");
-        crashlog_print_num(err);
-        crashlog_print(", ignoring refresh rate\n");
-        wanted.rateRule = kVTAny;
-        wanted.rate = 0;
-        wanted.width = (*(*mainScreenDevice)->gdPMap)->bounds.right
-            - (*(*mainScreenDevice)->gdPMap)->bounds.left;
-        wanted.height = (*(*mainScreenDevice)->gdPMap)->bounds.bottom
-            - (*(*mainScreenDevice)->gdPMap)->bounds.top;
-        wanted.depth = (*(*mainScreenDevice)->gdPMap)->pixelSize;
-    }
-    if (wanted.width < kMinWidth && wanted.height < kMinHeight) {
-        wanted.width = kMinWidth;
-        wanted.height = kMinHeight;
-    }
-    if (wanted.depth < 8)
-        wanted.depth = 8;
-    if (wanted.depth > 16)
-        wanted.depth = 16;
-    wanted.sizeRule = kVTExact;
-    wanted.depthRule = kVTExact;
-    wanted.colorRule = kVTAny;
-    wanted.color = 1;
-    crashlog_print("attempting to set main display to ");
-    crashlog_print_num(wanted.width);
-    crashlog_print("x");
-    crashlog_print_num(wanted.height);
-    crashlog_print(" / ");
-    crashlog_print_num(wanted.depth);
-    crashlog_print(" bits / ");
-    if (wanted.rateRule != kVTAny) {
-        crashlog_print_num(wanted.rate);
-        crashlog_print(" Hz\n");
-    } else
-        crashlog_print(" any refresh rate\n");
-    if ((*(*mainScreenDevice)->gdPMap)->pixelSize < 8 || (*(*mainScreenDevice)->gdPMap)->pixelSize > 16) {
-        crashlog_print("setting main display to ");
-        crashlog_print_num(wanted.width);
-        crashlog_print("x");
-        crashlog_print_num(wanted.height);
-        crashlog_print(" / ");
-        crashlog_print_num(wanted.depth);
-        crashlog_print(" bits / ");
-        if (wanted.rateRule != kVTAny) {
-            crashlog_print_num(wanted.rate);
-            crashlog_print(" Hz\n");
-        } else
-            crashlog_print(" any refresh rate\n");
-        err = MT_SetMode(kMainScreen, &wanted);
-        if (err != noErr) {
-            crashlog_print("MT_SetMode returned ");
-            crashlog_print_num(err);
-            crashlog_print(", trying again\n");
-#if NOVA_VER > 10000
-            wanted.rateRule = kVTAny;
-#else
-            wanted.sizeRule = kVTAny;
-#endif
-            crashlog_print("setting main display to ");
-            crashlog_print_num(wanted.width);
-            crashlog_print("x");
-            crashlog_print_num(wanted.height);
-            crashlog_print(" / ");
-            crashlog_print_num(wanted.depth);
-            crashlog_print(" bits / any refresh rate (using main screen device)\n");
-            err = MT_SetMode(kMainScreen, &wanted);
-            if (err != noErr) {
-#if NOVA_VER > 10000
-                crashlog_print("MT_SetMode returned ");
-                crashlog_print_num(err);
-                crashlog_print(", trying again\n");
-                wanted.sizeRule = kVTAny;
-                crashlog_print("setting main display to ");
-                crashlog_print_num(wanted.depth);
-                crashlog_print(" bits / any resolution / any refresh rate (using main screen device)\n");
-                err = MT_SetMode(kMainScreen, &wanted);
-                if (err != noErr) {
-                    crashlog_print("MT_SetMode returned ");
-                    crashlog_print_num(err);
-                    crashlog_print(", exiting\n");
-                    FatalStartupError(kSetModeFailAlert);
-                }
-#else
-                crashlog_print("MT_SetMode returned ");
-                crashlog_print_num(err);
-                crashlog_print(", exiting\n");
-                FatalStartupError(kSetModeFailAlert);
-#endif
-            }
-        }
-    }
-    mainScreenDevice = GetMainDevice();
-    if ((*(*mainScreenDevice)->gdPMap)->pixelSize != 8
-            && (*(*mainScreenDevice)->gdPMap)->pixelSize != 16)
-        FatalStartupError(kModeFailAlert);
-    mainDeviceInitBounds = (*(*mainScreenDevice)->gdPMap)->bounds;
-    InitCluts();
-#endif
-#elif TARGET_OS_MAC
-    CGDisplayConfigRef config;
-    CFNumberRef refreshNumber;
-    int32_t refreshRate;
-    boolean_t exactMatch;
-    CFNumberRef depthNumber;
-    int32_t depth;
-    CGRect bounds;
-    CFDictionaryRef mode;
-
-    if (useLegacyRenderingPipeline) {
-        mainScreenDevice = GetMainDevice();
-        crashlog("getting available window positioning bounds");
-        GetAvailableWindowPositioningBounds(mainScreenDevice, &screenMinusDockRect);
-        startupDepth = CGDisplayBitsPerPixel(CGMainDisplayID());
-        bounds = CGDisplayBounds(CGMainDisplayID());
-        mode = CGDisplayCurrentMode(CGMainDisplayID());
-        if (mode != NULL) {
-            CFDictionaryGetValueIfPresent(mode, CFSTR("RefreshRate"), (const void **)&refreshNumber);
-            if (refreshNumber != NULL)
-                CFNumberGetValue(refreshNumber, kCFNumberIntType, &refreshRate);
-        }
-        crashlog_print("main display at startup was ");
-        crashlog_print_num(bounds.size.width);
-        crashlog_print("x");
-        crashlog_print_num(bounds.size.height);
-        crashlog_print(" / ");
-        crashlog_print_num(startupDepth);
-        crashlog_print(" bits / ");
-        crashlog_print_num(refreshRate);
-        crashlog_print(" Hz\n");
-        if (startupDepth != 8 && startupDepth != 16) {
-            exactMatch = 0;
-            mode = CGDisplayBestModeForParameters(CGMainDisplayID(), 16, bounds.size.width,
-                                                  bounds.size.height, &exactMatch);
-            if (mode != NULL) {
-                CFDictionaryGetValueIfPresent(mode, CFSTR("BitsPerPixel"), (const void **)&depthNumber);
-                if (depthNumber != NULL) {
-                    CFNumberGetValue(depthNumber, kCFNumberIntType, &depth);
-                    if (depth != 16) {
-                        mode = CGDisplayBestModeForParameters(CGMainDisplayID(), 8, bounds.size.width,
-                                                              bounds.size.height, &exactMatch);
-                        if (mode != NULL) {
-                            /* BUG: passes the CFNumberRef, not its address */
-                            CFDictionaryGetValueIfPresent(mode, CFSTR("BitsPerPixel"),
-                                                          (const void **)depthNumber);
-                            if (depthNumber != NULL)
-                                CFNumberGetValue(depthNumber, kCFNumberIntType, &depth);
-                        }
-                    }
-                    if ((exactMatch || depth == 16 || depth == 8)
-                            && CGBeginDisplayConfiguration(&config) == kCGErrorSuccess) {
-                        FadeScreenOut();
-                        CGConfigureDisplayMode(config, CGMainDisplayID(), mode);
-                        CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly);
-                    } else {
-                        CGCancelDisplayConfiguration(config);
-                        FatalStartupError(kNoDepthAlert);
-                    }
-                }
-            }
-        }
-    } else {
-        mainScreenDevice = GetMainDevice();
-        GetAvailableWindowPositioningBounds(mainScreenDevice, &screenMinusDockRect);
-        startupDepth = (*(*mainScreenDevice)->gdPMap)->pixelSize;
-    }
-    mainScreenDevice = GetMainDevice();
-    if (useLegacyRenderingPipeline) {
-        if ((*(*mainScreenDevice)->gdPMap)->pixelSize != 8
-                && (*(*mainScreenDevice)->gdPMap)->pixelSize != 16)
-            FatalStartupError(kModeFailAlert);
-    }
-    GetPixBounds((*mainScreenDevice)->gdPMap, &mainDeviceInitBounds);
-    InitCluts();
-#else
     int32_t flags;
     int32_t width;
     int32_t height;
@@ -3330,11 +2267,9 @@ void SetupMonitor(void)
     mainDeviceInitBounds.left = 0;
     mainDeviceInitBounds.bottom = ScreenHeight;
     mainDeviceInitBounds.right = ScreenWidth;
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004b4690
-// MAC: _ResetGameData i386 0x0001de0c ppc 0x00022640
 void ResetGameData(void)
 {
     short i;
@@ -3352,14 +2287,10 @@ void ResetGameData(void)
             stellarData[i].dominated = 0;
         if ((stellarData[i].flags2 & kSpobStartsDestroyed) != 0) {
             stellarData[i].strengthLeft = -1;
-#if NOVA_VER <= 10008
-            stellarData[i].deadDaysLeft = stellarData[i].deadDays;
-#else
             if (stellarData[i].deadDays >= 0)
                 stellarData[i].deadDaysLeft = stellarData[i].deadDays;
             else
                 stellarData[i].deadDaysLeft = 1;
-#endif
         } else {
             stellarData[i].strengthLeft = stellarData[i].strength;
             stellarData[i].deadDaysLeft = 0;
@@ -3381,196 +2312,26 @@ void ResetGameData(void)
     }
     RandomizeStars();
     dockPermission = dockTarget = -1;
-    GetCurrentDate(&gameTime);
+    GetTime(&gameTime);
     gameTime.year += kGameYearOffset;
-    CopyLiteral(lastPlayerName, "");
-    CopyLiteral(playerName, "No Name");
-    CopyLiteral(shipName, "No Name");
+    pstrcpy(lastPlayerName, "\p");
+    pstrcpy(playerName, "\pNo Name");
+    pstrcpy(shipName, "\pNo Name");
     lastShipAIDispatched = 1;
     hypergateMapMode = 0;
     seenIntroScreen = 0;
 }
 
-#if TARGET_OS_MAC
-/* unused */
-// MAC: _MeasureProcessorSpeed i386 0x0001dfea ppc 0x00022904
-void MeasureProcessorSpeed(void)
-{
-    int32_t counts[10];
-    int32_t total;
-    uint32_t start;
-    int32_t average;
-    int32_t i;
-
-    total = 0;
-    for (i = 0; i < 10; i++) {
-        counts[i] = 0;
-        start = TickCount();
-        while (TickCount() <= start + 2)
-            counts[i]++;
-        total += counts[i];
-    }
-    average = total / 10.0;
-    userSpeedSetting = 7200.0f / average;
-    if (userSpeedSetting > 3.0)
-        userSpeedSetting = 3.0;
-    else if (userSpeedSetting < 1.05)
-        userSpeedSetting = 1.0;
-}
-
-/* unused */
-// MAC: _EmergencyBail i386 0x0001e091 ppc 0x00022a18
-void EmergencyBail(void)
-{
-    ST_Close();
-}
-
-/* unused */
-// MAC: _SWAddFramesFromSinglePictXY i386 0x0001e09a ppc 0x00022a1c
-short SWAddFramesFromSinglePictXY(SpriteWorldPtr destSpriteWorldP, SpritePtr srcSpriteP,
-        short pictResID, short maskResID, short frameWidth, short frameHeight,
-        short borderWidth, short borderHeight, short maxFrames, MaskType maskType)
-{
-    short err;
-    PicHandle tempPic;
-    CGrafPtr tempPictGWorldP;
-    CGrafPtr tempMaskGWorldP;
-    CGrafPtr tempTempMaskGWorldP;
-    FramePtr newFrameP;
-    Rect frameRect;
-    short frame;
-    Boolean needToInvertMask;
-
-    err = noErr;
-
-    if (destSpriteWorldP == NULL)
-        SWAssertFail(kEngineSourceDir "Setup.c", 4047);
-
-    tempPictGWorldP = NULL;
-    tempMaskGWorldP = NULL;
-    needToInvertMask = true;
-
-    tempPic = GetPicture(pictResID);
-    if (tempPic == NULL) {
-        err = MemError();
-        if (err == noErr)
-            err = resNotFound;
-    } else {
-        ReleaseResource((Handle)tempPic);
-    }
-
-    if (err == noErr) {
-        err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempPictGWorldP, pictResID);
-        if (err == noErr && maskType != kNoMask)
-            err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempMaskGWorldP, maskResID);
-
-        if (err == noErr) {
-            if (pictResID == maskResID && tempMaskGWorldP != NULL) {
-                err = SWCreatePixelMaskFromGWorld(tempPictGWorldP, tempMaskGWorldP, NULL);
-                needToInvertMask = false;
-                if (destSpriteWorldP->pixelDepth <= 8 && (maskType & kRegionMask) != 0) {
-                    SWInvertGWorld(tempMaskGWorldP);
-                    needToInvertMask = true;
-                }
-            } else if ((maskType & kPixelMask) != 0) {
-                SWFixImageGWorld(tempPictGWorldP, tempMaskGWorldP, NULL);
-                SetPort((GrafPtr)tempMaskGWorldP);
-                ForeColor(blackColor);
-                BackColor(whiteColor);
-                InvertRect(GetWindowPortRect(GetWindowFromPort(tempMaskGWorldP)));
-                needToInvertMask = true;
-            }
-        }
-
-        if (maxFrames == 0) {
-            maxFrames = (GetWindowPortRect(GetWindowFromPort(tempPictGWorldP))->right / frameWidth) *
-                        (GetWindowPortRect(GetWindowFromPort(tempPictGWorldP))->bottom / frameHeight);
-        }
-
-        if (err == noErr)
-            err = SWCreateFrameFromGWorldAndRectStart(&tempTempMaskGWorldP, frameWidth,
-                    frameHeight, maskType);
-
-        if (err == noErr) {
-            frameRect.left = 0;
-            frameRect.top = 0;
-            frameRect.right = frameWidth;
-            frameRect.bottom = frameHeight;
-
-            for (frame = 0; frame < maxFrames; frame++) {
-                err = SWCreateFrameFromGWorldAndRectPartial(&newFrameP, tempPictGWorldP,
-                        tempMaskGWorldP, tempTempMaskGWorldP, &frameRect, maskType);
-
-                if (err == noErr) {
-                    err = SWAddFrame(srcSpriteP, newFrameP);
-                    if (frame < maxFrames - 1) {
-                        frameRect.left += frameWidth + borderWidth;
-                        frameRect.right = frameRect.left + frameWidth;
-                        if (frameRect.right >
-                                GetWindowPortRect(GetWindowFromPort(tempPictGWorldP))->right) {
-                            frameRect.left = 0;
-                            frameRect.right = frameWidth;
-                            frameRect.top += frameHeight + borderHeight;
-                            frameRect.bottom = frameRect.top + frameHeight;
-
-                            if (frameRect.bottom >
-                                    GetWindowPortRect(GetWindowFromPort(tempPictGWorldP))->bottom)
-                                err = kOutOfRangeErr;
-                        }
-                    }
-                }
-
-                if (err != noErr) {
-                    SWDisposeFrame(&newFrameP);
-                    break;
-                }
-            }
-
-            SWCreateFrameFromGWorldAndRectFinish(tempTempMaskGWorldP);
-        }
-
-        if (err == noErr) {
-            if ((maskType & kPixelMask) != 0) {
-                if (destSpriteWorldP->pixelDepth <= 8 && needToInvertMask)
-                    SWInvertGWorld(tempMaskGWorldP);
-            } else {
-                if (tempMaskGWorldP != NULL) {
-                    DisposeGWorld(tempMaskGWorldP);
-                    tempMaskGWorldP = NULL;
-                }
-            }
-
-            SWSetSpriteFrameRange(srcSpriteP, 0, maxFrames - 1);
-            SWSetCurrentFrameIndex(srcSpriteP, 0);
-        }
-    }
-
-    SWSetStickyIfError(err);
-    return err;
-}
-
-#endif
-
 // FUNCTION: EVNOVA 0x004b4cf0
-// MAC: _ConvertSpriteToRLE i386 0x0001e489 ppc 0x00022d98
 short ConvertSpriteToRLE(SpriteRec *set)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Rect *r;
-#else
     Rect r;
-#endif
     short i;
     short err;
 
     if (set->frameArray[0]->framePort != NULL) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        r = GetCPortPortRect(set->frameArray[0]->framePort);
-        if ((r->right - r->left) * (r->bottom - r->top) !=
-#else
-        r = *GetCPortPortRect(set->frameArray[0]->framePort);
+        r = *GetWindowPortRect(set->frameArray[0]->framePort);
         if ((int32_t)(r.right - r.left) * (r.bottom - r.top) !=
-#endif
             (set->frameArray[0]->frameRect.right - set->frameArray[0]->frameRect.left) * set->numFrames *
             (set->frameArray[0]->frameRect.bottom - set->frameArray[0]->frameRect.top)) {
             crashlog("error - bad sprite image size");
@@ -3584,50 +2345,25 @@ short ConvertSpriteToRLE(SpriteRec *set)
         DisposeGWorld(set->frameArray[0]->framePort);
     if (set->frameArray[0]->maskPort != NULL)
         DisposeGWorld(set->frameArray[0]->maskPort);
-#if TARGET_OS_MAC
-    if (set->frameArray[0]->maskRgn != NULL)
-        DisposeRgn(set->frameArray[0]->maskRgn);
-#endif
     for (i = 0; i < set->maxFrames; i++) {
         set->frameArray[i]->framePort = NULL;
-#if TARGET_OS_MAC
-        set->frameArray[i]->frameDevice = NULL;
-        set->frameArray[i]->framePixHndl = NULL;
-        set->frameArray[i]->maskPort = NULL;
-        set->frameArray[i]->maskDevice = NULL;
-        set->frameArray[i]->maskPixHndl = NULL;
-        set->frameArray[i]->maskRgn = NULL;
-#elif NOVA_VER <= 10006
-        set->frameArray[i]->framePixHndl = NULL;
-        set->frameArray[i]->maskPort = NULL;
-        set->frameArray[i]->maskPixHndl = NULL;
-#else
         set->frameArray[i]->framePix = NULL;
         set->frameArray[i]->maskPort = NULL;
         set->frameArray[i]->maskPix = NULL;
-#endif
     }
     if (err == noErr) {
         set->sharedPictGWorld = NULL;
         set->sharedMaskGWorld = NULL;
     }
-#if NOVA_VER > 10004
     SWLockSprite(set);
-#endif
     return err;
 }
 
-#if TARGET_OS_MAC
-extern SpinRes spriteInfo;
-SpinHandle spriteInfoHand;
-#else
 SpinRes spriteInfo;
 SpinHandle spriteInfoHand;
-#endif
 
 /* NULL for what the caller can spare */
 // FUNCTION: EVNOVA 0x004b4e10
-// MAC: _GetSpriteInfo i386 0x0001bf80 ppc 0x000200a0
 Boolean GetSpriteInfo(short id, short *spriteID, short *maskID, short *xSize,
                   short *ySize, short *xTiles, short *yTiles)
 {
@@ -3645,41 +2381,25 @@ Boolean GetSpriteInfo(short id, short *spriteID, short *maskID, short *xSize,
             *xTiles = (*spriteInfoHand)->xTiles;
         if (yTiles != NULL)
             *yTiles = (*spriteInfoHand)->yTiles;
-#if NOVA_VER <= 10001
-        spriteInfoResFile = HomeResFile((Handle)spriteInfoHand);
-        if (spriteInfoResFile <= 1)
-            spriteInfoResFile = spriteResFile;
-#endif
         ReleaseResource((Handle)spriteInfoHand);
         return 1;
     }
     return 0;
 }
 
-#if TARGET_OS_MAC
-extern ShanRes shipSpriteInfo;
-ShanRes **shipSpriteInfoHand;
-#else
 ShanRes shipSpriteInfo;
 ShanRes **shipSpriteInfoHand;
-#endif
 short firstShipGlowIndex;
 short firstShipLightIndex;
 short firstShipAltIndex;
 short firstShipWeapIndex;
 short firstShipShieldIndex;
-#if NOVA_VER <= 10001
-short spriteInfoResFile;
-short spriteResFile;
-short oldResFile;
-#endif
 short shipSpriteLoaded[kMaxShipTypes][kShipSprites];
 Rect mainWindRect;
 Rect mainDeviceInitBounds;
 Ptr fullScreenRestore;
 
 // FUNCTION: EVNOVA 0x004b4ee0
-// MAC: _LoadExtendedShipSprites i386 0x000226af ppc 0x00026b28
 short LoadExtendedShipSprites(short shipType)
 {
     short total;
@@ -3702,11 +2422,6 @@ short LoadExtendedShipSprites(short shipType)
         maskID = (*shipSpriteInfoHand)->baseMaskID;
         xSize = (*shipSpriteInfoHand)->baseXSize;
         ySize = (*shipSpriteInfoHand)->baseYSize;
-#if NOVA_VER <= 10001
-        spriteInfoResFile = HomeResFile((Handle)shipSpriteInfoHand);
-        if (spriteInfoResFile <= 1)
-            spriteInfoResFile = spriteResFile;
-#endif
         shipClass[shipType].framesPer = (*shipSpriteInfoHand)->framesPer;
         if (shipClass[shipType].framesPer == 0)
             shipClass[shipType].framesPer = 36;
@@ -3741,20 +2456,12 @@ short LoadExtendedShipSprites(short shipType)
                 if (err != noErr)
                     LogAndReportError("error loading ship base sprite from PICT, " kShanTypeName " ID ",
                                       kPictLoadError, shipType + kFirstResourceID, err);
-#if NOVA_VER <= 10004
-                masterShipSprite[shipType]->numFrames = shipClass[shipType].framesPer * setCount;
-#endif
                 SWLockSprite(masterShipSprite[shipType]);
                 err = ConvertSpriteToRLE(masterShipSprite[shipType]);
                 if (err != noErr)
                     LogAndReportError("error converting ship base sprite to RLE, " kShanTypeName " ID ",
                                       kRLEConvertError, shipType + kFirstResourceID, err);
-#if NOVA_VER > 10004
                 masterShipSprite[shipType]->numFrames = shipClass[shipType].framesPer * setCount;
-#endif
-#if NOVA_VER <= 10001
-                EmptySpriteLoadHook(spriteResFile);
-#endif
             }
         }
         shipSpriteLoaded[shipType][kBaseSprite] = spinID;
@@ -4043,51 +2750,12 @@ short LoadExtendedShipSprites(short shipType)
     return total;
 }
 
-#if NOVA_VER <= 10001
-/* empty */
-void EmptySpriteLoadHook(short resFile)
-{
-}
-#endif
-
-EXTERN_C_BEGIN
-
 // FUNCTION: EVNOVA 0x004b6620
-// MAC: _ReportSpriteLoadError i386 0x0001ea6c ppc 0x0002337c
 void ReportSpriteLoadError(short message, short resID, short err)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    char messageText[256];
-    unsigned char idText[256];
-    unsigned char messagePStr[256];
-    char errText[256];
-    unsigned char errPStr[256];
-
-    if (err != noErr) {
-        GetIniIndString(messageText, kRuntimeErrorStrList, message);
-        NumToString(resID, idText);
-        if (err == resNotFound)
-            GetIniIndString(errText, kErrorStrList, kStrResNotFound);
-        else if (err == eofErr)
-            GetIniIndString(errText, kErrorStrList, kStrEndOfFile);
-        else if (err == kOutOfRangeErr)
-            GetIniIndString(errText, kErrorStrList, kStrPictTooSmall);
-        else if (err == memFullErr)
-            GetIniIndString(errText, kErrorStrList, kStrOutOfMemory);
-        else
-            longToAscii(err, errText);
-        CStr2PStr((char *)errPStr, errText);
-        CStr2PStr((char *)messagePStr, messageText);
-        ParamText(messagePStr, idText, errPStr, MakePStr("0"));
-        StopAlert(kSpriteAlertID, 0);
-    }
-#else
     unsigned char messageText[256];
     unsigned char idText[256];
     unsigned char errText[256];
-#if !TARGET_OS_MAC
-    extern void NumToString(int value, unsigned char *str);
-#endif
 
     if (err == noErr)
         return;
@@ -4104,40 +2772,21 @@ void ReportSpriteLoadError(short message, short resID, short err)
     else
         NumToString(err, errText);
     ParamText(messageText, idText, errText, "\p");
-    StopAlert(kSpriteAlertID, 0);
-#endif
+    Alert(kSpriteAlertID, 0);
 }
 
-EXTERN_C_END
-
 // FUNCTION: EVNOVA 0x004b6760
-// MAC: _FatalStartupError i386 0x0001e62f ppc 0x00022f78
 void FatalStartupError(short index)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    unsigned char pstr[256];
-    char text[256];
-    unsigned char *zero;
-
-    GetIniIndString(text, kRuntimeErrorStrList, index);
-    CStr2PStr((char *)pstr, text);
-    zero = MakePStr("0");
-    ParamText(pstr, zero, zero, zero);
-#else
     unsigned char text[256];
 
-#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
-    DisposeGammaTools();
-#endif
     GetIndString(text, kRuntimeErrorStrList, index);
     ParamText(text, "\p", "\p", "\p");
-#endif
-    StopAlert(kFatalAlertID, NULL);
+    Alert(kFatalAlertID, NULL);
     ExitToShell();
 }
 
 // FUNCTION: EVNOVA 0x004b67c0
-// MAC: _FindPriorLoadedShipSprite i386 0x0001e5e4 ppc 0x00022f34
 short FindPriorLoadedShipSprite(short spriteID, short count, short which)
 {
     short i;
@@ -4149,106 +2798,7 @@ short FindPriorLoadedShipSprite(short spriteID, short count, short which)
     return -1;
 }
 
-#if TARGET_OS_MAC
-// MAC: _PreflightMemoryUsageTotal i386 0x00022438 ppc 0x000268b0
-int32_t PreflightMemoryUsageTotal(void)
-{
-    int32_t engineGlow;
-    int32_t runningLights;
-    int32_t weaponGlow;
-    int32_t total;
-
-    PreflightMemoryUsage(&total, &engineGlow, &runningLights, &weaponGlow);
-    if (settings.runningLights)
-        total += runningLights;
-    if (settings.weaponEffects)
-        total += weaponGlow;
-    if (settings.engineGlows)
-        total += engineGlow;
-    return total;
-}
-
-// MAC: _PreflightMemoryUsage i386 0x00022214 ppc 0x00026624
-void PreflightMemoryUsage(int32_t *base, int32_t *engineGlow, int32_t *runningLights, int32_t *weaponGlow)
-{
-    int32_t sizes[kShipSprites];
-    short i;
-    short j;
-    short k;
-    short id;
-    Handle h;
-    short baseSets;
-    short altSets;
-    int32_t total;
-
-    for (i = 0; i < kMaxShipTypes; i++)
-        for (k = 0; k < kShipSprites; k++)
-            shipSpriteLoaded[i][k] = -1;
-    *base = *engineGlow = *runningLights = *weaponGlow = 0;
-    for (i = 0; i < kMaxShipTypes; i++) {
-        shipSpriteInfoHand = NULL;
-        shipSpriteInfoHand = (ShanRes **)GetResource(kShanType, i + kFirstResourceID);
-        if (shipSpriteInfoHand == NULL)
-            continue;
-        baseSets = (*shipSpriteInfoHand)->baseSetCount;
-        altSets = (*shipSpriteInfoHand)->altSetCount;
-        if (baseSets < 1)
-            baseSets = 1;
-        if (altSets < 1)
-            altSets = 1;
-        for (j = 0; j < kShipSprites; j++) {
-            sizes[j] = 0;
-            if (j == kBaseSprite)
-                id = (*shipSpriteInfoHand)->baseImageID;
-            else if (j == kAltSprite)
-                id = (*shipSpriteInfoHand)->altImageID;
-            else if (j == kGlowSprite)
-                id = (*shipSpriteInfoHand)->glowImageID;
-            else if (j == kLightSprite)
-                id = (*shipSpriteInfoHand)->lightImageID;
-            else if (j == kWeaponSprite)
-                id = (*shipSpriteInfoHand)->weapImageID;
-            else if (j == kShieldSprite)
-                id = (*shipSpriteInfoHand)->shieldImageID;
-            if (id <= 0)
-                continue;
-            for (k = 0; k < i; k++) {
-                if (shipSpriteLoaded[k][j] == id) {
-                    id = -1;
-                    break;
-                }
-            }
-            if (id == -1)
-                continue;
-#if NOVA_VER <= 10010
-            SetResLoad(false);
-#endif
-            h = GetResource((gSpriteWorld->pixelDepth == 16) ? kRLEDResType : kRLE8ResType, id);
-            if (h != NULL) {
-                sizes[j] = GetResourceSizeOnDisk(h);
-                ReleaseResource(h);
-            }
-#if NOVA_VER <= 10010
-            SetResLoad(true);
-#endif
-            shipSpriteLoaded[i][j] = id;
-        }
-        *base += sizes[kBaseSprite];
-        *base += sizes[kAltSprite];
-        *base += sizes[kShieldSprite];
-        *engineGlow += sizes[kGlowSprite];
-        *runningLights += sizes[kLightSprite];
-        *weaponGlow += sizes[kWeaponSprite];
-        total = 0;
-        for (j = 0; j < kShipSprites; j++)
-            total += sizes[j];
-        ReleaseResource((Handle)shipSpriteInfoHand);
-    }
-}
-#endif
-
 // FUNCTION: EVNOVA 0x004b6810
-// MAC: _DisposeClonedSprite i386 0x0001b3d0 ppc 0x0001f450
 void DisposeClonedSprite(SpritePtr *p)
 {
     SpritePtr q;
@@ -4264,72 +2814,3 @@ void DisposeClonedSprite(SpritePtr *p)
     }
     SWDisposeSprite(p);
 }
-
-#if TARGET_OS_MAC
-#define kMemoryDlogID       5000
-#define kDoneItem           1
-#define kShipAnimsItem      3
-#define kEngineGlowsItem    4
-#define kRunningLightsItem  5
-#define kWeaponGlowsItem    6
-
-/* unused */
-// MAC: _DoMemoryUsageDialog i386 0x00022492 ppc 0x0002693c
-void DoMemoryUsageDialog(void)
-{
-    DialogPtr dlg;
-    short itemHit;
-    short itemType;
-    Handle itemHand;
-    Rect itemRect;
-    Boolean done;
-    ControlHandle ctl;
-
-    dlg = GetNewDialog(kMemoryDlogID, NULL, -1);
-    if (dlg == NULL)
-        return;
-    ShowWindow(GetDialogWindow(dlg));
-    SetPort((GrafPtr)GetDialogPort(dlg));
-    SelectWindow(GetDialogWindow(dlg));
-    FrameDefaultButton(dlg, kDoneItem);
-    done = false;
-    do {
-        GetDialogItem(dlg, kShipAnimsItem, &itemType, &itemHand, &itemRect);
-        ctl = (ControlHandle)itemHand;
-        if (settings.shipAnimations)
-            SetControlValue(ctl, 1);
-        else
-            SetControlValue(ctl, 0);
-        GetDialogItem(dlg, kEngineGlowsItem, &itemType, &itemHand, &itemRect);
-        ctl = (ControlHandle)itemHand;
-        if (settings.engineGlows)
-            SetControlValue(ctl, 1);
-        else
-            SetControlValue(ctl, 0);
-        GetDialogItem(dlg, kRunningLightsItem, &itemType, &itemHand, &itemRect);
-        ctl = (ControlHandle)itemHand;
-        if (settings.runningLights)
-            SetControlValue(ctl, 1);
-        else
-            SetControlValue(ctl, 0);
-        GetDialogItem(dlg, kWeaponGlowsItem, &itemType, &itemHand, &itemRect);
-        ctl = (ControlHandle)itemHand;
-        if (settings.weaponEffects)
-            SetControlValue(ctl, 1);
-        else
-            SetControlValue(ctl, 0);
-        ModalDialog(NULL, &itemHit);
-        if (itemHit == kDoneItem)
-            done = true;
-        if (itemHit == kShipAnimsItem)
-            settings.shipAnimations = !settings.shipAnimations;
-        if (itemHit == kEngineGlowsItem)
-            settings.engineGlows = !settings.engineGlows;
-        if (itemHit == kRunningLightsItem)
-            settings.runningLights = !settings.runningLights;
-        if (itemHit == kWeaponGlowsItem)
-            settings.weaponEffects = !settings.weaponEffects;
-    } while (!done);
-    DisposeDialog(dlg);
-}
-#endif
