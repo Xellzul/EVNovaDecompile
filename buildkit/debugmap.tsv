@@ -1,0 +1,82 @@
+# The debug map of EV Nova 1.1.1: what the original's two links read, names and times alone.
+# obj NAME SOURCE TIME TIME [STATICS] [STATICS]    an object in link order: its source file, when it was written (seconds since 1970) and its static
+#                    variables and constants with the numbers gcc gave them, each for i386, then ppc
+# rt3 the same       a member of librt3_nonag.a, in the order the archive has them
+# header PATH        a header of the project that the line tables name
+# A path starts at the project's folder, /Users/jerome/Ambrosia/ev_nova1.1.0/sources/3rdparty/ev_nova, or at the root.
+obj	Util.o	source/Util.c	1323201132	1323201155	_speechChannel.107654	_speechChannel.104017
+obj	Map.o	source/Map.c	1323201131	1323201154
+obj	Parser.o	source/Parser.c	1323201131	1323201155
+obj	Main Screen.o	source/Main Screen.c	1323201132	1323201156	_table.102160	_C.125.101365 _table.98582
+obj	Globals.o	source/Globals.c	1323201132	1323201155
+obj	Setup.o	source/Setup.c	1323201134	1323201156
+obj	TrigTable.o	source/TrigTable.c	1323201132	1323201156
+obj	Buttons.o	source/Buttons.c	1323201133	1323201157
+obj	MathUtil.o	source/MathUtil.c	1323201134	1323201157
+obj	Handlers.o	source/Handlers.c	1323201136	1323201159
+obj	Escape Velocity.o	source/Escape Velocity.c	1323201136	1323201159	_C.308.109470 _table.102357	_C.298.105675 _C.88.101606 _C.68.101333 _table.98779
+obj	Bar.o	source/Bar.c	1323201136	1323201159
+obj	Status.o	source/Status.c	1323201137	1323201160
+obj	Interface.o	source/Interface.c	1323201139	1323201162
+obj	Intro.o	source/Intro.c	1323201137	1323201160
+obj	Player.o	source/Player.c	1323201140	1323201163	_table.102261 _grow.104306 _memFree.104305 _stealQty.104304	_C.176.103146 _table.98683 _grow.100727 _memFree.100726 _stealQty.100725
+obj	Files.o	source/Files.c	1323201142	1323201165		_C.251.104576
+obj	AI.o	source/AI.c	1323201143	1323201166
+obj	Communications.o	source/Communications.c	1323201143	1323201166
+obj	Missions.o	source/Missions.c	1323201145	1323201168
+obj	EV Plugins.o	source/EV Plugin/EV Plugins.c	1323201144	1323201166
+obj	EVCarbonHack.o	source/EVCarbonHack/EVCarbonHack.c	1323201144	1323201166
+obj	GWorldContainer.o	source/GWorldContainer/GWorldContainer.c	1323201144	1323201166
+obj	crashlog.o	source/CrashLog/crashlog.c	1323201144	1323201167
+obj	FastRandom.o	source/FastRandom/FastRandom.c	1323201144	1323201167
+obj	MyProfile.o	source/MyProfile/MyProfile.c	1323201144	1323201167
+obj	SimpleCrypt.o	source/SimpleCrypt/SimpleCrypt.c	1323201145	1323201167
+obj	ResourceTypes.o	source/ResourceTypes.c	1323201146	1323201167
+obj	SpriteWorldUtils.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/SpriteWorldUtils.c	1323201145	1323201168
+obj	Sprite.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/Sprite.c	1323201146	1323201169
+obj	SpriteLayer.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/SpriteLayer.c	1323201146	1323201168
+obj	SpriteFrame.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/SpriteFrame.c	1323201147	1323201169
+obj	SpriteCompiler.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/SpriteCompiler.c	1323201146	1323201169
+obj	Tiling.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/Tiling.c	1323201147	1323201169
+obj	Scrolling.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/Scrolling.c	1323201147	1323201169
+obj	SpriteWorld.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/SpriteWorld.c	1323201148	1323201170
+obj	BlitPixieInterface.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Sources/BlitPixieInterface.c	1323201148	1323201170
+obj	BlitPixieRLE.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieRLE.c	1323201148	1323201170
+obj	BlitPixieRect.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieRect.c	1323201148	1323201170
+obj	BlitPixieRotoZoomer.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieRotoZoomer.c	1323201149	1323201170
+obj	BlitPixieDoubleRects.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieDoubleRects.c	1323201149	1323201170
+obj	BlitPixieDirtyRects.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieDirtyRects.c	1323201149	1323201171
+obj	BlitPixieScale.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieScale.c	1323201149	1323201171
+obj	BlitPixieClear.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieClear.c	1323201149	1323201171
+obj	BlitPixieDoubled.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieDoubled.c	1323201149	1323201171
+obj	BlitPixieFlip.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieFlip.c	1323201149	1323201171
+obj	BlitPixieBlitClear.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieBlitClear.c	1323201149	1323201171
+obj	BlitPixieUtils.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieUtils.c	1323201149	1323201171
+obj	BlitPixieMaskCollision.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieMaskCollision.c	1323201149	1323201171
+obj	BlitPixieRLEDither.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieRLEDither.c	1323201150	1323201171
+obj	BlitPixieColorkey.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieColorkey.c	1323201150	1323201171
+obj	BlitPixieRLECollision.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieRLECollision.c	1323201150	1323201172
+obj	BlitPixieMask.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieMask.c	1323201150	1323201172
+obj	BlitPixieRLETranslucent.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieRLETranslucent.c	1323201150	1323201172
+obj	BlitPixieBlitErase.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieBlitErase.c	1323201150	1323201172
+obj	BlitPixieRLECompiler.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/BlitPixie/Projects/Aliases/Sources/BlitPixieRLECompiler.c	1323201150	1323201172
+obj	BlitLinkerError.o	source/BlitLinkerError.c	1323201150	1323201172
+obj	SWBeams.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Utils/SWBeams.c	1323201151	1323201173
+obj	SWParticles.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Utils/SWParticles.c	1323201151	1323201173
+obj	SWFastLine.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Utils/SWFastLine.c	1323201151	1323201173
+obj	SWGameUtils.o	__obsolete__/Libraries/SpriteWorld 2.3.1/SpriteWorld Files/Utils/SWGameUtils.c	1323201151	1323201173
+obj	MoreFilesX.o	../../../apple/MoreFilesX/MoreFilesX-1.0.1/MoreFilesX.c	1323201151	1323201173
+obj	EVEventLoop.o	source/EVEventLoop.c	1323201151	1323201173		_C.81.99614 _C.79.99580 _C.80.99591
+obj	make_alias.o	../../../libraries/snippets/make_alias/make_alias.c	1323201152	1323201174
+obj	EVPrefsDialogWrapper.o	source/EVPrefsDialogWrapper.m	1323201152	1323201174
+obj	EVPrefsDialogController.o	source/EVPrefsDialogController.m	1323201152	1323201174
+rt3	reg_tool_3.o	/Users/jerome/Ambrosia/ev_nova1.1.0/cross/reg_tool_3/projects/../sources/reg_tool_3.c	1322759309	1322759308	_table.72031 _buffer.72207 _lastCheck.71900	_C.50.67766 _C.66.68023 _table.68231 _buffer.68407 _lastCheck.68100
+rt3	rt3_common.o	/Users/jerome/Ambrosia/ev_nova1.1.0/cross/reg_tool_3/projects/../sources/rt3_common.c	1322759309	1322759308	_gInited.70503	_gInited.66925
+rt3	rt3_renew.o	/Users/jerome/Ambrosia/ev_nova1.1.0/cross/reg_tool_3/projects/../sources/rt3_renew.c	1322759309	1322759308
+rt3	rt3_superuser.o	/Users/jerome/Ambrosia/ev_nova1.1.0/cross/reg_tool_3/projects/../sources/rt3_superuser.c	1322759309	1322759308		_C.39.66663 _C.38.66662
+rt3	clock.o	/Users/jerome/Ambrosia/ev_nova1.1.0/cross/reg_tool_3/projects/../../snippets/light_sprockets/sources/clock.c	1322759310	1322759309
+rt3	proxy.o	/Users/jerome/Ambrosia/ev_nova1.1.0/cross/reg_tool_3/projects/../../snippets/light_sprockets/sources/proxy.c	1322759310	1322759309	_creatorCode.77890	_C.37.74319 _creatorCode.74312
+header	../../../asw_classes/ASWRegistration/source/bridge/ASWRegistrationCarbonAPI.h
+header	../../../cross/reg_tool_3/products/ev_nova/rt3_extras/rt3_ev_nova.h
+header	../../../asw_classes/ASWCarbonSparkleBridge/source/bridge/ASWCarbonSparkleBridge.h
+header	../../../asw_classes/ASWAboutBox/source/bridge/ASWAboutBoxCarbonAPI.h

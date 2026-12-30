@@ -23,7 +23,7 @@ typedef struct PilotRec {
     short legalStatus[kMaxSystems];
     short weapCount[kMaxWeapTypes];
     short weapAmmo[kMaxWeapTypes];
-    int32_t credits;
+    long credits;
     MissionState objectives[kMaxActiveMissions];
     MissionRecord missions[kMaxActiveMissions];
     char missionBits[kMaxMissionBits];
@@ -33,7 +33,7 @@ typedef struct PilotRec {
     short escortUpgrade[kMaxShips];
     short escortSell[kMaxShips];
     short fighterVoice[kMaxShips];
-    int32_t kills;
+    long kills;
 } PilotRec;
 
 /* the second resource: the galaxy record */

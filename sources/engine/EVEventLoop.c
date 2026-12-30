@@ -1,0 +1,357 @@
+/* the Carbon event loop: main, the open and quit Apple events, the menu commands, Ambrosia's bundles */
+#include "rt3.h"
+#include "sound.h"
+#include "gameutil.h"
+#include "render.h"
+
+static void (*_ASWSparkleApplicationDidFinishLaunching)(void);
+static void (*_ASWSparkleScheduleCheck)(void);
+static void (*_ASWSparkleCheckForUpdates)(void);
+static void (*_ASWSparkleInit)(void);
+static CFBundleRef _aswSparkle;
+#include "carbonstatics.h"
+#include "game.h"
+
+/* assert() with the original's file and line */
+#define MoreAssertQ(e, line) \
+    ((__builtin_expect(!(e), 0) ? __assert(#e, kEngineSourceDir "EVEventLoop.c", line) : 0))
+
+/* dialogs.h is left out: EVYesNoDialog, meetsMinimumRequirements and checkForUpdates (a BOOL) return the int of an undeclared call here */
+extern Boolean gQuit;
+extern Boolean screenFaded;
+extern void DoPrefsDialog(void);
+extern int checkForUpdates(void);
+
+#define kCmdAbout      'abou'
+#define kCmdPrefs      'pref'
+#define kCmdPreambles  'OMG '
+#define kCmdRegister   'ASMW'
+#define kCmdHide       'hide'
+#define kCmdHideOthers 'hido'
+
+#include "ASWCarbonSparkleBridge.h"
+#include "ASWAboutBoxCarbonAPI.h"
+#include "ASWRegistrationCarbonAPI.h"
+
+/* the four MoreAE functions are from Apple's MoreAppleEvents.c */
+// i386 0x000cc5b5 ppc 0x000d81a8
+void MoreAENullDesc(AEDesc *desc)
+{
+    MoreAssertQ(desc != NULL, 40);
+
+    desc->descriptorType = typeNull;
+    desc->dataHandle = NULL;
+}
+
+// i386 0x000ccd2a ppc 0x000d8a1c
+void MoreAEDisposeDesc(AEDesc *desc)
+{
+    OSStatus junk;
+
+    MoreAssertQ(desc != NULL, 50);
+
+    junk = AEDisposeDesc(desc);
+    MoreAssertQ(junk == noErr, 53);
+
+    MoreAENullDesc(desc);
+}
+
+// i386 0x000ccd8e ppc 0x000d8aa4
+OSStatus MoreAECreateAppleEventProcessTarget(const ProcessSerialNumberPtr psnPtr,
+                                             AEEventClass pAEEventClass,
+                                             AEEventID pAEEventID,
+                                             AppleEvent *pAppleEvent)
+{
+    OSStatus anErr = noErr;
+    AEDesc targetAppDesc = {typeNull, NULL};
+
+    anErr = AECreateDesc(typeProcessSerialNumber, psnPtr, sizeof(ProcessSerialNumber), &targetAppDesc);
+
+    if (noErr == anErr) {
+        anErr = AECreateAppleEvent(pAEEventClass, pAEEventID, &targetAppDesc,
+                                   kAutoGenerateReturnID, kAnyTransactionID, pAppleEvent);
+    }
+
+    MoreAEDisposeDesc(&targetAppDesc);
+
+    return anErr;
+}
+
+// i386 0x000cce0f ppc 0x000d8b3c
+OSStatus MoreAECreateAppleEventSelfTarget(AEEventClass pAEEventClass,
+                                          AEEventID pAEEventID,
+                                          AppleEvent *pAppleEvent)
+{
+    OSStatus anErr = noErr;
+
+    ProcessSerialNumber selfPSN = {0, kCurrentProcess};
+
+    anErr = MoreAECreateAppleEventProcessTarget(&selfPSN, pAEEventClass, pAEEventID, pAppleEvent);
+
+    return anErr;
+}
+
+// i386 0x000cc5f5 ppc 0x000d8200
+void RegisterHelpBook(void)
+{
+    CFBundleRef mainBundle = CFBundleGetMainBundle();
+    CFURLRef bundleURL;
+    FSRef ref;
+
+    if (mainBundle != NULL) {
+        bundleURL = CFBundleCopyBundleURL(mainBundle);
+        if (bundleURL != NULL) {
+            if (CFURLGetFSRef(bundleURL, &ref))
+                AHRegisterHelpBook(&ref);
+            CFRelease(bundleURL);
+        }
+    }
+}
+
+static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent *reply, long refcon);
+static pascal OSErr quitApplicationAEHandler(const AppleEvent *event, AppleEvent *reply, long refcon);
+static pascal OSStatus AppEventHandler(EventHandlerCallRef nextHandler, EventRef event, void *userData);
+
+// i386 0x000cc643 ppc 0x000d825c
+static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent *reply, long refcon)
+{
+    DescType actualType;
+    Size actualSize;
+    OSErr err;
+
+    err = AEGetAttributePtr(event, keyMissedKeywordAttr, typeWildCard, &actualType, NULL, 0, &actualSize);
+    if (err == noErr)
+        err = errAEParamMissed;
+    else if (err == errAEDescNotFound) {
+        EventTypeSpec specs[3] = {
+            {kEventClassCommand, kEventCommandProcess},
+            {kEventClassApplication, kEventAppActivated},
+            {kEventClassApplication, kEventAppDeactivated}
+        };
+        OSErr result;
+        MenuRef helpMenu;
+        MenuItemIndex firstItem;
+        CFBundleRef bundle;
+        void (*fn)(void);
+
+        gQuitAppAEHandler = NewAEEventHandlerUPP(quitApplicationAEHandler);
+        result = AEInstallEventHandler(kCoreEventClass, kAEQuitApplication, gQuitAppAEHandler, 0, false);
+        if (result == noErr) {
+            gAppEventHandler = NewEventHandlerUPP(AppEventHandler);
+            InstallEventHandler(GetApplicationEventTarget(), gAppEventHandler, GetEventTypeCount(specs), specs,
+                                NULL, NULL);
+            result = EVPlatformInit();
+        }
+        if (result == noErr) {
+            result = RT3_Open(true, kCodeVersion3, "EV Nova", "EV Nova");
+            if (result != noErr)
+                FatalStartupError(kAlertRegOpen);
+        }
+        if (result != noErr) {
+            DisposeAEEventHandlerUPP(gOpenAppAEHandler);
+            DisposeAEEventHandlerUPP(gQuitAppAEHandler);
+            ExitToShell();
+            return result;
+        }
+
+        bundle = NULL;
+        ASWRegistrationLoadPrivateFrameworkBundle(CFSTR("ASWRegistrationCarbonBridge.bundle"), &bundle);
+        if (bundle != NULL) {
+            fn = CFBundleGetFunctionPointerForName(bundle, CFSTR("InitializeRegistration"));
+            if (fn != NULL)
+                fn();
+        }
+        if (!RT3_IsRegistered())
+            ASWReg_ShowDialogWithOptions(true, true);
+        regNoticeShown = true;
+
+        if (_aswSparkle == NULL)
+            ASWSparkleLoadPrivateFrameworkBundle(CFSTR("ASWCarbonSparkleBridge.bundle"), NULL, &_aswSparkle);
+        if (_aswSparkle != NULL) {
+            _ASWSparkleInit = CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("_frameworkInit"));
+            _ASWSparkleCheckForUpdates = CFBundleGetFunctionPointerForName(_aswSparkle,
+                                                                           CFSTR("checkForUpdatesAndNotify"));
+            _ASWSparkleScheduleCheck = CFBundleGetFunctionPointerForName(_aswSparkle,
+                                                                         CFSTR("scheduleCheckWithInterval"));
+            _ASWSparkleApplicationDidFinishLaunching =
+                CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("applicationDidFinishLaunching"));
+            if (_ASWSparkleInit != NULL)
+                _ASWSparkleInit();
+        }
+        if (NetworkStackGetActive(0) && checkForUpdates()) {
+            if (_aswSparkle == NULL)
+                ASWSparkleLoadPrivateFrameworkBundle(CFSTR("ASWCarbonSparkleBridge.bundle"), NULL,
+                                                     &_aswSparkle);
+            if (_aswSparkle != NULL) {
+                if (_ASWSparkleApplicationDidFinishLaunching == NULL)
+                    _ASWSparkleApplicationDidFinishLaunching =
+                        CFBundleGetFunctionPointerForName(_aswSparkle,
+                                                          CFSTR("applicationDidFinishLaunching"));
+                if (_ASWSparkleApplicationDidFinishLaunching != NULL)
+                    _ASWSparkleApplicationDidFinishLaunching();
+            }
+        }
+
+        RegisterHelpBook();
+        helpMenu = NULL;
+        firstItem = -1;
+        result = HMGetHelpMenu(&helpMenu, &firstItem);
+        if (result == noErr)
+            InsertMenuItemTextWithCFString(helpMenu, CFSTR("Read the Preambles"), firstItem, 0,
+                                           kCmdPreambles);
+
+        InitEVNova();
+        err = noErr;
+    }
+    return err;
+}
+
+// i386 0x000cc958 ppc 0x000d85ac
+OSErr HandleQuitEvent(void)
+{
+    OSErr result = noErr;
+    Str255 prompt;
+
+    if (gameInProgress && gameLoaded && !gPause) {
+        result = eventNotHandledErr;
+        PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
+        ShowTheCursor();
+        HideCursorSprite();
+        RefreshSAT();
+        if (!screenFaded) {
+            GetIndString(prompt, kRuntimeErrorStrList, kStrQuitConfirm);
+            result = noErr;
+            if (!EVYesNoDialog(prompt)) {
+                result = eventNotHandledErr;
+                RedrawStatus(true);
+            }
+        }
+        RefreshSAT();
+    }
+    return result;
+}
+
+// i386 0x000cca24 ppc 0x000d8698
+static pascal OSErr quitApplicationAEHandler(const AppleEvent *event, AppleEvent *reply, long refcon)
+{
+    DescType actualType;
+    Size actualSize;
+    OSErr err;
+
+    err = AEGetAttributePtr(event, keyMissedKeywordAttr, typeWildCard, &actualType, NULL, 0, &actualSize);
+    if (err == noErr)
+        err = errAEParamMissed;
+    else if (err == errAEDescNotFound) {
+        if (!gQuit) {
+            err = HandleQuitEvent();
+            if (err != noErr)
+                goto done;
+        }
+        if (gQuit || err == noErr) {
+            gQuit = true;
+            RT3_Close();
+            ExitToShell();
+        }
+    done:
+        err = noErr;
+    }
+    return err;
+}
+
+// i386 0x000ccab1 ppc 0x000d8738
+int main(void)
+{
+    OSStatus err;
+    OSErr aeErr;
+
+    useLegacyRenderingPipeline = false;
+    if (!meetsMinimumRequirements())
+        useLegacyRenderingPipeline = true;
+    InitCocoa();
+    err = CreateNibReference(CFSTR("main"), &sNibRef);
+    if (err == noErr)
+        err = SetMenuBarFromNib(sNibRef, CFSTR("MenuBar"));
+    if (err == noErr) {
+        gOpenAppAEHandler = NewAEEventHandlerUPP(openApplicationAEHandler);
+        aeErr = AEInstallEventHandler(kCoreEventClass, kAEOpenApplication, gOpenAppAEHandler, 0, false);
+        if (aeErr != noErr)
+            err = aeErr;
+    }
+    if (err != noErr)
+        ExitToShell();
+    RunApplicationEventLoop();
+    DisposeAEEventHandlerUPP(gOpenAppAEHandler);
+    DisposeAEEventHandlerUPP(gQuitAppAEHandler);
+    DisposeEventHandlerUPP(gAppEventHandler);
+    return 0;
+}
+
+// i386 0x000ccb7a ppc 0x000d8830
+void CERunPrefsDialog(void)
+{
+    RunPrefsDialog();
+}
+
+// i386 0x000ccb83 ppc 0x000d8834
+static pascal OSStatus AppEventHandler(EventHandlerCallRef nextHandler, EventRef event, void *userData)
+{
+    HICommand command;
+    CFBundleRef bundle;
+    CFURLRef url;
+    void (*fn)(void);
+
+    switch (GetEventClass(event)) {
+    case kEventClassApplication:
+        switch (GetEventKind(event)) {
+        case kEventAppActivated:
+            MainScreenActivate(true);
+            break;
+        case kEventAppDeactivated:
+            MainScreenActivate(false);
+            break;
+        }
+        break;
+    case kEventClassCommand:
+        GetEventParameter(event, kEventParamDirectObject, typeHICommand, NULL, sizeof(HICommand), NULL,
+                          &command);
+        if (GetEventKind(event) == kEventCommandProcess) {
+            switch (command.commandID) {
+            case kCmdPreambles:
+                url = CFBundleCopyResourceURL(CFBundleGetMainBundle(), CFSTR("EV Nova Preambles.pdf"), NULL,
+                                              NULL);
+                if (url != NULL) {
+                    LSOpenCFURLRef(url, NULL);
+                    CFRelease(url);
+                }
+                break;
+            case kCmdAbout:
+                bundle = NULL;
+                ASWAboutBoxLoadPrivateFrameworkBundle(CFSTR("ASWAppKit.framework"), &bundle);
+                ASWAboutBoxLoadPrivateFrameworkBundle(CFSTR("ASWAboutBoxCarbonBridge.bundle"), &bundle);
+                if (bundle != NULL) {
+                    fn = CFBundleGetFunctionPointerForName(bundle, CFSTR("show"));
+                    if (fn != NULL)
+                        fn();
+                }
+                return noErr;
+            case kCmdPrefs:
+                DoPrefsDialog();
+                return noErr;
+            case kCmdHideOthers:
+            case kCmdHide:
+                if (CGDisplayIsCaptured(CGMainDisplayID()))
+                    return noErr;
+                break;
+            case kCmdRegister:
+                ASWReg_ShowDialogWithOptions(true, true);
+                break;
+            }
+        }
+        break;
+    }
+    return eventNotHandledErr;
+}
+ShanRes shipSpriteInfo;
+ShanRes **shipSpriteInfoHand;
+SpinRes spriteInfo;
+SpinHandle spriteInfoHand;
