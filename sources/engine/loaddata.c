@@ -1,5 +1,16 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
-/* the data files, the object data and strings, the preferences and the pilot file */
+/* the data files, the game's tables, strings, preferences, pilot files, scenarios. What stands where, in the order of the file:
+   files opened                    InitDataFiles, OpenDataFiles
+   all resources into the tables   LoadObjectData, one paragraph for each type
+   descriptions and strings        LoadDescription, LoadStrings, LoadPluginString
+   preferences                     LoadPrefs, SavePrefs
+   the pilot file written          SavePilotFile, WritePilotData
+   opened                          OpenPilotFile, OpenLastPilotFile
+   as text, into the log           DumpPilotLog
+   read                            LoadPilotData
+   found, deleted                  DoesPilotExist, DeletePilotFile
+   string lists                    GetRandomIndString to DrawIndString
+   scenarios (ch�r)                GetDefaultCharResourceName to ActivateCharResource
+   the data files' checksums       VerifyResourceChecksums */
 #include <stdlib.h>
 #include <math.h>
 #include <stdio.h>
@@ -19,7 +30,7 @@
 #include "burger.h"
 #include "macport.h"
 #include "resources.h"
-#include "cefix.h"
+#include "ce.h"
 #include "sound.h"
 #include "ships.h"
 #include "ai.h"
@@ -28,7 +39,7 @@
 #include "space.h"
 #include "pilotfile.h"
 #include "endianswap.h"
-#include "../mac/include/rt3_ev_nova.h"
+#include "rt3_ev_nova.h"
 
 /* each resource type's record as the file has it, and its handle */
 SpobRes stellarFileData;
@@ -76,39 +87,17 @@ Boolean noSavePilotFiles;
 Boolean noUpdatePilotData;
 CGrafPtr newCGrafPortPtr;
 Handle maskPortCTable;
-#if TARGET_OS_MAC
-Handle facePortCTable;
-PicHandle facesPic;
-PicHandle masksPic;
-#endif
 PilotRec **playerFileHand;
 PilotRec2 **altPlayerFileHand;
 PrefsRecord **prefsFileHand;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-short gPrefsRefNum;
-#endif
 short pilotResNum;
 short dataFileIDCode;
 short dataFileRef[3];
 short musicFileRef;
 short soundFileRef;
 short spriteFileRef[2];
-#if !TARGET_OS_MAC
 char pilotsFolder[2048];
 char prefsFolder[2048];
-#elif NOVA_VER <= 10010
-short prefsVRefNum;
-short pilotsVRefNum;
-int32_t prefsDirID;
-int32_t pilotsDirID;
-#else
-FSRef pilotsFolder;
-FSRef pluginsFolder;
-FSRef novaFilesFolder;
-FSRef prefsFolder;
-short prefResNum;
-short titleFileRef;
-#endif
 
 #define ClampRGB(c) \
     if ((c).red > 0xffff) (c).red = 0xffff; \
@@ -128,368 +117,79 @@ short titleFileRef;
 #define kAlertNoNovaFiles    30
 #define kAlertNoPlugIns      31
 #define kAlertOldPrefs       32      /* deleted, the defaults are taken */
-#define kAlertOldPrefsStay   33
 #define kAlertPilotVersion   34
-#define kAlertPilotCorrupt   35
 
-#define kLdefRed 0
+#define kLdefRed   0
 #define kLdefGreen 1
-#define kLdefBlue 2
-
-#if TARGET_OS_MAC
-#include "../mac/include/macengine.h"
-/* a pilot file's type 'Np' 0x95 'L' and the game's creator 'N' 0x9a 'v' 0x8a (MacRoman) */
-#define kPilotFileType 0x4e70954c
-#define kNovaCreator 0x4e9a768a
-extern OSErr MyOpenDocument(const FSSpec *defaultSpec, FSSpec *outSpec);
-FSRef *novaSupportFolder = NULL;
-#endif
-
-#if TARGET_OS_MAC
-#if NOVA_VER > 10010
-/* asks for the EV Nova support folder, offering Application Support/EV Nova (created if missing) */
-// MAC: _SelectNovaSupport i386 0x0007111e ppc 0x00079b80
-void SelectNovaSupport(void)
-{
-    FSRef novaRef;
-    FSRef asupRef;
-    HFSUniStr255 uniName;
-    NavDialogCreationOptions options;
-    AEDesc defaultLocation;
-    NavDialogRef dialog;
-    Size actualSize;
-    NavReplyRecord reply;
-    OSErr err;
-    DescType actualType;
-    AEKeyword keyword;
-    int32_t count;
-
-    if (FSFindFolder(kUserDomain, kApplicationSupportFolderType, kCreateFolder, &asupRef) != noErr)
-        return;
-    HFSNameGetUnicodeName("\pEV Nova", kTextEncodingUnknown, &uniName);
-    if (FSMakeFSRefUnicode(&asupRef, uniName.length, uniName.unicode, kTextEncodingUnknown,
-                           &novaRef) != noErr)
-        FSCreateDirectoryUnicode(&asupRef, uniName.length, uniName.unicode, kFSCatInfoNone, NULL,
-                                 &novaRef, NULL, NULL);
-    err = NavGetDefaultDialogCreationOptions(&options);
-    if (err != noErr)
-        return;
-    options.optionFlags |= kNavNoTypePopup | kNavSelectDefaultLocation;
-    if (AECreateDesc(typeFSRef, &novaRef, sizeof(FSRef), &defaultLocation) != noErr)
-        return;
-    err = NavCreateChooseFolderDialog(&options, NULL, NULL, NULL, &dialog);
-    if (err == noErr) {
-        NavCustomControl(dialog, kNavCtlSetLocation, &defaultLocation);
-        NavDialogRun(dialog);
-        err = NavDialogGetReply(dialog, &reply);
-        if (err == noErr && reply.validRecord
-            && AECountItems(&reply.selection, &count) == noErr && count == 1) {
-            novaSupportFolder = malloc(sizeof(FSRef));
-            AEGetNthPtr(&reply.selection, 1, typeFSRef, &keyword, &actualType, novaSupportFolder,
-                        sizeof(FSRef), &actualSize);
-        }
-        NavDialogDispose(dialog);
-    }
-    AEDisposeDesc(&defaultLocation);
-}
-#endif
-#endif
+#define kLdefBlue  2
 
 // FUNCTION: EVNOVA 0x004bd0c0
-// MAC: _InitDataFiles i386 0x0007138b ppc 0x00079dc4
 void InitDataFiles(void)
 {
-#if !TARGET_OS_MAC
     char name[kPrefStringMax];
 
-#elif NOVA_VER <= 10010
-    Str255 name;
-
-    gARef = CurResFile();
-#else
-    FSRef asupRef;
-    FSRef ref;
-    Str255 unusedName;
-    Str255 name;
-    HFSUniStr255 uniName;
-    CFURLRef url;
-    CFURLRef filesURL;
-    int32_t err;
-    int32_t count;
-
-    url = CFBundleCopyResourceURL(CFBundleGetMainBundle(), CFSTR("Nova-DF"), CFSTR("rsrc"), NULL);
-    if (url != NULL) {
-        CFURLGetFSRef(url, &ref);
-        gARef = EVOpenResourceFile(&ref, 1);
-        UseResFile(gARef);
-        CFRelease(url);
-    }
-#endif
     noSavePilotFiles = EVBugResourceFieldTest(kEBugNoPilotFiles);
     noUpdatePilotData = EVBugResourceFieldTest(kEBugNoPilotUpdate);
-#if !TARGET_OS_MAC
     GetIniIndString(name, kFilenameStrList, kStrPilotsFolder);
-#ifdef CEFIX /* F07.07 */
-    strcpy(pilotsFolder, "");
-#else
-    strcpy(pilotsFolder, "9:"); /* BurgerLib's folder numbers: 9: that of the game, @: the preferences */
-#endif
+    strcpy(pilotsFolder, ""); /* F07.07 */
     strcat(pilotsFolder, name);
     strcat(pilotsFolder, ":");
     strcpy(prefsFolder, "@:");
-#elif NOVA_VER <= 10010
-    GetIndString(name, kFilenameStrList, kStrPilotsFolder);
-    GetSubfolderOfFile(gARef, name, &pilotsDirID, &pilotsVRefNum);
-    FindFolder(kOnSystemDisk, kPreferencesFolderType, kCreateFolder, &prefsVRefNum, &prefsDirID);
-#else
-    if (novaSupportFolder == NULL) {
-        GetIndString(unusedName, kFilenameStrList, kStrPilotsFolder);
-        if (FSFindFolder(kUserDomain, kApplicationSupportFolderType, kCreateFolder, &asupRef) != noErr)
-            return;
-        novaSupportFolder = malloc(sizeof(FSRef));
-        HFSNameGetUnicodeName("\pEV Nova", kTextEncodingUnknown, &uniName);
-        if (FSMakeFSRefUnicode(&asupRef, uniName.length, uniName.unicode, kTextEncodingUnknown,
-                               novaSupportFolder) != noErr)
-            FSCreateDirectoryUnicode(&asupRef, uniName.length, uniName.unicode, kFSCatInfoNone, NULL,
-                                     novaSupportFolder, NULL, NULL);
-    }
-    GetIndString(name, kFilenameStrList, kStrPilotsFolder);
-    HFSNameGetUnicodeName(name, kTextEncodingUnknown, &uniName);
-    if (FSMakeFSRefUnicode(novaSupportFolder, uniName.length, uniName.unicode, kTextEncodingUnknown,
-                           &pilotsFolder) != noErr)
-        FSCreateDirectoryUnicode(novaSupportFolder, uniName.length, uniName.unicode, kFSCatInfoNone,
-                                 NULL, &pilotsFolder, NULL, NULL);
-    HFSNameGetUnicodeName("\pPlug-Ins", kTextEncodingUnknown, &uniName);
-    if (FSMakeFSRefUnicode(novaSupportFolder, uniName.length, uniName.unicode, kTextEncodingUnknown,
-                           &pluginsFolder) != noErr)
-        FSCreateDirectoryUnicode(novaSupportFolder, uniName.length, uniName.unicode, kFSCatInfoNone,
-                                 NULL, &pluginsFolder, NULL, NULL);
-    HFSNameGetUnicodeName("\pNova Files", kTextEncodingUnknown, &uniName);
-    err = FSMakeFSRefUnicode(novaSupportFolder, uniName.length, uniName.unicode,
-                             kTextEncodingUnknown, &novaFilesFolder);
-    count = 0;
-    if (shipClass[gameIsRegisteredIndex].registered != 0)
-        count = CountEVPlugins(novaFilesFolder, kAnyPluginType);
-    if (err != noErr || count == 0) {
-        url = CFBundleCopyResourcesDirectoryURL(CFBundleGetMainBundle());
-        if (url != NULL) {
-            filesURL = CFURLCreateCopyAppendingPathComponent(kCFAllocatorDefault, url,
-                                                             CFSTR("Nova Files"), true);
-            if (filesURL != NULL) {
-                if (CFURLGetFSRef(filesURL, &novaFilesFolder))
-                    OpenEVPlugins(novaFilesFolder, kAnyPluginType);
-                CFRelease(filesURL);
-            }
-            CFRelease(url);
-        }
-    } else
-        OpenEVPlugins(novaFilesFolder, kAnyPluginType);
-#endif
     lastIntfResourceID = -1;
 }
 
-#if TARGET_OS_MAC
-#define kNovaFilesFolder "\pNova Files"
-#if NOVA_VER > 10010
-#define kPlugInsFolder   "\pPlug-Ins"
-#else
-#define kPlugInsFolder   "\pNova Plug-Ins"
-#endif
-#elif NOVA_VER <= 10006
-#define kNovaFilesFolder "9:Nova Files"
-#define kPlugInsFolder   "9:Nova Plug-Ins"
-#else
 #define kNovaFilesFolder "Nova Files"
 #define kPlugInsFolder   "Nova Plug-Ins"
-#endif
 
 // FUNCTION: EVNOVA 0x004bd160
-// MAC: _OpenDataFiles i386 0x00076a76 ppc 0x0007f85c
 void OpenDataFiles(void)
 {
-#if !TARGET_OS_MAC
     char name[kPrefStringMax];
     char path[2048];
-#if NOVA_VER > 10006
     unsigned char str[kPrefStringMax];
-#endif
     Handle h;
     short count;
-#elif NOVA_VER <= 10010
-    Str255 alertText;
-    Str255 name;
-    short count;
-    short vRefNum;
-    int32_t dirID;
-    FSSpec spec;
-    OSErr err;
-    Str255 path;
-#if NOVA_VER > 10002
-    Handle h;
-#endif
-#if !TARGET_API_MAC_CARBON
-    SFTypeList types;
-#endif
-#else
-    Handle h;
-    short count;
-#endif
 
-#if !TARGET_OS_MAC
     GetIniIndString(name, kFilenameStrList, kStrPilotsFolder);
-#ifdef CEFIX /* F07.08 */
-    strcpy(path, "");
-#else
-    strcpy(path, "9:");
-#endif
+    strcpy(path, ""); /* F07.08 */
     strcat(path, name);
     if (CreateDirectoryPath(path) != 0) {
         FadeScreenIn();
         NoteRuntimeError(str, kAlertNoPilotsFolder);
         exit(0);
     }
-#elif NOVA_VER <= 10010
-    err = HGetVol(alertText, &vRefNum, &dirID);
-    if (err == noErr) {
-        GetIndString(name, kFilenameStrList, kStrPilotsFolder);
-        path[1] = ':';
-        path[0] = name[0] + 1;
-        for (count = 1; count <= name[0]; count++)
-            path[count + 1] = name[count];
-        err = FSMakeFSSpec(vRefNum, 0, path, &spec);
-        if (err != noErr) {
-            DirCreate(0, 0, name, &dirID);
-            err = FSMakeFSSpec(vRefNum, 0, path, &spec);
-            if (err != noErr) {
-                FadeScreenIn();
-                NoteRuntimeError(alertText, kAlertNoPilotsFolder);
-                ExitToShell();
-            }
-        }
-    }
-#endif
 
-#if TARGET_OS_MAC && NOVA_VER <= 10010 && !TARGET_API_MAC_CARBON
-    types[0] = kNovaDataFileType;
-#endif
-#if NOVA_VER > 10001
     crashlog_print("opening files in ");
-#if TARGET_OS_MAC
-    crashlog_print_pstr(kNovaFilesFolder);
-#else
     crashlog_print(kNovaFilesFolder);
-#endif
     crashlog_print(" folder:\n");
-#endif
-#if !TARGET_OS_MAC
-#if NOVA_VER <= 10006
-    if (OpenEVPlugins(kNovaFilesFolder, "rez") != 0) {
-        CreateDirectoryPath(kNovaFilesFolder);
-        if (OpenEVPlugins(kNovaFilesFolder, "rez") != 0) {
-#else
     if (OpenEVPlugins(kNovaFilesFolder, ".rez", NULL) != 0) {
-#ifdef CEFIX /* F07.09-10 */
-        if (CE_OpenNovaFilesFallback(kNovaFilesFolder, ".rez", NULL) != 0) {
-#else
-        CreateDirectoryPath(kNovaFilesFolder);
-        if (OpenEVPlugins(kNovaFilesFolder, ".rez", NULL) != 0) {
-#endif
-#endif
+        if (CE_OpenNovaFilesFallback(kNovaFilesFolder, ".rez", NULL) != 0) { /* F07.09-10 */
             FadeScreenIn();
             NoteRuntimeError(str, kAlertNoNovaFiles);
             exit(0);
         }
     }
-#elif NOVA_VER <= 10010
-#if NOVA_VER > 10004
-    err = OpenEVPlugins(gARef, kNovaFilesFolder, kAnyPluginType, crashlog_get_file());
-#else
-    err = OpenEVPlugins(gARef, kNovaFilesFolder, kAnyPluginType);
-#endif
-    if (err != noErr) {
-        DirCreate(0, 0, kNovaFilesFolder, &dirID);
-#if NOVA_VER > 10004
-        err = OpenEVPlugins(gARef, kNovaFilesFolder, kAnyPluginType, crashlog_get_file());
-#else
-        err = OpenEVPlugins(gARef, kNovaFilesFolder, kAnyPluginType);
-#endif
-        if (err != noErr) {
-            FadeScreenIn();
-            NoteRuntimeError(alertText, kAlertNoNovaFiles);
-            ExitToShell();
-        }
-    }
-#endif
 
     if (IS_REGISTERED()) {
-#if NOVA_VER > 10001
         if (pluginCount > 0) {
             crashlog_print("opening files in ");
-#if TARGET_OS_MAC
-            crashlog_print_pstr(kPlugInsFolder);
-#else
             crashlog_print(kPlugInsFolder);
-#endif
             crashlog_print(" folder:\n");
         }
-#endif
-#if !TARGET_OS_MAC
-#if NOVA_VER <= 10006
-        if (OpenEVPlugins(kPlugInsFolder, "rez") != 0) {
-            CreateDirectoryPath(kPlugInsFolder);
-            if (OpenEVPlugins(kPlugInsFolder, "rez") != 0) {
-#else
-#ifdef CEFIX /* F07.11 */
-        if (CE_OpenPlugInsFallback(kPlugInsFolder, ".rez", NULL) != 0) {
-#else
-        if (OpenEVPlugins(kPlugInsFolder, ".rez", NULL) != 0) {
-#endif
+        if (CE_OpenPlugInsFallback(kPlugInsFolder, ".rez", NULL) != 0) { /* F07.11 */
             CreateDirectoryPath(kPlugInsFolder);
             if (OpenEVPlugins(kPlugInsFolder, ".rez", NULL) != 0) {
-#endif
                 FadeScreenIn();
                 NoteRuntimeError(str, kAlertNoPlugIns);
                 exit(0);
             }
         }
-#elif NOVA_VER <= 10010
-#if NOVA_VER > 10004
-        err = OpenEVPlugins(gARef, kPlugInsFolder, kPlugInFileType, crashlog_get_file());
-#else
-        err = OpenEVPlugins(gARef, kPlugInsFolder, kPlugInFileType);
-#endif
-        if (err != noErr) {
-            DirCreate(0, 0, kPlugInsFolder, &dirID);
-#if NOVA_VER > 10004
-            err = OpenEVPlugins(gARef, kPlugInsFolder, kPlugInFileType, crashlog_get_file());
-#else
-            err = OpenEVPlugins(gARef, kPlugInsFolder, kPlugInFileType);
-#endif
-            if (err != noErr) {
-                FadeScreenIn();
-                NoteRuntimeError(alertText, kAlertNoPlugIns);
-                ExitToShell();
-            }
-        }
-#else
-        OpenEVPlugins(pluginsFolder, kPlugInFileType);
-#endif
     }
 
-#if NOVA_VER > 10002
     if (crashlog_isactive()) {
         h = GetResource(kStringListType, kGameStrList);
         if (h != NULL) {
-#if TARGET_OS_MAC
-            HLock(h);
-            BlockMove(*h, &count, sizeof(short));
-            HUnlock(h);
-            HPurge(h);
-#elif NOVA_VER <= 10006
-            count = SwapShort(((StringListRec *)*h)->count);
-#else
             count = SwapEndianShort(&((StringListRec *)*h)->count);
-#endif
             ReleaseResource(h);
             if (count != kGameStrCount) {
                 crashlog_print("warning: STR# resource ");
@@ -500,23 +200,7 @@ void OpenDataFiles(void)
             }
         }
     }
-#endif
 }
-
-/* the port keeps its resources in memory */
-#if TARGET_OS_MAC
-#define ResourceNoPurge(h) HNoPurge(h)
-#define ResourcePurge(h) HPurge(h)
-#else
-#define ResourceNoPurge(h)
-#define ResourcePurge(h)
-#endif
-/* up to 1.0.10 the intro music is served between resource loads */
-#if NOVA_VER > 10010
-#define LoadingIntroMusic()
-#else
-#define LoadingIntroMusic() HandleIntroMusic(0)
-#endif
 
 #define UnpackColor(rgb, packed) \
     { \
@@ -527,7 +211,6 @@ void OpenDataFiles(void)
 
 /* all of the game's resources into its tables */
 // FUNCTION: EVNOVA 0x004bd3c0
-// MAC: _LoadObjectData i386 0x000771b0 ppc 0x00080100
 void LoadObjectData(void)
 {
     short i;
@@ -540,15 +223,8 @@ void LoadObjectData(void)
     short k;
     short gunTally, turretTally;
     short maxGuns, maxTurrets;
-#if NOVA_VER <= 10006
-    float factor, base;
-#else
     float base, factor;
-#endif
     int32_t mass, sum;
-#if NOVA_VER > 10010
-    ColorSearchUPP colorSearch;
-#endif
     short mountID[kShipMounts];
     short mountCount[kShipMounts];
     Boolean used[kMaxStellars];
@@ -558,9 +234,6 @@ void LoadObjectData(void)
     uint32_t resType;
     RGBColor rgb;
     RGBColor shade;
-#if NOVA_VER <= 10001
-    short savedResFile;
-#endif
 
     if (EVBugResourceFieldTest(kEBugNoObjects))
         return;
@@ -569,16 +242,13 @@ void LoadObjectData(void)
     /* spöb: stellar objects */
     found = 0;
     count = CountResources(kSpobType);
-#if NOVA_VER > 10004
     if (count == 0)
         crashlog("warning: no " kSpobResName " resources found");
-#endif
     for (i = 0; i < kMaxStellars; i++) {
         stellarData[i].loaded = 0;
         stellarFileHand = (SpobRes **)GetResource(kSpobType, i + kFirstResourceID);
         if (stellarFileHand != NULL) {
             LockAHandle((Handle)stellarFileHand);
-            ResourceNoPurge((Handle)stellarFileHand);
             found++;
             GetResInfo((Handle)stellarFileHand, &resID, &resType, name);
             TrimResourceName(name);
@@ -656,7 +326,6 @@ void LoadObjectData(void)
                 stellarData[i].weapon = -1;
             AdjustHandleSize((Handle)stellarFileHand, sizeof(SpobRes));
             UnlockAHandle((Handle)stellarFileHand);
-            ResourcePurge((Handle)stellarFileHand);
             ReleaseResource((Handle)stellarFileHand);
             if (SpobCanLand(&stellarData[i]) && !SpobIsHyperOrWorm(&stellarData[i]) &&
                 crashlog_isactive()) {
@@ -679,7 +348,7 @@ void LoadObjectData(void)
                     LogNamedWarning((StringPtr)stellarData[i].name, i, "has a bar but no bar description\n");
                 }
             }
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             stellarData[i].loaded = 0;
             stellarData[i].prepared = 0;
@@ -691,15 +360,10 @@ void LoadObjectData(void)
         IterateInGameEventLoop(10);
 
     /* sÿst: systems */
-#if NOVA_VER <= 10001
-    savedResFile = CurResFile(); /* unused */
-#endif
     found = 0;
     count = CountResources(kSystType);
-#if NOVA_VER > 10004
     if (count == 0)
         crashlog("warning: no " kSystResName " resources found");
-#endif
     for (i = 0; i < kMaxSystems; i++) {
         systemData[i].loaded = 0;
         systemData[i].prepared = 0;
@@ -709,7 +373,6 @@ void LoadObjectData(void)
         systemFileHand = (SystRes **)GetResource(kSystType, i + kFirstResourceID);
         if (systemFileHand != NULL) {
             LockAHandle((Handle)systemFileHand);
-            ResourceNoPurge((Handle)systemFileHand);
             found++;
             GetResInfo((Handle)systemFileHand, &resID, &resType, name);
             TrimResourceName(name);
@@ -727,8 +390,8 @@ void LoadObjectData(void)
             systemData[i].interference = (*systemFileHand)->interference;
             if (systemData[i].asteroidCount > 0) {
                 systemData[i].asteroidCount *=
-                    (GetCWindowPortRect((WindowRef)gWind)->right -
-                             GetCWindowPortRect((WindowRef)gWind)->left) / 640.0;
+                    (GetCWindowPortRect(gWind)->right -
+                             GetCWindowPortRect(gWind)->left) / 640.0;
                 if (systemData[i].asteroidCount > kMaxAsteroids)
                     systemData[i].asteroidCount = kMaxAsteroids;
             } else {
@@ -755,15 +418,10 @@ void LoadObjectData(void)
             systemData[i].murk = (*systemFileHand)->murk;
             if (systemData[i].murk > 100)
                 systemData[i].murk = 100;
-#if NOVA_VER <= 10001
-            if (systemData[i].murk < 8)
-                systemData[i].murk = 0;
-#else
             else if (systemData[i].murk < 8 && systemData[i].murk > 0)
                 systemData[i].murk = 0;
             else if (systemData[i].murk < 0)
                 systemData[i].murk = -1;
-#endif
             k = 0; /* valid dude prob total */
             systemData[i].fleetCount = 0;
             systemData[i].fleetProbTotal = 0;
@@ -816,11 +474,7 @@ void LoadObjectData(void)
                 systemData[i].persons[j] = (*systemFileHand)->person[j];
                 systemData[i].persProbs[j] = (*systemFileHand)->personProb[j];
                 if (systemData[i].persons[j] >= kFirstResourceID
-#if NOVA_VER <= 10002
-                    && systemData[i].persons[j] < kFirstResourceID + kMaxPersons)
-#else
                     && systemData[i].persons[j] < kFirstResourceID + kMaxPersons - 1)
-#endif
                     systemData[i].persons[j] -= kFirstResourceID;
                 else
                     systemData[i].persons[j] = -1;
@@ -844,9 +498,8 @@ void LoadObjectData(void)
             strcpy(systemData[i].visibility, (*systemFileHand)->visibility);
             AdjustHandleSize((Handle)systemFileHand, sizeof(SystRes));
             UnlockAHandle((Handle)systemFileHand);
-            ResourcePurge((Handle)systemFileHand);
             ReleaseResource((Handle)systemFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             strcpy(systemData[i].visibility, "");
         }
@@ -986,7 +639,6 @@ void LoadObjectData(void)
         if (outfitSystemFileHand != NULL) {
             found++;
             LockAHandle((Handle)outfitSystemFileHand);
-            ResourceNoPurge((Handle)outfitSystemFileHand);
             outfitSystem[i].techLevel = (*outfitSystemFileHand)->techLevel;
             outfitSystem[i].cost = (*outfitSystemFileHand)->cost;
             outfitSystem[i].mass = (*outfitSystemFileHand)->mass;
@@ -1046,7 +698,6 @@ void LoadObjectData(void)
             CtoPstr((char *)lcOutfitName[i]);
             CtoPstr((char *)lcPluralOutfitName[i]);
             UnlockAHandle((Handle)outfitSystemFileHand);
-            ResourcePurge((Handle)outfitSystemFileHand);
             ReleaseResource((Handle)outfitSystemFileHand);
             if (outfitSystem[i].buyRandom > 0 && crashlog_isactive()) {
                 if (!ResourceExists(kPictType, i + kOutfitPictBase)) {
@@ -1056,7 +707,7 @@ void LoadObjectData(void)
                     LogNamedWarning(outfitSystem[i].name, i, "lacks description\n");
                 }
             }
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             strcpy(outfitSystem[i].availability, "");
             strcpy(outfitSystem[i].onPurchase, "");
@@ -1099,20 +750,13 @@ void LoadObjectData(void)
     /* wëap: weapons */
     found = 0;
     count = CountResources(kWeapType);
-#if NOVA_VER > 10004
     for (i = 0; i < kMaxWeapTypes; i++)
         weaponStats[i].guidance = kResAbsent;
-#endif
-#if NOVA_VER > 10010
-    colorSearch = NewColorSearchUPP(ColorSearchProc);
-    AddSearch(colorSearch);
-#endif
     for (i = 0; i < kMaxWeapTypes; i++) {
         weaponFileHand = (WeapRes **)GetResource(kWeapType, i + kFirstResourceID);
         if (weaponFileHand != NULL) {
             found++;
             LockAHandle((Handle)weaponFileHand);
-            ResourceNoPurge((Handle)weaponFileHand);
             weaponStats[i].reload = (*weaponFileHand)->reload;
             weaponStats[i].lifetime = (*weaponFileHand)->count;
             weaponStats[i].damage[kMassDamage] = (*weaponFileHand)->massDmg[0];
@@ -1139,10 +783,8 @@ void LoadObjectData(void)
             weaponStats[i].burstCount = (*weaponFileHand)->burstCount;
             weaponStats[i].burstReload = (*weaponFileHand)->burstReload;
             weaponStats[i].guidedTurn = (*weaponFileHand)->guidedTurn * 0.1;
-#if NOVA_VER > 10004
             if (weaponStats[i].inaccuracy == -1)
                 weaponStats[i].inaccuracy = 0;
-#endif
             for (j = 0; j < kJamTypes; j++) {
                 weaponStats[i].jamVuln[j] = (*weaponFileHand)->jamVuln[j];
                 if (weaponStats[i].jamVuln[j] < 0)
@@ -1182,10 +824,8 @@ void LoadObjectData(void)
             weaponStats[i].subType = (*weaponFileHand)->subType;
             weaponStats[i].subTheta = (*weaponFileHand)->subTheta;
             weaponStats[i].subLimit = (*weaponFileHand)->subLimit;
-#if NOVA_VER > 10004
             if (weaponStats[i].subTheta == -1)
                 weaponStats[i].subTheta = 0;
-#endif
             if (weaponStats[i].subType >= kFirstResourceID && weaponStats[i].subType < kFirstResourceID
                 + kMaxWeapTypes)
                 weaponStats[i].subType -= kFirstResourceID;
@@ -1226,17 +866,8 @@ void LoadObjectData(void)
             weaponStats[i].hitPartColor = Color2Index(&rgb);
             weaponStats[i].hitPartLife = (*weaponFileHand)->hitPartLife;
             weaponStats[i].hitPartVel = (*weaponFileHand)->hitPartVel * 0.01;
-#if NOVA_VER > 10010
-            if (useLegacyRenderingPipeline) {
-                if (gSpriteWorld->pixelDepth == 8)
-                    weaponStats[i].hitPartLife /= 2;
-                else
-                    weaponStats[i].hitPartLife /= 2;
-            }
-#else
             if (gSpriteWorld->pixelDepth == 8)
                 weaponStats[i].hitPartLife /= 2;
-#endif
             GetResInfo((Handle)weaponFileHand, &resID, &resType, name);
             TrimResourceName(name);
             pstrcpy(weapName[i], name);
@@ -1264,20 +895,12 @@ void LoadObjectData(void)
             }
             UnlockAHandle((Handle)weaponFileHand);
             AdjustHandleSize((Handle)weaponFileHand, sizeof(WeapRes));
-            ResourcePurge((Handle)weaponFileHand);
             ReleaseResource((Handle)weaponFileHand);
-            LoadingIntroMusic();
-#if NOVA_VER <= 10004
-        } else {
-            weaponStats[i].guidance = kResAbsent;
-#endif
+            HandleIntroMusic(0);
         }
         if (found >= count)
             break;
     }
-#if NOVA_VER > 10010
-    DelSearch(colorSearch);
-#endif
     if (!gameLoaded)
         IterateInGameEventLoop(10);
 
@@ -1320,7 +943,6 @@ void LoadObjectData(void)
         }
     }
 
-#if NOVA_VER > 10004
     /* total range: beams use beam length, shots walk the submunition chain */
     for (i = 0; i < kMaxWeapTypes; i++) {
         weaponStats[i].totalRange = 0;
@@ -1353,19 +975,15 @@ void LoadObjectData(void)
             weaponStats[i].totalRange = weaponStats[i].beamLength;
         }
     }
-#endif
 
     /* shïp: ship classes */
-#if NOVA_VER > 10004
     count = CountResources(kShipType);
     if (count == 0)
         crashlog("warning: no " kShipResName " resources found");
-#endif
     for (i = 0; i < kMaxShipTypes; i++) {
         shipClassFileHand = (ShipRes **)GetResource(kShipType, i + kFirstResourceID);
         if (shipClassFileHand != NULL) {
             LockAHandle((Handle)shipClassFileHand);
-            ResourceNoPurge((Handle)shipClassFileHand);
             shipClass[i].cargo = (*shipClassFileHand)->cargo;
             shipClass[i].shield = (*shipClassFileHand)->shield;
             shipClass[i].accel = (*shipClassFileHand)->accel / 10000.0;
@@ -1537,10 +1155,8 @@ void LoadObjectData(void)
             shipClass[i].requires[0] = (*shipClassFileHand)->require1;
             shipClass[i].requires[1] = (*shipClassFileHand)->require2;
             sum = shipClass[i].cost * 0.25;
-#if NOVA_VER > 10004
             gunTally = 0;
             turretTally = 0;
-#endif
             for (j = 0; j < kShipMounts; j++) {
                 if (mountID[j] >= kFirstResourceID && mountID[j] < kFirstResourceID + kMaxWeapTypes) {
                     shipClass[i].weapCount[mountID[j] - kFirstResourceID] = mountCount[j];
@@ -1555,12 +1171,10 @@ void LoadObjectData(void)
                                 if (!outfitSystem[n].persistent)
                                     sum += (AdjustedItemCost(&outfitSystem[n], &shipClass[i]) * mountCount[j])
                                             * 0.5;
-#if NOVA_VER > 10004
                                 if (outfitSystem[n].flags & kOutfFixedGun)
                                     gunTally += mountCount[j];
                                 if (outfitSystem[n].flags & kOutfTurret)
                                     turretTally += mountCount[j];
-#endif
                                 break;
                             }
                         }
@@ -1592,10 +1206,8 @@ void LoadObjectData(void)
                     }
                 }
             }
-#if NOVA_VER > 10004
             maxGuns = shipClass[i].maxGuns;
             maxTurrets = shipClass[i].maxTurrets;
-#endif
             for (j = 0; j < kDefaultOutfitSlots; j++) {
                 if (shipClass[i].defOutfID[j] != -1 && shipClass[i].defOutfCount[j] > 0 &&
                     outfitSystem[shipClass[i].defOutfID[j]].techLevel < kOutfTechAbsent) {
@@ -1605,7 +1217,6 @@ void LoadObjectData(void)
                     if (!outfitSystem[shipClass[i].defOutfID[j]].persistent)
                         sum += (AdjustedItemCost(&outfitSystem[shipClass[i].defOutfID[j]], &shipClass[i]) *
                              shipClass[i].defOutfCount[j]) * 0.5;
-#if NOVA_VER > 10004
                     if (crashlog_isactive()) {
                         for (n = 0; n < kOutfMods; n++) {
                             if (outfitSystem[shipClass[i].defOutfID[j]].modType[n] == kOutfModMaxGuns)
@@ -1614,7 +1225,6 @@ void LoadObjectData(void)
                                 maxTurrets += outfitSystem[shipClass[i].defOutfID[j]].modVal[n];
                         }
                     }
-#endif
                 }
             }
             if (shipClass[i].flags & kShipSlowJump)
@@ -1647,7 +1257,6 @@ void LoadObjectData(void)
             CtoPstr((char *)shipCommNames[i]);
             CtoPstr((char *)shipMovieFilenames[i]);
             CtoPstr((char *)shipClass[i].subtitle);
-#if NOVA_VER > 10004
             if (crashlog_isactive()) {
                 if (maxGuns < 0) {
                     LogNamedWarning(shipClass[i].name, i, "has a maximum gun count of ");
@@ -1676,27 +1285,22 @@ void LoadObjectData(void)
                     LogNumber(" but its maximum is ", maxTurrets);
                 }
             }
-#endif
             if (sum > shipClass[i].cost && shipClass[i].buyRandom != 0) {
                 LogNamedWarning(shipClass[i].name, i, "has a trade-in value of ");
                 crashlog_print_num(sum);
                 LogNumber(" but costs only ", shipClass[i].cost);
             }
             UnlockAHandle((Handle)shipClassFileHand);
-            ResourcePurge((Handle)shipClassFileHand);
             ReleaseResource((Handle)shipClassFileHand);
             if (crashlog_isactive()) {
                 if (shipClass[i].buyRandom != 0) {
                     if (!ResourceExists(kDescType, i + kShipDescBase)) {
                         LogNamedWarning(shipClass[i].name, i, "lacks purchase description\n");
                     }
-#if NOVA_VER > 10000
                     for (m = 0; m < kMaxWeapTypes; m++) {
                         if (shipClass[i].weapCount[m] > 0) {
-#if !TARGET_OS_MAC
                             short hits;
 
-#endif
                             hits = 0;
                             for (j = 0; j < kMaxOutfits; j++) {
                                 for (n = 0; n < kOutfMods; n++) {
@@ -1716,14 +1320,13 @@ void LoadObjectData(void)
                             }
                         }
                     }
-#endif
                 }
                 if (shipClass[i].hireRandom != 0 &&
                     !ResourceExists(kDescType, i + kHireDescBase)) {
                     LogNamedWarning(shipClass[i].name, i, "lacks hiring description\n");
                 }
             }
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             strcpy(shipClass[i].availability, "");
             strcpy(shipClass[i].appearOn, "");
@@ -1745,7 +1348,6 @@ void LoadObjectData(void)
         if (dudeFileHand != NULL) {
             found++;
             LockAHandle((Handle)dudeFileHand);
-            ResourceNoPurge((Handle)dudeFileHand);
             dudeData[i].aiType = (*dudeFileHand)->aiType;
             dudeData[i].govt = (*dudeFileHand)->govt;
             dudeData[i].flags = (*dudeFileHand)->booty;
@@ -1768,17 +1370,14 @@ void LoadObjectData(void)
                     }
                 } else {
                     dudeData[i].shipTypes[j] = -1;
-#if NOVA_VER > 10001
                     dudeData[i].shipProbs[j] = 0;
-#endif
                 }
             }
             UnlockAHandle((Handle)dudeFileHand);
             AdjustHandleSize((Handle)dudeFileHand, sizeof(DudeRes));
-            ResourcePurge((Handle)dudeFileHand);
             ReleaseResource((Handle)dudeFileHand);
             dudeData[i].loaded = 1;
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             dudeData[i].loaded = 0;
         }
@@ -1796,7 +1395,6 @@ void LoadObjectData(void)
         if (govtFileHand != NULL) {
             found++;
             LockAHandle((Handle)govtFileHand);
-            ResourceNoPurge((Handle)govtFileHand);
             govtData[i].loaded = 1;
             govtData[i].flags = (*govtFileHand)->flags;
             govtData[i].flags2 = (*govtFileHand)->flags2;
@@ -1843,18 +1441,7 @@ void LoadObjectData(void)
             govtData[i].requires[0] = (*govtFileHand)->require[0];
             govtData[i].requires[1] = (*govtFileHand)->require[1];
             UnpackColor(govtData[i].rgb, (*govtFileHand)->color);
-#if !TARGET_OS_MAC || NOVA_VER <= 10006
             UnpackColor(govtData[i].rgb2, (*govtFileHand)->shipColor);
-#else
-#if NOVA_VER <= 10008
-            govtData[i].rgb2.red = ((*govtFileHand)->shipColor >> 16) & 0x1f; /* BUG: the low five bits of eight, not the top */
-            govtData[i].rgb2.green = ((*govtFileHand)->shipColor >> 8) & 0x1f;
-#else
-            govtData[i].rgb2.red = ((*govtFileHand)->shipColor >> 19) & 0x1f;
-            govtData[i].rgb2.green = ((*govtFileHand)->shipColor >> 11) & 0x1f;
-#endif
-            govtData[i].rgb2.blue = ((*govtFileHand)->shipColor >> 3) & 0x1f;
-#endif
             govtData[i].rgbBytes.red = govtData[i].rgb.red >> 8;
             govtData[i].rgbBytes.green = govtData[i].rgb.green >> 8;
             govtData[i].rgbBytes.blue = govtData[i].rgb.blue >> 8;
@@ -1875,9 +1462,8 @@ void LoadObjectData(void)
             CtoPstr((char *)govtMediumNames[i]);
             UnlockAHandle((Handle)govtFileHand);
             AdjustHandleSize((Handle)govtFileHand, sizeof(GovtRes));
-            ResourcePurge((Handle)govtFileHand);
             ReleaseResource((Handle)govtFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             govtData[i].loaded = 0;
         }
@@ -1915,7 +1501,6 @@ void LoadObjectData(void)
         if (personFileHand != NULL) {
             found++;
             LockAHandle((Handle)personFileHand);
-            ResourceNoPurge((Handle)personFileHand);
             personData[i].linkSyst = (*personFileHand)->linkSyst;
             personData[i].govt = (*personFileHand)->govt;
             personData[i].aiType = (*personFileHand)->aiType;
@@ -1926,7 +1511,7 @@ void LoadObjectData(void)
                 + kMaxShipTypes) {
                 personData[i].shipType -= kFirstResourceID;
                 if (shipClass[personData[i].shipType].techLevel == kResAbsent) {
-                    crashlog_print("warning: p\x91" "rs resource "); /* MacRoman in 1.1.1 too */
+                    crashlog_print("warning: p\x91" "rs resource ");
                     crashlog_print_num(i + kFirstResourceID);
                     LogNumber(" refers to nonexistent ship type ", personData[i].shipType + kFirstResourceID);
                     personData[i].shipType = -1;
@@ -1944,11 +1529,7 @@ void LoadObjectData(void)
             personData[i].flags2 = (*personFileHand)->flags2;
             personData[i].hailPict = (*personFileHand)->hailPict;
             personData[i].shipColor.red = ((*personFileHand)->shipColor >> 19) & 0x1f;
-#if !TARGET_OS_MAC || NOVA_VER <= 10008
-            personData[i].shipColor.green = ((*personFileHand)->shipColor >> 5) & 0x1f; /* BUG: takes bits 5-9, as win */
-#else
-            personData[i].shipColor.green = ((*personFileHand)->shipColor >> 11) & 0x1f;
-#endif
+            personData[i].shipColor.green = ((*personFileHand)->shipColor >> 5) & 0x1f; /* BUG: takes bits 5 to 9 */
             personData[i].shipColor.blue = ((*personFileHand)->shipColor >> 3) & 0x1f;
             if (personData[i].linkMission >= kFirstResourceID)
                 personData[i].linkMission -= kFirstResourceID;
@@ -2006,10 +1587,9 @@ void LoadObjectData(void)
             TrimResourceName(name);
             strncpy(personData[i].name, (char *)name, 30);
             UnlockAHandle((Handle)personFileHand);
-            ResourcePurge((Handle)personFileHand);
             ReleaseResource((Handle)personFileHand);
             personData[i].prepared = 1;
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             strcpy(personData[i].activeOn, "");
             personData[i].name[0] = 0;
@@ -2036,20 +1616,11 @@ void LoadObjectData(void)
     personData[i].flags = kPersEscapePod;
     personData[i].shipColor.red = personData[i].shipColor.green = personData[i].shipColor.blue = 0;
     personData[i].loaded = 1;
-#if !TARGET_OS_MAC
     CStr2PStr(personData[i].name, "Captain Hector");
     CStr2PStr(personData[i].subtitle, "Shareware Enforcer");
-#else
-    strncpy(personData[i].name, (char *)"\pCaptain Hector", 16);
-    strncpy(personData[i].subtitle, (char *)"\pShareware Enforcer", 20);
-#endif
 
     /* pick him a ship: sufficiently shielded and agile vs the fleet average */
-#if NOVA_VER <= 10004
-#define kHectorShieldShare 0.9
-#else
 #define kHectorShieldShare 0.88
-#endif
     sum = 0;
     k = 0;
     for (j = 0; j < kMaxShipTypes; j++) {
@@ -2145,15 +1716,12 @@ void LoadObjectData(void)
         disasterData[i].stellarID = -1;
         disasterData[i].stellar = -32767;
         disasterData[i].loaded = 0;
-#if NOVA_VER > 10004
     }
     for (i = 0; i < kMaxDisasters; i++) {
-#endif
         disasterFileHand = (OopsRes **)GetResource(kOopsType, i + kFirstResourceID);
         if (disasterFileHand != NULL) {
             found++;
             LockAHandle((Handle)disasterFileHand);
-            ResourceNoPurge((Handle)disasterFileHand);
             disasterData[i].stellar = (*disasterFileHand)->stellar;
             disasterData[i].commodity = (*disasterFileHand)->commodity;
             disasterData[i].amount = (*disasterFileHand)->priceDelta;
@@ -2171,19 +1739,8 @@ void LoadObjectData(void)
             TrimResourceName(name);
             pstrcpy(disasterData[i].name, name);
             UnlockAHandle((Handle)disasterFileHand);
-            ResourcePurge((Handle)disasterFileHand);
             ReleaseResource((Handle)disasterFileHand);
-#if TARGET_OS_MAC && NOVA_VER > 10008
-            if (disasterData[i].commodity != -1
-                && abs(disasterData[i].amount) < basePrice[disasterData[i].commodity] * 0.5) {
-                crashlog_print("warning: disaster ");
-                crashlog_print_num(i + kFirstResourceID);
-                crashlog_print(" (");
-                crashlog_print_pstr(disasterData[i].name);
-                crashlog_print(") has an unusually small price delta\n");
-            }
-#endif
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             strcpy(disasterData[i].activateOn, "");
         }
@@ -2197,16 +1754,14 @@ void LoadObjectData(void)
         nebulaData[i].explored = 0;
         nebulaFileHand = (NebuRes **)GetResource(kNebuType, i + kFirstResourceID);
         if (nebulaFileHand != NULL) {
-            ResourceNoPurge((Handle)nebulaFileHand);
             nebulaData[i].xPos = (*nebulaFileHand)->xPos;
             nebulaData[i].yPos = (*nebulaFileHand)->yPos;
             nebulaData[i].width = (*nebulaFileHand)->xSize;
             nebulaData[i].height = (*nebulaFileHand)->ySize;
             strcpy(nebulaData[i].activeOn, (*nebulaFileHand)->activeOn);
             strcpy(nebulaData[i].onExplore, (*nebulaFileHand)->onExplore);
-            ResourcePurge((Handle)nebulaFileHand);
             ReleaseResource((Handle)nebulaFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         }
     }
 
@@ -2222,7 +1777,7 @@ void LoadObjectData(void)
             explodType[i].graphic = (*boomFileHand)->graphicIndex;
             explodType[i].frameRate *= 0.01;
             ReleaseResource((Handle)boomFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         }
     }
     if (!gameLoaded)
@@ -2237,7 +1792,6 @@ void LoadObjectData(void)
         if (fleetFileHand != NULL) {
             found++;
             LockAHandle((Handle)fleetFileHand);
-            ResourceNoPurge((Handle)fleetFileHand);
             fleetData[i].leadShipType = (*fleetFileHand)->leadShip;
             if (fleetData[i].leadShipType >= kFirstResourceID)
                 fleetData[i].leadShipType -= kFirstResourceID;
@@ -2266,9 +1820,8 @@ void LoadObjectData(void)
             strcpy(fleetData[i].activateOn, (*fleetFileHand)->activateOn);
             AdjustHandleSize((Handle)fleetFileHand, sizeof(FletRes));
             UnlockAHandle((Handle)fleetFileHand);
-            ResourcePurge((Handle)fleetFileHand);
             ReleaseResource((Handle)fleetFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             strcpy(fleetData[i].activateOn, "");
         }
@@ -2286,26 +1839,21 @@ void LoadObjectData(void)
             junkData[i].boughtAt[j] = -1;
             junkData[i].soldAt[j] = -1;
         }
-#if NOVA_VER > 10004
         junkData[i].basePrice = -1;
     }
     for (i = 0; i < kMaxJunks; i++) {
-#endif
         junkData[i].held = 0;
         junkFileHand = (JunkRes **)GetResource(kJunkType, i + kFirstResourceID);
         if (junkFileHand != NULL) {
             found++;
             LockAHandle((Handle)junkFileHand);
-            ResourceNoPurge((Handle)junkFileHand);
             junkData[i].basePrice = (*junkFileHand)->basePrice;
             junkData[i].flags = (*junkFileHand)->flags;
             junkData[i].scanMask = (*junkFileHand)->scanMask;
-#if NOVA_VER > 10004
             if (junkData[i].basePrice < 0) {
                 LogWarning("junk type", i, "has invalid base price\n");
                 junkData[i].basePrice = 0;
             }
-#endif
             for (j = 0; j < kJunkPorts; j++) {
                 junkData[i].boughtAt[j] = (*junkFileHand)->boughtAt[j];
                 junkData[i].soldAt[j] = (*junkFileHand)->soldAt[j];
@@ -2326,9 +1874,8 @@ void LoadObjectData(void)
             strcpy(junkData[i].buyOn, (*junkFileHand)->buyOn);
             strcpy(junkData[i].sellOn, (*junkFileHand)->sellOn);
             UnlockAHandle((Handle)junkFileHand);
-            ResourcePurge((Handle)junkFileHand);
             ReleaseResource((Handle)junkFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         }
         if (found >= count)
             break;
@@ -2344,13 +1891,7 @@ void LoadObjectData(void)
             k = 0;
             for (j = 0; j < kMaxJunks; j++) {
                 for (n = 0; n < kJunkPorts; n++) {
-#if NOVA_VER <= 10008
-                    /* BUG: indexed by the finds so far, not by n: only the first port is looked at until
-                       it matches */
-                    if (i == junkData[j].boughtAt[k] || i == junkData[j].soldAt[k]) {
-#else
                     if (i == junkData[j].boughtAt[n] || i == junkData[j].soldAt[n]) {
-#endif
                         k++;
                         break;
                     }
@@ -2410,9 +1951,8 @@ void LoadObjectData(void)
             cronEvent[i].loaded = 1;
             UnlockAHandle((Handle)cronFileHand);
             AdjustHandleSize((Handle)cronFileHand, sizeof(CronRes));
-            ResourcePurge((Handle)cronFileHand);
             ReleaseResource((Handle)cronFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         }
     }
 
@@ -2446,9 +1986,8 @@ void LoadObjectData(void)
             strcpy(rankData[i].shortName, (*rankFileHand)->shortName);
             UnlockAHandle((Handle)rankFileHand);
             AdjustHandleSize((Handle)rankFileHand, sizeof(RankRes));
-            ResourcePurge((Handle)rankFileHand);
             ReleaseResource((Handle)rankFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         } else {
             rankData[i].loaded = 0;
             strcpy(rankData[i].name, "");
@@ -2510,9 +2049,8 @@ void LoadObjectData(void)
             asteroidType[i].mass = (*asteroidFileHand)->mass;
             UnlockAHandle((Handle)asteroidFileHand);
             AdjustHandleSize((Handle)asteroidFileHand, sizeof(RoidRes));
-            ResourcePurge((Handle)asteroidFileHand);
             ReleaseResource((Handle)asteroidFileHand);
-            LoadingIntroMusic();
+            HandleIntroMusic(0);
         }
     }
 
@@ -2559,14 +2097,10 @@ void LoadObjectData(void)
         ldefColors[2][kLdefBlue] = ((*colorFileHand)->listColor[2] & 0xff) * 256;
         ldefColors[2][kLdefGreen] = (((*colorFileHand)->listColor[2] >> 8) & 0xff) * 256;
         ldefColors[2][kLdefRed] = (((*colorFileHand)->listColor[2] >> 16) & 0xff) * 256;
-#if !TARGET_OS_MAC
         progressDefRect.top = (*colorFileHand)->progressBar.top;
         progressDefRect.left = (*colorFileHand)->progressBar.left;
         progressDefRect.bottom = (*colorFileHand)->progressBar.bottom;
         progressDefRect.right = (*colorFileHand)->progressBar.right;
-#else
-        progressDefRect = (*colorFileHand)->progressBar;
-#endif
         strcpy((char *)name, (*colorFileHand)->menuFont);
         CtoPstr((char *)name);
         GetFNum(name, &menuFontID);
@@ -2585,9 +2119,8 @@ void LoadObjectData(void)
         }
         AdjustHandleSize((Handle)colorFileHand, sizeof(ColrRes));
         UnlockAHandle((Handle)colorFileHand);
-        ResourcePurge((Handle)colorFileHand);
         ReleaseResource((Handle)colorFileHand);
-        LoadingIntroMusic();
+        HandleIntroMusic(0);
     }
 
     /* l33t: easter egg */
@@ -2603,7 +2136,6 @@ void LoadObjectData(void)
 
 /* also sets descResourcePictId, descMovieName and descFlags */
 // FUNCTION: EVNOVA 0x004c6d50
-// MAC: _LoadDescription i386 0x000717fe ppc 0x0007a284
 void LoadDescription(char *dst, short id)
 {
     short size;
@@ -2611,9 +2143,6 @@ void LoadDescription(char *dst, short id)
 
     textFileHand = (DescRes **)GetResource(kDescType, id);
     if (textFileHand != NULL) {
-#if TARGET_OS_MAC
-        HNoPurge((Handle)textFileHand);
-#endif
         strcpy(parseBuffer, (*textFileHand)->text);
         size = strlen((*textFileHand)->text);
         /* BUG: always larger, by the NUL: a text without the picture and movie is read past its end */
@@ -2632,23 +2161,14 @@ void LoadDescription(char *dst, short id)
             descFlags = (unsigned char)(*textFileHand)->text[size + kDescFlagsAt] << 8;
             descFlags += (unsigned char)(*textFileHand)->text[size + kDescFlagsAt + 1];
         } else {
-#if TARGET_OS_MAC
-            pstrcpy(descMovieName, "\p");
-#else
             pstrcpy(descMovieName, (unsigned char *)"\0");
-#endif
             descResourcePictId = 0;
             descFlags = 0;
         }
 
-#if TARGET_OS_MAC
-        HPurge((Handle)textFileHand);
-#endif
         ReleaseResource((Handle)textFileHand);
         descRankGovt[0] = -1;
-#if NOVA_VER > 10004
         descRankGovt[1] = -1;
-#endif
 
         ParseTextDescription();
         strcpy(dst, parseBuffer);
@@ -2680,17 +2200,8 @@ void LoadDescription(char *dst, short id)
             }
         }
     } else {
-#if NOVA_VER > 10010
-        memset(dst, 0, 4);
-#else
         strcpy(dst, "");
-#endif
-#if NOVA_VER <= 10004
-#elif TARGET_OS_MAC || NOVA_VER <= 10006
-        pstrcpy(descMovieName, "\p");
-#else
         pstrcpy(descMovieName, (unsigned char *)"");
-#endif
         descResourcePictId = 0;
     }
 }
@@ -2710,7 +2221,6 @@ void LoadDescription(char *dst, short id)
 #define kRatingList             138
 
 // FUNCTION: EVNOVA 0x004c7040
-// MAC: _LoadStrings i386 0x00071af5 ppc 0x0007a634
 void LoadStrings(void)
 {
     Str255 buf;
@@ -2778,72 +2288,37 @@ void LoadStrings(void)
 }
 
 // FUNCTION: EVNOVA 0x004c73b0
-// MAC: _LoadPluginString i386 0x00071a8e ppc 0x0007a5b0
 Boolean LoadPluginString(short id, char *dst)
 {
     Handle h = NULL;
 
     h = GetResource(kStringType, id);
     if (h != NULL) {
-#if TARGET_OS_MAC
-        HNoPurge(h);
-        BlockMoveData(*h, dst, GetHandleSize(h));
-        HPurge(h);
-#else
         memcpy(dst, *h, GetAHandleSize(h));
-#endif
         ReleaseResource(h);
         return 1;
     }
     return 0;
 }
 
-/* mac 1.1.1's are in EVPrefsDialogWrapper */
-#if !TARGET_OS_MAC || NOVA_VER <= 10010
-#define kPrefsFileType 0x4e70a8c4 /* 'Np' 0xa8 0xc4 */
-#define kPrefsResID    128
-
 // FUNCTION: EVNOVA 0x004c7400
 void LoadPrefs(void)
 {
     DateTimeRec dtr;
-#if TARGET_OS_MAC
-    FSSpec spec;
-    Str255 name;
-    OSErr err;
-#else
     char text[256];
     char name[256];
     char path[2048];
-#endif
     short sig;
     short i;
 
     GetTime(&dtr);
-#if TARGET_OS_MAC
-    GetIndString(name, kFilenameStrList, kStrPrefsFile);
-    err = FSMakeFSSpec(prefsVRefNum, prefsDirID, name, &spec);
-    if (err == fnfErr) {
-        DefaultPrefs();
-        DefaultKeys();
-    } else if (err == noErr) {
-        gPrefsRefNum = FSpOpenResFile(&spec, fsRdWrPerm);
-        if (gPrefsRefNum != -1) {
-            prefsFileHand = NULL;
-            prefsFileHand = (PrefsRecord **)GetResource(kPrefsResType, kPrefsResID);
-#else
     GetIniIndString(name, kFilenameStrList, kStrPrefsFile);
     strcpy(path, prefsFolder);
     strcat(path, name);
     strcat(path, ".prf");
     prefsFileHand = (PrefsRecord **)LoadAFileHandle(path);
-#endif
     if (prefsFileHand != NULL) {
-#if TARGET_OS_MAC
-        HNoPurge((Handle)prefsFileHand);
-#endif
         LockAHandle((Handle)prefsFileHand);
-#if NOVA_VER > 10000
         settings.introMusic = 0;
         settings.voicesOn = 0;
         settings.clipping = 0;
@@ -2860,14 +2335,6 @@ void LoadPrefs(void)
         settings.engineGlows = 0;
         settings.weaponEffects = 0;
         settings.runningLights = 0;
-#else
-        settings.introMusic = settings.voicesOn = settings.clipping = 0;
-        settings.noMovies = settings.noSmokeTrails = settings.parallaxStars = settings.yieldEvents = 0;
-        settings.windowed = 0;
-        settings.showMapBorders = settings.ambientSounds = 0;
-        settings.shipAnimations = settings.engineGlows = settings.weaponEffects =
-            settings.runningLights = 0;
-#endif
         sig = (*prefsFileHand)->sig;
         if (sig == kPrefsSig) {
             if ((*prefsFileHand)->musicEnabled != 0)
@@ -2878,10 +2345,8 @@ void LoadPrefs(void)
                 settings.noMovies = 1;
             if ((*prefsFileHand)->noSmokeTrails != 0)
                 settings.noSmokeTrails = 1;
-#ifndef CEFIX /* F04.05 */
-            if ((*prefsFileHand)->windowed != 0)
-                settings.windowed = 1;
-#endif
+            /* F04.05: the window setting is cnc-ddraw's own.
+               CE bug: it is still written, as 0, into the file that the original game reads too */
             if ((*prefsFileHand)->loadShipSets != 0)
                 settings.shipAnimations = 1;
             if ((*prefsFileHand)->loadShipGlow != 0)
@@ -2896,20 +2361,16 @@ void LoadPrefs(void)
                 settings.ambientSounds = 1;
             if ((*prefsFileHand)->showInfluence != 0)
                 settings.showMapBorders = 1;
-#if NOVA_VER > 10000
             if ((*prefsFileHand)->noHyperGamma != 0)
                 settings.noHyperGamma = 1;
             if ((*prefsFileHand)->noVersionCheck != 0)
                 settings.noVersionCheck = 1;
-#endif
             if ((*prefsFileHand)->yieldEvents != 0)
                 settings.yieldEvents = 1;
             settings.volume = (*prefsFileHand)->volume;
-#if !TARGET_OS_MAC
             settings.gamma = (*prefsFileHand)->gamma;
             if (settings.gamma > kMaxGamma)
                 settings.gamma = kDefaultGamma;
-#endif
             if ((*prefsFileHand)->showMMMWarning == 0)
                 showMMMWarning = 0;
             else
@@ -2923,35 +2384,6 @@ void LoadPrefs(void)
             userSpeedSetting *= 0.01;
         }
         UnlockAHandle((Handle)prefsFileHand);
-#if TARGET_OS_MAC
-        HPurge((Handle)prefsFileHand);
-        CloseResFile(gPrefsRefNum);
-        if (sig != kPrefsSig) {
-            GetIndString(name, kFilenameStrList, kStrPrefsFile);
-            err = FSMakeFSSpec(prefsVRefNum, prefsDirID, name, &spec);
-            if (err == noErr) {
-                err = FSpDelete(&spec);
-                if (err == noErr) {
-                    DefaultPrefs();
-                    DefaultKeys();
-                    FadeScreenIn();
-                    NoteRuntimeError(name, kAlertOldPrefs);
-                } else {
-                    FadeScreenIn();
-                    NoteRuntimeError(name, kAlertOldPrefsStay);
-                    ShowTheMenuBar();
-                    ST_Close();
-                    ExitToShell();
-                }
-            } else {
-                FadeScreenIn();
-                NoteRuntimeError(name, kAlertOldPrefsStay);
-                ShowTheMenuBar();
-                ST_Close();
-                ExitToShell();
-            }
-        }
-#else
         DeallocAHandle(prefsFileHand);
         if (sig != kPrefsSig) {
             DefaultPrefs();
@@ -2959,73 +2391,26 @@ void LoadPrefs(void)
             GetIniIndString(text, kRuntimeErrorStrList, kAlertOldPrefs);
             OkAlertMessage("", text);
         }
-#endif
-    } else {
-#if TARGET_OS_MAC
-        CloseResFile(gPrefsRefNum);
-#endif
-        DefaultPrefs();
-        DefaultKeys();
-    }
-#if TARGET_OS_MAC
-        } else {
-            DefaultPrefs();
-            DefaultKeys();
-        }
     } else {
         DefaultPrefs();
         DefaultKeys();
     }
-#endif
 }
 
 // FUNCTION: EVNOVA 0x004c7820
 void SavePrefs(void)
 {
-#if TARGET_OS_MAC
-    FSSpec spec;
-    Str255 name;
-    OSErr err;
-    short savedResFile;
-#else
     char name[256];
     char path[2048];
-#endif
     short i;
 
     prefsFileHand = NULL;
-#if TARGET_OS_MAC
-    savedResFile = CurResFile();
-    GetIndString(name, kFilenameStrList, kStrPrefsFile);
-    err = FSMakeFSSpec(prefsVRefNum, prefsDirID, name, &spec);
-    if (err == fnfErr) {
-        FSpCreateResFile(&spec, kNovaCreator, kPrefsFileType, smRoman);
-        gPrefsRefNum = FSpOpenResFile(&spec, fsRdWrPerm);
-        if (gPrefsRefNum == -1)
-            return;
-    } else {
-        err = FSpDelete(&spec);
-        if (err == noErr) {
-            FSpCreateResFile(&spec, kNovaCreator, kPrefsFileType, smRoman);
-            gPrefsRefNum = FSpOpenResFile(&spec, fsRdWrPerm);
-            if (gPrefsRefNum == -1)
-                return;
-        } else {
-            return;
-        }
-    }
-    prefsFileHand = (PrefsRecord **)NewHandle(sizeof(PrefsRecord));
-#else
     GetIniIndString(name, kFilenameStrList, kStrPrefsFile);
     strcpy(path, prefsFolder);
     strcat(path, name);
     strcat(path, ".prf");
     prefsFileHand = (PrefsRecord **)AllocAHandleClear(sizeof(PrefsRecord));
-#endif
     if (prefsFileHand != NULL) {
-#if TARGET_OS_MAC
-        HNoPurge((Handle)prefsFileHand);
-#endif
         LockAHandle((Handle)prefsFileHand);
         (*prefsFileHand)->sig = kPrefsSig;
         if (settings.introMusic != 0)
@@ -3080,7 +2465,6 @@ void SavePrefs(void)
             (*prefsFileHand)->showInfluence = 1;
         else
             (*prefsFileHand)->showInfluence = 0;
-#if NOVA_VER > 10000
         if (settings.noHyperGamma != 0)
             (*prefsFileHand)->noHyperGamma = 1;
         else
@@ -3089,11 +2473,8 @@ void SavePrefs(void)
             (*prefsFileHand)->noVersionCheck = 1;
         else
             (*prefsFileHand)->noVersionCheck = 0;
-#endif
         (*prefsFileHand)->volume = settings.volume;
-#if !TARGET_OS_MAC
         (*prefsFileHand)->gamma = settings.gamma;
-#endif
         PopKeyPrefs();
         for (i = 0; i <= kPrefsKeys - 1; i++)
             (*prefsFileHand)->keys[i] = newKeyPrefs[i];
@@ -3104,21 +2485,8 @@ void SavePrefs(void)
             (*prefsFileHand)->showMMMWarning = 0;
         for (i = 0; i <= 5; i++)
             (*prefsFileHand)->reserved[i] = 0;
-#if TARGET_OS_MAC
-        UseResFile(gPrefsRefNum);
-        AddResource((Handle)prefsFileHand, kPrefsResType, kPrefsResID, "\pEV Prefs");
-        UseResFile(savedResFile);
-#endif
         UnlockAHandle((Handle)prefsFileHand);
-#if TARGET_OS_MAC
-        HPurge((Handle)prefsFileHand);
-#endif
     }
-#if TARGET_OS_MAC
-    UpdateResFile(gPrefsRefNum);
-    CloseResFile(gPrefsRefNum);
-    FlushVol(NULL, prefsVRefNum);
-#else
     if (prefsFileHand != NULL) {
         LockAHandle((Handle)prefsFileHand);
         SaveAFile(path, *prefsFileHand, GetAHandleSize((Handle)prefsFileHand));
@@ -3131,49 +2499,9 @@ void SavePrefs(void)
         if (f != NULL)
             fclose(f);
     }
-#endif
 }
-#endif
 
 // FUNCTION: EVNOVA 0x004c7d40
-// MAC: _MakeAlias i386 0x00071e36 ppc 0x0007a9bc
-#if NOVA_VER > 10010
-void MakeAlias(const FSRef *target)
-{
-    AliasHandle alias;
-    FinderInfo info;
-    FSRef aliasRef;
-    Str255 aliasName;
-    HFSUniStr255 uniName;
-    HFSUniStr255 forkName;
-    short savedResFile;
-    short refNum;
-
-    savedResFile = CurResFile();
-    GetIndString(aliasName, kFilenameStrList, kStrLastPilot);
-    HFSNameGetUnicodeName(aliasName, kTextEncodingUnknown, &uniName);
-    if (FSMakeFSRefUnicode(&pilotsFolder, uniName.length, uniName.unicode,
-                           kTextEncodingUnknown, &aliasRef) == noErr)
-        FSDeleteObject(&aliasRef);
-    FSGetResourceForkName(&forkName);
-    FSCreateResourceFile(&pilotsFolder, uniName.length, uniName.unicode, kFSCatInfoNone, NULL,
-                         forkName.length, forkName.unicode, &aliasRef, NULL);
-    FSNewAlias(NULL, target, &alias);
-    if (alias != NULL) {
-        FSGetFinderInfo(target, &info, NULL, NULL);
-        refNum = EVOpenResourceFile(&aliasRef, 0);
-        if (refNum != -1) {
-            UseResFile(refNum);
-            AddResource((Handle)alias, rAliasType, 0, aliasName);
-            WriteResource((Handle)alias);
-            CloseResFile(refNum);
-            info.file.finderFlags = kIsAlias;
-            FSSetFinderInfo(&aliasRef, &info, NULL);
-        }
-        UseResFile(savedResFile);
-    }
-}
-#elif !TARGET_OS_MAC
 void MakeAlias(char *name)
 {
     char base[256];
@@ -3184,90 +2512,18 @@ void MakeAlias(char *name)
     strcat(path, base);
     SaveAFile(path, name, strlen(name) + 1);
 }
-#endif
 
 // FUNCTION: EVNOVA 0x004c7db0
-// MAC: _SavePilotFile i386 0x00076876 ppc 0x0007f6b4
 short SavePilotFile(short stellar)
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-{
-    FSSpec spec;
-    OSErr err;
-
-    if (noSavePilotFiles)
-        return 0;
-    err = FSMakeFSSpec(pilotsVRefNum, pilotsDirID, playerName, &spec);
-    if (err == noErr) {
-        err = FSpDelete(&spec);
-        if (err == noErr) {
-            err = FSMakeFSSpec(pilotsVRefNum, pilotsDirID, playerName, &spec);
-            if (err == fnfErr)
-                err = WritePilotData(stellar);
-        }
-    } else if (err == fnfErr)
-        err = WritePilotData(stellar);
-    return err;
-}
-#elif TARGET_OS_MAC
-{
-    FSRef ref;
-    FSRef tmpRef;
-    UniChar tmpName[255];
-    HFSUniStr255 uniName;
-    CFStringRef name;
-    CFMutableStringRef tmpNameStr;
-    OSErr err;
-
-    if (noSavePilotFiles)
-        return 0;
-    HFSNameGetUnicodeName(playerName, kTextEncodingUnknown, &uniName);
-    err = FSMakeFSRefUnicode(&pilotsFolder, uniName.length, uniName.unicode, kTextEncodingUnknown,
-                             &ref);
-    if (err == noErr) {
-        name = CFStringCreateWithCharacters(kCFAllocatorDefault, uniName.unicode, uniName.length);
-        if (name == NULL)
-            return -1;
-        tmpNameStr = CFStringCreateMutableCopy(kCFAllocatorDefault, uniName.length + 10, name);
-        CFStringAppend(tmpNameStr, CFSTR("-tmp"));
-        CFStringGetCharacters(tmpNameStr, CFRangeMake(0, CFStringGetLength(tmpNameStr)), tmpName);
-        FSMakeFSRefUnicode(&pilotsFolder, CFStringGetLength(tmpNameStr), tmpName,
-                           kTextEncodingUnknown, &tmpRef);
-        FSDeleteObject(&tmpRef);
-        err = FSMakeFSRefUnicode(&pilotsFolder, CFStringGetLength(tmpNameStr), tmpName,
-                                 kTextEncodingUnknown, &ref);
-        if (err == fnfErr)
-            err = WritePilotData(stellar);
-        CFRelease(name);
-        CFRelease(tmpNameStr);
-    } else if (err == fnfErr)
-        err = WritePilotData(stellar);
-    return err;
-}
-#else
 {
     if (noSavePilotFiles)
         return 0;
     return WritePilotData(stellar);
 }
-#endif
 
 // FUNCTION: EVNOVA 0x004c7dd0
-// MAC: _WritePilotData i386 0x00071ffb ppc 0x0007ab1c
 short WritePilotData(short stellar)
 {
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    FSSpec spec;
-    short savedResFile;
-    OSErr err;
-#elif TARGET_OS_MAC
-    HFSUniStr255 uniName;
-    HFSUniStr255 forkName;
-    FSRef tmpRef;
-    UniChar tmpUni[265];
-    short savedResFile;
-    CFStringRef nameStr;
-    CFMutableStringRef tmpNameStr;
-#endif
     char name[256];
     char path[2048];
     FILE *f;
@@ -3277,50 +2533,10 @@ short WritePilotData(short stellar)
     short i;
 
     if (noUpdatePilotData)
-#if NOVA_VER <= 10002
-        return;
-#else
         return 0;
-#endif
 
     playerFileHand = NULL;
     altPlayerFileHand = NULL;
-#if TARGET_OS_MAC
-#if NOVA_VER <= 10010
-#if NOVA_VER > 10001
-    savedResFile = CurResFile();
-#endif
-    err = FSMakeFSSpec(pilotsVRefNum, pilotsDirID, playerName, &spec);
-    FSpCreateResFile(&spec, kNovaCreator, kPilotFileType, smRoman);
-    pilotResNum = FSpOpenResFile(&spec, fsRdWrPerm);
-#if NOVA_VER <= 10001
-    savedResFile = CurResFile();
-#endif
-#else
-    HFSNameGetUnicodeName(playerName, kTextEncodingUnknown, &uniName);
-    nameStr = CFStringCreateWithCharacters(kCFAllocatorDefault, uniName.unicode, uniName.length);
-    if (nameStr == NULL)
-        return -1;
-    tmpNameStr = CFStringCreateMutableCopy(kCFAllocatorDefault, uniName.length + 10, nameStr);
-    CFStringAppend(tmpNameStr, CFSTR("-tmp"));
-    CFStringGetCharacters(tmpNameStr, CFRangeMake(0, CFStringGetLength(tmpNameStr)), tmpUni);
-    savedResFile = CurResFile();
-    FSGetResourceForkName(&forkName);
-    FSCreateResourceFile(&pilotsFolder, CFStringGetLength(tmpNameStr), tmpUni, kFSCatInfoNone,
-                         NULL, forkName.length, forkName.unicode, &tmpRef, NULL);
-    FSChangeCreatorType(&tmpRef, kNovaCreator, kPilotFileType);
-    pilotResNum = EVOpenResourceFile(&tmpRef, fsRdWrPerm);
-#endif
-    if (pilotResNum == -1)
-        return kPilotUnreadable;
-    playerFileHand = (PilotRec **)NewHandle(sizeof(PilotRec));
-    altPlayerFileHand = (PilotRec2 **)NewHandle(sizeof(PilotRec2));
-    if (playerFileHand != NULL && altPlayerFileHand != NULL) {
-        HLock((Handle)playerFileHand);
-        HLock((Handle)altPlayerFileHand);
-        HNoPurge((Handle)playerFileHand);
-        HNoPurge((Handle)altPlayerFileHand);
-#else
     strcpy(path, pilotsFolder);
     PStr2CStr(name, playerName);
     strcat(path, name);
@@ -3331,7 +2547,6 @@ short WritePilotData(short stellar)
     if (f != NULL && playerFileHand != NULL && altPlayerFileHand != NULL) {
         LockAHandle((Handle)playerFileHand);
         LockAHandle((Handle)altPlayerFileHand);
-#endif
 
         (*playerFileHand)->stellar = stellar;
         (*playerFileHand)->shipType = shipData[0].type;
@@ -3343,15 +2558,10 @@ short WritePilotData(short stellar)
                 (*playerFileHand)->shipType = 0;
         }
 
-#if TARGET_OS_MAC
-        for (i = 0; i <= kLastCommodity; i++)
-            (*playerFileHand)->cargo[i] = shipData[0].cargo[i];
-#else
         i = 0;
         do {
             (*playerFileHand)->cargo[i] = shipData[0].cargo[i];
         } while (++i < kCargoTypes);
-#endif
         (*playerFileHand)->shield = shipData[0].shield;
         (*playerFileHand)->fuel = shipData[0].fuel;
         (*playerFileHand)->month = gameTime.month;
@@ -3485,61 +2695,15 @@ short WritePilotData(short stellar)
         strncpy((*altPlayerFileHand)->dateSuffix, dateSuffix, 15);
         (*altPlayerFileHand)->datePrefix[15] = 0;
         (*altPlayerFileHand)->dateSuffix[15] = 0;
-#if NOVA_VER > 10004
         for (i = 0; i < 64; i++)
             (*altPlayerFileHand)->reserved[i] = 0;
         for (i = 0; i < 1024; i++)
             (*altPlayerFileHand)->reserved2[i] = 0;
-#endif
 
-#if TARGET_OS_MAC
-        strncpy(name, (char *)shipName, 32);
-        UseResFile(pilotResNum);
-#if TARGET_RT_LITTLE_ENDIAN
-        FlipNpil(kPilotResID, *playerFileHand, GetHandleSize((Handle)playerFileHand), 1);
-        FlipNpil(kGalaxyResID, *altPlayerFileHand, GetHandleSize((Handle)altPlayerFileHand), 1);
-#endif
-#if NOVA_VER <= 10010
-        DoEncryption((Handle)playerFileHand, kPilotCryptKey);
-        DoEncryption((Handle)altPlayerFileHand, kPilotCryptKey);
-#else
-        DoEncryption(*playerFileHand, GetHandleSize((Handle)playerFileHand), kPilotCryptKey);
-        DoEncryption(*altPlayerFileHand, GetHandleSize((Handle)altPlayerFileHand), kPilotCryptKey);
-#endif
-        AddResource((Handle)playerFileHand, kPilotFileType, kPilotResID, "\pPilot Data");
-        AddResource((Handle)altPlayerFileHand, kPilotFileType, kGalaxyResID, (unsigned char *)name);
-        UseResFile(savedResFile);
-        UpdateResFile(pilotResNum);
-        HUnlock((Handle)playerFileHand);
-        HUnlock((Handle)altPlayerFileHand);
-        HPurge((Handle)playerFileHand);
-        HPurge((Handle)altPlayerFileHand);
-        CloseResFile(pilotResNum);
-    }
-#if NOVA_VER <= 10010
-    MakeAlias(&spec);
-    UseResFile(savedResFile);
-    FlushVol(NULL, pilotsVRefNum);
-#else
-    FSMoveObjectSync(&tmpRef, &pilotsFolder, nameStr, NULL, kFSFileOperationOverwrite);
-    CFRelease(tmpNameStr);
-    CFRelease(nameStr);
-    MakeAlias(&tmpRef);
-    UseResFile(savedResFile);
-#endif
-    return 0;
-#else
         PStr2CStr(name, shipName);
+        /* F02.01-02: both records are written as plain bytes */
         LockAHandle((Handle)playerFileHand);
-#ifndef CEFIX /* F02.01 */
-        DoEncryption(*playerFileHand, GetAHandleSize((Handle)playerFileHand),
-                     kPilotCryptKey);
-#endif
         LockAHandle((Handle)altPlayerFileHand);
-#ifndef CEFIX /* F02.02 */
-        DoEncryption(*altPlayerFileHand, GetAHandleSize((Handle)altPlayerFileHand),
-                     kPilotCryptKey);
-#endif
         fwritelong(GetAHandleSize((Handle)playerFileHand), f);
         fwrite(*playerFileHand, GetAHandleSize((Handle)playerFileHand), 1, f);
         fwritelong(GetAHandleSize((Handle)altPlayerFileHand), f);
@@ -3553,56 +2717,11 @@ short WritePilotData(short stellar)
     }
     MakeAlias(path);
     return 0;
-#endif
 }
-
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-void MakeAlias(const FSSpec *target)
-{
-    AliasHandle alias;
-    FInfo info;
-    FSSpec aliasSpec;
-    short refNum;
-    short savedResFile;
-    OSErr err;
-
-#if NOVA_VER > 10001
-    savedResFile = CurResFile();
-#endif
-    aliasSpec.vRefNum = target->vRefNum;
-    aliasSpec.parID = target->parID;
-    GetIndString(aliasSpec.name, kFilenameStrList, kStrLastPilot);
-    FSpDelete(&aliasSpec);
-    err = NewAlias(NULL, target, &alias);
-    if (alias != NULL) {
-        FSpGetFInfo(target, &info);
-#if NOVA_VER <= 10001
-        savedResFile = CurResFile();
-#endif
-        FSpCreateResFile(&aliasSpec, info.fdCreator, info.fdType, smRoman);
-        refNum = FSpOpenResFile(&aliasSpec, fsCurPerm);
-        if (refNum != -1) {
-            UseResFile(refNum);
-            AddResource((Handle)alias, rAliasType, 0, aliasSpec.name);
-            WriteResource((Handle)alias);
-            CloseResFile(refNum);
-            info.fdFlags = kIsAlias;
-            FSpSetFInfo(&aliasSpec, &info);
-        }
-        UseResFile(savedResFile);
-    }
-}
-#endif
 
 // FUNCTION: EVNOVA 0x004c9e90
-// MAC: _OpenPilotFile i386 0x00076644 ppc 0x0007f498
-#if NOVA_VER <= 10004
-Boolean OpenPilotFile(void)
-#else
 Boolean OpenPilotFile(char *missingResource)
-#endif
 {
-#if !TARGET_OS_MAC
     OPENFILENAMEA ofn;
     VideoSaveState_t mode;
     char initDir[2048];
@@ -3611,36 +2730,8 @@ Boolean OpenPilotFile(char *missingResource)
     int32_t result;
     char *data;
     int good;
-#elif NOVA_VER > 10010
-    FSSpec spec;
-    FSRef ref;
-    unsigned char text[256];
-    short result;
-    Boolean good;
-#elif TARGET_API_MAC_CARBON
-    unsigned char text[256];
-    Str255 name;
-    Str255 path;
-    FSSpec spec;
-    short i;
-    short result;
-    Boolean good;
-#else
-    StandardFileReply reply;
-    SFTypeList types;
-    FSSpec spec;
-    unsigned char text[256];
-    Boolean good;
-    short result;
-#endif
 
-#if TARGET_OS_MAC && NOVA_VER <= 10010 || TARGET_API_MAC_CARBON
-    good = 0;
-#endif
-#if NOVA_VER > 10004
     *missingResource = 0;
-#endif
-#if !TARGET_OS_MAC
     memset(&ofn, 0, sizeof(ofn));
 
     path[0] = 0;
@@ -3648,68 +2739,21 @@ Boolean OpenPilotFile(char *missingResource)
 
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = (HWND)Win95MainWindow;
-#if NOVA_VER <= 10006
-    ofn.lpstrFilter = "EV Nova Pilot\0*.PLT\0\0\0";
-#else
     ofn.lpstrFilter = "EV Nova Pilot\0*.PLT\0";
-#endif
     ofn.lpstrFile = path;
     ofn.nMaxFile = sizeof(path);
     ofn.lpstrInitialDir = initDir;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
     ofn.lpstrDefExt = "PLT";
 
+    /* F24.01-02: the screen stays as it is while the dialog is open */
     VideoGetCurrentMode(&mode);
-#ifndef CEFIX /* F24.01 */
-    if ((mode.Flags & SETDISPLAYFULLSCREEN) != 0) {
-        ReleaseScreenDC();
-        SetDisplayToSize(mode.Width, mode.Height, mode.Depth, mode.Flags & ~SETDISPLAYFULLSCREEN);
-        AcquireScreenDC();
-        MainScreenUpdate(kUpdateWindow);
-        ScreenEndScene();
-    }
-#endif
-
     good = GetOpenFileNameA(&ofn);
 
     while (Win95ApplsActive == 0) {
         Sleep(0);
         KeyboardKbhit();
     }
-
-#ifndef CEFIX /* F24.02 */
-    if ((mode.Flags & SETDISPLAYFULLSCREEN) != 0) {
-        ReleaseScreenDC();
-        VideoSetMode(&mode);
-        AcquireScreenDC();
-    }
-#endif
-#elif TARGET_API_MAC_CARBON
-    crashlog("building file spec");
-#if NOVA_VER <= 10010
-    GetIndString(name, kFilenameStrList, kStrPilotsFolder);
-    path[1] = ':';
-    path[0] = name[0] + 1;
-    for (i = 1; i <= name[0]; i++)
-        path[i + 1] = name[i];
-    FSMakeFSSpec(pilotsVRefNum, pilotsDirID, path, &spec);
-#else
-    FSRefMakeFSSpec(&pilotsFolder, &spec);
-#endif
-    crashlog("showing nav services dialog");
-    if (MyOpenDocument(&spec, &spec) == noErr)
-        good = 1;
-#else
-    LMSetCurDirStore(pilotsDirID);
-    types[0] = kPilotFileType;
-    StandardGetFile(NULL, 1, types, &reply);
-    good = reply.sfGood;
-    if (good) {
-        result = FSMakeFSSpec(reply.sfFile.vRefNum, reply.sfFile.parID, reply.sfFile.name, &spec);
-        if (result != noErr)
-            good = 0;
-    }
-#endif
 
     if (good) {
         crashlog("open file setup 1");
@@ -3718,16 +2762,9 @@ Boolean OpenPilotFile(char *missingResource)
         ResetPlayerRecord(1);
         DeleteAllComputerShips(1, 1);
         crashlog("loading pilot data");
-#if !TARGET_OS_MAC
         data = ConvertNativePathToPath(path);
         result = LoadPilotData(data);
         DeallocAPointer(data);
-#elif NOVA_VER <= 10010
-        result = LoadPilotData(&spec);
-#else
-        FSpMakeFSRef(&spec, &ref);
-        result = LoadPilotData(&ref);
-#endif
         OSCursorReset();
         ShowTheCursor();
         crashlog("open file setup 2");
@@ -3737,23 +2774,14 @@ Boolean OpenPilotFile(char *missingResource)
             return 1;
         }
         if (result == kPilotWrongVersion) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            GetIniIndString((char *)text, kRuntimeErrorStrList, kAlertPilotVersion);
-            EVNoteAlertCString(text);
-#else
             NoteRuntimeError(text, kAlertPilotVersion);
-#endif
-#if NOVA_VER > 10004
         } else if (result == kPilotHasJunk) {
             *missingResource = 1;
             return 1;
-#endif
         }
         return 0;
     } else {
-#if !TARGET_OS_MAC
         CommDlgExtendedError();
-#endif
         OSCursorReset();
         ShowTheCursor();
         return 0;
@@ -3761,28 +2789,15 @@ Boolean OpenPilotFile(char *missingResource)
 }
 
 // FUNCTION: EVNOVA 0x004ca120
-// MAC: _OpenLastPilotFile i386 0x000764ad ppc 0x0007f2fc
 void OpenLastPilotFile(void)
 {
-#if !TARGET_OS_MAC
     char name[256];
     char path[2048];
     uint32_t len;
     char *data;
-#else
-#if NOVA_VER <= 10010
-    FSSpec spec;
-    OSErr err;
-#else
-    FSRef ref;
-#endif
-    Str255 name;
-    HFSUniStr255 uniName;
-#endif
     short i;
     short j;
 
-#if !TARGET_OS_MAC
     GetIniIndString(name, kFilenameStrList, kStrLastPilot);
     strcpy(path, pilotsFolder);
     strcat(path, name);
@@ -3792,28 +2807,10 @@ void OpenLastPilotFile(void)
         data[len] = 0;
     }
     if (data != NULL && DoesPilotExist(data)) {
-#else
-    GetIndString(name, kFilenameStrList, kStrLastPilot);
-    if (DoesPilotExist(name)) {
-#endif
         DeleteAllComputerShips(1, 1);
         ResetPlayer(1);
         ResetPlayerRecord(1);
-#if !TARGET_OS_MAC
         if (LoadPilotData(data) == 0) {
-#else
-        GetIndString(name, kFilenameStrList, kStrLastPilot);
-#if NOVA_VER <= 10010
-        err = FSMakeFSSpec(pilotsVRefNum, pilotsDirID, name, &spec);
-        if (err == noErr)
-            err = LoadPilotData(&spec);
-        if (err == noErr) {
-#else
-        HFSNameGetUnicodeName(name, kTextEncodingUnknown, &uniName);
-        if (FSMakeFSRefUnicode(&pilotsFolder, uniName.length, uniName.unicode, kTextEncodingUnknown, &ref) == noErr
-            && LoadPilotData(&ref) == 0) {
-#endif
-#endif
             gameInProgress = 1;
             for (i = 0; i < kMaxSystems; i++) {
                 if (systemData[i].loaded != 0 && systemData[i].exploreLevel > kSystemUnexplored)
@@ -3829,46 +2826,280 @@ void OpenLastPilotFile(void)
             }
         }
     }
-#if !TARGET_OS_MAC
     if (data != NULL)
         DeallocAPointer(data);
-#endif
 }
+
+#define YesNo(flag)             ((flag) != 0 ? "yes" : "no")
+#define ResourceIDOrNone(index) ((index) == -1 ? -1 : (index) + kFirstResourceID)
+
 
 /* with a licence: what the pilot has, into pilotlog.txt, if there is such a file */
 // FUNCTION: EVNOVA 0x004ca2c0
-// MAC: _DumpPilotLog i386 0x000739dc ppc 0x0007c8b0
-#if !TARGET_OS_MAC
 void DumpPilotLog(void)
-#include "../engine/dumppilotlog.inc"
-#endif
+{
+    FILE *log;
+    DateTimeRec dtr;
+    char name[255];
+    short i;
+    short mi;
+    short found;
+
+    log = NULL;
+    if (!IS_REGISTERED())
+        return;
+
+    log = fopen("pilotlog.txt", "r");
+    if (log == NULL)
+        return;
+    fclose(log);
+    log = fopen("pilotlog.txt", "w");
+    if (log == NULL)
+        return;
+
+    fprintf(log, "EV Nova pilot data dump\n\n");
+    GetTime(&dtr);
+    fprintf(log, "Output on %i/%i/%i at ", dtr.month, dtr.day, dtr.year);
+    if (dtr.hour < 12)
+        fprintf(log, "%i:%02i AM", dtr.hour, dtr.minute);
+    else if (dtr.hour == 12)
+        fprintf(log, "%i:%02i PM", dtr.hour, dtr.minute);
+    else
+        fprintf(log, "%i:%02i PM", dtr.hour - 12, dtr.minute);
+    fprintf(log, "\n\n");
+    fprintf(log, "Game version:      %s", kGameVersion);
+    fprintf(log, "\n\n");
+
+    fprintf(log, "Plugins loaded:\n");
+    if (CountEVPlugins("Nova Plug-Ins", ".rez", log) == 0)
+        fprintf(log, "  none\n");
+    fprintf(log, "\n");
+
+    pstrcpy((StringPtr)name, playerName);
+    PtoCstr((StringPtr)name);
+    fprintf(log, "Pilot name:        %s\n", name);
+    pstrcpy((StringPtr)name, playerNickname);
+    PtoCstr((StringPtr)name);
+    fprintf(log, "Pilot nickname:    %s\n", name);
+    fprintf(log, "Pilot gender:      %s\n", playerGender != 0 ? "male" : "female");
+    fprintf(log, "Strict play:       %s\n", YesNo(strictPlay));
+    fprintf(log, "Seen intro screen: %s\n", YesNo(seenIntroScreen));
+
+    pstrcpy((StringPtr)name, shipName);
+    PtoCstr((StringPtr)name);
+    fprintf(log, "Ship name:         %s\n", name);
+
+    pstrcpy((StringPtr)name, shipClass[shipData->type].name);
+    PtoCstr((StringPtr)name);
+    fprintf(log, "Ship type:         %s (%i)\n", name, shipData->type + kFirstResourceID);
+
+    pstrcpy((StringPtr)name, systemData[shipData->curSystem].name);
+    PtoCstr((StringPtr)name);
+    fprintf(log, "Current system:    %s (%i)\n", name, shipData->curSystem + kFirstResourceID);
+
+    fprintf(log, "Legal status:      %i (in system %i)\n",
+            playerRecord[shipData->curSystem], shipData->curSystem + kFirstResourceID);
+
+    fprintf(log, "Game date:         %i/%i/%i\n",
+            gameTime.month, gameTime.day, gameTime.year);
+
+    fprintf(log, "Fuel:              %0.2f\n", shipData->fuel);
+    fprintf(log, "Cash:              %i\n", shipData->credits);
+    fprintf(log, "Kills:             %i\n", playerKills);
+
+    fprintf(log, "\nCurrent cargo:\n");
+    found = 0;
+    for (i = 0; i < kFirstJunkItem; i++) {
+        if (shipData->cargo[i] > 0) {
+            fprintf(log, "  commodity %i: %i\n", i, shipData->cargo[i]);
+            found++;
+        }
+    }
+    for (i = 0; i < kMaxJunks; i++) {
+        if (junkData[i].held > 0) {
+            fprintf(log, "  junk type %i: %i\n", i + kFirstResourceID, junkData[i].held);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nActive missions:\n");
+    found = 0;
+    for (mi = 0; mi < kMaxActiveMissions; mi++) {
+        if (currentMissionObjectives[mi].active != 0) {
+            found++;
+            pstrcpy((StringPtr)name, (unsigned char *)currentMissions[mi].name);
+            PtoCstr((StringPtr)name);
+            fprintf(log, "  %s (%i):\n", name, currentMissions[mi].misnIndex + kFirstResourceID);
+            fprintf(log, "    travelObjComplete:        %s\n", YesNo(currentMissionObjectives[mi].travelObjComplete));
+            fprintf(log, "    shipObjComplete:          %s\n", YesNo(currentMissionObjectives[mi].shipObjComplete));
+            fprintf(log, "    missionFailed:            %s\n", YesNo(currentMissionObjectives[mi].missionFailed));
+            fprintf(log, "    flags:                    %04X\n", currentMissions[mi].flags);
+            fprintf(log, "    flags2:                   %04X\n", currentMissions[mi].flags2);
+            fprintf(log, "    canAbort:                 %s\n", YesNo(currentMissions[mi].canAbort));
+            fprintf(log, "    timeLeft:                 %i\n", currentMissions[mi].timeLeft);
+            fprintf(log, "    destStellar:              %i\n", ResourceIDOrNone(currentMissions[mi].destStellar));
+            fprintf(log, "    returnStellar:            %i\n", ResourceIDOrNone(currentMissions[mi].returnStellar));
+            fprintf(log, "    initialShipCount:         %i\n", currentMissions[mi].initialShipCount);
+            fprintf(log, "    specialShipCount:         %i\n", currentMissions[mi].specialShipCount);
+            fprintf(log, "    specialShipDude:          %i\n", ResourceIDOrNone(currentMissions[mi].specialShipDude));
+            fprintf(log, "    specialShipGoal:          %i\n", currentMissions[mi].specialShipGoal);
+            fprintf(log, "    specialShipBehavior:      %i\n", currentMissions[mi].specialShipBehavior);
+            fprintf(log, "    specialShipStart:         %i\n", currentMissions[mi].specialShipStart);
+            fprintf(log, "    specialShipSyst:          %i\n", currentMissions[mi].specialShipSyst);
+            fprintf(log, "    specialShipsKilled:       %i\n", currentMissions[mi].specialShipsKilled);
+            fprintf(log, "    specialShipsBoarded:      %i\n", currentMissions[mi].specialShipsBoarded);
+            fprintf(log, "    specialShipsDisabled:     %i\n", currentMissions[mi].specialShipsDisabled);
+            fprintf(log, "    specialShipsJumpedIn:     %i\n", currentMissions[mi].specialShipsJumpedIn);
+            fprintf(log, "    specialShipsJumpedOut:    %i\n", currentMissions[mi].specialShipsJumpedOut);
+            fprintf(log, "    specialShipNameIndex:     %i\n", currentMissions[mi].specialShipNameIndex);
+            fprintf(log, "    specialShipSubtitleIndex: %i\n", currentMissions[mi].specialShipSubtitleIndex);
+            fprintf(log, "    specialShipPreselectType: %i\n", currentMissions[mi].specialShipPreselectType);
+            fprintf(log, "    auxShipCount:             %i\n", currentMissions[mi].auxShipCount);
+            fprintf(log, "    auxShipsLeft:             %i\n", currentMissions[mi].auxShipsLeft);
+            fprintf(log, "    auxShipDude:              %i\n", ResourceIDOrNone(currentMissions[mi].auxShipDude));
+            fprintf(log, "    auxShipSyst:              %i\n", currentMissions[mi].auxShipSyst);
+            fprintf(log, "    cargoType:                %i\n", currentMissions[mi].cargoType);
+            fprintf(log, "    cargoQty:                 %i\n", currentMissions[mi].cargoQty);
+            fprintf(log, "    pickupMode:               %i\n", currentMissions[mi].pickupMode);
+            fprintf(log, "    dropoffMode:              %i\n", currentMissions[mi].dropoffMode);
+            fprintf(log, "    cargoLoaded:              %s\n", YesNo(currentMissions[mi].cargoLoaded));
+            fprintf(log, "    scanMask:                 %04X\n", currentMissions[mi].scanMask);
+            fprintf(log, "    compGovt:                 %i\n", ResourceIDOrNone(currentMissions[mi].compGovt));
+            fprintf(log, "    compReward:               %i\n", currentMissions[mi].compReward);
+            fprintf(log, "    datePostIncrement:        %i\n", currentMissions[mi].datePostIncrement);
+            fprintf(log, "    pay:                      %i\n", currentMissions[mi].pay);
+            fprintf(log, "\n");
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nMission bits currently set:\n");
+    found = 0;
+    for (i = 0; i < kMaxMissionBits; i++) {
+        if (missionBit[i] != 0) {
+            fprintf(log, "  b%i\n", i);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nEscorts:\n");
+    found = 0;
+    for (i = 1; i < kMaxShips; i++) {
+        if (shipData[i].active != 0 && shipData[i].parentShip == 0) {
+            found++;
+            pstrcpy((StringPtr)name, shipClass[shipData[i].type].name);
+            PtoCstr((StringPtr)name);
+            fprintf(log, "  %s (%i) - ", name, shipData[i].type + kFirstResourceID);
+            if (shipData[i].aiType == kAITypeFighter)
+                fprintf(log, "fighter");
+            else if (shipData[i].specialMission != -1)
+                fprintf(log, "mission escort");
+            else if (shipData[i].hired != 0)
+                fprintf(log, "hired");
+            else
+                fprintf(log, "captured");
+            if (shipData[i].upgradeOnLanding != 0)
+                fprintf(log, ", marked for upgrade");
+            if (shipData[i].sellOnLanding != 0)
+                fprintf(log, ", marked for sale");
+            fprintf(log, "\n");
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nItems currently owned:\n");
+    found = 0;
+    for (i = 0; i < kMaxOutfits; i++) {
+        if (shipSystems[i] > 0) {
+            pstrcpy((StringPtr)name, outfitSystem[i].name);
+            PtoCstr((StringPtr)name);
+            fprintf(log, "  %i %s (%i)\n", shipSystems[i], name, i + kFirstResourceID);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nStellars currently dominated:\n");
+    found = 0;
+    for (i = 0; i < kMaxStellars; i++) {
+        if (stellarData[i].prepared != 0 && stellarData[i].dominated != 0) {
+            pstrcpy((StringPtr)name, (StringPtr)stellarData[i].name);
+            PtoCstr((StringPtr)name);
+            fprintf(log, "  %s (%i)\n", name, i + kFirstResourceID);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nStellars currently destroyed:\n");
+    found = 0;
+    for (i = 0; i < kMaxStellars; i++) {
+        if (stellarData[i].prepared != 0 && StellarIsDestroyed(&stellarData[i])) {
+            pstrcpy((StringPtr)name, (StringPtr)stellarData[i].name);
+            PtoCstr((StringPtr)name);
+            fprintf(log, "  %s (%i)\n", name, i + kFirstResourceID);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nActive ranks:\n");
+    found = 0;
+    for (i = 0; i < kMaxRanks; i++) {
+        if (rankData[i].loaded != 0 && rankData[i].active != 0) {
+            fprintf(log, "  %s (%i)\n", rankData[i].name, i + kFirstResourceID);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nActive disasters:\n");
+    found = 0;
+    for (i = 0; i < kMaxDisasters; i++) {
+        if (disasterData[i].loaded != 0 && disasterData[i].stellarID != -1) {
+            pstrcpy((StringPtr)name, disasterData[i].name);
+            PtoCstr((StringPtr)name);
+            fprintf(log, "  %s (%i) on ", name, i + kFirstResourceID);
+            pstrcpy((StringPtr)name, (StringPtr)stellarData[disasterData[i].stellarID].name);
+            PtoCstr((StringPtr)name);
+            fprintf(log, "%s (%i) - %i days left\n",
+                    name, disasterData[i].stellarID + kFirstResourceID, disasterData[i].countdown);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\nActive cron events:\n");
+    found = 0;
+    for (i = 0; i < kMaxCrons; i++) {
+        if (cronEvent[i].loaded != 0 && cronEvent[i].active != 0) {
+            fprintf(log, "  %i - durationCounter: %i\tholdoffCounter: %i\n",
+                    i + kFirstResourceID, cronEvent[i].durationCounter, cronEvent[i].holdoffCounter);
+            found++;
+        }
+    }
+    if (found == 0)
+        fprintf(log, "  none\n");
+
+    fprintf(log, "\n\n- end of log -\n");
+    fflush(log);
+    fclose(log);
+}
 
 // FUNCTION: EVNOVA 0x004cb260
-// MAC: _LoadPilotData i386 0x000750b5 ppc 0x0007dd04
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-short LoadPilotData(FSSpec *spec)
-#elif TARGET_OS_MAC
-short LoadPilotData(const FSRef *ref)
-#else
 short LoadPilotData(char *path)
-#endif
 {
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    Boolean targetIsFolder;
-    Boolean keepAlt;
-    short resID;
-    ResType resType;
-    Boolean wasAliased;
-    Handle h;
-#elif TARGET_OS_MAC
-    Boolean wasAliased;
-    Boolean targetIsFolder;
-    HFSUniStr255 uniName;
-    Str255 hfsName;
-    short resID;
-    ResType resType;
-    Handle h;
-#endif
     char buf[64];
     Str255 text;
     FILE *f;
@@ -3880,760 +3111,453 @@ short LoadPilotData(char *path)
     short n;
     short err;
     uint32_t len;
-#if NOVA_VER > 10004
     Boolean junk;
-#endif
     int32_t parID;
 
     playerFileHand = NULL;
     altPlayerFileHand = NULL;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    keepAlt = 0;
-#endif
-#if NOVA_VER > 10004
     junk = 0;
-#endif
 
-#if TARGET_OS_MAC
-#if NOVA_VER <= 10010
-    parID = spec->parID;
-    err = ResolveAliasFile(spec, true, &targetIsFolder, &wasAliased);
-    if (err == noErr && !targetIsFolder && spec->parID == parID) {
-    pilotResNum = FSpOpenResFile(spec, fsRdWrPerm);
-#else
-    if (FSResolveAliasFile((FSRef *)ref, true, &targetIsFolder, &wasAliased) == noErr
-        && !targetIsFolder) {
-    pilotResNum = EVOpenResourceFile(ref, fsRdWrPerm);
-#endif
-    if (pilotResNum != -1) {
-    crashlog("load pilot data 1");
-    playerFileHand = (PilotRec **)GetResource(kPilotFileType, kPilotResID);
-    if (playerFileHand != NULL) {
-        HNoPurge((Handle)playerFileHand);
-#if NOVA_VER <= 10010
-        err = DoEncryption((Handle)playerFileHand, kPilotCryptKey);
-#else
-        err = DoEncryption(*playerFileHand, GetHandleSize((Handle)playerFileHand), kPilotCryptKey);
-#endif
-        if (err == 0) {
-#if TARGET_RT_LITTLE_ENDIAN
-            FlipNpil(kPilotResID, *playerFileHand, GetHandleSize((Handle)playerFileHand), 0);
-#endif
-#else
     f = OpenAFile(path, "rb");
     if (f != NULL) {
-
-    crashlog("load pilot data 1");
-    len = fgetlong(f);
-    if (len > 0) {
-        playerFileHand = (PilotRec **)AllocAHandle2(len, 0);
-        LockAHandle((Handle)playerFileHand);
-        fread(*playerFileHand, len, 1, f);
-        UnlockAHandle((Handle)playerFileHand);
-    }
-    if (playerFileHand != NULL) {
-        LockAHandle((Handle)playerFileHand);
-#ifdef CEFIX /* F02.03 */
-        err = CE_DecryptIfNecessary(*playerFileHand, GetAHandleSize((Handle)playerFileHand),
-                                    kPilotCryptKey);
-#else
-        err = DoEncryption(*playerFileHand, GetAHandleSize((Handle)playerFileHand),
-                           kPilotCryptKey);
-#endif
-        UnlockAHandle((Handle)playerFileHand);
-
-        if (err == 0) {
-#endif
-            crashlog("load pilot data 2");
-            PropagateMissionBitEffects();
-            HandleStellarSystemVisibility();
-
-            stellar = (*playerFileHand)->stellar;
-            shipData[0].lastStellar = stellar;
-            if (stellar == -1) {
-#if NOVA_VER > 10004
-                junk = 1;
-                crashlog("warning: pilot file stellar ID out of range");
-#endif
-                stellar = 0;
-#if NOVA_VER > 10004
-                for (i = 0; i < kMaxStellars; i++) {
-                    if (stellarData[i].prepared) {
-                        stellar = i;
-                        break;
-                    }
-                }
-#endif
-            }
-            shipData[0].curSystem = stellarData[stellar].system;
-            if (shipData[0].curSystem < 0 || shipData[0].curSystem >= kMaxSystems)
-                shipData[0].curSystem = FindSystemFromStellar(stellar);
-#if NOVA_VER > 10004
-            else if (systemData[shipData[0].curSystem].prepared == 0)
-                shipData[0].curSystem = -1;
-#endif
-            if (shipData[0].curSystem < 0 || shipData[0].curSystem > kMaxSystems) {
-#if NOVA_VER <= 10004
-                FadeScreenIn();
-                NoteRuntimeError(text, kAlertPilotCorrupt);
-                crashlog("error: player system ID out of range");
-                ExitToShell();
-#else
-                junk = 1;
-                crashlog("warning: pilot file system ID out of range");
-                shipData[0].curSystem = 0;
-                for (i = 0; i < kMaxSystems; i++) {
-                    if (systemData[i].prepared) {
-                        shipData[0].curSystem = i;
-                        break;
-                    }
-                }
-#endif
-            }
-            PropagateMissionBitEffects();
-            HandleStellarSystemVisibility();
-
-            shipData[0].pos.x = stellarData[stellar].pos.h;
-            shipData[0].pos.y = stellarData[stellar].pos.v;
-            shipData[0].heading = Rand(kFullCircle);
-            mapScroll.h = systemData[shipData[0].curSystem].pos.h;
-            mapScroll.v = systemData[shipData[0].curSystem].pos.v;
-
-            shipData[0].type = (*playerFileHand)->shipType;
-#if NOVA_VER > 10004
-            if (shipClass[shipData[0].type].techLevel == kResAbsent) {
-                junk = 1;
-                crashlog("warning: pilot file ship class out of range");
-                shipData[0].type = 0;
-                for (i = 0; i < kMaxShipTypes; i++) {
-                    if (shipClass[i].techLevel != kResAbsent) {
-                        shipData[0].type = i;
-                        break;
-                    }
-                }
-            }
-#endif
-
-            for (i = 0; i <= kLastCommodity; i++)
-                shipData[0].cargo[i] = (*playerFileHand)->cargo[i];
-
-            for (i = 0; i < kMaxOutfits; i++) {
-                shipSystems[i] = (*playerFileHand)->outfits[i];
-#if NOVA_VER > 10004
-                if (shipSystems[i] > 0 && outfitSystem[i].techLevel == kOutfTechAbsent) {
-                    junk = 1;
-                    LogNumber("warning: pilot file has invalid outfit item ID ", i + kFirstResourceID);
-                    shipSystems[i] = 0;
-                }
-#endif
-            }
-
-            shipData[0].shield = ShipShieldCapacity(shipData);
-            shipData[0].armor = ShipArmorCapacity(shipData);
-            shipData[0].fuel = (*playerFileHand)->fuel;
-            gameTime.month = (*playerFileHand)->month;
-            gameTime.day = (*playerFileHand)->day;
-            gameTime.year = (*playerFileHand)->year;
-
-            for (i = 0; i < kMaxSystems; i++)
-                systemData[i].exploreLevel = (*playerFileHand)->explore[i];
-            for (i = 0; i < kMaxSystems; i++)
-                playerRecord[i] = (*playerFileHand)->legalStatus[i];
-
-            for (i = 0; i < kMaxWeapTypes; i++) {
-                shipData[0].weap[i].count = (*playerFileHand)->weapCount[i];
-                shipData[0].weap[i].ammo = (*playerFileHand)->weapAmmo[i];
-#if NOVA_VER > 10004
-                if (shipData[0].weap[i].count > 0 && weaponStats[i].guidance == kResAbsent) {
-                    junk = 1;
-                    LogNumber("warning: pilot file has invalid weapon ID ", i + kFirstResourceID);
-                    shipData[0].weap[i].count = 0;
-                }
-                if (shipData[0].weap[i].ammo > 0 && weaponStats[i].guidance == kResAbsent) {
-                    junk = 1;
-                    LogNumber("warning: pilot file has invalid weapon ammo ID ", i + kFirstResourceID);
-                    shipData[0].weap[i].ammo = 0;
-                }
-#endif
-            }
-
-            shipData[0].credits = (*playerFileHand)->credits;
-            playerKills = (*playerFileHand)->kills;
-
-            crashlog("load pilot data 3");
-            for (k = 0; k < kMaxActiveMissions; k++) {
-                currentMissionObjectives[k] = (*playerFileHand)->objectives[k];
-                currentMissions[k] = (*playerFileHand)->missions[k];
-                if (currentMissionObjectives[k].active != 0) {
-                    SetMissionDeadline(&currentMissionObjectives[k].dueDate,
-                                  currentMissions[k].timeLeft);
-                    currentMissions[k].shipName[0] = 0;
-                    currentMissions[k].shipSubtitle[0] = 0;
-                    if (currentMissions[k].specialShipNameStrID >= kFirstResourceID &&
-                        currentMissions[k].specialShipNameIndex >= 1) {
-                        GetIndString(text, currentMissions[k].specialShipNameStrID,
-                                     currentMissions[k].specialShipNameIndex);
-                        strncpy(currentMissions[k].shipName, (char *)text, 63);
-                    }
-                    if (currentMissions[k].specialShipSubtitleStrID >= kFirstResourceID &&
-                        currentMissions[k].specialShipSubtitleIndex >= 1) {
-                        GetIndString(text, currentMissions[k].specialShipSubtitleStrID,
-                                     currentMissions[k].specialShipSubtitleIndex);
-                        strncpy(currentMissions[k].shipSubtitle, (char *)text, 63);
-                    }
-                    if ((currentMissions[k].flags & kMissionInfiniteAuxShips) != 0)
-                        currentMissions[k].auxShipsLeft = currentMissions[k].auxShipCount;
-                    currentMissions[k].auxShipDelay = RollAuxShipDelay();
-                    currentMissions[k].auxShipsSpawned = 0;
-                }
-            }
-
-#if TARGET_OS_MAC
-            for (i = 0; i < kMaxMissionBits; i++) {
-                missionBit[i] = (*playerFileHand)->missionBits[i];
-            }
-#else
-            i = 0;
-            do {
-                missionBit[i] = (*playerFileHand)->missionBits[i];
-            } while (++i < kMaxMissionBits);
-#endif
-
-            for (i = 0; i < kMaxStellars; i++) {
-                if (stellarData[i].prepared)
-                    stellarData[i].dominated = (*playerFileHand)->stellarDominated[i];
-                else
-                    stellarData[i].dominated = 0;
-            }
-
-            DeleteAllComputerShips(1, 1);
-
-            for (i = 0; i < kMaxShips; i++) {
-                j = -1;
-#if NOVA_VER <= 10004
-                if ((*playerFileHand)->escortType[i] >= 0) {
-                    if ((*playerFileHand)->escortType[i] < kPilotEscortHired) {
-                        j = SpawnEscort((*playerFileHand)->escortType[i], -1);
-                        if (j != -1) {
-                            shipData[j].hired = 0;
-                            if ((*playerFileHand)->escortSell[i] != 0)
-                                shipData[j].sellOnLanding = 1;
-                        }
-                    } else {
-                        j = SpawnEscort((*playerFileHand)->escortType[i] - kPilotEscortHired, -1);
-                        if (j != -1)
-                            shipData[j].hired = 1;
-                    }
-                    if (j != -1 && (*playerFileHand)->escortUpgrade[i] != 0)
-                        shipData[j].upgradeOnLanding = 1;
-                }
-#else
-                if ((*playerFileHand)->escortType[i] >= 0) {
-                    n = (*playerFileHand)->escortType[i] % kPilotEscortHired;
-                    if (shipClass[n].techLevel == kResAbsent) {
-                        junk = 1;
-                        crashlog("warning: pilot file has invalid escort ship type");
-                    } else {
-                        j = SpawnEscort(n, -1);
-                        if (j != -1) {
-                            if ((*playerFileHand)->escortType[i] < kPilotEscortHired) {
-                                shipData[j].hired = 0;
-                                if ((*playerFileHand)->escortSell[i] != 0)
-                                    shipData[j].sellOnLanding = 1;
-                            } else {
-                                shipData[j].hired = 1;
-                            }
-                            if ((*playerFileHand)->escortUpgrade[i] != 0)
-                                shipData[j].upgradeOnLanding = 1;
-                        }
-                    }
-                }
-#endif
-                if ((*playerFileHand)->fighterType[i] >= 0 &&
-                    (*playerFileHand)->fighterType[i] < kMaxShipTypes) {
-#if NOVA_VER <= 10004
-                    j = SpawnEscort((*playerFileHand)->fighterType[i], -1);
-                    if (j != -1) {
-                        shipData[j].aiType = kAITypeFighter;
-                        shipData[j].hired = 0;
-                        AISetup(&shipData[j]);
-                    }
-#else
-                    if (shipClass[(*playerFileHand)->fighterType[i]].techLevel == kResAbsent) {
-                        junk = 1;
-                        crashlog("warning: pilot file has invalid fighter ship type");
-                    } else {
-                        j = SpawnEscort((*playerFileHand)->fighterType[i], -1);
-                        if (j != -1) {
-                            shipData[j].aiType = kAITypeFighter;
-                            shipData[j].hired = 0;
-                            AISetup(&shipData[j]);
-                            if ((*playerFileHand)->fighterVoice[i] != -1)
-                                shipData[j].voiceClass = (*playerFileHand)->fighterVoice[i];
-                        }
-                    }
-#endif
-                }
-#if NOVA_VER <= 10004
-                if ((*playerFileHand)->fighterVoice[i] != -1 && j != -1)
-                    shipData[j].voiceClass = (*playerFileHand)->fighterVoice[i];
-#endif
-            }
-
-#if TARGET_OS_MAC
-            HPurge((Handle)playerFileHand);
-            ReleaseResource((Handle)playerFileHand);
-#else
-            DeallocAHandle(playerFileHand);
-#endif
-            crashlog("load pilot data 4");
+        crashlog("load pilot data 1");
+        len = fgetlong(f);
+        if (len > 0) {
+            playerFileHand = (PilotRec **)AllocAHandle2(len, 0);
+            LockAHandle((Handle)playerFileHand);
+            fread(*playerFileHand, len, 1, f);
+            UnlockAHandle((Handle)playerFileHand);
         }
-    } else {
-#if TARGET_OS_MAC
-        CloseResFile(pilotResNum);
-#else
-        fclose(f);
-#endif
-        return kPilotUnreadable;
-    }
+        if (playerFileHand != NULL) {
+            LockAHandle((Handle)playerFileHand);
+            err = CE_DecryptIfNecessary(*playerFileHand, GetAHandleSize((Handle)playerFileHand), /* F02.03 */
+                                        kPilotCryptKey);
+            UnlockAHandle((Handle)playerFileHand);
 
-    crashlog("load pilot data 5");
-#if TARGET_OS_MAC
-    altPlayerFileHand = (PilotRec2 **)GetResource(kPilotFileType, kGalaxyResID);
-    if (altPlayerFileHand != NULL) {
-        HNoPurge((Handle)altPlayerFileHand);
-#if NOVA_VER <= 10010
-        err = DoEncryption((Handle)altPlayerFileHand, kPilotCryptKey);
-#else
-        err = DoEncryption(*altPlayerFileHand, GetHandleSize((Handle)altPlayerFileHand),
-                           kPilotCryptKey);
-#endif
-        if (err == 0) {
-#if TARGET_RT_LITTLE_ENDIAN
-            FlipNpil(kGalaxyResID, *altPlayerFileHand,
-                     GetHandleSize((Handle)altPlayerFileHand), 0);
-#endif
-            crashlog("load pilot data 6");
-            if ((*altPlayerFileHand)->version == kBetaPilotVersion) {
-                HUnlock((Handle)altPlayerFileHand);
-                HPurge((Handle)altPlayerFileHand);
-                CloseResFile(pilotResNum);
-                return kPilotBetaFile;
-            }
-            if ((*altPlayerFileHand)->version < kPilotVersion) {
-                HUnlock((Handle)altPlayerFileHand);
-                HPurge((Handle)altPlayerFileHand);
-                CloseResFile(pilotResNum);
-                return kPilotWrongVersion;
-            }
-#else
-    len = fgetlong(f);
-    if (len > 0) {
-        altPlayerFileHand = (PilotRec2 **)AllocAHandle2(len, 0);
-        LockAHandle((Handle)altPlayerFileHand);
-        fread(*altPlayerFileHand, len, 1, f);
-        UnlockAHandle((Handle)altPlayerFileHand);
-    }
-    if (altPlayerFileHand != NULL) {
-        LockAHandle((Handle)altPlayerFileHand);
-#ifdef CEFIX /* F02.04 */
-        err = CE_DecryptIfNecessary(*altPlayerFileHand,
-                                    GetAHandleSize((Handle)altPlayerFileHand), kPilotCryptKey);
-#else
-        err = DoEncryption(*altPlayerFileHand, GetAHandleSize((Handle)altPlayerFileHand),
-                           kPilotCryptKey);
-#endif
-        UnlockAHandle((Handle)altPlayerFileHand);
+            if (err == 0) {
+                crashlog("load pilot data 2");
+                PropagateMissionBitEffects();
+                HandleStellarSystemVisibility();
 
-        if (err == 0) {
-            crashlog("load pilot data 6");
-            if ((*altPlayerFileHand)->version == kBetaPilotVersion) {
-                UnlockAHandle((Handle)altPlayerFileHand);
-                DeallocAHandle(altPlayerFileHand);
-                fclose(f);
-                return kPilotBetaFile;
-            }
-            if ((*altPlayerFileHand)->version < kPilotVersion) {
-                UnlockAHandle((Handle)altPlayerFileHand);
-                DeallocAHandle(altPlayerFileHand);
-                fclose(f);
-                return kPilotWrongVersion;
-            }
-#endif
-
-            if ((*altPlayerFileHand)->strict == 1)
-                strictPlay = 1;
-            else
-                strictPlay = 0;
-            if ((*altPlayerFileHand)->gender == 1)
-                playerGender = 1;
-            else
-                playerGender = 0;
-
-            strncpy((char *)playerNickname, (*altPlayerFileHand)->nickname, 64);
-            playerPaint = (*altPlayerFileHand)->paint;
-
-            for (i = 0; i < kMaxStellars; i++) {
-#if NOVA_VER <= 10004
-                if (stellarData[i].dominated == 0) {
-#else
-                if (stellarData[i].prepared && stellarData[i].dominated == 0) {
-#endif
-                    stellarData[i].defShipsLeft = (*altPlayerFileHand)->defShipsLeft[i];
-                    stellarData[i].daysDominated = (*altPlayerFileHand)->daysDominated[i];
-                } else {
-                    stellarData[i].defShipsLeft = 0;
-                    stellarData[i].daysDominated = 0;
+                stellar = (*playerFileHand)->stellar;
+                shipData[0].lastStellar = stellar;
+                if (stellar == -1) {
+                    junk = 1;
+                    crashlog("warning: pilot file stellar ID out of range");
+                    stellar = 0;
+                    for (i = 0; i < kMaxStellars; i++) {
+                        if (stellarData[i].prepared) {
+                            stellar = i;
+                            break;
+                        }
+                    }
                 }
-            }
+                shipData[0].curSystem = stellarData[stellar].system;
+                if (shipData[0].curSystem < 0 || shipData[0].curSystem >= kMaxSystems)
+                    shipData[0].curSystem = FindSystemFromStellar(stellar);
+                else if (systemData[shipData[0].curSystem].prepared == 0)
+                    shipData[0].curSystem = -1;
+                if (shipData[0].curSystem < 0 || shipData[0].curSystem > kMaxSystems) {
+                    junk = 1;
+                    crashlog("warning: pilot file system ID out of range");
+                    shipData[0].curSystem = 0;
+                    for (i = 0; i < kMaxSystems; i++) {
+                        if (systemData[i].prepared) {
+                            shipData[0].curSystem = i;
+                            break;
+                        }
+                    }
+                }
+                PropagateMissionBitEffects();
+                HandleStellarSystemVisibility();
 
-            for (i = 0; i < kMaxPersons; i++) {
-                if (personData[i].aiType >= 1) {
-#if NOVA_VER <= 10004
-                    if ((*altPlayerFileHand)->persActive[i] != 0) {
-#else
-                    if (personData[i].prepared &&
-                        (*altPlayerFileHand)->persActive[i] != 0) {
-#endif
-                        personData[i].loaded = 1;
-                        if ((*altPlayerFileHand)->persGrudge[i] != 0)
-                            personData[i].grudge = 1;
-                        else
+                shipData[0].pos.x = stellarData[stellar].pos.h;
+                shipData[0].pos.y = stellarData[stellar].pos.v;
+                shipData[0].heading = Rand(kFullCircle);
+                mapScroll.h = systemData[shipData[0].curSystem].pos.h;
+                mapScroll.v = systemData[shipData[0].curSystem].pos.v;
+
+                shipData[0].type = (*playerFileHand)->shipType;
+                if (shipClass[shipData[0].type].techLevel == kResAbsent) {
+                    junk = 1;
+                    crashlog("warning: pilot file ship class out of range");
+                    shipData[0].type = 0;
+                    for (i = 0; i < kMaxShipTypes; i++) {
+                        if (shipClass[i].techLevel != kResAbsent) {
+                            shipData[0].type = i;
+                            break;
+                        }
+                    }
+                }
+
+                for (i = 0; i <= kLastCommodity; i++)
+                    shipData[0].cargo[i] = (*playerFileHand)->cargo[i];
+
+                for (i = 0; i < kMaxOutfits; i++) {
+                    shipSystems[i] = (*playerFileHand)->outfits[i];
+                    if (shipSystems[i] > 0 && outfitSystem[i].techLevel == kOutfTechAbsent) {
+                        junk = 1;
+                        LogNumber("warning: pilot file has invalid outfit item ID ", i + kFirstResourceID);
+                        shipSystems[i] = 0;
+                    }
+                }
+
+                shipData[0].shield = ShipShieldCapacity(shipData);
+                shipData[0].armor = ShipArmorCapacity(shipData);
+                shipData[0].fuel = (*playerFileHand)->fuel;
+                gameTime.month = (*playerFileHand)->month;
+                gameTime.day = (*playerFileHand)->day;
+                gameTime.year = (*playerFileHand)->year;
+
+                for (i = 0; i < kMaxSystems; i++)
+                    systemData[i].exploreLevel = (*playerFileHand)->explore[i];
+                for (i = 0; i < kMaxSystems; i++)
+                    playerRecord[i] = (*playerFileHand)->legalStatus[i];
+
+                for (i = 0; i < kMaxWeapTypes; i++) {
+                    shipData[0].weap[i].count = (*playerFileHand)->weapCount[i];
+                    shipData[0].weap[i].ammo = (*playerFileHand)->weapAmmo[i];
+                    if (shipData[0].weap[i].count > 0 && weaponStats[i].guidance == kResAbsent) {
+                        junk = 1;
+                        LogNumber("warning: pilot file has invalid weapon ID ", i + kFirstResourceID);
+                        shipData[0].weap[i].count = 0;
+                    }
+                    if (shipData[0].weap[i].ammo > 0 && weaponStats[i].guidance == kResAbsent) {
+                        junk = 1;
+                        LogNumber("warning: pilot file has invalid weapon ammo ID ", i + kFirstResourceID);
+                        shipData[0].weap[i].ammo = 0;
+                    }
+                }
+
+                shipData[0].credits = (*playerFileHand)->credits;
+                playerKills = (*playerFileHand)->kills;
+
+                crashlog("load pilot data 3");
+                for (k = 0; k < kMaxActiveMissions; k++) {
+                    currentMissionObjectives[k] = (*playerFileHand)->objectives[k];
+                    currentMissions[k] = (*playerFileHand)->missions[k];
+                    if (currentMissionObjectives[k].active != 0) {
+                        SetMissionDeadline(&currentMissionObjectives[k].dueDate,
+                                      currentMissions[k].timeLeft);
+                        currentMissions[k].shipName[0] = 0;
+                        currentMissions[k].shipSubtitle[0] = 0;
+                        if (currentMissions[k].specialShipNameStrID >= kFirstResourceID &&
+                            currentMissions[k].specialShipNameIndex >= 1) {
+                            GetIndString(text, currentMissions[k].specialShipNameStrID,
+                                         currentMissions[k].specialShipNameIndex);
+                            strncpy(currentMissions[k].shipName, (char *)text, 63);
+                        }
+                        if (currentMissions[k].specialShipSubtitleStrID >= kFirstResourceID &&
+                            currentMissions[k].specialShipSubtitleIndex >= 1) {
+                            GetIndString(text, currentMissions[k].specialShipSubtitleStrID,
+                                         currentMissions[k].specialShipSubtitleIndex);
+                            strncpy(currentMissions[k].shipSubtitle, (char *)text, 63);
+                        }
+                        if ((currentMissions[k].flags & kMissionInfiniteAuxShips) != 0)
+                            currentMissions[k].auxShipsLeft = currentMissions[k].auxShipCount;
+                        currentMissions[k].auxShipDelay = RollAuxShipDelay();
+                        currentMissions[k].auxShipsSpawned = 0;
+                    }
+                }
+
+                i = 0;
+                do {
+                    missionBit[i] = (*playerFileHand)->missionBits[i];
+                } while (++i < kMaxMissionBits);
+
+                for (i = 0; i < kMaxStellars; i++) {
+                    if (stellarData[i].prepared)
+                        stellarData[i].dominated = (*playerFileHand)->stellarDominated[i];
+                    else
+                        stellarData[i].dominated = 0;
+                }
+
+                DeleteAllComputerShips(1, 1);
+
+                for (i = 0; i < kMaxShips; i++) {
+                    j = -1;
+                    if ((*playerFileHand)->escortType[i] >= 0) {
+                        n = (*playerFileHand)->escortType[i] % kPilotEscortHired;
+                        if (shipClass[n].techLevel == kResAbsent) {
+                            junk = 1;
+                            crashlog("warning: pilot file has invalid escort ship type");
+                        } else {
+                            j = SpawnEscort(n, -1);
+                            if (j != -1) {
+                                if ((*playerFileHand)->escortType[i] < kPilotEscortHired) {
+                                    shipData[j].hired = 0;
+                                    if ((*playerFileHand)->escortSell[i] != 0)
+                                        shipData[j].sellOnLanding = 1;
+                                } else {
+                                    shipData[j].hired = 1;
+                                }
+                                if ((*playerFileHand)->escortUpgrade[i] != 0)
+                                    shipData[j].upgradeOnLanding = 1;
+                            }
+                        }
+                    }
+                    if ((*playerFileHand)->fighterType[i] >= 0 &&
+                        (*playerFileHand)->fighterType[i] < kMaxShipTypes) {
+                        if (shipClass[(*playerFileHand)->fighterType[i]].techLevel == kResAbsent) {
+                            junk = 1;
+                            crashlog("warning: pilot file has invalid fighter ship type");
+                        } else {
+                            j = SpawnEscort((*playerFileHand)->fighterType[i], -1);
+                            if (j != -1) {
+                                shipData[j].aiType = kAITypeFighter;
+                                shipData[j].hired = 0;
+                                AISetup(&shipData[j]);
+                                if ((*playerFileHand)->fighterVoice[i] != -1)
+                                    shipData[j].voiceClass = (*playerFileHand)->fighterVoice[i];
+                            }
+                        }
+                    }
+                }
+
+                DeallocAHandle(playerFileHand);
+                crashlog("load pilot data 4");
+            }
+        } else {
+            fclose(f);
+            return kPilotUnreadable;
+        }
+
+        crashlog("load pilot data 5");
+        len = fgetlong(f);
+        if (len > 0) {
+            altPlayerFileHand = (PilotRec2 **)AllocAHandle2(len, 0);
+            LockAHandle((Handle)altPlayerFileHand);
+            fread(*altPlayerFileHand, len, 1, f);
+            UnlockAHandle((Handle)altPlayerFileHand);
+        }
+        if (altPlayerFileHand != NULL) {
+            LockAHandle((Handle)altPlayerFileHand);
+            err = CE_DecryptIfNecessary(*altPlayerFileHand, GetAHandleSize((Handle)altPlayerFileHand), /* F02.04 */
+                                        kPilotCryptKey);
+            UnlockAHandle((Handle)altPlayerFileHand);
+
+            if (err == 0) {
+                crashlog("load pilot data 6");
+                if ((*altPlayerFileHand)->version == kBetaPilotVersion) {
+                    UnlockAHandle((Handle)altPlayerFileHand);
+                    DeallocAHandle(altPlayerFileHand);
+                    fclose(f);
+                    return kPilotBetaFile;
+                }
+                if ((*altPlayerFileHand)->version < kPilotVersion) {
+                    UnlockAHandle((Handle)altPlayerFileHand);
+                    DeallocAHandle(altPlayerFileHand);
+                    fclose(f);
+                    return kPilotWrongVersion;
+                }
+
+                if ((*altPlayerFileHand)->strict == 1)
+                    strictPlay = 1;
+                else
+                    strictPlay = 0;
+                if ((*altPlayerFileHand)->gender == 1)
+                    playerGender = 1;
+                else
+                    playerGender = 0;
+
+                strncpy((char *)playerNickname, (*altPlayerFileHand)->nickname, 64);
+                playerPaint = (*altPlayerFileHand)->paint;
+
+                for (i = 0; i < kMaxStellars; i++) {
+                    if (stellarData[i].prepared && stellarData[i].dominated == 0) {
+                        stellarData[i].defShipsLeft = (*altPlayerFileHand)->defShipsLeft[i];
+                        stellarData[i].daysDominated = (*altPlayerFileHand)->daysDominated[i];
+                    } else {
+                        stellarData[i].defShipsLeft = 0;
+                        stellarData[i].daysDominated = 0;
+                    }
+                }
+
+                for (i = 0; i < kMaxPersons; i++) {
+                    if (personData[i].aiType >= 1) {
+                        if (personData[i].prepared &&
+                            (*altPlayerFileHand)->persActive[i] != 0) {
+                            personData[i].loaded = 1;
+                            if ((*altPlayerFileHand)->persGrudge[i] != 0)
+                                personData[i].grudge = 1;
+                            else
+                                personData[i].grudge = 0;
+                        } else {
+                            personData[i].loaded = 0;
                             personData[i].grudge = 0;
+                        }
                     } else {
                         personData[i].loaded = 0;
-                        personData[i].grudge = 0;
                     }
-                } else {
-                    personData[i].loaded = 0;
                 }
-            }
 
-            for (i = 0; i < kMaxRanks; i++) {
-                if ((*altPlayerFileHand)->rankOwned[i] == 0) {
-                    rankData[i].active = 0;
-#if NOVA_VER <= 10004
-                } else {
-                    rankData[i].active = 1;
+                for (i = 0; i < kMaxRanks; i++) {
+                    if ((*altPlayerFileHand)->rankOwned[i] == 0) {
+                        rankData[i].active = 0;
+                    } else if (rankData[i].loaded) {
+                        rankData[i].active = 1;
+                    } else {
+                        junk = 1;
+                        crashlog("warning: pilot file contains invalid rank");
+                        rankData[i].active = 0;
+                    }
                 }
-#else
-                } else if (rankData[i].loaded) {
-                    rankData[i].active = 1;
-                } else {
-                    junk = 1;
-                    crashlog("warning: pilot file contains invalid rank");
-                    rankData[i].active = 0;
+
+                crashlog("load pilot data 7");
+                seenIntroScreen = (*altPlayerFileHand)->seenIntro;
+                lastMissionStellar = -1;
+
+                for (i = 0; i < kMaxDisasters; i++) {
+                    if (disasterData[i].loaded != 0) {
+                        disasterData[i].countdown = (*altPlayerFileHand)->disasterCountdown[i];
+                        disasterData[i].stellarID = (*altPlayerFileHand)->disasterStellar[i];
+                    } else {
+                        disasterData[i].countdown = 0;
+                        disasterData[i].stellarID = -1;
+                    }
                 }
-#endif
-            }
 
-            crashlog("load pilot data 7");
-            seenIntroScreen = (*altPlayerFileHand)->seenIntro;
-            lastMissionStellar = -1;
-
-            for (i = 0; i < kMaxDisasters; i++) {
-                if (disasterData[i].loaded != 0) {
-                    disasterData[i].countdown = (*altPlayerFileHand)->disasterCountdown[i];
-                    disasterData[i].stellarID = (*altPlayerFileHand)->disasterStellar[i];
-                } else {
-                    disasterData[i].countdown = 0;
-                    disasterData[i].stellarID = -1;
+                for (i = 0; i < kMaxJunks; i++) {
+                    junkData[i].held = (*altPlayerFileHand)->junkHeld[i];
+                    if (junkData[i].held > 0 && junkData[i].basePrice < 0) {
+                        junk = 1;
+                        crashlog("warning: pilot file contains invalid junk type");
+                        junkData[i].held = 0;
+                    }
                 }
-            }
 
-            for (i = 0; i < kMaxJunks; i++) {
-                junkData[i].held = (*altPlayerFileHand)->junkHeld[i];
-#if NOVA_VER > 10004
-                if (junkData[i].held > 0 && junkData[i].basePrice < 0) {
-                    junk = 1;
-                    crashlog("warning: pilot file contains invalid junk type");
-                    junkData[i].held = 0;
-                }
-#endif
-            }
-
-            for (i = 0; i < kMaxCrons; i++) {
-#if NOVA_VER > 10004
-                if (cronEvent[i].loaded != 0) {
-#endif
-                    cronEvent[i].durationCounter = (*altPlayerFileHand)->cronDaysLeft[i];
-                    cronEvent[i].holdoffCounter = (*altPlayerFileHand)->cronHoldoffLeft[i];
-                    if (cronEvent[i].durationCounter >= 0 || cronEvent[i].holdoffCounter >= 0)
-                        cronEvent[i].active = 1;
-                    else
+                for (i = 0; i < kMaxCrons; i++) {
+                    if (cronEvent[i].loaded != 0) {
+                        cronEvent[i].durationCounter = (*altPlayerFileHand)->cronDaysLeft[i];
+                        cronEvent[i].holdoffCounter = (*altPlayerFileHand)->cronHoldoffLeft[i];
+                        if (cronEvent[i].durationCounter >= 0 || cronEvent[i].holdoffCounter >= 0)
+                            cronEvent[i].active = 1;
+                        else
+                            cronEvent[i].active = 0;
+                    } else {
                         cronEvent[i].active = 0;
-#if NOVA_VER > 10004
-                } else {
-                    cronEvent[i].active = 0;
+                    }
                 }
-#endif
-            }
 
-#if TARGET_OS_MAC
-            for (i = 0; i < kMaxSystems; i++) {
-                systemData[i].reinforceDaysLeft = (*altPlayerFileHand)->reinforceDaysLeft[i];
-            }
-#else
-            i = 0;
-            do {
-                systemData[i].reinforceDaysLeft = (*altPlayerFileHand)->reinforceDaysLeft[i];
-            } while (++i < kMaxSystems);
-#endif
+                i = 0;
+                do {
+                    systemData[i].reinforceDaysLeft = (*altPlayerFileHand)->reinforceDaysLeft[i];
+                } while (++i < kMaxSystems);
 
-            for (i = 0; i < kMaxStellars; i++) {
-                if ((*altPlayerFileHand)->stellarDeadDays[i] > 0) {
-                    stellarData[i].deadDaysLeft = (*altPlayerFileHand)->stellarDeadDays[i];
-                    stellarData[i].strengthLeft = -1;
-                } else {
-                    stellarData[i].deadDaysLeft = -1;
-                    stellarData[i].strengthLeft = stellarData[i].strength;
+                for (i = 0; i < kMaxStellars; i++) {
+                    if ((*altPlayerFileHand)->stellarDeadDays[i] > 0) {
+                        stellarData[i].deadDaysLeft = (*altPlayerFileHand)->stellarDeadDays[i];
+                        stellarData[i].strengthLeft = -1;
+                    } else {
+                        stellarData[i].deadDaysLeft = -1;
+                        stellarData[i].strengthLeft = stellarData[i].strength;
+                    }
                 }
+
+                for (i = 0; i < kEscortTypes; i++) {
+                    playerEscortOrders[i] = -1;
+                    if ((*altPlayerFileHand)->escortOrders[i] >= 0)
+                        playerEscortOrders[i] = (*altPlayerFileHand)->escortOrders[i];
+                }
+
+                for (i = 1; i < kMaxShips; i++) {
+                    if (shipData[i].active && shipData[i].parentShip == 0)
+                        shipData[i].escortOrder =
+                            playerEscortOrders[shipClass[shipData[i].type].escortType];
+                }
+
+                i = 0;
+                do {
+                    globalPriceFlux[i] = (*altPlayerFileHand)->priceFlux[0][i];
+                    localPriceFlux[i] = (*altPlayerFileHand)->priceFlux[1][i];
+                } while (++i < 2);
+
+                strncpy(datePrefix, (*altPlayerFileHand)->datePrefix, 15);
+                strncpy(dateSuffix, (*altPlayerFileHand)->dateSuffix, 15);
+                datePrefix[15] = 0;
+                dateSuffix[15] = 0;
+
+                DeallocAHandle(altPlayerFileHand);
+                crashlog("load pilot data 8");
             }
-
-            for (i = 0; i < kEscortTypes; i++) {
-                playerEscortOrders[i] = -1;
-                if ((*altPlayerFileHand)->escortOrders[i] >= 0)
-                    playerEscortOrders[i] = (*altPlayerFileHand)->escortOrders[i];
-            }
-
-            for (i = 1; i < kMaxShips; i++) {
-                if (shipData[i].active && shipData[i].parentShip == 0)
-                    shipData[i].escortOrder =
-                        playerEscortOrders[shipClass[shipData[i].type].escortType];
-            }
-
-#if TARGET_OS_MAC
-            for (i = 0; i <= 1; i++) {
-                globalPriceFlux[i] = (*altPlayerFileHand)->priceFlux[0][i];
-                localPriceFlux[i] = (*altPlayerFileHand)->priceFlux[1][i];
-            }
-#else
-            i = 0;
-            do {
-                globalPriceFlux[i] = (*altPlayerFileHand)->priceFlux[0][i];
-                localPriceFlux[i] = (*altPlayerFileHand)->priceFlux[1][i];
-            } while (++i < 2);
-#endif
-
-            strncpy(datePrefix, (*altPlayerFileHand)->datePrefix, 15);
-            strncpy(dateSuffix, (*altPlayerFileHand)->dateSuffix, 15);
-            datePrefix[15] = 0;
-            dateSuffix[15] = 0;
-
-#if TARGET_OS_MAC
-            HPurge((Handle)altPlayerFileHand);
-#if NOVA_VER <= 10010
-            if (!keepAlt)
-#endif
-                ReleaseResource((Handle)altPlayerFileHand);
-#else
-            DeallocAHandle(altPlayerFileHand);
-#endif
-            crashlog("load pilot data 8");
+        } else {
+            fclose(f);
+            return kPilotUnreadable;
         }
-    } else {
-#if TARGET_OS_MAC
-        CloseResFile(pilotResNum);
-#else
-        fclose(f);
-#endif
-        return kPilotUnreadable;
-    }
 
-    crashlog("load pilot data 9");
-#if TARGET_OS_MAC
-    h = GetResource(kPilotFileType, kGalaxyResID);
-    if (h != NULL) {
-        HNoPurge(h);
-        GetResInfo(h, &resID, &resType, text);
-        strncpy((char *)shipName, (char *)text, 64);
-        HPurge(h);
-        ReleaseResource(h);
-    }
-#if NOVA_VER <= 10010
-    strncpy((char *)playerName, (char *)spec->name, 31);
-    CloseResFile(pilotResNum);
+        crashlog("load pilot data 9");
+        fgetstr(buf, 64, f);
+        CStr2PStr((char *)shipName, buf);
 
-    crashlog("making alias");
-    MakeAlias(spec);
-#else
-    FSGetCatalogInfo(ref, kFSCatInfoNone, NULL, &uniName, NULL, NULL);
-    UnicodeNameGetHFSName(uniName.length, uniName.unicode, kTextEncodingUnknown, false, hfsName);
-    strncpy((char *)playerName, (char *)hfsName, 31);
-    CloseResFile(pilotResNum);
+        if (path[strlen(path) - 1] == ':')
+            path[strlen(path) - 1] = 0;
+        strncpy((char *)playerName, strrchr(path, ':') + 1, 31);
+        if (strrchr((char *)playerName, '.'))
+            *strrchr((char *)playerName, '.') = 0;
+        CStr2PStr((char *)playerName, (char *)playerName);
 
-    crashlog("making alias");
-    MakeAlias(ref);
-#endif
-#else
-    fgetstr(buf, 64, f);
-    CStr2PStr((char *)shipName, buf);
+        crashlog("making alias");
+        MakeAlias(path);
 
-    if (path[strlen(path) - 1] == ':')
-        path[strlen(path) - 1] = 0;
-    strncpy((char *)playerName, strrchr(path, ':') + 1, 31);
-    if (strrchr((char *)playerName, '.'))
-        *strrchr((char *)playerName, '.') = 0;
-    CStr2PStr((char *)playerName, (char *)playerName);
+        shipData[0].foldDir = 0;
+        shipData[0].frameTimer = 0;
+        shipData[0].foldSet = shipClass[shipData[0].type].baseSets - 1;
+        shipData[0].shieldGlow = 0;
+        shipData[0].weapGlow = 0;
+        shipData[0].annoyance = 0;
 
-    crashlog("making alias");
-    MakeAlias(path);
-#endif
-
-    shipData[0].foldDir = 0;
-    shipData[0].frameTimer = 0;
-    shipData[0].foldSet = shipClass[shipData[0].type].baseSets - 1;
-    shipData[0].shieldGlow = 0;
-    shipData[0].weapGlow = 0;
-    shipData[0].annoyance = 0;
-
-    for (i = 1; i < kMaxShips; i++) {
-        if (shipData[i].active && shipData[i].parentShip == 0) {
-            if ((shipClass[shipData[i].type].shanFlags & kShanUnfoldsWhenFiring) != 0)
-                shipData[i].foldSet =
-                    shipClass[shipData[0].type].baseSets - 1; /* BUG: the player's class, not the escort's */
-            else
-                shipData[i].foldSet = 0;
+        for (i = 1; i < kMaxShips; i++) {
+            if (shipData[i].active && shipData[i].parentShip == 0) {
+                if ((shipClass[shipData[i].type].shanFlags & kShanUnfoldsWhenFiring) != 0)
+                    shipData[i].foldSet =
+                        shipClass[shipData[0].type].baseSets - 1; /* BUG: the player's class, not the escort's */
+                else
+                    shipData[i].foldSet = 0;
+            }
         }
-    }
 
-    for (i = 0; i < kMaxShipTypes; i++) {
-        shipClass[i].dailyHireRoll = Rand(kDailyRollRange) + 1;
-        shipClass[i].dailySaleRoll = Rand(kDailyRollRange) + 1;
-    }
-    for (i = 0; i < kMaxOutfits; i++)
-        outfitSystem[i].dailyRoll = Rand(kDailyRollRange) + 1;
+        for (i = 0; i < kMaxShipTypes; i++) {
+            shipClass[i].dailyHireRoll = Rand(kDailyRollRange) + 1;
+            shipClass[i].dailySaleRoll = Rand(kDailyRollRange) + 1;
+        }
+        for (i = 0; i < kMaxOutfits; i++)
+            outfitSystem[i].dailyRoll = Rand(kDailyRollRange) + 1;
 
-    crashlog("dumping pilot log");
-    DumpPilotLog();
+        crashlog("dumping pilot log");
+        DumpPilotLog();
 
-#if TARGET_OS_MAC
     } else
         return kPilotUnreadable;
-#endif
-    } else
-        return kPilotUnreadable;
-#if NOVA_VER > 10004
     if (junk)
-        return kPilotHasJunk; /* BUG: Windows leaves f open here */
-#endif
-#if !TARGET_OS_MAC
+        return kPilotHasJunk; /* BUG: f stays open */
     fclose(f);
-#endif
     return kPilotOK;
 }
 
 // FUNCTION: EVNOVA 0x004cd030
-// MAC: _DoesPilotExist i386 0x00072def ppc 0x0007bc7c
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-Boolean DoesPilotExist(ConstStr255Param name)
-{
-    short vRefNum;
-    int32_t dirID;
-    FSSpec spec;
-    Str255 pname;
-    OSErr err;
-
-    err = HGetVol(pname, &vRefNum, &dirID); /* only its error counts */
-    if (err == noErr) {
-        pstrcpy(pname, (unsigned char *)name);
-        err = FSMakeFSSpec(pilotsVRefNum, pilotsDirID, pname, &spec);
-        if (err == fnfErr)
-            return 0;
-        if (err == noErr)
-            return 1;
-    }
-    return 0;
-}
-#elif TARGET_OS_MAC
-Boolean DoesPilotExist(ConstStr255Param name)
-{
-    FSRef ref;
-    Str255 pname;
-    HFSUniStr255 uniName;
-
-    pstrcpy(pname, (unsigned char *)name);
-    HFSNameGetUnicodeName(pname, kTextEncodingUnknown, &uniName);
-    return FSMakeFSRefUnicode(&pilotsFolder, uniName.length, uniName.unicode,
-                              kTextEncodingUnknown, &ref) == noErr;
-}
-#else
 Boolean DoesPilotExist(const char *path)
 {
     return DoesFileExist(path);
 }
-#endif
 
 // FUNCTION: EVNOVA 0x004cd040
-// MAC: _DeletePilotFile i386 0x00072e6b ppc 0x0007bcec
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-void DeletePilotFile(ConstStr255Param name)
-{
-    FSSpec spec;
-    Str255 pname;
-    OSErr err;
-
-    if (!DoesPilotExist(name))
-        return;
-    pstrcpy(pname, (unsigned char *)name);
-    err = FSMakeFSSpec(pilotsVRefNum, pilotsDirID, pname, &spec);
-    if (err == noErr)
-        err = FSpDelete(&spec);
-}
-#elif TARGET_OS_MAC
-void DeletePilotFile(ConstStr255Param name)
-{
-    FSRef ref;
-    Str255 pname;
-    HFSUniStr255 uniName;
-
-    if (!DoesPilotExist(name))
-        return;
-    pstrcpy(pname, (unsigned char *)name);
-    HFSNameGetUnicodeName(pname, kTextEncodingUnknown, &uniName);
-    if (FSMakeFSRefUnicode(&pilotsFolder, uniName.length, uniName.unicode,
-                           kTextEncodingUnknown, &ref) == noErr)
-        FSDeleteObject(&ref);
-}
-#else
-#if NOVA_VER <= 10006
-void DeletePilotFile(const unsigned char *name)
-#else
 void DeletePilotFile(const char *name)
-#endif
 {
     char path[2048];
-#if NOVA_VER <= 10006
-    char fileName[256];
-#endif
 
     strcpy(path, pilotsFolder);
-#if NOVA_VER <= 10006
-    PStr2CStr(fileName, name);
-    strcat(path, fileName);
-#else
     strcat(path, name);
-#endif
     strcat(path, ".plt");
     if (!DoesPilotExist(path))
         return;
     DeleteAFile(path);
 }
-#endif
-
-#if NOVA_VER > 10010
-/* the ëbug resource of the last EVBugResourceFieldTest */
-EBugRes **bugHandle;
-#endif
 
 /* one debug switch per field index; absent resource or out-of-range index = off */
 // FUNCTION: EVNOVA 0x004cd0b0
-// MAC: _EVBugResourceFieldTest i386 0x0007132c ppc 0x00079d48
 Boolean EVBugResourceFieldTest(short field)
 {
-#if NOVA_VER <= 10010
     EBugRes **bugHandle;
-#endif
     Boolean on;
 
     on = 0;
@@ -4648,146 +3572,40 @@ Boolean EVBugResourceFieldTest(short field)
     return on;
 }
 
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-OSErr GetSubfolderOfFile(short refNum, ConstStr255Param name, int32_t *dirID, short *vRefNum)
-{
-    FCBPBRec fcb;
-    FSSpec spec;
-    Boolean wasAliased;
-    Boolean isFolder;
-    Str255 fileName;
-    CInfoPBRec *pb;
-    OSErr err;
-
-    fcb.ioRefNum = refNum;
-    fcb.ioNamePtr = fileName;
-    fcb.ioFCBIndx = 0;
-    err = PBGetFCBInfoSync(&fcb);
-    if (err == noErr) {
-        fileName[0] = 0;
-        pb = (CInfoPBRec *)NewPtrClear(sizeof(CInfoPBRec));
-        if (pb != NULL) {
-            spec.vRefNum = fcb.ioFCBVRefNum;
-            spec.parID = fcb.ioFCBParID;
-            BlockMove(name, spec.name, name[0] + 1);
-            BlockMove(name, fileName, name[0] + 1);
-            err = ResolveAliasFile(&spec, true, &isFolder, &wasAliased);
-            if (err == noErr && wasAliased) {
-                pb->dirInfo.ioNamePtr = spec.name;
-                pb->dirInfo.ioVRefNum = spec.vRefNum;
-                pb->dirInfo.ioDrDirID = spec.parID;
-            } else {
-                pb->dirInfo.ioNamePtr = fileName;
-                pb->dirInfo.ioVRefNum = fcb.ioFCBVRefNum;
-                pb->dirInfo.ioDrDirID = fcb.ioFCBParID;
-            }
-            pb->dirInfo.ioFDirIndex = 0;
-            pb->dirInfo.ioCompletion = NULL;
-            err = PBGetCatInfoSync(pb);
-            if (err == noErr) {
-                *dirID = pb->dirInfo.ioDrDirID;
-                *vRefNum = pb->dirInfo.ioVRefNum;
-            }
-            DisposePtr((Ptr)pb);
-        }
-    }
-    return err;
-}
-#endif
-
 /* fills up a resource that was made for an older version */
 // FUNCTION: EVNOVA 0x004cd100
-// MAC: _AdjustHandleSize i386 0x00076bca ppc 0x0007f9fc
 void AdjustHandleSize(Handle h, int32_t newSize)
-#if TARGET_OS_MAC
 {
-    int32_t oldSize;
-    Handle temp;
-
-    if (h == NULL)
-        return;
-    if (GetHandleSize(h) == newSize)
-        return;
-    oldSize = GetHandleSize(h);
-    temp = NewHandleClear(newSize);
-    if (temp == NULL)
-        return;
-    HLock(temp);
-    HLock(h);
-    BlockMove(*h, *temp, oldSize < newSize ? oldSize : newSize);
-    HUnlock(h);
-    SetHandleSize(h, newSize);
-    HLock(h);
-    BlockMove(*temp, *h, newSize);
-    HUnlock(h);
-    HUnlock(temp);
-    DisposeHandle(temp);
-    ChangedResource(h);
-    WriteResource(h);
-}
-#else
-{
-#if NOVA_VER > 10006
     int32_t size;
-#endif
 
     if (h == NULL)
         return;
-#if NOVA_VER <= 10006
-    if (GetAHandleSize(h) != newSize)
-        ResizeAHandle(h, newSize);
-#else
     size = GetAHandleSize(h);
     if (size != newSize) {
         ResizeAHandle(h, newSize);
         if (size < newSize)
             memset(*h + size, 0, newSize - size);
     }
-#endif
 }
-#endif
 
 /* leaves the buffer empty if the list is missing or has no entries */
 // FUNCTION: EVNOVA 0x004cd140
-// MAC: _GetRandomIndString i386 0x00072ef7 ppc 0x0007bd74
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-void GetRandomIndString(unsigned char *str, int strListID)
-#else
 void GetRandomIndString(unsigned char *str, short strListID)
-#endif
 {
     Handle h;
     short count;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Str255 text;
-#endif
 
     str[0] = 0;
     h = GetResource(kStringListType, strListID);
     if (h != NULL) {
-#if TARGET_OS_MAC
-        HLock(h);
-        BlockMove(*h, &count, sizeof(short));
-        HUnlock(h);
-        HPurge(h);
-#else
         count = SwapEndianShort(&((StringListRec *)*h)->count);
-#endif
         ReleaseResource(h);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        if (count > 0) {
-            GetIndString(text, strListID, Rand(count) + 1);
-            PStr2CStr((char *)str, text);
-        }
-#else
         if (count > 0)
             GetIndString(str, strListID, Rand(count) + 1);
-#endif
     }
 }
 
 // FUNCTION: EVNOVA 0x004cd1a0
-// MAC: _StrcatIndCString i386 0x00072f90 ppc 0x0007be0c
 void StrcatIndCString(char *dst, short strListID, short index)
 {
     unsigned char str[256];
@@ -4797,19 +3615,7 @@ void StrcatIndCString(char *dst, short strListID, short index)
     strcat(dst, (char *)str);
 }
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-// WIN106: 0x004d4b30
-void StrcatIniIndString(char *dst, short strListID, short index)
-{
-    char str[256];
-
-    GetIniIndString(str, strListID, index);
-    strcat(dst, str);
-}
-#endif
-
 // FUNCTION: EVNOVA 0x004cd1f0
-// MAC: _DrawIndString i386 0x00072fd8 ppc 0x0007be50
 void DrawIndString(short strListID, short index)
 {
     unsigned char str[256];
@@ -4818,142 +3624,8 @@ void DrawIndString(short strListID, short index)
     DrawString(str);
 }
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-// WIN106: 0x004d4bc0
-void DrawIniIndString(short strListID, short index)
-{
-    char text[256];
-
-    GetIniIndString(text, strListID, index);
-    DrawCString(text);
-}
-#endif
-
-#if TARGET_OS_MAC
-/* unused */
-// MAC: _DeleteResourceByID i386 0x00073011 ppc 0x0007be84
-OSErr DeleteResourceByID(ResType type, short id)
-{
-    short savedResFile;
-    short homeFile;
-    Handle h;
-
-    savedResFile = CurResFile();
-    h = GetResource(type, id);
-    if (h != NULL) {
-        homeFile = HomeResFile(h);
-        UseResFile(homeFile);
-        RemoveResource(h);
-        UpdateResFile(homeFile);
-        UseResFile(savedResFile);
-    }
-    return ResError();
-}
-
-/* unused */
-// MAC: _DeleteResourceType i386 0x0007307f ppc 0x0007bef4
-void DeleteResourceType(ResType type)
-{
-    short i;
-    short savedResFile;
-    short curFile;
-    short homeFile;
-    Handle h;
-
-    curFile = savedResFile = CurResFile();
-    /* BUG: i grows while the list shrinks: every other resource waits until i has wrapped */
-    for (i = 1; CountResources(type) > 0; i++) {
-        h = GetIndResource(type, i);
-        if (h != NULL) {
-            homeFile = HomeResFile(h);
-            if (curFile != homeFile) {
-                UpdateResFile(curFile);
-                curFile = homeFile;
-                UseResFile(homeFile);
-            }
-            RemoveResource(h);
-            DisposeHandle(h);
-        }
-    }
-    UpdateResFile(curFile);
-    UseResFile(savedResFile);
-}
-
-#if NOVA_VER > 10010
-/* lifts every window to the shielding level while the navigation dialog runs */
-// MAC: _navEventHandler i386 0x00073123 ppc 0x0007bf9c
-void navEventHandler(NavEventCallbackMessage selector, NavCBRecPtr parms, void *userData)
-{
-    int count;
-    int *windows;
-    int i;
-
-    CGSGetWindowCount(_CGSDefaultConnection(), _CGSDefaultConnection(), &count);
-    windows = malloc(count * sizeof(int));
-    CGSGetWindowList(_CGSDefaultConnection(), _CGSDefaultConnection(), count, windows, &count);
-    for (i = 0; i < count; i++)
-        CGSSetWindowLevel(_CGSDefaultConnection(), windows[i], CGShieldingWindowLevel());
-    free(windows);
-}
-
-// MAC: _MyOpenDocument i386 0x000731c5 ppc 0x0007c058
-OSErr MyOpenDocument(const FSSpec *defaultSpec, FSSpec *outSpec)
-{
-    NavDialogCreationOptions options;
-    AEDesc defaultLocation;
-    NavTypeListHandle typeList;
-    int32_t count;
-    NavReplyRecord reply;
-    DescType actualType;
-    int32_t index;
-    Size actualSize;
-    NavDialogRef dialog;
-    AEKeyword keyword;
-    FSSpec spec;
-    OSErr err;
-
-    err = NavGetDefaultDialogCreationOptions(&options);
-    if (err == noErr) {
-        options.optionFlags |= kNavNoTypePopup | kNavSelectDefaultLocation;
-        options.optionFlags ^= kNavAllowPreviews | kNavAllowMultipleFiles;
-        err = AECreateDesc(typeFSS, defaultSpec, sizeof(FSSpec), &defaultLocation);
-        if (err == noErr) {
-            typeList = (NavTypeListHandle)NewHandleClear(sizeof(NavTypeList) + sizeof(OSType));
-            HLock((Handle)typeList);
-            (*typeList)->componentSignature = kNovaCreator;
-            (*typeList)->osTypeCount = 1;
-            (*typeList)->osType[0] = kPilotFileType;
-            HUnlock((Handle)typeList);
-            err = NavCreateGetFileDialog(&options, typeList, NULL, NULL, NULL, NULL, &dialog);
-            NavCustomControl(dialog, kNavCtlSetLocation, &defaultLocation);
-            NavDialogRun(dialog);
-            NavDialogGetReply(dialog, &reply);
-            DisposeHandle((Handle)typeList);
-            if (err == noErr && reply.validRecord) {
-                err = AECountItems(&reply.selection, &count);
-                if (err == noErr) {
-                    for (index = 1; index <= count; index++) {
-                        if (AEGetNthPtr(&reply.selection, index, typeFSS, &keyword, &actualType,
-                                        &spec, sizeof(FSSpec), &actualSize) == noErr)
-                            memcpy(outSpec, &spec, sizeof(FSSpec));
-                    }
-                }
-                err = NavDisposeReply(&reply);
-            } else
-                err = fnfErr;
-            NavDialogDispose(dialog);
-            ReleaseResource((Handle)typeList); /* BUG: the handle was disposed above */
-            AEDisposeDesc(&defaultLocation);
-        }
-    }
-    return err;
-}
-#endif
-#endif
-
 /* a resource's name ends at the last ';', a comment follows; the spaces before it go too */
 // FUNCTION: EVNOVA 0x004cd230
-// MAC: _TrimResourceName i386 0x000717ac ppc 0x0007a208
 void TrimResourceName(unsigned char *name)
 {
     short i;
@@ -4980,7 +3652,6 @@ void TrimResourceName(unsigned char *name)
 
 /* the New Pilot screen starts on whichever character carries the flag */
 // FUNCTION: EVNOVA 0x004cd290
-// MAC: _GetDefaultCharResourceName i386 0x00077100 ppc 0x00080030
 void GetDefaultCharResourceName(unsigned char *name)
 {
     short i;
@@ -4989,11 +3660,7 @@ void GetDefaultCharResourceName(unsigned char *name)
     uint32_t type;
 
     count = CountResources(kCharType);
-#if TARGET_OS_MAC
-    pstrcpy(name, "\p");
-#else
     pstrcpy(name, (unsigned char *)"\0");
-#endif
     for (i = 0; i < count; i++) {
         if (name[0] == 0) {
             charFileHand = NULL;
@@ -5015,7 +3682,6 @@ void GetDefaultCharResourceName(unsigned char *name)
 
 /* 0 if there is none */
 // FUNCTION: EVNOVA 0x004cd350
-// MAC: _GetCharResourceShipType i386 0x000770a1 ppc 0x0007ffb4
 short GetCharResourceShipType(const unsigned char *name)
 {
     short index;
@@ -5036,7 +3702,6 @@ short GetCharResourceShipType(const unsigned char *name)
 }
 
 // FUNCTION: EVNOVA 0x004cd3b0
-// MAC: _GetCharResourceIntroIDs i386 0x00076fa9 ppc 0x0007fe5c
 void GetCharResourceIntroIDs(const unsigned char *name, short *introText, short *pics,
                   short *delays)
 {
@@ -5076,7 +3741,6 @@ void GetCharResourceIntroIDs(const unsigned char *name, short *introText, short 
 
 /* begins a pilot by this scenario; applyStats: ship, credits and records too */
 // FUNCTION: EVNOVA 0x004cd4b0
-// MAC: _ActivateCharResource i386 0x00076cb6 ppc 0x0007faf0
 void ActivateCharResource(const unsigned char *name, Boolean applyStats)
 {
     short i;
@@ -5154,61 +3818,11 @@ void ActivateCharResource(const unsigned char *name, Boolean applyStats)
     }
 }
 
-#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
-OSErr MyOpenDocument(const FSSpec *defaultSpec, FSSpec *outSpec)
-{
-    NavDialogOptions options;
-    AEDesc defaultLocation;
-    OSErr err;
-    int32_t index;
-    NavReplyRecord reply;
-    int32_t count;
-    AEKeyword keyword;
-    DescType actualType;
-    Size actualSize;
-    FSSpec spec;
-    NavTypeListHandle typeList;
-
-    err = NavGetDefaultDialogOptions(&options);
-    if (err == noErr) {
-        options.dialogOptionFlags |= kNavSelectDefaultLocation;
-        options.dialogOptionFlags |= kNavNoTypePopup;
-        options.dialogOptionFlags ^= kNavAllowPreviews;
-        options.dialogOptionFlags ^= kNavAllowMultipleFiles;
-        err = AECreateDesc(typeFSS, defaultSpec, sizeof(FSSpec), &defaultLocation);
-        if (err == noErr) {
-            typeList = (NavTypeListHandle)GetResource('open', 128);
-            if (NavGetFile(&defaultLocation, &reply, &options, NULL, NULL, NULL, typeList, NULL) == noErr
-                && reply.validRecord) {
-                if (AECountItems(&reply.selection, &count) == noErr) {
-                    for (index = 1; index <= count; index++) {
-                        if (AEGetNthPtr(&reply.selection, index, typeFSS, &keyword, &actualType,
-                                        &spec, sizeof(FSSpec), &actualSize) == noErr)
-                            *outSpec = spec;
-                    }
-                }
-                err = NavDisposeReply(&reply);
-            } else
-                err = fnfErr;
-            if (typeList != NULL)
-                ReleaseResource((Handle)typeList);
-            AEDisposeDesc(&defaultLocation);
-        }
-    }
-    return err;
-}
-#endif
-
 #define kCheckedTypes        23
 
 /* changed game data end an unlicensed game */
 // FUNCTION: EVNOVA 0x004cd7e0
-// MAC: _VerifyResourceChecksums i386 0x000733f8 ppc 0x0007c224
-#if NOVA_VER <= 10002
-short VerifyResourceChecksums(void)
-#else
 void VerifyResourceChecksums(void)
-#endif
 {
     unsigned char alert[256];
     uint32_t resType[kCheckedTypes];
@@ -5269,22 +3883,13 @@ void VerifyResourceChecksums(void)
     h = GetIndResource(kChecksumResType, 1);
     if (h != NULL) {
         LockAHandle(h);
-#if TARGET_OS_MAC
-        expected = EndianU32_BtoN(**(uint32_t **)h);
-#else
         expected = **(uint32_t **)h;
-#endif
         UnlockAHandle(h);
         ReleaseResource(h);
     }
     if (sum != expected) {
         ShowTheCursor();
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        GetIniIndString((char *)alert, kRuntimeErrorStrList, kStrBadChecksum);
-        EVNoteAlertCString(alert);
-#else
         NoteRuntimeError(alert, kStrBadChecksum);
-#endif
         ExitToShell();
     }
 }

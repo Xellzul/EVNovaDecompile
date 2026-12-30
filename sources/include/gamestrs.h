@@ -1,27 +1,8 @@
-/* the indexes into STR# 2002 (kGameStrList) and STR# 30000. The numbers are 1.0.10's; the lists were
-   shorter in 1.0.0 and 1.0.1 */
+/* the indexes into STR# 2002 (kGameStrList) and STR# 30000 */
 #ifndef GAMESTRS_H
 #define GAMESTRS_H
 
 #include "int32.h"
-
-/* an index above a string that a later version added */
-#if NOVA_VER <= 10000
-#define PastUnregistered(n)     ((n) - 1)
-#define PastFighterCaptured(n)  ((n) - 1)
-#define PastJettisonQuestion(n) ((n) - 2)
-#define PastWaiting(n)          ((n) - 3)
-#elif NOVA_VER <= 10001
-#define PastUnregistered(n)     (n)
-#define PastFighterCaptured(n)  ((n) - 1)
-#define PastJettisonQuestion(n) ((n) - 1)
-#define PastWaiting(n)          ((n) - 2)
-#else
-#define PastUnregistered(n)     (n)
-#define PastFighterCaptured(n)  (n)
-#define PastJettisonQuestion(n) (n)
-#define PastWaiting(n)          (n)
-#endif
 
 #define kStrTon                    1
 #define kStrTons                   2
@@ -42,22 +23,22 @@
 #define kStrBeyondSafeRange        30
 #define kStrNothingToFindHere      31
 /* indexes of the tables that LoadStrings cuts out of the list */
-#define kFuelTransferComplete      0       /* fuelString[] */
+#define kFuelTransferComplete      0    /* fuelString[] */
 #define kFuelReactorsFilled        1
 #define kFuelAllTaken              2
 #define kFuelCannotStore           3
 #define kFuelEnergyLabel           4
 #define kFuelEnergyStatus          5
-#define kFuelManeuvering           6       /* "maneuvering energy" */
+#define kFuelManeuvering           6    /* "maneuvering energy" */
 #define kFuelTooLowToJump          7
-#define kShieldsLabel              0       /* shieldString[] */
+#define kShieldsLabel              0    /* shieldString[] */
 #define kShieldStatusLabel         1
 #define kShieldPercentLabel        2
 #define kShieldsNone               3
 #define kShieldsDown               4
-#define kArmorLabel                0       /* armorString[] */
+#define kArmorLabel                0    /* armorString[] */
 #define kArmorStatusLabel          1
-#define kNewbieWelcomeDockAt       0       /* newbieString[] */
+#define kNewbieWelcomeDockAt       0    /* newbieString[] */
 #define kNewbieWelcomeLandOn       1
 #define kNewbieLookAround          2
 #define kNewbieRequestLanding      3
@@ -126,7 +107,7 @@
 #define kStrLandOn                 88
 #define kStrStationUnstable        89
 #define kStrPlanetHostile          90
-#define kStrClearedForHypergate    91      /* 3 wordings each: before the ship's name, after it, alone */
+#define kStrClearedForHypergate    91   /* 3 wordings each: before the ship's name, after it, alone */
 #define kStrClearedToDock          94
 #define kStrClearedToLand          97
 #define kStrFinalApproach          100
@@ -158,269 +139,269 @@
 #define kStrShipBoarded            126
 #define kStrEscortRepaired         127
 #define kStrFighterRepaired        128
-#define kStrFighterCaptured        129                        /* since 1.0.2 */
-#define kStrCannotBoard            PastFighterCaptured(130)
-#define kStrNotCloseEnough         PastFighterCaptured(131)
-#define kStrTooFastToBoard         PastFighterCaptured(132)
-#define kStrEscortCommands         PastFighterCaptured(133)
-#define kStrNewEscortOrders        PastFighterCaptured(134)
-#define kStrOrderFighters          PastFighterCaptured(135) /* the escort menu's five groups, in a message */
-#define kStrOrderMediumShips       PastFighterCaptured(136)
-#define kStrOrderWarships          PastFighterCaptured(137)
-#define kStrOrderFreighters        PastFighterCaptured(138)
-#define kStrOrderAllShips          PastFighterCaptured(139)
-#define kStrMenuFighters           PastFighterCaptured(140)   /* the same five, in the menu */
-#define kStrMenuMediumShips        PastFighterCaptured(141)
-#define kStrMenuWarships           PastFighterCaptured(142)
-#define kStrMenuFreighters         PastFighterCaptured(143)
-#define kStrMenuAllShips           PastFighterCaptured(144)
-#define kStrMenuDefend             PastFighterCaptured(145)
-#define kStrMenuAttack             PastFighterCaptured(146)
-#define kStrMenuHoldPosition       PastFighterCaptured(147)
-#define kStrMenuReturnToHangar     PastFighterCaptured(148)
-#define kStrMenuFormation          PastFighterCaptured(149)
-#define kStrWillReturnToHangar     PastFighterCaptured(150)
-#define kStrWillReturnToFormation  PastFighterCaptured(151)
-#define kStrWillHold               PastFighterCaptured(152)
-#define kStrWillDefend             PastFighterCaptured(153)
-#define kStrWillAttack             PastFighterCaptured(154)
-#define kStrReturningToHangar      PastFighterCaptured(155)
-#define kStrReturningToFormation   PastFighterCaptured(156)
-#define kStrHoldingPosition        PastFighterCaptured(157)
-#define kStrDefending              PastFighterCaptured(158)
-#define kStrAttackingTarget        PastFighterCaptured(159)
-#define kStrWaitForMeFirst         PastFighterCaptured(160)   /* 2 lines, one fighter left behind */
-#define kStrWaitForUsFirst         PastFighterCaptured(162)   /* 2 lines, several */
-#define kStrFighterAbandoned       PastFighterCaptured(164)
-#define kStrFightersAbandoned      PastFighterCaptured(165)
-#define kStrHiredEscort            PastFighterCaptured(166)
-#define kStrCapturedEscort         PastFighterCaptured(167)
-#define kStrEscort                 PastFighterCaptured(168)
-#define kStrFighter                PastFighterCaptured(169)
-#define kStrUninhabited            PastFighterCaptured(170)
-#define kStrOwned                  PastFighterCaptured(171)
-#define kStrDominated              PastFighterCaptured(172)
-#define kStrForbidden              PastFighterCaptured(173)
-#define kStrHostile                PastFighterCaptured(174)
-#define kStrGreetings              PastFighterCaptured(175)
-#define kStrIsAGoodPlaceTo         PastFighterCaptured(176)
-#define kStrBuy                    PastFighterCaptured(177)
-#define kStrSell                   PastFighterCaptured(178)
-#define kStrLastTimeIWas           PastFighterCaptured(179)
-#define kStrAt                     PastFighterCaptured(180)
-#define kStrThePriceOf             PastFighterCaptured(181)
-#define kStrWasVeryFirst           PastFighterCaptured(182)   /* "was very", "was really", "was pretty" */
-#define kStrPriceLow               PastFighterCaptured(185)
-#define kStrPriceHigh              PastFighterCaptured(186)
-#define kStrPayMe                  PastFighterCaptured(187)
-#define kStrPayUs                  PastFighterCaptured(188)
-#define kStrIllPayYou              PastFighterCaptured(189)
-#define kStrTopNews                PastFighterCaptured(190)
-#define kStrNoNews                 PastFighterCaptured(191)
-#define kStrHas                    PastFighterCaptured(192)
-#define kStrRaised                 PastFighterCaptured(193)
-#define kStrLowered                PastFighterCaptured(194)
-#define kStrClass                  PastFighterCaptured(195)
-#define kStrStatus                 PastFighterCaptured(196)
-#define kStrCommodity              PastFighterCaptured(197)
-#define kStrInFleet                PastFighterCaptured(198)
-#define kStrInHold                 PastFighterCaptured(199)
-#define kStrPrice                  PastFighterCaptured(200)
-#define kStrLow                    PastFighterCaptured(201)
-#define kStrMed                    PastFighterCaptured(202)
-#define kStrHigh                   PastFighterCaptured(203)
-#define kStrHigher                 PastFighterCaptured(204)
-#define kStrLower                  PastFighterCaptured(205)
-#define kStrNoItemsForSale         PastFighterCaptured(206)
-#define kStrItemMassNeeded         PastFighterCaptured(207)
-#define kStrYouNeedToSell          PastFighterCaptured(208)
-#define kStrUnit                   PastFighterCaptured(209)
-#define kStrUnits                  PastFighterCaptured(210)
-#define kStrOfAmmunition           PastFighterCaptured(211)
-#define kStrBeforeYouCanSell       PastFighterCaptured(212)
-#define kStrNoPicture              PastFighterCaptured(213)
-#define kStrAvailable              PastFighterCaptured(214)
-#define kStrItemPrice              PastFighterCaptured(215)
-#define kStrItemMass               PastFighterCaptured(216)
-#define kStrYouHave                PastFighterCaptured(217)
-#define kStrAvailableCount         PastFighterCaptured(218)
-#define kStrCannotHaveMore         PastFighterCaptured(219)
-#define kStrCannotHaveAny          PastFighterCaptured(220)
-#define kStrCannotHoldMore         PastFighterCaptured(221)
-#define kStrCannotHoldAny          PastFighterCaptured(222)
-#define kStrNoShipsForSale         PastFighterCaptured(223)
-#define kStrNoShipsForHire         PastFighterCaptured(224)
-#define kStrShipPrice              PastFighterCaptured(225)
-#define kStrTradeIn                PastFighterCaptured(226)
-#define kStrFinalPrice             PastFighterCaptured(227)
-#define kStrHiringPrice            PastFighterCaptured(228)
-#define kStrSpeed                  PastFighterCaptured(229)
-#define kStrAccel                  PastFighterCaptured(230)
-#define kStrTurn                   PastFighterCaptured(231)
-#define kStrGuns                   PastFighterCaptured(232)
-#define kStrTurrets                PastFighterCaptured(233)
-#define kStrSpace                  PastFighterCaptured(234)
-#define kStrLength                 PastFighterCaptured(235)
-#define kStrMass                   PastFighterCaptured(236)
-#define kStrCrew                   PastFighterCaptured(237)
-#define kStrMaximumOf              PastFighterCaptured(238)
-#define kStrJump                   PastFighterCaptured(239)
-#define kStrJumps                  PastFighterCaptured(240)
-#define kStrStandardWeapons        PastFighterCaptured(241)
-#define kStrNoStandardWeapons      PastFighterCaptured(242)
-#define kStrAmmo                   PastFighterCaptured(243)
-#define kStrMeters                 PastFighterCaptured(244)
-#define kStrExcellent              PastFighterCaptured(245)
-#define kStrVeryGood               PastFighterCaptured(246)
-#define kStrGood                   PastFighterCaptured(247)
-#define kStrAverage                PastFighterCaptured(248)
-#define kStrPoor                   PastFighterCaptured(249)
-#define kStrTerrible               PastFighterCaptured(250)
-#define kStrPilotName              PastFighterCaptured(251)
-#define kStrCurrentDate            PastFighterCaptured(252)
-#define kStrSystem                 PastFighterCaptured(253)
-#define kStrCombatRating           PastFighterCaptured(254)
-#define kStrShipName               PastFighterCaptured(255)
-#define kStrShipClass              PastFighterCaptured(256)
-#define kStrTurnRate               PastFighterCaptured(257)
-#define kStrDegreesPerSec          PastFighterCaptured(258)
-#define kStrAccelRate              PastFighterCaptured(259)
-#define kStrMaxSpeed               PastFighterCaptured(260)
-#define kStrFailed                 PastFighterCaptured(261)
-#define kStrPlus                   PastFighterCaptured(262)
-#define kStrOnly                   PastFighterCaptured(263)
-#define kStrExpenses               PastFighterCaptured(264)
-#define kStrIncome                 PastFighterCaptured(265)
-#define kStrNet                    PastFighterCaptured(266)
-#define kStrPerDay                 PastFighterCaptured(267)
-#define kStrNoCargoInFleet         PastFighterCaptured(268)
-#define kStrNoCargoInShip          PastFighterCaptured(269)
-#define kStrNoExtras               PastFighterCaptured(270)
-#define kStrNoRanks                PastFighterCaptured(271)
-#define kStrCurrentExtras          PastFighterCaptured(272)
-#define kStrTradeInValue           PastFighterCaptured(273)
-#define kStrRanksAndHonors         PastFighterCaptured(274)
-#define kStrCreatingPilot          PastFighterCaptured(275)
-#define kStrNoPilotLoaded          PastFighterCaptured(276)
-#define kStrHasBeenKilled          PastFighterCaptured(277)
-#define kStrLegalStatusIn          PastFighterCaptured(278)
-#define kStrCurrentSystemEnd       PastFighterCaptured(279)
-#define kStrPreferences            PastFighterCaptured(280)
-#define kStrUnknown                PastFighterCaptured(281)
-#define kStrCalculatingFPS         PastFighterCaptured(282)
-#define kStrFps                    PastFighterCaptured(283)
-#define kStrMissionFailed          PastFighterCaptured(284)
-#define kStrTimeLimitExceeded      PastFighterCaptured(285)
-#define kStrShipScanned            PastFighterCaptured(286)
-#define kStrShipDisabled           PastFighterCaptured(287)
-#define kStrShipDestroyed          PastFighterCaptured(288)
-#define kStrCargoJettisoned        PastFighterCaptured(289)
-#define kStrOtherCargoJettisoned   PastFighterCaptured(290)
-#define kStrJettisonQuestion       PastFighterCaptured(291)   /* since 1.0.1 */
-#define kStrWillBeUpgraded         PastJettisonQuestion(292)
-#define kStrUpgradeCost            PastJettisonQuestion(293)
-#define kStrCannotBeUpgraded       PastJettisonQuestion(294)
-#define kStrWillBeSold             PastJettisonQuestion(295)
-#define kStrSellPrice              PastJettisonQuestion(296)
-#define kStrPay                    PastJettisonQuestion(297)
-#define kStrEscortWas              PastJettisonQuestion(298)
-#define kStrEscortsWere            PastJettisonQuestion(299)
-#define kStrSoldForProfit          PastJettisonQuestion(300)
-#define kStrUpgradedAtCost         PastJettisonQuestion(301)
-#define kStrEscortDefected         PastJettisonQuestion(302)
-#define kStrEscortsDefected        PastJettisonQuestion(303)
-#define kStrOldShipRetained        PastJettisonQuestion(304)
-#define kStrOldShipNotRetained     PastJettisonQuestion(305)
-#define kStrSensorsDetect          PastJettisonQuestion(306)
-#define kStrReinforcementFleet     PastJettisonQuestion(307)
-#define kStrSelectHypergate        PastJettisonQuestion(308)
-#define kStrPorts                  PastJettisonQuestion(309)
-#define kStrNotKnown               PastJettisonQuestion(310)  /* "<Unknown>" */
-#define kStrNavHazards             PastJettisonQuestion(311)
-#define kStrGravityShear           PastJettisonQuestion(312)
-#define kStrAsteroidsSparse        PastJettisonQuestion(313)
-#define kStrAsteroidsModerate      PastJettisonQuestion(314)
-#define kStrAsteroidsDense         PastJettisonQuestion(315)
-#define kStrAsteroidField          PastJettisonQuestion(316)
-#define kStrInterferenceLight      PastJettisonQuestion(317)
-#define kStrInterferenceModerate   PastJettisonQuestion(318)
-#define kStrInterferenceHeavy      PastJettisonQuestion(319)
-#define kStrInterference           PastJettisonQuestion(320)
-#define kStrReduced                PastJettisonQuestion(321)
-#define kStrSeverelyReduced        PastJettisonQuestion(322)
-#define kStrGreatlyReduced         PastJettisonQuestion(323)
-#define kStrVisibility             PastJettisonQuestion(324)
-#define kStrGovernment             PastJettisonQuestion(325)
-#define kStrLegalStatus            PastJettisonQuestion(326)
-#define kStrGoodsTraded            PastJettisonQuestion(327)
-#define kStrServices               PastJettisonQuestion(328)
-#define kStrServiceFirst           PastJettisonQuestion(329)  /* trading, outfitting, shipyard */
-#define kStrNoneAvailable          PastJettisonQuestion(332)
-#define kStrIndependent            PastJettisonQuestion(333)
-#define kStrUninhabitedSystem      PastJettisonQuestion(334)
-#define kStrNone                   PastJettisonQuestion(335)  /* capital N */
-#define kStrNoneLower              PastJettisonQuestion(336)  /* small n */
-#define kStrCurrentSystem          PastJettisonQuestion(337)
-#define kStrSelectedSystem         PastJettisonQuestion(338)
-#define kStrDestinationSystem      PastJettisonQuestion(339)
-#define kStrHypergateDest          PastJettisonQuestion(340)
-#define kStrCaptain                PastJettisonQuestion(341)
-#define kStrNavSystemOff           PastJettisonQuestion(342)
-#define kStrStellarNavigation      PastJettisonQuestion(343)
-#define kStrNoDestination          PastJettisonQuestion(344)
-#define kStrHyperspace             PastJettisonQuestion(345)
-#define kStrUnexploredSystem       PastJettisonQuestion(346)
-#define kStrDisabled               PastJettisonQuestion(347)
-#define kStrWaiting                PastJettisonQuestion(348)  /* since 1.0.2 */
-#define kStrNoTarget               PastWaiting(349)
-#define kStrNoSecondaryWeapon      PastWaiting(350)
-#define kStrAlreadyOn              PastWaiting(351)
-#define kStrTooManyMissions        PastWaiting(352)
-#define kStrNoMissionsHere         PastWaiting(353)
-#define kStrNoActiveMissions       PastWaiting(354)
-#define kStrAcceptNoCargoSpace     PastWaiting(355)
-#define kStrAcceptNoFreeSpace      PastWaiting(356)
-#define kStrLoadNoCargoSpace       PastWaiting(357)
-#define kStrLoadNoFreeSpace        PastWaiting(358)
-#define kStrMissionsAvailable      PastWaiting(359)
-#define kStrActiveMissions         PastWaiting(360)
-#define kStrNotEnoughToBet         PastWaiting(361)
-#define kStrCurrentCargo           PastWaiting(362)
-#define kStrOtherCargo             PastWaiting(363)
-#define kStrFreeCargoSpace         PastWaiting(364)
-#define kStrInYourShip             PastWaiting(365)
-#define kStrInYourFleet            PastWaiting(366)
-#define kStrMissionCargo           PastWaiting(367)
-#define kStrMiscGoods              PastWaiting(368)
-#define kStrFreeInYourShip         PastWaiting(369)
-#define kStrYourWinnings           PastWaiting(370)
-#define kStrEnterQuantity          PastWaiting(371)
-#define kStrAmountToBet            PastWaiting(372)
-#define kStrCargo                  PastWaiting(373)
-#define kStrStolen                 PastWaiting(374)
-#define kStrYourPossessionOf       PastWaiting(375)
-#define kStrAttemptToSmuggle       PastWaiting(376)
-#define kStrIllegalCargo           PastWaiting(377)
-#define kStrThroughThisSystem      PastWaiting(378)
-#define kStrHasBeenDetected        PastWaiting(379)
-#define kStrYouHaveBeenFined       PastWaiting(380)
-#define kStrInspectionFirst        PastWaiting(381)           /* 3 lines of a ship about to scan */
-#define kStrRepairsComplete        PastWaiting(384)
-#define kStrSelfDestruct           PastWaiting(385)
-#define kStrSequenceInitiated      PastWaiting(386)
-#define kStrSequenceCancelled      PastWaiting(387)
-#define kStrSeconds                PastWaiting(389)
-#define kStrHaveANiceDay           PastWaiting(390)
-#define kStrOf                     PastWaiting(391)
-#define kStrAnd                    PastWaiting(392)
-#define kStrA                      PastWaiting(393)
-#define kStrAn                     PastWaiting(394)
-#define kStrIn                     PastWaiting(395)
-#define kStrNA                     PastWaiting(396)
+#define kStrFighterCaptured        129
+#define kStrCannotBoard            130
+#define kStrNotCloseEnough         131
+#define kStrTooFastToBoard         132
+#define kStrEscortCommands         133
+#define kStrNewEscortOrders        134
+#define kStrOrderFighters          135  /* the escort menu's five groups, in a message */
+#define kStrOrderMediumShips       136
+#define kStrOrderWarships          137
+#define kStrOrderFreighters        138
+#define kStrOrderAllShips          139
+#define kStrMenuFighters           140  /* the same five, in the menu */
+#define kStrMenuMediumShips        141
+#define kStrMenuWarships           142
+#define kStrMenuFreighters         143
+#define kStrMenuAllShips           144
+#define kStrMenuDefend             145
+#define kStrMenuAttack             146
+#define kStrMenuHoldPosition       147
+#define kStrMenuReturnToHangar     148
+#define kStrMenuFormation          149
+#define kStrWillReturnToHangar     150
+#define kStrWillReturnToFormation  151
+#define kStrWillHold               152
+#define kStrWillDefend             153
+#define kStrWillAttack             154
+#define kStrReturningToHangar      155
+#define kStrReturningToFormation   156
+#define kStrHoldingPosition        157
+#define kStrDefending              158
+#define kStrAttackingTarget        159
+#define kStrWaitForMeFirst         160  /* 2 lines, one fighter left behind */
+#define kStrWaitForUsFirst         162  /* 2 lines, several */
+#define kStrFighterAbandoned       164
+#define kStrFightersAbandoned      165
+#define kStrHiredEscort            166
+#define kStrCapturedEscort         167
+#define kStrEscort                 168
+#define kStrFighter                169
+#define kStrUninhabited            170
+#define kStrOwned                  171
+#define kStrDominated              172
+#define kStrForbidden              173
+#define kStrHostile                174
+#define kStrGreetings              175
+#define kStrIsAGoodPlaceTo         176
+#define kStrBuy                    177
+#define kStrSell                   178
+#define kStrLastTimeIWas           179
+#define kStrAt                     180
+#define kStrThePriceOf             181
+#define kStrWasVeryFirst           182  /* "was very", "was really", "was pretty" */
+#define kStrPriceLow               185
+#define kStrPriceHigh              186
+#define kStrPayMe                  187
+#define kStrPayUs                  188
+#define kStrIllPayYou              189
+#define kStrTopNews                190
+#define kStrNoNews                 191
+#define kStrHas                    192
+#define kStrRaised                 193
+#define kStrLowered                194
+#define kStrClass                  195
+#define kStrStatus                 196
+#define kStrCommodity              197
+#define kStrInFleet                198
+#define kStrInHold                 199
+#define kStrPrice                  200
+#define kStrLow                    201
+#define kStrMed                    202
+#define kStrHigh                   203
+#define kStrHigher                 204
+#define kStrLower                  205
+#define kStrNoItemsForSale         206
+#define kStrItemMassNeeded         207
+#define kStrYouNeedToSell          208
+#define kStrUnit                   209
+#define kStrUnits                  210
+#define kStrOfAmmunition           211
+#define kStrBeforeYouCanSell       212
+#define kStrNoPicture              213
+#define kStrAvailable              214
+#define kStrItemPrice              215
+#define kStrItemMass               216
+#define kStrYouHave                217
+#define kStrAvailableCount         218
+#define kStrCannotHaveMore         219
+#define kStrCannotHaveAny          220
+#define kStrCannotHoldMore         221
+#define kStrCannotHoldAny          222
+#define kStrNoShipsForSale         223
+#define kStrNoShipsForHire         224
+#define kStrShipPrice              225
+#define kStrTradeIn                226
+#define kStrFinalPrice             227
+#define kStrHiringPrice            228
+#define kStrSpeed                  229
+#define kStrAccel                  230
+#define kStrTurn                   231
+#define kStrGuns                   232
+#define kStrTurrets                233
+#define kStrSpace                  234
+#define kStrLength                 235
+#define kStrMass                   236
+#define kStrCrew                   237
+#define kStrMaximumOf              238
+#define kStrJump                   239
+#define kStrJumps                  240
+#define kStrStandardWeapons        241
+#define kStrNoStandardWeapons      242
+#define kStrAmmo                   243
+#define kStrMeters                 244
+#define kStrExcellent              245
+#define kStrVeryGood               246
+#define kStrGood                   247
+#define kStrAverage                248
+#define kStrPoor                   249
+#define kStrTerrible               250
+#define kStrPilotName              251
+#define kStrCurrentDate            252
+#define kStrSystem                 253
+#define kStrCombatRating           254
+#define kStrShipName               255
+#define kStrShipClass              256
+#define kStrTurnRate               257
+#define kStrDegreesPerSec          258
+#define kStrAccelRate              259
+#define kStrMaxSpeed               260
+#define kStrFailed                 261
+#define kStrPlus                   262
+#define kStrOnly                   263
+#define kStrExpenses               264
+#define kStrIncome                 265
+#define kStrNet                    266
+#define kStrPerDay                 267
+#define kStrNoCargoInFleet         268
+#define kStrNoCargoInShip          269
+#define kStrNoExtras               270
+#define kStrNoRanks                271
+#define kStrCurrentExtras          272
+#define kStrTradeInValue           273
+#define kStrRanksAndHonors         274
+#define kStrCreatingPilot          275
+#define kStrNoPilotLoaded          276
+#define kStrHasBeenKilled          277
+#define kStrLegalStatusIn          278
+#define kStrCurrentSystemEnd       279
+#define kStrPreferences            280
+#define kStrUnknown                281
+#define kStrCalculatingFPS         282
+#define kStrFps                    283
+#define kStrMissionFailed          284
+#define kStrTimeLimitExceeded      285
+#define kStrShipScanned            286
+#define kStrShipDisabled           287
+#define kStrShipDestroyed          288
+#define kStrCargoJettisoned        289
+#define kStrOtherCargoJettisoned   290
+#define kStrJettisonQuestion       291
+#define kStrWillBeUpgraded         292
+#define kStrUpgradeCost            293
+#define kStrCannotBeUpgraded       294
+#define kStrWillBeSold             295
+#define kStrSellPrice              296
+#define kStrPay                    297
+#define kStrEscortWas              298
+#define kStrEscortsWere            299
+#define kStrSoldForProfit          300
+#define kStrUpgradedAtCost         301
+#define kStrEscortDefected         302
+#define kStrEscortsDefected        303
+#define kStrOldShipRetained        304
+#define kStrOldShipNotRetained     305
+#define kStrSensorsDetect          306
+#define kStrReinforcementFleet     307
+#define kStrSelectHypergate        308
+#define kStrPorts                  309
+#define kStrNotKnown               310  /* "<Unknown>" */
+#define kStrNavHazards             311
+#define kStrGravityShear           312
+#define kStrAsteroidsSparse        313
+#define kStrAsteroidsModerate      314
+#define kStrAsteroidsDense         315
+#define kStrAsteroidField          316
+#define kStrInterferenceLight      317
+#define kStrInterferenceModerate   318
+#define kStrInterferenceHeavy      319
+#define kStrInterference           320
+#define kStrReduced                321
+#define kStrSeverelyReduced        322
+#define kStrGreatlyReduced         323
+#define kStrVisibility             324
+#define kStrGovernment             325
+#define kStrLegalStatus            326
+#define kStrGoodsTraded            327
+#define kStrServices               328
+#define kStrServiceFirst           329  /* trading, outfitting, shipyard */
+#define kStrNoneAvailable          332
+#define kStrIndependent            333
+#define kStrUninhabitedSystem      334
+#define kStrNone                   335  /* capital N */
+#define kStrNoneLower              336  /* small n */
+#define kStrCurrentSystem          337
+#define kStrSelectedSystem         338
+#define kStrDestinationSystem      339
+#define kStrHypergateDest          340
+#define kStrCaptain                341
+#define kStrNavSystemOff           342
+#define kStrStellarNavigation      343
+#define kStrNoDestination          344
+#define kStrHyperspace             345
+#define kStrUnexploredSystem       346
+#define kStrDisabled               347
+#define kStrWaiting                348
+#define kStrNoTarget               349
+#define kStrNoSecondaryWeapon      350
+#define kStrAlreadyOn              351
+#define kStrTooManyMissions        352
+#define kStrNoMissionsHere         353
+#define kStrNoActiveMissions       354
+#define kStrAcceptNoCargoSpace     355
+#define kStrAcceptNoFreeSpace      356
+#define kStrLoadNoCargoSpace       357
+#define kStrLoadNoFreeSpace        358
+#define kStrMissionsAvailable      359
+#define kStrActiveMissions         360
+#define kStrNotEnoughToBet         361
+#define kStrCurrentCargo           362
+#define kStrOtherCargo             363
+#define kStrFreeCargoSpace         364
+#define kStrInYourShip             365
+#define kStrInYourFleet            366
+#define kStrMissionCargo           367
+#define kStrMiscGoods              368
+#define kStrFreeInYourShip         369
+#define kStrYourWinnings           370
+#define kStrEnterQuantity          371
+#define kStrAmountToBet            372
+#define kStrCargo                  373
+#define kStrStolen                 374
+#define kStrYourPossessionOf       375
+#define kStrAttemptToSmuggle       376
+#define kStrIllegalCargo           377
+#define kStrThroughThisSystem      378
+#define kStrHasBeenDetected        379
+#define kStrYouHaveBeenFined       380
+#define kStrInspectionFirst        381  /* 3 lines of a ship about to scan */
+#define kStrRepairsComplete        384
+#define kStrSelfDestruct           385
+#define kStrSequenceInitiated      386
+#define kStrSequenceCancelled      387
+#define kStrSeconds                389
+#define kStrHaveANiceDay           390
+#define kStrOf                     391
+#define kStrAnd                    392
+#define kStrA                      393
+#define kStrAn                     394
+#define kStrIn                     395
+#define kStrNA                     396
 
 #define kStrUnregistered           1
-#define kHectorReminderFirst       PastUnregistered(2)   /* 3 lines */
-#define kHectorAttackFirst         PastUnregistered(5)   /* 3 lines */
-#define kHectorTauntBase           PastUnregistered(8)
+#define kHectorReminderFirst       2   /* 3 lines */
+#define kHectorAttackFirst         5   /* 3 lines */
+#define kHectorTauntBase           8
 
 #endif

@@ -6,9 +6,7 @@
 #include "burgertypes.h"
 #include "win32.h"
 
-#ifdef __cplusplus
 extern "C" {
-#endif
 
 #define GL_QUADS                0x0007
 #define GL_MAX_TEXTURE_SIZE     0x0d33
@@ -50,46 +48,6 @@ extern void __stdcall glPopMatrix(void);
 extern void __stdcall glLoadIdentity(void);
 extern void __stdcall glOrtho(double left, double right, double bottom, double top, double zNear,
                               double zFar);
-
-/* Win32's PIXELFORMATDESCRIPTOR */
-typedef struct PIXELFORMATDESCRIPTOR {
-    Word16 nSize;
-    Word16 nVersion;
-    Word32 dwFlags;
-    Word8 iPixelType;
-    Word8 cColorBits;
-    Word8 cRedBits;
-    Word8 cRedShift;
-    Word8 cGreenBits;
-    Word8 cGreenShift;
-    Word8 cBlueBits;
-    Word8 cBlueShift;
-    Word8 cAlphaBits;
-    Word8 cAlphaShift;
-    Word8 cAccumBits;
-    Word8 cAccumRedBits;
-    Word8 cAccumGreenBits;
-    Word8 cAccumBlueBits;
-    Word8 cAccumAlphaBits;
-    Word8 cDepthBits;
-    Word8 cStencilBits;
-    Word8 cAuxBuffers;
-    Word8 iLayerType;
-    Word8 bReserved;
-    Word32 dwLayerMask;
-    Word32 dwVisibleMask;
-    Word32 dwDamageMask;
-} PIXELFORMATDESCRIPTOR;
-
-#define PFD_DOUBLEBUFFER    0x00000001
-#define PFD_DRAW_TO_WINDOW  0x00000004
-#define PFD_SUPPORT_OPENGL  0x00000020
-
-__declspec(dllimport) int __stdcall ChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR *pfd);
-__declspec(dllimport) BOOL __stdcall SetPixelFormat(HDC hdc, int format, const PIXELFORMATDESCRIPTOR *pfd);
-__declspec(dllimport) HGLRC __stdcall wglCreateContext(HDC hdc);
-__declspec(dllimport) BOOL __stdcall wglMakeCurrent(HDC hdc, HGLRC context);
-__declspec(dllimport) BOOL __stdcall wglDeleteContext(HGLRC context);
 
 #define VIDEOAPIOPENGL              1
 #define VIDEOAPIDIRECT3D            2
@@ -140,8 +98,6 @@ extern void DrawMShapeLowLevelScaledClipped(const LBRect *Dest, Word Width, Word
 extern void DrawMShapeLowLevelScaledClipped16(const LBRect *Dest, Word Width, Word Height, Word Skip, void *Src);
 extern void ScreenForceUse2DCoords(Word use2d);
 
-#ifdef __cplusplus
 }
-#endif
 
 #endif

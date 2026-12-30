@@ -5,69 +5,52 @@
 #ifndef RESOURCES_H
 #define RESOURCES_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* the records, by name */
 struct ShipRec;
 struct ShipObj;
 
 /* the resources' types and numbers */
 /* Nova's resource types, four Mac Roman characters each */
-#define kBoomType 0x629a9a6d   /* 'bööm' */
-#define kCharType 0x63688a72   /* 'chär' */
-#define kColrType 0x639a6c72   /* 'cölr' */
-#define kCronType 0x63729a6e   /* 'crön' */
-#define kDescType 0x64917363   /* 'dësc' */
-#define kDudeType 0x649f6465   /* 'düde' */
-#define kEBugType 0x91627567   /* 'ëbug' */
-#define kFletType 0x666c9174   /* 'flët' */
-#define kGovtType 0x679a7674   /* 'gövt' */
-#define kIntfType 0x956e7466   /* 'ïntf' */
-#define kJunkType 0x6a9f6e6b   /* 'jünk' */
-#define kLeetType 0x6c333374   /* 'l33t' */
-#define kMisnType 0x6d95736eUL /* 'mïsn' */
-#define kNebuType 0x6e916275   /* 'nëbu' */
-#define kOopsType 0x9a6f7073   /* 'öops' */
-#define kOutfType 0x6f9f7466   /* 'oütf' */
-#define kPersType 0x70917273   /* 'përs' */
-#define kRankType 0x728a6e6b   /* 'ränk' */
-#define kRoidType 0x729a6964   /* 'röid' */
-#define kShanType 0x73688a6eUL /* 'shän' */
-#define kShipType 0x73689570   /* 'shïp' */
-#define kSpinType 0x7370956eUL /* 'spïn' */
-#define kSpobType 0x73709a62   /* 'spöb' */
-#define kSystType 0x73d87374   /* 'sÿst' */
-#define kTtabType 0x54748a62   /* 'Ttäb' */
-#define kWeapType 0x77916170   /* 'wëap' */
-#define kYearType 0x79918aa8   /* 'yëä®' */
-#define kChecksumResType 0x63739f6d /* 'csüm' */
-#define kPrefsResType 0x4d70a8c4 /* 'Mp®ƒ' */
+#define kBoomType        0x629a9a6d    /* 'bööm' */
+#define kCharType        0x63688a72    /* 'chär' */
+#define kColrType        0x639a6c72    /* 'cölr' */
+#define kCronType        0x63729a6e    /* 'crön' */
+#define kDescType        0x64917363    /* 'dësc' */
+#define kDudeType        0x649f6465    /* 'düde' */
+#define kEBugType        0x91627567    /* 'ëbug' */
+#define kFletType        0x666c9174    /* 'flët' */
+#define kGovtType        0x679a7674    /* 'gövt' */
+#define kIntfType        0x956e7466    /* 'ïntf' */
+#define kJunkType        0x6a9f6e6b    /* 'jünk' */
+#define kLeetType        0x6c333374    /* 'l33t' */
+#define kMisnType        0x6d95736eUL  /* 'mïsn' */
+#define kNebuType        0x6e916275    /* 'nëbu' */
+#define kOopsType        0x9a6f7073    /* 'öops' */
+#define kOutfType        0x6f9f7466    /* 'oütf' */
+#define kPersType        0x70917273    /* 'përs' */
+#define kRankType        0x728a6e6b    /* 'ränk' */
+#define kRoidType        0x729a6964    /* 'röid' */
+#define kShanType        0x73688a6eUL  /* 'shän' */
+#define kShipType        0x73689570    /* 'shïp' */
+#define kSpinType        0x7370956eUL  /* 'spïn' */
+#define kSpobType        0x73709a62    /* 'spöb' */
+#define kSystType        0x73d87374    /* 'sÿst' */
+#define kWeapType        0x77916170    /* 'wëap' */
+#define kYearType        0x79918aa8    /* 'yëä®' */
+#define kChecksumResType 0x63739f6d    /* 'csüm' */
 
 /* the same types as strings */
-#if NOVA_VER > 10010 /* the 1.1.1 source file is UTF-8 */
-#define kSpobResName "sp\xc3\xb6" "b"
-#define kSystResName "s\xc3\xbf" "st"
-#define kShipResName "sh\xc3\xaf" "p"
-#define kOutfResName "o\xc3\xbc" "tf"
-#define kDudeResName "d\xc3\xbc" "de"
-#define kPersResName "p\xc3\xab" "rs"
-#else
 #define kSpobResName "sp\x9a" "b"
 #define kSystResName "s\xd8" "st"
 #define kShipResName "sh\x95" "p"
 #define kOutfResName "o\x9f" "tf"
 #define kDudeResName "d\x9f" "de"
 #define kPersResName "p\x91" "rs"
-#endif
 
-#define kResAbsent          (-9999)
-#define kResUnloaded        9999
-#define kFirstResourceID     128
-#define kPilotResID          128     /* the pilot file's player record */
-#define kGalaxyResID         129
-#define kFirstJunkItem       6
+#define kResAbsent       (-9999)
+#define kResUnloaded     9999
+#define kFirstResourceID 128
+#define kFirstJunkItem   6
 
 /* an ID field that also carries a class: 128 + 1000 * class + index */
 #define kResClassStep       1000
@@ -85,31 +68,26 @@ struct ShipObj;
 #define kInherentCombat          2
 
 /* dësc and PICT resources of an index */
-#define kOutfitDescBase      3000
-#define kBarDescBase         10000
-#define kShipDescBase        13000
-#define kHireDescBase        14000
+#define kOutfitDescBase  3000
+#define kBarDescBase     10000
+#define kShipDescBase    13000
+#define kHireDescBase    14000
 #define kMissionDescBase 4000
-#define kOutfitPictBase      6000
-#define kLandingPictBase     10000
-
-#define kFileMenu            128 /* a MENU */
-#define kQuitItem            1
+#define kOutfitPictBase  6000
+#define kLandingPictBase 10000
 
 #define kGameStrList         2002
 #define kButtonStrList       150
-#define kKeyNameStrList      129
-#define kDateNumberStrList         137  /* month names, ordinals, number words */
-#define kStrJanuary                1
-#define kNumberWordBase            28
+#define kDateNumberStrList   137    /* month names, ordinals, number words */
+#define kStrJanuary          1
+#define kNumberWordBase      28
 #define kRuntimeErrorStrList 140
-#define kErrorStrList        141     /* result codes in words */
-#define kHintStrList         7000
+#define kErrorStrList        141    /* result codes in words */
 #define kNagStrList          30000
 
-#define kStrQuitConfirm      10
-#define kAlertRegOpen        26
-#define kSharewareGraceDays        30
+#define kStrQuitConfirm     10
+#define kAlertRegOpen       26
+#define kSharewareGraceDays 30
 
 /* the resources' flag bits and codes, named for the Nova Bible's meaning */
 /* shïp Flags */
@@ -162,7 +140,7 @@ struct ShipObj;
 #define kAITypeFighter             5    /* aiType: launched from a bay */
 #define kAITypeEscort              6    /* aiType: a hired escort */
 
-#define kTargetShip                1    /* targetKind */
+#define kTargetShip                1    /* targetKind: targetShip is a ship's slot; the only value */
 #define kNavTargetStellar          2    /* navTargetKind: targetStellar is a stellar */
 #define kNavTargetLink             3    /* navTargetKind: targetStellar is the destination system */
 #define kNavTargetGate             4    /* navTargetKind: targetStellar is a hypergate's destination system */
@@ -253,51 +231,51 @@ struct ShipObj;
 #define kGuidanceBay        99      /* a fighter bay */
 
 /* oütf ModTypes, and what ModVal holds */
-#define kOutfModWeapon             1
-#define kOutfModCargo              2
-#define kOutfModAmmo               3
-#define kOutfModShield            4
-#define kOutfModShieldRech        5
-#define kOutfModArmor             6
-#define kOutfModAccel             7
-#define kOutfModSpeed             8
-#define kOutfModTurn              9
-#define kOutfModEscapePod         11
-#define kOutfModFuel              12
-#define kOutfModDensityScanner    13
-#define kOutfModIFF               14
-#define kOutfModAfterburner       15    /* units of fuel a second */
-#define kOutfModMap                16
-#define kOutfModCloak             17    /* kCloak* bits */
-#define kOutfModFuelScoop         18    /* frames a unit of fuel; below 0 it takes fuel */
-#define kOutfModAutoRefuel        19
-#define kOutfModAutoEject         20
-#define kOutfModFakeID             21
-#define kOutfModJumpDays          22
-#define kOutfModNoJumpZone        23    /* pixels */
-#define kOutfModInterference      24
-#define kOutfModPlunder            25   /* above 0: more marines; below 0: better capture odds */
-#define kOutfModRaiseMax          27    /* of the outfit with this ID */
-#define kOutfModMurk              28
-#define kOutfModArmorRech         29
-#define kOutfModCloakScanner      30    /* kCloakScan* bits */
-#define kOutfModMiningScoop       31
-#define kOutfModMultiJump         32
-#define kOutfModJamming           33    /* to 36, one for each jamming type */
-#define kOutfModFastJump          37
-#define kOutfModInertialDamper    38
-#define kOutfModDeionizer         39
-#define kOutfModIonAbsorber       40
-#define kOutfModGravityResist     41
-#define kOutfModDeadlyResist      42    /* deadly stellars */
-#define kOutfModPaint             43
-#define kOutfModNoReinforcements  44    /* a govt class, or -1 for all */
-#define kOutfModMaxGuns           45
-#define kOutfModMaxTurrets        46
-#define kOutfModBomb              47
-#define kOutfModIFFScrambler      48    /* a govt class */
-#define kOutfModRepair            49
-#define kOutfModNonlethalBomb     50
+#define kOutfModWeapon           1
+#define kOutfModCargo            2
+#define kOutfModAmmo             3
+#define kOutfModShield           4
+#define kOutfModShieldRech       5
+#define kOutfModArmor            6
+#define kOutfModAccel            7
+#define kOutfModSpeed            8
+#define kOutfModTurn             9
+#define kOutfModEscapePod        11
+#define kOutfModFuel             12
+#define kOutfModDensityScanner   13
+#define kOutfModIFF              14
+#define kOutfModAfterburner      15  /* units of fuel a second */
+#define kOutfModMap              16
+#define kOutfModCloak            17  /* kCloak* bits */
+#define kOutfModFuelScoop        18  /* frames a unit of fuel; below 0 it takes fuel */
+#define kOutfModAutoRefuel       19
+#define kOutfModAutoEject        20
+#define kOutfModFakeID           21
+#define kOutfModJumpDays         22
+#define kOutfModNoJumpZone       23  /* pixels */
+#define kOutfModInterference     24
+#define kOutfModPlunder          25  /* above 0: more marines; below 0: better capture odds */
+#define kOutfModRaiseMax         27  /* of the outfit with this ID */
+#define kOutfModMurk             28
+#define kOutfModArmorRech        29
+#define kOutfModCloakScanner     30  /* kCloakScan* bits */
+#define kOutfModMiningScoop      31
+#define kOutfModMultiJump        32
+#define kOutfModJamming          33  /* to 36, one for each jamming type */
+#define kOutfModFastJump         37
+#define kOutfModInertialDamper   38
+#define kOutfModDeionizer        39
+#define kOutfModIonAbsorber      40
+#define kOutfModGravityResist    41
+#define kOutfModDeadlyResist     42  /* deadly stellars */
+#define kOutfModPaint            43
+#define kOutfModNoReinforcements 44  /* a govt class, or -1 for all */
+#define kOutfModMaxGuns          45
+#define kOutfModMaxTurrets       46
+#define kOutfModBomb             47
+#define kOutfModIFFScrambler     48  /* a govt class */
+#define kOutfModRepair           49
+#define kOutfModNonlethalBomb    50
 
 #define kOutfTechAbsent 0x7fff
 
@@ -443,13 +421,13 @@ struct ShipObj;
 #define kDropOffAtTravelStel       0
 #define kDropOffAtMissionEnd       1
 /* mïsn ShipStart; -1 to -16: at that nav default */
-#define kShipStartNavFirst         (-1)
-#define kShipStartNavLast          (-16)
-#define kShipStartJumpIn           1
-#define kShipStartCloaked          2
-#define kShipBehavAttackPlayer     0    /* mïsn ShipBehav */
-#define kShipBehavProtectPlayer    1
-#define kShipBehavDestroyStellars 2     /* the system's stellars */
+#define kShipStartNavFirst        (-1)
+#define kShipStartNavLast         (-16)
+#define kShipStartJumpIn          1
+#define kShipStartCloaked         2
+#define kShipBehavAttackPlayer    0      /* mïsn ShipBehav */
+#define kShipBehavProtectPlayer   1
+#define kShipBehavDestroyStellars 2      /* the system's stellars */
 
 #define kPersCaptainHector 1023 /* the shareware enforcer */
 #define kPersBountyHunter  1022
@@ -519,7 +497,6 @@ struct ShipObj;
 /* the switches that are read */
 #define kEBugNoObjects        0
 #define kEBugNoMissions       1
-#define kEBugShowStack        4
 #define kEBugKeepMissionState 9
 #define kEBugNoGame           10
 #define kEBugNoPilotFiles     12
@@ -1023,13 +1000,8 @@ typedef struct ShipRes {
     char onRetire[255];
     char shortName[64];
     char commName[32];
-#if NOVA_VER <= 10001
-    char longName[127];
-    char movieName[32];
-#else
     char longName[128];
     char movieName[31];
-#endif
     short wType2[4];
     short wCount2[4];
     short ammo2[4];
@@ -1096,62 +1068,57 @@ typedef struct CharRes {
 } CharRes;
 #pragma options align=reset
 
-/* the records in memory */
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#pragma options align=packed
-#endif
-
 typedef struct OutfRecord {
     short techLevel;
     short mass;
-    short modType[kOutfMods];
+    short modType[kOutfMods]; /* kOutfMod..., each with its modVal */
     short modVal[kOutfMods];
     short maxCount;
     short flags;
     short itemClass;
     short dispWeight;
-    short buyRandom;
+    short buyRandom;          /* percent, against dailyRoll */
     short dailyRoll;
-    short sameNameIndex;
-    short govtRestrict;
+    short sameNameIndex;      /* the first outfit with this name */
+    short govtRestrict;       /* kRestrict... */
     int32_t cost;
     unsigned short scanMask;
     unsigned char name[64];
     char availability[255];
     char onPurchase[255];
     char onSell[255];
-    int32_t contributes[2];
+    int32_t contributes[2];   /* bits that a requires[] may ask for */
     int32_t requires[2];
     Boolean persistent;
 } OutfRecord;
 
 typedef struct ShipRec {
     short cargo;
-    short fuel;
+    short fuel;                                 /* kHyperFuelUnit is one jump */
     short freeMass;
     short maxGuns;
     short maxTurrets;
     short techLevel;
     short strength;
-    short escortType;
-    short deathDelay;
-    short inherentAI;
+    short escortType;                           /* kEscort... */
+    short deathDelay;                           /* frames from the last hit to the explosion */
+    short inherentAI;                           /* kAIType... */
     short defOutfID[kDefaultOutfitSlots];
     short defOutfCount[kDefaultOutfitSlots];
-    short fuelRegen;
-    float turnRate;
+    short fuelRegen;                            /* frames a unit */
+    float turnRate;                             /* degrees a frame */
     float accel;
-    float maxSpeed;
-    float mobilityFactor;
+    float maxSpeed;                             /* pixels a frame */
+    float mobilityFactor;                       /* how fast it winds up for a jump */
     float deionize;
     float weapDecay;
-    float shieldRech;
+    float shieldRech;                           /* points a frame, like armorRech */
     float armorRech;
     int32_t cost;
     int32_t shield;
     int32_t armor;
     int32_t escUpgradeCost;
-    int32_t tradeIn;
+    int32_t tradeIn;                            /* what an escort of this type sells for */
     unsigned char name[64];
     unsigned char subtitle[64];
     char availability[255];
@@ -1167,24 +1134,22 @@ typedef struct ShipRec {
     short mass;
     short shipLength;
     short crew;
-    short inherentGovt;                         /* in a fight */
-    short inherentGovtB;                        /* for voice, status bar and jamming */
-    short skillVar;
+    short inherentGovt;                         /* whose side it is on in a fight; -1: none */
+    short inherentGovtB;                        /* whose voice, status bar and jamming it has; -1: none */
+    short skillVar;                             /* percent by which ships of the type differ */
     short ionizeMax;
     short altSets;
     short animDelay;
     short baseSets;
     unsigned short transparency;
-    short keyCarried;
-    short framesPer;
-    short spriteIndex;
-#if NOVA_VER > 10000
+    short keyCarried;                           /* the ship type that changes its looks when aboard */
+    short framesPer;                            /* headings in a set of frames */
+    short spriteIndex;                          /* the type whose sprite it shares, or its own */
     short shipyardPictID;
     short targetPictID;
-#endif
     short dispWeight;
-    short aiSkill;
-    short blinkMode;
+    short aiSkill;                              /* 80 to 100, by escortType: see ShotObj.hitRoll */
+    short blinkMode;                            /* kBlink... */
     short blinkValue[kBlinkValues];
     short explode1;
     short explode2;
@@ -1199,30 +1164,29 @@ typedef struct ShipRec {
     int32_t requires[2];
     Boolean massExpansionsAllowed;
     unsigned char canAppear;
-    ShortPoint weapPos[kWeapExits][kExitLanes];
+    ShortPoint weapPos[kWeapExits][kExitLanes]; /* where the shots leave, by exitType and barrel */
     short weapPosZ[kWeapExits][kExitLanes];
     FloatPoint compress[2];
-    short *frameAngles;
-#if NOVA_VER > 10001
+    short *frameAngles;                         /* heading of each frame, for kShanSkewCorrect */
     short registered;
     short hacked;
-#endif
 } ShipRec;
 
+/* an event of the calendar */
 typedef struct CronRecord {
     Boolean active;
     Boolean loaded;
     DateTimeRec firstDate;
     DateTimeRec lastDate;
-    short random;
-    short duration;
+    short random;            /* percent, each day */
+    short duration;          /* days */
     short preHoldoff;
     short postHoldoff;
-    short durationCounter;
-    short holdoffCounter;
-    short govts[kCronGovts];
+    short durationCounter;   /* days left */
+    short holdoffCounter;    /* days until it begins, or may begin again */
+    short govts[kCronGovts]; /* whose news has govtValues[] */
     short govtValues[kCronGovts];
-    short indNewsStr;
+    short indNewsStr;        /* the news anywhere else */
     unsigned short flags;
     int32_t contributes[2];
     int32_t requires[2];
@@ -1232,15 +1196,15 @@ typedef struct CronRecord {
 } CronRecord;
 
 typedef struct PersRecord {
-    short linkSyst;
+    short linkSyst;    /* where he may appear: a system, or systems of a government */
     short govt;
     short aiType;
     short aggression;
-    short coward;
+    short coward;      /* percent of shield at which he flees */
     short shipType;
     short commQuote;
     short hailQuote;
-    short linkMission;
+    short linkMission; /* index of the mission he offers; -1: none */
     short hailPict;
     unsigned short flags;
     unsigned short flags2;
@@ -1248,28 +1212,28 @@ typedef struct PersRecord {
     short unk218[256]; /* stand-in: only the size and the place are known */
     short weapAmmo[kMaxWeapTypes];
     int32_t credits;
-    float shieldMod;
-    Boolean loaded;
-    Boolean grudge;
+    float shieldMod;   /* factor on shield and armor; below 0: invulnerable */
+    Boolean loaded;    /* alive */
+    Boolean grudge;    /* against the player */
     Boolean canAppear;
     Boolean prepared;
     char name[32];
     char activeOn[255];
     char subtitle[64];
-    short grantClass;
-    short grantProb;
+    short grantClass;  /* the itemClass of outfits he gives */
+    short grantProb;   /* percent */
     short grantCount;
     short sameNameIndex;
     RGBColor shipColor;
 } PersRecord;
 
 typedef struct SystRecord {
-    MapScroll pos;
+    MapScroll pos;                   /* on the map */
     short influenceX;
     short influenceY;
     short govt;
     short links[kMaxSystemLinks];
-    short navDefault[kNavSlots];
+    short navDefault[kNavSlots];     /* its stellars */
     short dudeTypes[kSystemDudes];
     short dudeProbs[kSystemDudes];
     short fleets[kSystemDudes];
@@ -1277,24 +1241,24 @@ typedef struct SystRecord {
     short fleetCount;
     short fleetProbTotal;
     short avgShips;
-    short exploreLevel;
+    short exploreLevel;              /* kSystem... */
     short message;
-    short asteroidCount;
-    short interference;
+    short asteroidCount;             /* how many at a time */
+    short interference;              /* percent of static on the radar */
     short persons[kSystemPersons];
-    short persProbs[kSystemPersons];
-    short colocNext;
-    short colocGroup;
-    short murk;
+    short persProbs[kSystemPersons]; /* percent */
+    short colocNext;                 /* the next system at the same place on the map */
+    short colocGroup;                /* the first system there */
+    short murk;                      /* percent; -1: the stars vanish too */
     short reinforceFleet;
-    short reinforceTime;
-    short reinforceInterval;
+    short reinforceTime;             /* frames until it comes */
+    short reinforceInterval;         /* days until it may be called again */
     short reinforceDaysLeft;
     float reinforceTimer;
     unsigned char name[32];
     char visibility[255];
-    Boolean loaded;
-    Boolean known;
+    Boolean loaded;                  /* exists now: visibility is true */
+    Boolean known;                   /* shown on the map */
     Boolean prepared;
     RGBColor rgb;
     unsigned short astTypes;
@@ -1353,14 +1317,15 @@ typedef struct RankRecord {
     char shortName[64];
 } RankRecord;
 
+/* a disaster: the price of a commodity changes for some days */
 typedef struct OopsRecord {
-    short stellar;
-    short stellarID;
+    short stellar;   /* resource ID; -1 any, -2 all */
+    short stellarID; /* the index it struck */
     short commodity;
-    short amount;
+    short amount;    /* added to the price */
     short duration;
-    short freq;
-    short countdown;
+    short freq;      /* percent, each day */
+    short countdown; /* days left */
     char activateOn[255];
     unsigned char name[256];
     Boolean active;
@@ -1379,10 +1344,6 @@ typedef struct FletRecord {
     unsigned short flags;
     Boolean usable;
 } FletRecord;
-
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-#pragma options align=reset
-#endif
 
 /* flag tests */
 #define OutfCostScaled(o)  ((o)->flags & kOutfCostScaled)
@@ -1411,8 +1372,6 @@ extern Boolean StellarIsNormalLandable(SpobRecord *spob);
 extern unsigned char PlayerBlessedByGovt(short govt, short which);
 
 /* the tables */
-#pragma cplusplus on
-EXTERN_CPP_BEGIN
 extern NebuRecord *nebulaData;
 extern DudeRecord *dudeData;
 extern JunkRecord *junkData;
@@ -1420,19 +1379,13 @@ extern BoomRecord *explodType;
 extern RankRecord *rankData;
 extern OopsRecord *disasterData;
 extern FletRecord *fleetData;
-extern SpobRecord *stellarData;
-extern SystRecord *systemData;
+extern SpobRecord *stellarData; /* the planets, stations and gates */
+extern SystRecord *systemData;  /* the star systems */
 extern GovtRecord *govtData;
 extern ShipRec *shipClass;
-extern OutfRecord *outfitSystem; /* the player's: shipSystems[] */
+extern OutfRecord *outfitSystem; /* the outfits; how many the player has: shipSystems[] */
 extern PersRecord *personData;
 extern WeapRecord *weaponStats;
 extern CronRecord *cronEvent;
-EXTERN_CPP_END
-#pragma cplusplus reset
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

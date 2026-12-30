@@ -1,5 +1,12 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
-/* the player's ship */
+/* the player's ship. What stands where, in the order of the file:
+   one frame: keys, clicks, movement, weapons, jumps   HandlePlayer
+   hails                                               HandlePlayerCommunication
+   his weapons                                         FirePlayerWeapon
+   arrivals at a stellar                               PlayerLandOnStellar, PlayerEnterHypergate, PlayerEnterWormhole
+   permission to land                                  HandlePlayerDockRequest, HandlePlayerDockApproach
+   boarding                                            HandlePlayerBoardAttempt
+   too far from the centre                             WrapPlayerPosition, WrapObject
+   command keys; orders to escorts                     SetAllKeyCmdFlags, IssueNewEscortCommand */
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -25,8 +32,8 @@
 #include "spriteworld.h"
 #include "burger.h"
 #include "crashlog.h"
-#include "cefix.h"
-#include "../mac/include/rt3_ev_nova.h"
+#include "ce.h"
+#include "rt3_ev_nova.h"
 /* this file's copies of the static steps in rt3_ev_nova.h */
 // FUNCTION: EVNOVA 0x0044aa10 RegScramA
 // FUNCTION: EVNOVA 0x0044aa20 RegScramB
@@ -34,96 +41,56 @@
 // FUNCTION: EVNOVA 0x0044aa50 RegScramD
 // FUNCTION: EVNOVA 0x0044aa60 RegScramE
 
-#if TARGET_OS_MAC
-#include "../mac/include/macengine.h"
-#else
-/* the port keeps no retained-window state */
-#define SetRetainedWindow(window, retained) ((void)(window))
-#endif
+#define kAfterburnerSpeed    1.8
+#define kAfterburnerThrust   2.75
+#define kTargetExpandStart   256.0f  /* the brackets close in on a new target from here */
+#define kDockPermissionRange 250     /* pixels, on each axis */
+#define kLandRangeScale      1.75    /* times the stellar's width */
+#define kNoSpriteLandRange   75
 
-#define kAfterburnerSpeed   1.8
-#define kAfterburnerThrust  2.75
-#define kTargetExpandStart  256.0f  /* the brackets close in on a new target from here */
-#define kDockPermissionRange 250    /* pixels, on each axis */
-#define kLandRangeScale     1.75    /* times the stellar's width */
-#define kNoSpriteLandRange  75
-
-/* keys HandlePlayer reads by code: win scan codes, mac virtual key codes */
-#if TARGET_OS_MAC
-#define kScanExploreCheat   MacKey(0x51)
-#define kScanAttackCheat    MacKey(0x4b)
-#define kScanWarpCheat      MacKey(0x41)
-#define kScanSpawnCheat     MacKey(0x61)
-#define kScanFleetCheat     SC_LEFTALT
-#define kScanKillCheat      MacKey(0x62)
-#if NOVA_VER <= 10010
-#define kScanKillCheat2     MacKey(0x47)
-#else
-#define kScanKillCheat2     MacKey(0x33)
-#endif
-#define kScanArmorCheat     MacKey(0x64)
-#define kScanDamageCheat    MacKey(0x65)
-#define kScanCheatsOff      MacKey(0x69)
-#define kScanInfoCheat      MacKey(0x6d)
-#else
+/* the cheat keys, by scan code */
 #define kScanExploreCheat   0x72
-#define kScanAttackCheat    0x6c
-#define kScanWarpCheat      0x53
-#define kScanSpawnCheat     0x40
-#define kScanFleetCheat     0x30
-#define kScanKillCheat      0x41
-#define kScanKillCheat2     0x45
 #define kScanArmorCheat     0x42
 #define kScanDamageCheat    0x43
-#define kScanCheatsOff      0x6d
-#endif
 
 Boolean warpSoundDone;
-NOVA_STATIC Boolean playerTurnedThisFrame;
+Boolean playerTurnedThisFrame;
 Boolean dontMovePlayerAfterLanding;
-#if NOVA_VER > 10004
 Boolean abOn;
-#endif
 short newbieFlag;
 float sabotageCounter;
-#if NOVA_VER > 10006
 int32_t bankCounter;
-#endif
-NOVA_STATIC Boolean dockLand;
-NOVA_STATIC Boolean dockTryFlag;
-NOVA_STATIC Boolean boardTryFlag;
-NOVA_STATIC FloatPoint wrapDelta;
-NOVA_STATIC Boolean lastJumpDistOk;
-NOVA_STATIC Boolean ackCommFlag;
-NOVA_STATIC Boolean navModeSelectFlag;
-NOVA_STATIC Boolean navTargetSelectFlag;
-NOVA_STATIC Boolean navDefaultSelectFlag;
-NOVA_STATIC Boolean helpKeyFlag;
-NOVA_STATIC Boolean cloakFlag;
-NOVA_STATIC Boolean fighterCommandFlag;
-NOVA_STATIC Boolean weapModeSelectFlag;
-NOVA_STATIC Boolean weapTargetSelectFlag;
-NOVA_STATIC Boolean weapDefaultSelectFlag;
-NOVA_STATIC Boolean playerInfoFlag;
-NOVA_STATIC Boolean mapTryFlag;
-NOVA_STATIC Boolean jumpTryFlag;
-NOVA_STATIC Boolean weapSelectFlag;
-NOVA_STATIC Boolean spawnShipFlag;
-NOVA_STATIC Boolean weapCloseTargFlag;
-NOVA_STATIC Boolean missionInfoFlag;
-NOVA_STATIC Boolean commTryFlag;
-#if NOVA_VER > 10000
-NOVA_STATIC Boolean mapZoomFlag;
-#endif
-NOVA_STATIC Boolean framerateFlag;
-NOVA_STATIC Boolean escortMenuFlag;
-NOVA_STATIC Boolean escortGroupFlag[kEscortTypes + 1];
-NOVA_STATIC Boolean escortCommandFlag[kEscortOrderKeys];
+Boolean dockLand;
+Boolean dockTryFlag;
+Boolean boardTryFlag;
+FloatPoint wrapDelta; /* 0x007cab2c */
+Boolean lastJumpDistOk;
+Boolean ackCommFlag;
+Boolean navModeSelectFlag;
+Boolean navTargetSelectFlag;
+Boolean navDefaultSelectFlag;
+Boolean helpKeyFlag;
+Boolean cloakFlag;
+Boolean fighterCommandFlag;
+Boolean weapModeSelectFlag;
+Boolean weapTargetSelectFlag;
+Boolean weapDefaultSelectFlag;
+Boolean playerInfoFlag;
+Boolean mapTryFlag;
+Boolean jumpTryFlag;
+Boolean weapSelectFlag;
+Boolean spawnShipFlag;
+Boolean weapCloseTargFlag;
+Boolean missionInfoFlag;
+Boolean commTryFlag;
+Boolean mapZoomFlag;
+Boolean framerateFlag;
+Boolean escortMenuFlag;
+Boolean escortGroupFlag[kEscortTypes + 1];
+Boolean escortCommandFlag[kEscortOrderKeys];
 Boolean pauseKeyFlag;
 short selEscortGroup;
-NOVA_STATIC short lastEscortCount;
-
-EXTERN_C_BEGIN
+short lastEscortCount;
 
 #define kEscapePodDesc        13999
 #define kMaxCredits           1610612735 /* 0x5fffffff */
@@ -133,7 +100,7 @@ EXTERN_C_BEGIN
     { \
         GetIndString(msg, kGameStrList, string); \
         if (pstrcmp(msg, (unsigned char *)commMsg) == 0) \
-            DisplayCommLiteral("", 1, 0, kCommTextSize, &rgbWhite, 0, 0); \
+            DisplayComm((char *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0); \
     }
 
 /* joins a Pascal string to the C string in msg, by way of name */
@@ -144,23 +111,14 @@ EXTERN_C_BEGIN
         strcat((char *)msg, (char *)name); \
     }
 
-#if TARGET_OS_MAC
-#define AppendKeyName(code) \
-    { \
-        GetIndString(name, kKeyNameStrList, code + 1); \
-        PtoCstr(name); \
-        strcat((char *)msg, (char *)name); \
-    }
-#else
 #define AppendKeyName(code) \
     { \
         KeyboardScanCodeToString((char *)name, sizeof(name), code); \
         strcat((char *)msg, (char *)name); \
     }
-#endif
 
-#define kNavNearest 16 /* behind the presets */
-#define kBeyondSafeRangeSq 2000000.0
+#define kNavNearest         16          /* behind the presets */
+#define kBeyondSafeRangeSq  2000000.0
 #define kNothingHereRangeSq 10000000.0
 
 /* "Your .. has exploded" */
@@ -177,7 +135,6 @@ EXTERN_C_BEGIN
 
 /* one frame of the player's ship: keys, clicks, movement, weapons, jumps */
 // FUNCTION: EVNOVA 0x0044aa70
-// MAC: _HandlePlayer i386 0x00068390 ppc 0x00070b28
 void HandlePlayer(ShipObj *player)
 {
     short fuelCap;
@@ -205,9 +162,6 @@ void HandlePlayer(ShipObj *player)
     float speed;
     float oldHeading;
     Boolean linked[kNavSlots];
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Rect *portRect;
-#endif
     Boolean canJump;
     short dir;
     short val;
@@ -218,64 +172,25 @@ void HandlePlayer(ShipObj *player)
     Boolean seesCloaked;
     Boolean disabled;
     Boolean dying;
-#if NOVA_VER <= 10004
-    Boolean abOn;
-#endif
     Boolean destructing;
     Boolean routeDone;
     Boolean hasEscorts;
 
-#if NOVA_VER > 10000
     quickKeyCheckResult = 0;
-#endif
-#if NOVA_VER <= 10000
-    if (settings.windowed == 0 && ignoreKeys == 0) {
-#else
     if (settings.windowed == 0 && settings.noHyperGamma == 0 && ignoreKeys == 0) {
-#endif
         if (player->jumpTimer > 0.0f) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            if (hyperGamma < 0.0f)
-                hyperGamma = 0;
-            if (hyperGamma > 100.0f)
-#else
             if (hyperGamma < 0.0)
                 hyperGamma = 0;
             if (hyperGamma > 100.0)
-#endif
                 hyperGamma = 100.0f;
-#if NOVA_VER > 10010
-            if (!screenFaded && hyperGamma > 0.0)
-                FadeWhiteIn();
-#else
             OnTheFlyWhiteFade(hyperGamma);
-#endif
         } else if (hyperGamma >= 0.0) {
             hyperGamma = -1.0f;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-#if TARGET_API_MAC_CARBON
-            SetGamma(gScreenRef, &gOrigGamma);
-#else
-            GammaFadeTo(kMainScreen, 100, 0);
-#endif
-#elif TARGET_OS_MAC
-            FadeWhiteOut();
-#else
             FadeGammaTo(100, 0);
-#endif
         }
     }
-#if NOVA_VER <= 10001
-    if (cheatsActive) {
-        if (player->shield <= 0.0f)
-            player->shield = 1.0f;
-    } else {
-        gameFrozen = 0;
-    }
-#else
     if (cheatsActive == 0)
         gameFrozen = 0;
-#endif
 
     /* held by a tractor beam: takes on the speed of that ship */
     if (player->tractorShip != -1) {
@@ -287,11 +202,7 @@ void HandlePlayer(ShipObj *player)
                 player->tractorTick = 0;
             }
         }
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        speed = ShipAccelRate(shipData) * 0.25f;
-#else
         speed = ShipAccelRate(shipData) * 0.25;
-#endif
         if (player->tractorShip == player->index) {
             pos.x = 0.0f;
             pos.y = 0.0f;
@@ -344,13 +255,11 @@ void HandlePlayer(ShipObj *player)
                         for (j = 0; j < kOutfMods; j++) {
                             if (outfitSystem[i].modType[j] == kOutfModBomb
                                     && outfitSystem[i].modVal[j] > 0) {
-                                SetRetainedWindow((WindowRef)gWind, false);
                                 HideCursorSprite();
                                 RefreshSAT();
                                 ShowTheCursor();
                                 LoadDescription(textShowString, outfitSystem[i].modVal[j]);
                                 ShowTextDialog(0, 0, 1);
-                                SetRetainedWindow((WindowRef)gWind, true);
                                 SetAllKeyCmdFlags();
                                 break;
                             }
@@ -373,11 +282,7 @@ void HandlePlayer(ShipObj *player)
     disabled = IsDisabled(player);
     if (disabled && player->jumpTimer > 0.0f) {
         speed = (ReadTick() - player->jumpTick) * shipClass[player->type].mobilityFactor
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-                / (WarpSoundDuration() * 0.01f);
-#else
                 / (WarpSoundDuration() * 0.01);
-#endif
         if (shipClass[player->type].mobilityFactor != 0)
             speed -= 35.0 / shipClass[player->type].mobilityFactor;
         if (speed > 0.0) {
@@ -447,49 +352,37 @@ void HandlePlayer(ShipObj *player)
             ClearParticles(0);
             SWHideAllSprites(gSpriteWorld);
             SWSetPortToWindow(gSpriteWorld);
-            ForeColor(blackColor);
-            PaintRect(GetCWindowPortRect((WindowRef)gWind));
+            RGBForeColor(blackColor);
+            PaintRect(GetCWindowPortRect(gWind));
             FadeScreenIn();
             ShowTheCursor();
-            SetRetainedWindow((WindowRef)gWind, false);
             SWSetPortToWindow(gSpriteWorld);
-            ForeColor(blackColor);
-            PaintRect(GetCWindowPortRect((WindowRef)gWind));
+            RGBForeColor(blackColor);
+            PaintRect(GetCWindowPortRect(gWind));
             ShowTheCursor();
             LoadDescription(textShowString, kEscapePodDesc);
             ShowTextDialog(0, 0, 1);
-            SetRetainedWindow((WindowRef)gWind, true);
             SWSetPortToWindow(gSpriteWorld);
-            ForeColor(blackColor);
-            PaintRect(GetCWindowPortRect((WindowRef)gWind));
+            RGBForeColor(blackColor);
+            PaintRect(GetCWindowPortRect(gWind));
             FadeScreenOut();
             for (i = 0; i < kMaxActiveMissions; i++) {
                 if (currentMissionObjectives[i].active) {
-#if NOVA_VER > 10001
                     AbortMission(i, 1);
-#elif NOVA_VER > 10000
-                    AbortMission(i, 0);
-#else
-                    AbortMission(i);
-#endif
                     currentMissionObjectives[i].active = 0;
                 }
             }
             n = player->curSystem;
             ResetPlayer(0);
-#if NOVA_VER > 10000
             EvalMissionBitSetString(shipClass[shipData->type].onPurchase);
-#endif
             DeleteAllComputerShips(1, 1);
             val = EscapeStellarSearch(n);
             if (val == -1)
                 player->curSystem = 0;
             else
                 player->curSystem = stellarData[val].system;
-#if NOVA_VER > 10000
             mapScroll.h = systemData[player->curSystem].pos.h;
             mapScroll.v = systemData[player->curSystem].pos.v;
-#endif
             for (i = 0; i < kMaxWeapTypes; i++) {
                 player->weap[0].count = 0; /* BUG: clears weap[0] every pass, not weap[i] */
                 player->weap[0].ammo = 0;
@@ -528,14 +421,12 @@ void HandlePlayer(ShipObj *player)
                 strcat((char *)shipName, (char *)msg);
             }
             CtoPstr((char *)shipName);
-            ForeColor(blackColor);
-            PaintRect(GetCWindowPortRect((WindowRef)gWind));
+            RGBForeColor(blackColor);
+            PaintRect(GetCWindowPortRect(gWind));
             SetSystemBackgroundColor();
             PaintRect(&gSpriteWorld->windowFrameP->frameRect);
-            ForeColor(blackColor);
-#if NOVA_VER > 10001
+            RGBForeColor(blackColor);
             RefreshSAT();
-#endif
             RedrawStatus(1);
             RedrawComm(0);
             statusRedraw[kRedrawTarg] = statusRedraw[kRedrawNav] = statusRedraw[kRedrawWeap] =
@@ -575,7 +466,6 @@ void HandlePlayer(ShipObj *player)
                     player->armor = -1.0f;
                     player->shield = -1.0f;
                     player->jumpTimer = -1.0f;
-#if NOVA_VER > 10000
                     msg[0] = 0;
                     for (i = 0; i < kMaxOutfits; i++) {
                         if (shipSystems[i] > 0) {
@@ -594,7 +484,6 @@ void HandlePlayer(ShipObj *player)
                         if (msg[0])
                             break;
                     }
-#endif
                     if (ST_IsSoundPlaying(warpUpSnd[0])) {
                         ST_HaltSound(warpUpSnd[0]);
                         warpSoundDone = 0;
@@ -603,24 +492,13 @@ void HandlePlayer(ShipObj *player)
                         ST_HaltSound(warpUpSnd[1]);
                         warpSoundDone = 0;
                     }
-#if NOVA_VER <= 10000
-                    if (leetMode) {
-                        DisplayComm((char *)"\pSomeone set up us the bomb!", kCommFramesLong, 0,
-                                    kCommTextSize, &rgbWhite, 0, 0);
-                    } else {
-                        GetIndString(msg, kGameStrList, kStrBombExploded);
-                        DisplayComm((char *)msg, kCommFramesLong, 0,
-                                    kCommTextSize, &rgbWhite, 0, 0);
-                    }
-#else
                     if (!msg[0]) {
                         if (leetMode)
-                            CopyLiteral(msg, "Someone set up us the bomb!");
+                            pstrcpy(msg, "\pSomeone set up us the bomb!");
                         else
                             GetIndString(msg, kGameStrList, kStrBombExploded);
                     }
                     DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
-#endif
                 } else {
                     for (i = 0; i < kMaxOutfits; i++) {
                         if (shipSystems[i] > 0) {
@@ -751,7 +629,7 @@ void HandlePlayer(ShipObj *player)
             if (QuickKeyCheck(keyPrefs.navPreset[i]))
                 j = i;
         }
-        if (QuickKeyCheck(SC_F5) || (CmdKeyQuick() && QuickKeyCheck(SC_5)))
+        if (QuickKeyCheck(SC_F5) || (AltKeyQuick() && QuickKeyCheck(SC_5)))
             j = kNavNearest;
         if (j != -1) {
             keyPressedThisFrame = 1;
@@ -806,20 +684,8 @@ void HandlePlayer(ShipObj *player)
             n = player->targetShip;
             SWSetPortToWindow(gSpriteWorld);
             GetGlobalMouse(&pt);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            portRect = GetCWindowPortRect((WindowRef)gWind);
-            box.right = portRect->right - kStatusBarWidth;
-            box.top = portRect->top;
-            box.bottom = portRect->bottom;
-            box.left = portRect->left;
-#else
-            box = *GetCWindowPortRect((WindowRef)gWind);
-#ifdef CEFIX /* F14.02 */
-            box.right -= ceStatusBarWidth;
-#else
-            box.right -= kStatusBarWidth;
-#endif
-#endif
+            box = *GetCWindowPortRect(gWind);
+            box.right -= ceStatusBarWidth; /* F14.02 */
             if (escortMenuOnscreen > 0 && PtInRectPoint(pt, &escortMenuRect)) {
                 for (i = 0; i < kEscortTypes + 1; i++) {
                     hit.left = escortMenuRect.left + kEscortMenuBarInset;
@@ -845,9 +711,7 @@ void HandlePlayer(ShipObj *player)
                     player->targetStellar = -1;
                     statusRedraw[kRedrawNav] = 1;
                     ShowFloatingMap();
-#if NOVA_VER > 10000
                     PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
-#endif
                 } else {
                     for (i = 0; i < kNavSlots; i++) {
                         if (systemData[player->curSystem].links[i] != -1
@@ -857,32 +721,24 @@ void HandlePlayer(ShipObj *player)
                                 (floatingMapRect.left + floatingMapRect.right) / 2
                                 + (systemData[systemData[player->curSystem].links[i]].pos.h
                                    - systemData[player->curSystem].pos.h)
-#if NOVA_VER > 10000
                                   / floatingMapZoom
-#endif
                                 ;
                             hit.top = hit.bottom =
                                 (floatingMapRect.top + floatingMapRect.bottom) / 2
                                 + (systemData[systemData[player->curSystem].links[i]].pos.v
                                    - systemData[player->curSystem].pos.v)
-#if NOVA_VER > 10000
                                   / floatingMapZoom
-#endif
                                 ;
-#if NOVA_VER > 10000
                             if (floatingMapZoom <= 0.5)
                                 InsetRect(&hit, -12, -12);
                             else
-#endif
                                 InsetRect(&hit, -8, -8);
                             if (PtInRectPoint(pt, &hit)) {
                                 player->targetStellar = i;
                                 player->navTargetKind = kNavTargetLink;
                                 statusRedraw[kRedrawNav] = 1;
                                 ShowFloatingMap();
-#if NOVA_VER > 10000
                                 PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
-#endif
                                 break;
                             }
                         }
@@ -970,14 +826,12 @@ void HandlePlayer(ShipObj *player)
                 && fadePending[0] == 0 && fadePending[1] == 0
                 && frameCounter >= 0) {
             PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
-            SetRetainedWindow((WindowRef)gWind, false);
             HideCursorSprite();
             RefreshSAT();
             ShowTheCursor();
             hypergateMapMode = 0;
             DoSystemMap();
             PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
-            SetRetainedWindow((WindowRef)gWind, true);
             SWSetPortToWindow(gSpriteWorld);
             RedrawStatus(1);
             RedrawComm(0);
@@ -1301,12 +1155,8 @@ void HandlePlayer(ShipObj *player)
                 }
             }
         } else if (!jumpTryFlag) {
-#if NOVA_VER <= 10000
-            if (newbieFlag <= kNewbieToldAll && !disabled) {
-#else
             if (newbieFlag <= kNewbieToldAll && !disabled
                     && newbieString[kNewbieSelectDestination][0] != 0) {
-#endif
                 if (player->navTargetKind != kNavTargetLink || player->targetStellar == -1) {
                     PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                     DisplayComm((char *)newbieString[kNewbieSelectDestination], kCommFramesLong, 0,
@@ -1355,23 +1205,13 @@ void HandlePlayer(ShipObj *player)
                 Accel(player->heading, ShipMaxSpeed(player), &player->vel);
             sys = systemData[player->curSystem].links[player->targetStellar];
             player->prevSystem = player->curSystem;
-#if NOVA_VER > 10000
             routeDone = 0;
-#endif
-#if NOVA_VER <= 10003
-            if (sys == hyperRoute[1]) {
-#else
             if (hyperRoute[1] != -1
                     && FindActiveCoLocatedSystem(sys)
                        == FindActiveCoLocatedSystem(hyperRoute[1])) {
-#endif
                 count = ShipJumpsPerJump(player);
                 if (count > 1) {
-#if NOVA_VER <= 10000
-                    for (i = 1; i <= count; i++) {
-#else
                     for (i = 1; i < count; i++) {
-#endif
                         sys = FindActiveCoLocatedSystem(hyperRoute[1]);
                         if (sys == -1)
                             break;
@@ -1381,9 +1221,7 @@ void HandlePlayer(ShipObj *player)
                         if (hyperRoute[1] == -1)
                             break;
                     }
-#if NOVA_VER > 10000
                     routeDone = 1;
-#endif
                 }
             }
             player->curSystem = sys;
@@ -1392,45 +1230,15 @@ void HandlePlayer(ShipObj *player)
             player->targetStellar = -1;
             player->targetShip = -1;
             player->fuel -= kHyperFuelUnitF;
-#if NOVA_VER > 10010
-            SWSetPortToWorkArea(gSpriteWorld);
-            ForeColor(whiteColor);
-            PaintRect(&gSpriteWorld->workFrameP->frameRect);
-            ForeColor(blackColor);
-            if (useLegacyRenderingPipeline) {
-                BlitPixieRectDrawProc(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP,
-                             &gSpriteWorld->workFrameP->frameRect,
-                             &gSpriteWorld->windowFrameP->frameRect);
-            } else {
-                SWSetPortToWindow(gSpriteWorld);
-                CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
-                         GetPortPixMapBits(gSpriteWorld->windowFrameP->framePort),
-                         &gSpriteWorld->workFrameP->frameRect,
-                         &gSpriteWorld->windowFrameP->frameRect, srcCopy, NULL);
-                QDFlushPortBuffer(gSpriteWorld->windowFrameP->framePort, NULL);
-            }
-#else
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-            SWSetPortToWorkArea(gSpriteWorld);
-            ForeColor(whiteColor);
-            PaintRect(&gSpriteWorld->workFrameP->frameRect);
-            ForeColor(blackColor);
-#else
             SWSetPortToWindow(gSpriteWorld);
-#ifdef CEFIX /* F22.01 */
-            CE_SetFlashColor(whiteColor);
-#else
-            ForeColor(whiteColor);
-#endif
+            CE_SetFlashColor(whiteColor); /* F22.01 */
             PaintRect(&gSpriteWorld->workFrameP->frameRect);
-            ForeColor(blackColor);
+            RGBForeColor(blackColor);
             ScreenEndScene();
             SWSetPortToWorkArea(gSpriteWorld);
-#endif
             BlitPixieRectDrawProc(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP,
                          &gSpriteWorld->workFrameP->frameRect,
                          &gSpriteWorld->windowFrameP->frameRect);
-#endif
             PropagateMissionBitEffects();
             if (systemData[shipData->curSystem].murk < 0)
                 ClearStarfield();
@@ -1486,9 +1294,7 @@ void HandlePlayer(ShipObj *player)
                 systemData[sys].exploreLevel = kSystemExplored;
             if (systemData[player->curSystem].exploreLevel < kSystemExplored)
                 systemData[player->curSystem].exploreLevel = kSystemExplored;
-#if NOVA_VER > 10003
             AutoSetExploration(player->curSystem, 0, 1);
-#endif
             player->jumpTimer = kJumpingIn;
             SetupShipsInSystem(player->curSystem, 0);
             SpawnBountyHunter();
@@ -1535,15 +1341,9 @@ void HandlePlayer(ShipObj *player)
                 CtoPstr((char *)msg);
                 DisplayComm((char *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
-#if NOVA_VER <= 10000
-            if (hyperRoute[1] != -1) {
-                n = FindActiveCoLocatedSystem(hyperRoute[1]);
-                if (n != shipData->curSystem) {
-#else
             if (hyperRoute[1] != -1 && !routeDone) {
                 n = FindActiveCoLocatedSystem(hyperRoute[1]);
                 if (n != FindActiveCoLocatedSystem(shipData->curSystem)) {
-#endif
                     for (i = 0; i < kMaxHyperRoute; i++)
                         hyperRoute[i] = -1;
                 }
@@ -1558,11 +1358,7 @@ void HandlePlayer(ShipObj *player)
             killAsteroids = 1;
             missionSoundID = -1;
             escortMenuOnscreen = 0;
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-            CreateAsteroids(0);
-#else
             CreateAsteroids();
-#endif
             ResetPlayerPrecalcedValues();
             if (shipClass[player->type].shanFlags & kShanUnfoldsWhenFiring) {
                 player->foldSet = shipClass[player->type].baseSets - 1;
@@ -1577,14 +1373,7 @@ void HandlePlayer(ShipObj *player)
             SWHideAllSprites(gSpriteWorld);
             HandleStellarSystemVisibility();
             PrepareAllSprites();
-#if NOVA_VER > 10010
-            if (useLegacyRenderingPipeline)
-                SWSetPortToWorkArea(gSpriteWorld);
-            else
-                SWSetPortToBackground(gSpriteWorld);
-#else
             SWSetPortToWorkArea(gSpriteWorld);
-#endif
             SetSystemBackgroundColor();
             PaintRect(&gSpriteWorld->backFrameP->frameRect);
             SWSetPortToWorkArea(gSpriteWorld);
@@ -1736,11 +1525,7 @@ void HandlePlayer(ShipObj *player)
         statusRedraw[kRedrawShield] = 1;
     }
     if (player->armor < ShipArmorCapacity(player) && !dying && !IsDisabled(player)
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            && playerRepairInhibit < 0.0f) {
-#else
             && playerRepairInhibit < 0.0) {
-#endif
         player->armor += ShipArmorRechargeRate(player) * gSpeedMult;
         statusRedraw[kRedrawShield] = 1;
     }
@@ -1761,14 +1546,8 @@ void HandlePlayer(ShipObj *player)
                 speed -= (doubleTime ? 1.5 : 1.0) * 35.0 / shipClass[player->type].mobilityFactor;
             }
             if (speed > 0.0) {
-#if NOVA_VER > 10000
                 if (settings.noHyperGamma == 0)
-#endif
-#if TARGET_API_MAC_CARBON
-                    hyperGamma = 5.0f * (speed - 55.0f);
-#else
                     hyperGamma = speed * 0.3 - 15.0;
-#endif
                 if (speed > 50.0f)
                     speed = 50.0f;
                 Accel(player->heading, speed * gSpeedMult, &player->pos);
@@ -1865,44 +1644,26 @@ void HandlePlayer(ShipObj *player)
         player->ionization = 0;
     }
 
-#if NOVA_VER <= 10000
-    if (shipClass[shipData->type].fuelRegen > 0
-            && (shipClass[shipData->type].flags & kShipFuelRegen)) {
-        player->fuel += 1.0 / shipClass[shipData->type].fuelRegen * gSpeedMult;
-        statusRedraw[kRedrawFuel] = 1;
-    }
-    n = player->fuel;
-    player->fuel += playerFuelGenRate * gSpeedMult;
-    if ((short)player->fuel != n)
-        statusRedraw[kRedrawFuel] = 1;
-#else
     if (ShipFuelGenRate(player, &speed)) {
         n = player->fuel;
         player->fuel += speed * gSpeedMult;
         if ((short)player->fuel != n)
             statusRedraw[kRedrawFuel] = 1;
     }
-#endif
     fuelCap = ShipFuelCapacity(player);
     if (player->fuel > fuelCap)
         player->fuel = fuelCap;
     if (player->fuel < 0.0f)
         player->fuel = 0;
 
-#ifdef CEFIX /* F21.01-02 */
-    if (CE_CheckDebugKeys(SC_F10) && cheatsActive) {
-#else
-    if (QuickKeyCheck(kScanExploreCheat) && cheatsActive) {
-#endif
+    if (CE_CheckDebugKeys(SC_F10) && cheatsActive) { /* F21.01-02 */
         PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
-#if NOVA_VER > 10003
         if (AltKeyQuick()) {
             for (i = 0; i < kMaxSystems; i++)
                 systemData[i].exploreLevel = kSystemUnexplored;
             for (i = 0; i < kMaxNebulae; i++)
                 nebulaData[i].explored = 0;
         } else
-#endif
         {
             for (i = 0; i < kMaxSystems; i++)
                 systemData[i].exploreLevel = kSystemLandedIn;
@@ -1932,12 +1693,7 @@ void HandlePlayer(ShipObj *player)
         else
             player->fuel = ShipFuelCapacity(player);
         player->shield = ShipShieldCapacity(player);
-#ifdef CEFIX /* F21.04 */
-        player->armor = ShipArmorCapacity(player);
-#else
-        /* BUG: the shield's capacity, not the armor's */
-        player->armor = ShipShieldCapacity(player);
-#endif
+        player->armor = ShipArmorCapacity(player); /* F21.04 */
         player->ionization = 0;
         player->ionColor = 0;
         player->deathTimer = -1.0f;
@@ -1946,15 +1702,6 @@ void HandlePlayer(ShipObj *player)
         shipSystems[60] = 1; /* Escape Pod */
         shipSystems[143] = 1; /* Asteroid Scoop */
         shipSystems[57] = 1; /* IFF Decoder */
-#if NOVA_VER <= 10000
-        shipSystems[207] = 1; /* Sigma Mount Reinforcement */
-#endif
-#if NOVA_VER > 10001 && NOVA_VER <= 10004
-        shipSystems[96] = 1; /* Winter Tempest */
-#endif
-#if NOVA_VER > 10002 && NOVA_VER <= 10004
-        shipSystems[147] = 1; /* Multi-Jumping Organ */
-#endif
         ActivateRank(&rankData[19]); /* hypergate access */
         SystemInfoToShipStats();
         statusRedraw[kRedrawFuel] = 1;
@@ -1963,13 +1710,8 @@ void HandlePlayer(ShipObj *player)
         ResetPlayerPrecalcedValues();
     }
 
-#ifdef CEFIX /* F21.03 */
-    if (cheatsActive && QuickKeyCheck(SC_F7) && player->targetShip != -1
+    if (cheatsActive && QuickKeyCheck(SC_F7) && player->targetShip != -1 /* F21.03 */
             && shipData[player->targetShip].active) {
-#else
-    if (cheatsActive && QuickKeyCheck(kScanAttackCheat) && player->targetShip != -1
-            && shipData[player->targetShip].active) {
-#endif
         if (AltKeyQuick())
             AIMakeShipLeave(&shipData[player->targetShip]);
         else
@@ -1983,7 +1725,7 @@ void HandlePlayer(ShipObj *player)
         if (!ackCommFlag) {
             ackCommFlag = 1;
             if (commCount > 0)
-                DisplayCommLiteral("", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
+                DisplayComm((char *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
             if (showFloatingMap > 0)
                 showFloatingMap = 0;
             if (escortMenuOnscreen > 0)
@@ -2176,11 +1918,7 @@ void HandlePlayer(ShipObj *player)
         static int32_t memFree;
         static Size grow;
 
-#ifdef CEFIX /* F21.05 */
-        if (QuickKeyCheck(SC_BACKSPACE)) {
-#else
-        if (QuickKeyCheck(kScanWarpCheat)) {
-#endif
+        if (QuickKeyCheck(SC_BACKSPACE)) { /* F21.05 */
             if (ST_IsSoundPlaying(warpUpSnd[0])) {
                 ST_HaltSound(warpUpSnd[0]);
                 WarpUpCallback(1, 0, NULL);
@@ -2190,74 +1928,19 @@ void HandlePlayer(ShipObj *player)
             }
         }
 
-#if TARGET_OS_MAC
-        if (QuickKeyCheck(keyPrefs.cheatSpare) || QuickKeyCheck(kScanInfoCheat)) {
-            memFree = MaxMem(&grow);
-            NumToString(memFree, msg);
-            PtoCstr(msg);
-            strcat((char *)msg, " bytes free, gSpeedMult = ");
-            NumToString(gSpeedMult * 100.0, name);
-            PtoCstr(name);
-            strcat((char *)msg, (char *)name);
-            strcat((char *)msg, "%, ");
-            strcat((char *)msg, "X:");
-            NumToString(shipData->pos.x, name);
-            PtoCstr(name);
-            strcat((char *)msg, (char *)name);
-            strcat((char *)msg, ", Y:");
-            NumToString(shipData->pos.y, name);
-            PtoCstr(name);
-            strcat((char *)msg, (char *)name);
-            CtoPstr((char *)msg);
-            DisplayComm((char *)msg, 60, 0, kCommTextSize, &rgbWhite, 0, 0);
-        }
-
-#endif
-#ifdef CEFIX /* F21.07 */
-        if (QuickKeyCheck(keyPrefs.cheatSpawn) || QuickKeyCheck(SC_KEYPADENTER)) {
-#else
-        if (QuickKeyCheck(keyPrefs.cheatSpawn) || QuickKeyCheck(kScanSpawnCheat)) {
-#endif
+        if (QuickKeyCheck(keyPrefs.cheatSpawn) || QuickKeyCheck(SC_KEYPADENTER)) { /* F21.07 */
             if (!spawnShipFlag) {
                 spawnShipFlag = 1;
                 if (AltKeyQuick()) {
                     if (CtrlKeyQuick()) {
-#if NOVA_VER > 10001
                         HyperSpawnFleet(player->curSystem, 6, -1, 1); /* Pirate Raiders */
-#else
-                        HyperSpawnFleet(player->curSystem, 6, 1);
-#endif
-#ifdef CEFIX /* F21.06 */
-                    } else if (QuickKeyCheck(SC_LEFTSHIFT)) {
-#elif !TARGET_OS_MAC && NOVA_VER <= 10006
-                    } else if (ShiftKeyQuick()) {
-#else
-                    } else if (QuickKeyCheck(kScanFleetCheat)) {
-#endif
-#if NOVA_VER > 10001
+                    } else if (QuickKeyCheck(SC_LEFTSHIFT)) { /* F21.06 */
                         HyperSpawnFleet(player->curSystem, 21, -1, 1); /* Rebels */
-#else
-                        HyperSpawnFleet(player->curSystem, 21, 1);
-#endif
                     } else {
-#if NOVA_VER > 10001
                         HyperSpawnFleet(player->curSystem, 1, -1, 1); /* Federation Carrier + Escorts */
-#else
-                        HyperSpawnFleet(player->curSystem, 1, 1);
-#endif
                     }
                 } else if (CtrlKeyQuick()) {
-#if NOVA_VER <= 10000
-                    player->targetShip = SpawnPerson(player->curSystem, 1, 53); /* Drifting Derelict */
-#elif NOVA_VER <= 10001
-                    player->targetShip = SpawnPerson(player->curSystem, 1, 512); /* Zero Wing */
-#elif NOVA_VER <= 10002
-                    player->targetShip = SpawnPerson(player->curSystem, 1, 27); /* Drifting Derelict */
-#elif NOVA_VER <= 10004
-                    player->targetShip = SpawnPerson(player->curSystem, 1, 315); /* Eamon Flannigan */
-#else
                     player->targetShip = SpawnPerson(player->curSystem, 1, 513); /* Hannah Chick */
-#endif
                 } else {
                     player->targetShip = HyperShipSpawn(player->curSystem);
                 }
@@ -2268,12 +1951,7 @@ void HandlePlayer(ShipObj *player)
             spawnShipFlag = 0;
         }
 
-#ifdef CEFIX /* F21.08-09 */
-        if (QuickKeyCheck(keyPrefs.cheatKill) && player->targetShip != -1) {
-#else
-        if ((QuickKeyCheck(keyPrefs.cheatKill) || QuickKeyCheck(kScanKillCheat)
-                || QuickKeyCheck(kScanKillCheat2)) && player->targetShip != -1) {
-#endif
+        if (QuickKeyCheck(keyPrefs.cheatKill) && player->targetShip != -1) { /* F21.08-09 */
             shipData[player->targetShip].active = 0;
             statusRedraw[kRedrawTarg] = 1;
             PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
@@ -2296,10 +1974,8 @@ void HandlePlayer(ShipObj *player)
                     shipData[player->targetShip].aiType = kAITypeEscort;
                     shipData[player->targetShip].sellOnLanding = 0;
                     shipData[player->targetShip].upgradeOnLanding = 0;
-#if NOVA_VER > 10000
                     shipData[player->targetShip].fuelRegenState = -1;
-#endif
-                    if (CmdKeyQuick())
+                    if (AltKeyQuick())
                         shipData[player->targetShip].hired = 1;
                     else
                         shipData[player->targetShip].hired = 0;
@@ -2345,21 +2021,12 @@ void HandlePlayer(ShipObj *player)
             } else if (player->targetShip != -1
                     && shipData[player->targetShip].armor > 0.0f) {
                 if (ShiftKeyQuick()
-#if NOVA_VER > 10000
                         && !ShipIsDerelict(&shipData[player->targetShip])
-#endif
                         ) {
                     SlapWithPenalty(shipData->curSystem,
                                     shipData[player->targetShip].govt, kCrimeKilling,
                                     shipData[player->targetShip].specialMission);
-#if NOVA_VER <= 10000
-                    /* BUG: tests with the player's own strength */
-                    if (playerKills + shipClass[player->type].strength > 0
-                            && playerKills + shipClass[player->type].strength < 32000)
-                        playerKills += shipClass[shipData[player->targetShip].type].strength;
-#else
                     AddToPlayerKills(shipClass[shipData[player->targetShip].type].strength);
-#endif
                 }
                 if (shipData[player->targetShip].aiType == kAITypeEscort
                         && shipClass[shipData[player->targetShip].type]
@@ -2444,11 +2111,7 @@ void HandlePlayer(ShipObj *player)
             statusRedraw[kRedrawCargo] = 1;
         }
 
-#ifdef CEFIX /* F21.10 */
-        if (QuickKeyCheck(SC_END)) {
-#else
-        if (QuickKeyCheck(kScanCheatsOff)) {
-#endif
+        if (QuickKeyCheck(SC_END)) { /* F21.10 */
             PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             cheatsActive = 0;
         }
@@ -2479,7 +2142,7 @@ void HandlePlayer(ShipObj *player)
                     ok = 1;
             }
         }
-        if ((CmdKeyQuick() && QuickKeyCheck(keyPrefs.eject)) || ok) {
+        if ((AltKeyQuick() && QuickKeyCheck(keyPrefs.eject)) || ok) {
             keyPressedThisFrame = 1;
             if (HasEscapePod(player)) {
                 n = GenericRandomShipSpawn(player->curSystem, 0);
@@ -2510,24 +2173,16 @@ void HandlePlayer(ShipObj *player)
                     statusRedraw[kRedrawFuel] = statusRedraw[kRedrawNav] =
                         statusRedraw[kRedrawTarg] = statusRedraw[kRedrawCargo] =
                         statusRedraw[kRedrawWeap] = 1;
-#if NOVA_VER > 10000
                     crashlog_mission_bit_set("retiring",
                         (char *)shipClass[shipData->type].name, 1,
                         shipData->type + kFirstResourceID,
                         shipClass[shipData->type].onRetire);
                     EvalMissionBitSetString(shipClass[shipData->type].onRetire);
-#endif
                     if (HasEscapeShip(player)) {
                         player->type = EscapeShipType(player);
-#if NOVA_VER <= 10001
-                        player->shield = shipClass[player->type].shield * (Rand(80) + 21) * 0.01;
-                        player->armor = shipClass[player->type].armor * (Rand(80) + 21) * 0.01;
-                        player->fuel = shipClass[player->type].fuel * (Rand(80) + 21) * 0.01;
-#else
                         player->shield = shipClass[player->type].shield * (Rand(30) + 50) * 0.01;
                         player->armor = shipClass[player->type].armor * (Rand(30) + 50) * 0.01;
                         player->fuel = shipClass[player->type].fuel * (Rand(30) + 50) * 0.01;
-#endif
                         player->escapePods = -1;
                         strcpy((char *)msg, "");
                         StrcatIndCString((char *)msg, kGameStrList, kStrEscapingIn);
@@ -2658,13 +2313,9 @@ void HandlePlayer(ShipObj *player)
     }
 
     /* keys: jettison, self-destruct, dialogs, cloak */
-    if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.jettison)) {
+    if (AltKeyQuick() && QuickKeyCheck(keyPrefs.jettison)) {
         keyPressedThisFrame = 1;
-#if TARGET_OS_MAC
-        if (AltKeyQuick())
-#else
         if (ShiftKeyQuick())
-#endif
             JettisonCargo(0);
         else
             JettisonCargo(1);
@@ -2672,7 +2323,7 @@ void HandlePlayer(ShipObj *player)
         ResetPlayerPrecalcedValues();
     }
 
-    if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct) && destructCount < 0.0f && !dying) {
+    if (AltKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct) && destructCount < 0.0f && !dying) {
         keyPressedThisFrame = 1;
         PlaySound(beepSnd[kBeepDenied], 15, gSoundVolume, gSoundVolume);
         strcpy((char *)msg, "");
@@ -2681,26 +2332,16 @@ void HandlePlayer(ShipObj *player)
         StrcatIndCString((char *)msg, kGameStrList, kStrSequenceInitiated);
         CtoPstr((char *)msg);
         DisplayComm((char *)msg, 40, 0, kCommTextSize, &rgbWhite, 0, 0);
-#if NOVA_VER <= 10000
-        destructCount = 330.0f;
-#else
         destructCount = 150.0f;
-#endif
     }
 
     if (destructCount > 0.0f) {
-#if NOVA_VER > 10000
-        if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct))
-#endif
+        if (AltKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct))
         {
             destructing = 1;
             if (destructCount >= 1.0)
                 destructCount -= gSpeedMult;
-#if NOVA_VER <= 10000
-            if ((short)destructCount % 30 == 0 && destructCount <= 300.0f) {
-#else
             if ((short)destructCount % 30 == 0 && destructCount <= 120.0f) {
-#endif
                 strcpy((char *)msg, (char *)"");
                 StrcatIndCString((char *)msg, kGameStrList, kStrSelfDestruct);
                 strcat((char *)msg, " ");
@@ -2720,7 +2361,6 @@ void HandlePlayer(ShipObj *player)
                 DisplayComm((char *)msg, 70, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
         }
-#if NOVA_VER > 10000
         else {
             PlaySound(beepSnd[kBeepAttention], 15, gSoundVolume, gSoundVolume);
             strcpy((char *)msg, (char *)"");
@@ -2732,13 +2372,12 @@ void HandlePlayer(ShipObj *player)
             destructing = 1;
             destructCount = -1.0f;
         }
-#endif
     } else {
         destructing = 0;
     }
 
     if (destructCount <= 1.0f && destructing) {
-        if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct)) {
+        if (AltKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct)) {
             keyPressedThisFrame = 1;
             PlaySound(beepSnd[kBeepAttention], 15, gSoundVolume, gSoundVolume);
             GetIndString(msg, kGameStrList, kStrHaveANiceDay);
@@ -2751,16 +2390,6 @@ void HandlePlayer(ShipObj *player)
                 if (shipData[i].active && AIShipIsDockedWithShip(&shipData[i], player))
                     shipData[i].armor = -1.0f;
             }
-#if NOVA_VER <= 10000
-        } else {
-            PlaySound(beepSnd[kBeepAttention], 15, gSoundVolume, gSoundVolume);
-            strcpy((char *)msg, "");
-            StrcatIndCString((char *)msg, kGameStrList, kStrSelfDestruct);
-            strcat((char *)msg, " ");
-            StrcatIndCString((char *)msg, kGameStrList, kStrSequenceCancelled);
-            CtoPstr((char *)msg);
-            DisplayComm((char *)msg, 40, 0, kCommTextSize, &rgbWhite, 0, 0);
-#endif
         }
         destructCount = -1.0f;
     }
@@ -2771,7 +2400,6 @@ void HandlePlayer(ShipObj *player)
             playerInfoFlag = 1;
             if (player->jumpTimer <= 0.0f && player->escapePods <= 0
                     && frameCounter >= 0 && !dying) {
-                SetRetainedWindow((WindowRef)gWind, false);
                 HideCursorSprite();
                 RefreshSAT();
                 ShowTheCursor();
@@ -2779,7 +2407,6 @@ void HandlePlayer(ShipObj *player)
                 gSpeedMult = 0;
                 RedrawStatus(1);
                 RedrawComm(0);
-                SetRetainedWindow((WindowRef)gWind, true);
                 SetAllKeyCmdFlags();
             } else {
                 PlaySound(beepSnd[kBeepDenied], 5, gSoundVolume, gSoundVolume);
@@ -2812,13 +2439,11 @@ void HandlePlayer(ShipObj *player)
                     n++;
             }
             if (n > 0) {
-                SetRetainedWindow((WindowRef)gWind, false);
                 HideCursorSprite();
                 RefreshSAT();
                 ShowTheCursor();
                 DoMissionInfoDialog();
                 gSpeedMult = 0;
-                SetRetainedWindow((WindowRef)gWind, true);
                 RedrawStatus(1);
                 RedrawComm(0);
                 SetAllKeyCmdFlags();
@@ -2861,13 +2486,11 @@ void HandlePlayer(ShipObj *player)
             if (player->fuel <= 0.0f)
                 player->fuel = 0;
         }
-#if NOVA_VER > 10001
         if (CloakZeroesShields(player)) {
             player->shield = 0;
             if (frameCounter % 10 == 0)
                 statusRedraw[kRedrawShield] = 1;
         } else
-#endif
         {
             n = CloakShieldUsage(player);
             if (n > 0 && player->shield >= n) {
@@ -2909,12 +2532,8 @@ void HandlePlayer(ShipObj *player)
     if (newbieFlag < kNewbieToldAll && frameCounter % 60 == 0) {
         origin.x = origin.y = 0;
         dist = FloatAbs(XYFloatSquaredDist(&player->pos, &origin));
-#if NOVA_VER <= 10000
-        if (newbieFlag == kNewbieNotWelcomed) {
-#else
         if (newbieFlag == kNewbieNotWelcomed && newbieString[kNewbieWelcomeDockAt][0]
                 && newbieString[kNewbieWelcomeLandOn][0]) {
-#endif
             n = FindNearestStellar(shipData);
             if (n != -1) {
                 PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
@@ -2934,20 +2553,12 @@ void HandlePlayer(ShipObj *player)
             }
             newbieFlag = kNewbieWelcomed;
         }
-#if NOVA_VER <= 10000
-        if (newbieFlag == kNewbieTakenOff) {
-#else
         if (newbieFlag == kNewbieTakenOff && newbieString[kNewbieNowHyperspace][0]) {
-#endif
             n = FindNearestStellar(shipData);
             if (n != -1) {
                 PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-                PStr2CStr((char *)msg, newbieString[kNewbieNowHyperspace]);
-#else
                 pstrcpy(msg, newbieString[kNewbieNowHyperspace]);
                 PtoCstr(msg);
-#endif
                 AppendKeyName(keyPrefs.map);
                 AppendPString(newbieString[kNewbieAccessMap]);
                 AppendKeyName(keyPrefs.jump);
@@ -2958,22 +2569,14 @@ void HandlePlayer(ShipObj *player)
             newbieFlag = kNewbieToldToJump;
         }
         if (dist > kBeyondSafeRangeSq && newbieFlag <= kNewbieToldToJump) {
-#if NOVA_VER <= 10000
-            if (!disabled) {
-#else
             if (!disabled && newbieString[kNewbieBeyondSafeRange][0]) {
-#endif
                 PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
                 DisplayComm((char *)newbieString[kNewbieBeyondSafeRange], kCommFramesNewbie, 0,
                             kCommTextSize, &rgbWhite, 0, 0);
                 newbieFlag = kNewbieToldRange;
             }
         } else if (dist > kNothingHereRangeSq && newbieFlag == kNewbieToldRange) {
-#if NOVA_VER <= 10000
-            if (!disabled) {
-#else
             if (!disabled && newbieString[kNewbieNothingHere][0]) {
-#endif
                 PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
                 DisplayComm((char *)newbieString[kNewbieNothingHere], kCommFramesNewbie, 0,
                             kCommTextSize, &rgbWhite, 0, 0);
@@ -2998,13 +2601,8 @@ void HandlePlayer(ShipObj *player)
     if (player->heading != oldHeading)
         playerTurnedThisFrame = 1;
 
-#if NOVA_VER > 10000
     if (showFloatingMap > 0 && !quickKeyCheckResult
-#if TARGET_OS_MAC
-            && !ShiftKeyQuick() && !AltKeyQuick() && !CtrlKeyQuick() && !CmdKeyQuick()) {
-#else
             && !ShiftKeyQuick() && !CtrlKeyQuick() && !AltKeyQuick()) {
-#endif
         if ((QuickKeyCheck(SC_MINUS) || QuickKeyCheck(SC_KEYPADMINUS)) && !mapZoomFlag
                 && floatingMapZoom < 2.0) {
             floatingMapZoom *= 1.333333;
@@ -3025,20 +2623,14 @@ void HandlePlayer(ShipObj *player)
         else
             mapZoomFlag = 0;
     }
-#endif
 }
 
 /* hails the target ship or stellar */
 // FUNCTION: EVNOVA 0x00454910
-// MAC: _HandlePlayerCommunication i386 0x00061f48 ppc 0x00069e14
 void HandlePlayerCommunication(void)
 {
     ShipObj *me;
-#if NOVA_VER <= 10000
-    Boolean answer;
-#else
     short answer;
-#endif
     Str255 buf;
     short found;
     Boolean canHail;
@@ -3052,11 +2644,7 @@ void HandlePlayerCommunication(void)
         if (me->targetShip == -1 || AltKeyQuick()) {
             if (me->navTargetKind == kNavTargetStellar && me->targetStellar != -1) {
                 canLand = !(stellarData[me->targetStellar].flags & kSpobUninhabited);
-#if NOVA_VER <= 10000
-                if (!StellarIsNormalLandable(&stellarData[me->targetStellar]))
-#else
                 if (!StellarIsLandable(&stellarData[me->targetStellar]))
-#endif
                     canLand = 0;
                 if ((stellarData[me->targetStellar].flags2 & kSpobGateOrWormhole) != 0)
                     canLand = 0;
@@ -3065,12 +2653,10 @@ void HandlePlayerCommunication(void)
                     GetIndString(buf, kGameStrList, kStrNoResponse);
                     DisplayComm((char *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
                 } else {
-                    SetRetainedWindow((WindowRef)gWind, false);
                     HideCursorSprite();
                     RefreshSAT();
                     ShowTheCursor();
                     DoPlanetCommDialog(me->targetStellar);
-                    SetRetainedWindow((WindowRef)gWind, true);
                     SetAllKeyCmdFlags();
                 }
             } else {
@@ -3101,28 +2687,17 @@ void HandlePlayerCommunication(void)
                         if ((personData[shipData[me->targetShip].persType].flags & kPersOfferWhenBoarded) == 0) {
                             offeringFromShip = 1;
                             offeringShipIndex = me->targetShip;
-#if NOVA_VER <= 10004
-                            if (IsMissionAvailable(
-                                    personData[shipData[me->targetShip].persType].linkMission)) {
-#else
                             if (IsMissionAvailable(
                                     personData[shipData[me->targetShip].persType].linkMission, 1)) {
-#endif
                                 PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
-                                SetRetainedWindow((WindowRef)gWind, false);
                                 HideCursorSprite();
                                 RefreshSAT();
                                 ShowTheCursor();
                                 answer = OfferOneMission(
                                     personData[shipData[me->targetShip].persType].linkMission);
-                                SetRetainedWindow((WindowRef)gWind, true);
                                 SetAllKeyCmdFlags();
                                 RefreshSAT();
-#if NOVA_VER <= 10000
-                                if (answer) {
-#else
                                 if (answer == 1) {
-#endif
                                     if ((personData[shipData[me->targetShip].persType].flags
                                             & kPersDeactivateOnAccept) != 0)
                                         personData[shipData[me->targetShip].persType].loaded = 0;
@@ -3162,41 +2737,33 @@ void HandlePlayerCommunication(void)
                                     }
                                 }
                             } else {
-                                SetRetainedWindow((WindowRef)gWind, false);
                                 HideCursorSprite();
                                 RefreshSAT();
                                 ShowTheCursor();
                                 DoCommDialog(me->targetShip);
-                                SetRetainedWindow((WindowRef)gWind, true);
                                 SetAllKeyCmdFlags();
                             }
                             offeringFromShip = 0;
                             offeringShipIndex = me->targetShip;
                         } else {
-                            SetRetainedWindow((WindowRef)gWind, false);
                             HideCursorSprite();
                             RefreshSAT();
                             ShowTheCursor();
                             DoCommDialog(me->targetShip);
-                            SetRetainedWindow((WindowRef)gWind, true);
                             SetAllKeyCmdFlags();
                         }
                     } else {
-                        SetRetainedWindow((WindowRef)gWind, false);
                         HideCursorSprite();
                         RefreshSAT();
                         ShowTheCursor();
                         DoCommDialog(me->targetShip);
-                        SetRetainedWindow((WindowRef)gWind, true);
                         SetAllKeyCmdFlags();
                     }
                 } else {
-                    SetRetainedWindow((WindowRef)gWind, false);
                     HideCursorSprite();
                     RefreshSAT();
                     ShowTheCursor();
                     DoCommDialog(me->targetShip);
-                    SetRetainedWindow((WindowRef)gWind, true);
                     SetAllKeyCmdFlags();
                 }
                 RedrawStatus(1);
@@ -3221,14 +2788,9 @@ void HandlePlayerCommunication(void)
 }
 
 // FUNCTION: EVNOVA 0x00455150
-// MAC: _FirePlayerWeapon i386 0x00062702 ppc 0x0006a510
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-void FirePlayerWeapon(int w)
-#else
 void FirePlayerWeapon(short w)
-#endif
 {
-    CodeCheckFlag mismatch[kWeaponCodes];
+    char mismatch[kWeaponCodes];
     short i;
     Boolean soundOK;
     Boolean didFire;
@@ -3263,14 +2825,7 @@ void FirePlayerWeapon(short w)
 
     if (shipData->weap[w].reloadTimer <= 0.0f && shipData->jumpTimer == 0.0f) {
         fired = 0;
-#if NOVA_VER <= 10004
-        if (weaponStats[w].flags & kWeapFireSimultaneously)
-            n = shipData->weap[w].count;
-        else
-            n = 1;
-#else
         n = WeaponMaxSimultShots(shipData, w);
-#endif
         for (shot = 0; shot < n; shot++) {
             didFire = 0;
             if (!WeaponHasAmmo(shipData, w))
@@ -3349,27 +2904,9 @@ void FirePlayerWeapon(short w)
                 shipData->weapGlow = kFullGlow;
             if (weaponStats[w].ammoType == -1)
                 continue;
-#if NOVA_VER > 10004
             if (weaponStats[w].flags3 & kWeapAmmoAtBurstEnd)
                 continue;
-#endif
             if (weaponStats[w].ammoType >= 0) {
-#if NOVA_VER <= 10004
-                if (weaponStats[w].flags3 & kWeapAmmoAtBurstEnd)
-                    continue;
-                /* BUG: shot counts the loop, so one volley uses one round */
-                if (weaponStats[w].guidance == kGuidanceBay)
-                    shot = w;
-                else if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes)
-                    shot = weaponStats[w].ammoType;
-                else
-                    shot = -1;
-                if (shot != -1) {
-                    shipData->weap[shot].ammo--;
-                    if (shipData->weap[shot].ammo < 0)
-                        shipData->weap[shot].ammo = 0;
-                }
-#else
                 if (weaponStats[w].guidance == kGuidanceBay)
                     slot = w;
                 else if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes)
@@ -3381,7 +2918,6 @@ void FirePlayerWeapon(short w)
                     if (shipData->weap[slot].ammo < 0)
                         shipData->weap[slot].ammo = 0;
                 }
-#endif
                 statusRedraw[kRedrawWeap] = 1;
             } else if (weaponStats[w].ammoType <= -kWeapAmmoFuelBase) {
                 shipData->fuel -= (abs(weaponStats[w].ammoType) - kWeapAmmoFuelBase) * kFuelPerAmmoUnit;
@@ -3429,11 +2965,9 @@ void FirePlayerWeapon(short w)
                               shipClass[shipData->type].maxSpeed);
             }
 
-#if NOVA_VER > 10004
             if (weaponStats[w].flags & kWeapFireSimultaneously)
                 shipData->weap[w].reloadTimer = weaponStats[w].reload;
             else
-#endif
                 shipData->weap[w].reloadTimer = fired * (weaponStats[w].reload / (float)shipData->weap[w].count);
 
             if (weaponStats[w].flags3 & kWeapExclusive) {
@@ -3448,7 +2982,6 @@ void FirePlayerWeapon(short w)
             if (weaponStats[w].burstCount > 0) {
                 shipData->weap[w].burstCount++;
 
-#if NOVA_VER > 10004
                 if ((weaponStats[w].flags3 & kWeapAmmoAtBurstEnd)
                         && shipData->weap[w].burstCount
                             % weaponStats[w].burstCount == 0) {
@@ -3475,23 +3008,10 @@ void FirePlayerWeapon(short w)
                         }
                     }
                 }
-#endif
 
-#if NOVA_VER <= 10000
-                if (shipData->weap[w].burstCount >= weaponStats[w].burstCount) {
-#else
                 if (shipData->weap[w].burstCount >= WeaponBurstInterval(w, shipData->weap[w].count)) {
-#endif
                     shipData->weap[w].burstCount = 0;
                     shipData->weap[w].reloadTimer = weaponStats[w].burstReload;
-#if NOVA_VER <= 10004
-                    if (weaponStats[w].flags3 & kWeapAmmoAtBurstEnd) {
-                        if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes) {
-                            shipData->weap[weaponStats[w].ammoType].ammo--;
-                            statusRedraw[kRedrawWeap] = 1;
-                        }
-                    }
-#endif
                 }
             }
         }
@@ -3499,7 +3019,6 @@ void FirePlayerWeapon(short w)
 }
 
 // FUNCTION: EVNOVA 0x00455e10
-// MAC: _PlayerLandOnStellar i386 0x000631c4 ppc 0x0006b244
 void PlayerLandOnStellar(void)
 {
     ShipObj *ship;
@@ -3508,9 +3027,7 @@ void PlayerLandOnStellar(void)
 
     ship = shipData;
     playerIsLanded = 1;
-#if NOVA_VER > 10004
     dontMovePlayerAfterLanding = 0;
-#endif
     PreloadPortDialog(&stellarData[ship->targetStellar], ship->targetStellar);
     ShipStatsToSystemInfo();
     SWHideAllSprites(gSpriteWorld);
@@ -3518,7 +3035,6 @@ void PlayerLandOnStellar(void)
     EraseParticlesOffscreen(gSpriteWorld);
     SWUpdateSpriteWorld(gSpriteWorld, 1);
     UpdateParticlesInWindow(gSpriteWorld);
-    SetRetainedWindow((WindowRef)gWind, false);
     HideCursorSprite();
     RefreshSAT();
     RedrawStatus(1);
@@ -3547,20 +3063,16 @@ void PlayerLandOnStellar(void)
     SWSetPortToWindow(gSpriteWorld);
     RedrawStatus(1);
     ship->vel.x = ship->vel.y = 0;
-#if NOVA_VER > 10004
     if (!dontMovePlayerAfterLanding) {
-#endif
         if (ship->targetStellar != -1) {
             ship->pos.x = stellarData[ship->targetStellar].pos.h;
             ship->pos.y = stellarData[ship->targetStellar].pos.v;
         } else {
             ship->pos.x = ship->pos.y = 0;
         }
-#if NOVA_VER > 10004
     } else {
         dontMovePlayerAfterLanding = 0;
     }
-#endif
     ship->inertialessSpeed = 0;
     ship->vel.x = ship->vel.y = 0;
     ship->shield = ShipShieldCapacity(ship);
@@ -3572,9 +3084,7 @@ void PlayerLandOnStellar(void)
         systemData[sys].exploreLevel = kSystemLandedIn;
     if (systemData[ship->curSystem].exploreLevel < kSystemLandedIn)
         systemData[ship->curSystem].exploreLevel = kSystemLandedIn;
-#if NOVA_VER > 10003
     AutoSetExploration(ship->curSystem, 0, 2);
-#endif
     ExploreNebulaeFromSystem(ship->curSystem);
     for (i = 0; i < kMaxActiveMissions; i++) {
         if (currentMissionObjectives[i].active != 0) {
@@ -3586,11 +3096,10 @@ void PlayerLandOnStellar(void)
     }
     SavePilotFile(ship->targetStellar);
     ship->heading = Rand(kFullCircle);
-    SetRetainedWindow((WindowRef)gWind, true);
     SetAllKeyCmdFlags();
     playerIsLanded = 0;
     if (absquatulateStr[0] != 0) {
-        DisplayCommText((char *)absquatulateStr, 500, 0, kCommTextSize, &rgbWhite, 0, 0);
+        DisplayComm((char *)absquatulateStr, 500, 0, kCommTextSize, &rgbWhite, 0, 0);
         RedrawComm(1);
         absquatulateStr[0] = 0;
     } else if (newbieFlag > kNewbieToldAll) {
@@ -3628,12 +3137,7 @@ void PlayerLandOnStellar(void)
 }
 
 // FUNCTION: EVNOVA 0x00456480
-// MAC: _PlayerEnterHypergate i386 0x000637bf ppc 0x0006b87c
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-int PlayerEnterHypergate(void)
-#else
 short PlayerEnterHypergate(void)
-#endif
 {
     short i;
     short destStellar;
@@ -3652,19 +3156,13 @@ short PlayerEnterHypergate(void)
     if (linkCount == 0)
         return -1;
     ShowTheCursor();
-    SetRetainedWindow((WindowRef)gWind, false);
     HideCursorSprite();
     RefreshSAT();
     hypergateMapMode = 1;
-#if NOVA_VER > 10003
     hypergateMapModeStellar = dockTarget;
-#endif
     DoSystemMap();
     hypergateMapMode = 0;
-#if NOVA_VER > 10003
     hypergateMapModeStellar = -1;
-#endif
-    SetRetainedWindow((WindowRef)gWind, true);
     SetAllKeyCmdFlags();
     if (shipData->navTargetKind == kNavTargetGate && shipData->targetStellar != -1) {
         destSyst = -1;
@@ -3682,13 +3180,11 @@ short PlayerEnterHypergate(void)
             }
         }
         if (destSyst != -1) {
-            SetRetainedWindow((WindowRef)gWind, false);
             HideCursorSprite();
             RefreshSAT();
             if (!settings.noMovies)
                 /* BUG: targetStellar is a system here; dockTarget is meant: the wrong movie plays */
                 PlayQTMovieFromDesc(ship->targetStellar + kFirstResourceID);
-            SetRetainedWindow((WindowRef)gWind, true);
             SetAllKeyCmdFlags();
             ship->curSystem = destSyst;
             sys = FindFirstCoLocatedSystem(destSyst);
@@ -3709,47 +3205,15 @@ short PlayerEnterHypergate(void)
             ship->vel.x = ship->vel.y = 0;
             ship->inertialessSpeed = ShipMaxSpeed(ship) * 0.5;
             Accel(ship->heading, ship->inertialessSpeed, &ship->vel);
-#if NOVA_VER > 10010
-            SWSetPortToWorkArea(gSpriteWorld);
-            ForeColor(whiteColor);
-            PaintRect(&gSpriteWorld->workFrameP->frameRect);
-            ForeColor(blackColor);
-            if (useLegacyRenderingPipeline) {
-                BlitPixieRectDrawProc(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP,
-                             &gSpriteWorld->workFrameP->frameRect,
-                             &gSpriteWorld->windowFrameP->frameRect);
-            } else {
-                SWSetPortToWindow(gSpriteWorld);
-                CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
-                         GetPortPixMapBits(gSpriteWorld->windowFrameP->framePort),
-                         &gSpriteWorld->workFrameP->frameRect,
-                         &gSpriteWorld->windowFrameP->frameRect, srcCopy, NULL);
-                QDFlushPortBuffer(gSpriteWorld->windowFrameP->framePort, NULL);
-            }
-            if (!settings.windowed && !settings.noHyperGamma && !ignoreKeys)
-                FadeWhiteOut();
-#else
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-            SWSetPortToWorkArea(gSpriteWorld);
-            ForeColor(whiteColor);
-            PaintRect(&gSpriteWorld->workFrameP->frameRect);
-            ForeColor(blackColor);
-#else
             SWSetPortToWindow(gSpriteWorld);
-#ifdef CEFIX /* F22.02 */
-            CE_SetFlashColor(whiteColor);
-#else
-            ForeColor(whiteColor);
-#endif
+            CE_SetFlashColor(whiteColor); /* F22.02 */
             PaintRect(&gSpriteWorld->workFrameP->frameRect);
-            ForeColor(blackColor);
+            RGBForeColor(blackColor);
             ScreenEndScene();
             SWSetPortToWorkArea(gSpriteWorld);
-#endif
             BlitPixieRectDrawProc(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP,
                          &gSpriteWorld->workFrameP->frameRect,
                          &gSpriteWorld->windowFrameP->frameRect);
-#endif
             strcpy((char *)msg, "");
             StrcatIndCString((char *)msg, kGameStrList, kStrExitingHypergate);
             strcat((char *)msg, " ");
@@ -3825,12 +3289,7 @@ short PlayerEnterHypergate(void)
 
 /* he comes out of any other one */
 // FUNCTION: EVNOVA 0x00456ca0
-// MAC: _PlayerEnterWormhole i386 0x00064005 ppc 0x0006c064
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-int PlayerEnterWormhole(void)
-#else
 short PlayerEnterWormhole(void)
-#endif
 {
     short count;
     short i;
@@ -3847,7 +3306,6 @@ short PlayerEnterWormhole(void)
     destStellar = -1;
     if (StellarNumHyperLinks(&stellarData[dockTarget]) > 0) {
         do {
-#if NOVA_VER > 10004
             n = 0;
             for (i = 0; i < kSpobHyperLinks; i++) {
                 if (stellarData[dockTarget].hyperLinks[i] != -1) {
@@ -3866,7 +3324,6 @@ short PlayerEnterWormhole(void)
                 PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                 return -1;
             }
-#endif
             i = Rand(kSpobHyperLinks);
             /* BUG: takes a link to an inactive system too, which the count above leaves out */
             if (stellarData[dockTarget].hyperLinks[i] != -1) {
@@ -3882,9 +3339,7 @@ short PlayerEnterWormhole(void)
                 && stellarData[i].system != -1
                 && ship->curSystem != stellarData[i].system
                 && StellarNumHyperLinks(&stellarData[i]) == 0
-#if NOVA_VER > 10004
                 && FindActiveCoLocatedSystem(stellarData[i].system) != -1
-#endif
                 )
                 count++;
         }
@@ -3896,9 +3351,7 @@ short PlayerEnterWormhole(void)
                     && stellarData[i].system != -1
                     && ship->curSystem != stellarData[i].system) {
                     if (StellarNumHyperLinks(&stellarData[i]) == 0
-#if NOVA_VER > 10004
                         && FindActiveCoLocatedSystem(stellarData[i].system) != -1
-#endif
                         ) {
                         destStellar = i;
                         dest = stellarData[i].system;
@@ -3906,7 +3359,6 @@ short PlayerEnterWormhole(void)
                     break; /* BUG: a wormhole with links ends the search: the ship comes out where it went in */
                 }
             }
-#if NOVA_VER > 10004
         } else {
             strcpy((char *)msg, (char *)"");
             StrcatIndCString((char *)msg, kGameStrList, kStrShipIsUnableTo);
@@ -3916,18 +3368,15 @@ short PlayerEnterWormhole(void)
             DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
             PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
             return -1;
-#endif
         }
     }
     if (dest == -1) {
         dest = ship->curSystem;
         destStellar = dockTarget;
     }
-    SetRetainedWindow((WindowRef)gWind, false);
     if (!settings.noMovies)
         PlayQTMovieFromDesc(ship->targetStellar + kFirstResourceID);
     RefreshSAT();
-    SetRetainedWindow((WindowRef)gWind, true);
     SetAllKeyCmdFlags();
     ship->curSystem = dest;
     sys = FindFirstCoLocatedSystem(dest);
@@ -3947,16 +3396,10 @@ short PlayerEnterWormhole(void)
     ship->inertialessSpeed = ShipMaxSpeed(ship) * 0.5;
     Accel(ship->heading, ship->inertialessSpeed, &ship->vel);
     SWSetPortToWindow(gSpriteWorld);
-#ifdef CEFIX /* F22.03 */
-    CE_SetFlashColor(whiteColor);
-#else
-    ForeColor(whiteColor);
-#endif
+    CE_SetFlashColor(whiteColor); /* F22.03 */
     PaintRect(&gSpriteWorld->windRect);
-    ForeColor(blackColor);
-#if !TARGET_OS_MAC && NOVA_VER > 10006
+    RGBForeColor(blackColor);
     ScreenEndScene();
-#endif
     PlaySound(warpOutSnd, 50, gSoundVolume, gSoundVolume);
     strcpy((char *)msg, "");
     StrcatIndCString((char *)msg, kGameStrList, kStrThroughWormhole);
@@ -4012,7 +3455,6 @@ short PlayerEnterWormhole(void)
 
 /* asks the target stellar for permission, or lands if he has it and is near enough */
 // FUNCTION: EVNOVA 0x00457580
-// MAC: _HandlePlayerDockRequest i386 0x00066691 ppc 0x0006e890
 void HandlePlayerDockRequest(void)
 {
     short i;
@@ -4028,23 +3470,11 @@ void HandlePlayerDockRequest(void)
     ShipObj *ship = shipData;
     Boolean inhabited;
 
-#if !TARGET_OS_MAC || NOVA_VER > 10006 /* no registration check in the first mac versions */
-#if NOVA_VER > 10006 || NOVA_REV == 1
     RT3_CHECK_LICENSE_BLOCK2(k);
     if (k && TimerGetElapsedSeconds() > 1200)
-#if TARGET_OS_MAC
-        FT_FileDelete(-3, "EV Nova License");
-#else
         FT_FileDelete(-3, "EV Nova License.lcs");
-#endif
-#endif
-#endif
 
-#if NOVA_VER <= 10000
-    if (StellarIsNormalLandable(&stellarData[ship->targetStellar]) &&
-#else
     if (StellarIsLandable(&stellarData[ship->targetStellar]) &&
-#endif
         ship->curSystem == stellarData[ship->targetStellar].system &&
         stellarData[ship->targetStellar].loaded != 0) {
         if (stellarData[ship->targetStellar].landingFee > 0 && stellarData[ship->targetStellar].dominated == 0
@@ -4096,10 +3526,8 @@ void HandlePlayerDockRequest(void)
                         offeringFromShip = 0;
                         dockedPort = &stellarData[ship->targetStellar];
                         if (lastMissionStellar != ship->targetStellar || lastMissionStellar < 0) {
-#if NOVA_VER > 10000
                             for (k = 0; k < kMaxMissions; k++)
                                 missionRandom[k] = Rand(kDailyRollRange) + 1;
-#endif
                             RandomizeMissionData();
                         }
                         lastMissionStellar = ship->targetStellar;
@@ -4187,7 +3615,7 @@ void HandlePlayerDockRequest(void)
                             SWSetPortToBackground(gSpriteWorld);
                             SetSystemBackgroundColor();
                             PaintRect(&gSpriteWorld->windRect);
-                            ForeColor(blackColor);
+                            RGBForeColor(blackColor);
                             SWSetPortToWindow(gSpriteWorld);
                             SWFlagRectAsChanged(gSpriteWorld, &gSpriteWorld->windRect);
                             RedrawComm(1);
@@ -4466,7 +3894,6 @@ void HandlePlayerDockRequest(void)
 
 /* the answer to that request, once he has come near */
 // FUNCTION: EVNOVA 0x00459950
-// MAC: _HandlePlayerDockApproach i386 0x000647a6 ppc 0x0006c824
 void HandlePlayerDockApproach(void)
 {
     Boolean canDock;
@@ -4635,7 +4062,6 @@ void HandlePlayerDockApproach(void)
 }
 
 // FUNCTION: EVNOVA 0x0045a3d0
-// MAC: _HandlePlayerBoardAttempt i386 0x00065000 ppc 0x0006d078
 void HandlePlayerBoardAttempt(void)
 {
     Str255 msg;
@@ -4646,9 +4072,7 @@ void HandlePlayerBoardAttempt(void)
     Boolean skip;
     short k;
     short m;
-#if NOVA_VER > 10000
     short answer;
-#endif
 
     me = shipData;
     keyPressedThisFrame = 1;
@@ -4676,12 +4100,10 @@ void HandlePlayerBoardAttempt(void)
                             m = shipData[me->targetShip].specialMission;
                             if (currentMissionObjectives[m].active) {
                                 if (currentMissions[m].pickupMode == kPickupOnBoarding) {
-                                    SetRetainedWindow((WindowRef)gWind, false);
                                     HideCursorSprite();
                                     RefreshSAT();
                                     ShowTheCursor();
                                     canBoard = DoMissionCargoPickup(currentMissions[m].cargoType, currentMissions[m].cargoQty);
-                                    SetRetainedWindow((WindowRef)gWind, true);
                                     SetAllKeyCmdFlags();
                                     if (canBoard) {
                                         if (shipData[me->targetShip].specialMission != -1 &&
@@ -4720,11 +4142,7 @@ void HandlePlayerBoardAttempt(void)
                                     if (currentMissions[m].flags & kMissionTakesFuel) {
                                         pstrcpy(msg, shipClass[shipData[me->targetShip].type].name);
                                         PtoCstr(msg);
-#if NOVA_VER <= 10000
-                                        strcat((char *)msg, ": ");
-#else
                                         strcat((char *)msg, ":  ");
-#endif
                                         pstrcpy(pbuf, fuelString[kFuelTransferComplete]);
                                         PtoCstr(pbuf);
                                         strcat((char *)msg, (char *)pbuf);
@@ -4747,13 +4165,9 @@ void HandlePlayerBoardAttempt(void)
                                     shipData[me->targetShip].boarded = 1;
                                     AIShipBoardedByPlayer(&shipData[me->targetShip]);
                                     canBoard = 1;
-#if NOVA_VER <= 10001
-                                } /* BUG: canBoard is not set for the other goals */
-#else
                                 } else {
                                     canBoard = 1;
                                 }
-#endif
                             } else {
                                 canBoard = 1;
                             }
@@ -4765,12 +4179,6 @@ void HandlePlayerBoardAttempt(void)
                         }
 
                         if (canBoard) {
-#if NOVA_VER <= 10000
-                            if (!skip) {
-                                shipData[me->targetShip].boarded = 1;
-                                AIShipBoardedByPlayer(&shipData[me->targetShip]);
-                            }
-#endif
                             me->vel.x = shipData[me->targetShip].vel.x;
                             me->vel.y = shipData[me->targetShip].vel.y;
                             isCrime = 0;
@@ -4788,25 +4196,15 @@ void HandlePlayerBoardAttempt(void)
                                         if (personData[shipData[me->targetShip].persType].flags & kPersOfferWhenBoarded) {
                                             offeringFromShip = 1;
                                             offeringShipIndex = me->targetShip;
-#if NOVA_VER <= 10004
-                                            if (IsMissionAvailable(personData[shipData[me->targetShip].persType].linkMission)) {
-#else
                                             if (IsMissionAvailable(personData[shipData[me->targetShip].persType].linkMission,
                                                                    1)) {
-#endif
-                                                SetRetainedWindow((WindowRef)gWind, false);
                                                 HideCursorSprite();
                                                 RefreshSAT();
                                                 ShowTheCursor();
                                                 PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-#if NOVA_VER <= 10000
-                                                OfferOneMission(personData[shipData[me->targetShip].persType].linkMission);
-#else
                                                 answer = OfferOneMission(personData[shipData[me->targetShip].persType].linkMission);
                                                 if (answer != 1)
                                                     skip = 1;
-#endif
-                                                SetRetainedWindow((WindowRef)gWind, true);
                                                 SetAllKeyCmdFlags();
                                                 RefreshSAT();
                                                 if (personData[shipData[me->targetShip].persType].flags &
@@ -4814,11 +4212,9 @@ void HandlePlayerBoardAttempt(void)
                                                     personData[shipData[me->targetShip].persType].loaded = 0;
                                             } else {
                                                 PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                                                SetRetainedWindow((WindowRef)gWind, false);
                                                 HideCursorSprite();
                                                 RefreshSAT();
                                                 DoPlunderDialog();
-                                                SetRetainedWindow((WindowRef)gWind, true);
                                                 SetAllKeyCmdFlags();
                                             }
                                             offeringFromShip = 0;
@@ -4840,11 +4236,9 @@ void HandlePlayerBoardAttempt(void)
                                                 AIAddFighterToParent(&shipData[me->targetShip]);
                                             } else {
                                                 PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                                                SetRetainedWindow((WindowRef)gWind, false);
                                                 HideCursorSprite();
                                                 RefreshSAT();
                                                 DoPlunderDialog();
-                                                SetRetainedWindow((WindowRef)gWind, true);
                                                 SetAllKeyCmdFlags();
                                             }
                                         }
@@ -4865,21 +4259,15 @@ void HandlePlayerBoardAttempt(void)
                                         } else {
                                             DoGoodSamaritan(&shipData[me->targetShip], me);
                                             PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                                            SetRetainedWindow((WindowRef)gWind, false);
                                             HideCursorSprite();
                                             RefreshSAT();
                                             DoPlunderDialog();
-                                            SetRetainedWindow((WindowRef)gWind, true);
                                             SetAllKeyCmdFlags();
                                         }
                                     }
                                 } else {
-#if NOVA_VER <= 10002
-                                    if (shipData[me->targetShip].formerEscort >= kFormerHired) {
-#else
                                     if (shipData[me->targetShip].formerEscort >= kFormerHired
                                             && CanHireEscorts()) {
-#endif
                                         shipData[me->targetShip].aiType = kAITypeEscort;
                                         shipData[me->targetShip].parentShip = 0;
                                         shipData[me->targetShip].boarded = 0;
@@ -4915,7 +4303,6 @@ void HandlePlayerBoardAttempt(void)
                                         shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
                                         shipData[me->targetShip].targetStellar = -1;
                                         AIAddFighterToParent(&shipData[me->targetShip]);
-#if NOVA_VER > 10001
                                     } else if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
                                                shipData[me->targetShip].formerEscort == kFormerNone) {
                                         GetIndString(msg, kGameStrList, kStrFighterCaptured);
@@ -4929,38 +4316,27 @@ void HandlePlayerBoardAttempt(void)
                                         shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
                                         shipData[me->targetShip].targetStellar = -1;
                                         AIAddFighterToParent(&shipData[me->targetShip]);
-#endif
                                     } else {
                                         DoGoodSamaritan(&shipData[me->targetShip], me);
                                         PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                                        SetRetainedWindow((WindowRef)gWind, false);
                                         HideCursorSprite();
                                         RefreshSAT();
                                         DoPlunderDialog();
-                                        SetRetainedWindow((WindowRef)gWind, true);
                                         SetAllKeyCmdFlags();
                                     }
                                 }
                             } else if (shipData[me->targetShip].specialMission == -1) {
                                 DoGoodSamaritan(&shipData[me->targetShip], me);
                                 PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                                SetRetainedWindow((WindowRef)gWind, false);
                                 HideCursorSprite();
                                 RefreshSAT();
                                 DoPlunderDialog();
-                                SetRetainedWindow((WindowRef)gWind, true);
                                 SetAllKeyCmdFlags();
                             }
-#if NOVA_VER > 10000
-#if NOVA_VER > 10003
                             if (!skip && me->targetShip != -1) {
-#else
-                            if (!skip) {
-#endif
                                 shipData[me->targetShip].boarded = 1;
                                 AIShipBoardedByPlayer(&shipData[me->targetShip]);
                             }
-#endif
                         } else {
                             PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                             GetIndString(msg, kGameStrList, kStrCannotBoard);
@@ -4990,7 +4366,6 @@ void HandlePlayerBoardAttempt(void)
 
 /* far from the centre the player and all near him are moved back: the system has no edge */
 // FUNCTION: EVNOVA 0x0045baa0
-// MAC: _WrapPlayerPosition i386 0x00067efa ppc 0x00070490
 void WrapPlayerPosition(void)
 {
     short i;
@@ -5047,7 +4422,6 @@ void WrapPlayerPosition(void)
 
 /* moves what is near the player along with him */
 // FUNCTION: EVNOVA 0x0045c6d0
-// MAC: _WrapObject i386 0x00066065 ppc 0x0006e268
 void WrapObject(FloatPoint *pos)
 {
     int32_t dx;
@@ -5067,7 +4441,6 @@ void WrapObject(FloatPoint *pos)
 
 /* takes all command keys for held down, so that none acts again until it is let go */
 // FUNCTION: EVNOVA 0x0045c7a0
-// MAC: _SetAllKeyCmdFlags i386 0x00061e6d ppc 0x00069cc8
 void SetAllKeyCmdFlags(void)
 {
     short i;
@@ -5089,9 +4462,7 @@ void SetAllKeyCmdFlags(void)
     weapCloseTargFlag = 1;
     missionInfoFlag = 1;
     commTryFlag = 1;
-#if NOVA_VER > 10000
     mapZoomFlag = 1;
-#endif
     framerateFlag = 1;
     escortMenuFlag = 1;
     pauseKeyFlag = 1;
@@ -5104,10 +4475,8 @@ void SetAllKeyCmdFlags(void)
         escortGroupFlag[i] = 1;
 }
 
-
 /* cmd: kOrder...; true: something changed */
 // FUNCTION: EVNOVA 0x0045c880
-// MAC: _IssueNewEscortCommand i386 0x000660d5 ppc 0x0006e2f8
 Boolean IssueNewEscortCommand(short escortType, short cmd, Boolean quiet)
 {
     Boolean changed;
@@ -5245,5 +4614,3 @@ Boolean IssueNewEscortCommand(short escortType, short cmd, Boolean quiet)
 
     return changed;
 }
-
-EXTERN_C_END

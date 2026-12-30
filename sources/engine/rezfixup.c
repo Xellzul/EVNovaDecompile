@@ -1,12 +1,9 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* a resource just loaded: grown to its full size and swapped to little endian */
 #include "macport.h"
 #include "resources.h"
 #include "gameutil.h"
 #include "burger.h"
 #include "endianswap.h"
-
-EXTERN_C_BEGIN
 
 /* how each type is swapped */
 unsigned short misnSwaps[18] = { /* 'mïsn' */
@@ -347,5 +344,3 @@ void FixupResourceByType(Handle h, uint32_t type)
         FixupRLEPixelData((unsigned char *)*h + sizeof(RLEPixelData), (RLEPixelData *)*h);
     UnlockAHandle(h);
 }
-
-EXTERN_C_END

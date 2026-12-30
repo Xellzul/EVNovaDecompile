@@ -9,9 +9,7 @@ typedef struct RezEntry_t {
     ULong FileOffset;
     ULong Length;
     ULong Flags;                                 /* name offset | ENTRYFLAGS.. | load count */
-#if NOVA_VER > 10006
     ULong CompressedLength;
-#endif
 } RezEntry_t;
 
 /* the expanded table: one group behind the other, each with Count entries */

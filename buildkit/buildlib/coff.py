@@ -1,4 +1,4 @@
-"""COFF objects and archives: reading symbol tables, renaming symbols."""
+"""COFF objects and archives: the symbol table, renamed symbols, an archive's members."""
 import struct
 from pathlib import Path
 
@@ -28,10 +28,6 @@ def symbols(b):
 def defined(b):
     """External names an object defines (a COMMON counts)."""
     return {n for _i, n, sec, sc, v in symbols(b) if sc == EXTERNAL and (sec > 0 or (sec == 0 and v > 0))}
-
-
-def undefined(b):
-    return {n for _i, n, sec, sc, v in symbols(b) if sc == EXTERNAL and sec == 0 and v == 0}
 
 
 def rename(b, renames):

@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the main screen's animation: one step */
 #include <stddef.h>
 
@@ -9,7 +8,6 @@
 #include "shipobj.h"
 
 // FUNCTION: EVNOVA 0x0048c3c0
-// MAC: _MainScreenAnimDraw i386 0x00016146 ppc 0x00019eb4
 void MainScreenAnimDraw(void)
 {
     Rect rect;
@@ -25,8 +23,8 @@ void MainScreenAnimDraw(void)
         logoDestRect.right = (rect.right - rect.left) + logoDestRect.left;
         logoDestRect.bottom = (rect.bottom - rect.top) + logoDestRect.top;
 
-        ForeColor(blackColor);
-        CopyBits(GWorldContainerBits(&logoPort), GWorldContainerBits(&loadPort),
+        RGBForeColor(blackColor);
+        CopyBits(GetGWCPixMap(&logoPort), GetGWCPixMap(&loadPort),
                  &rect, &logoDestRect, srcCopy, NULL);
     }
 
@@ -41,14 +39,10 @@ void MainScreenAnimDraw(void)
                 slideDestRect[i].right = slideDestRect[i].left + (rect.right - rect.left);
                 slideDestRect[i].bottom = slideDestRect[i].top + (rect.bottom - rect.top);
 
-                ForeColor(blackColor);
+                RGBForeColor(blackColor);
                 CopyBits(
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-                         GWorldContainerBits(&slidePort[i]),
-#else
                          GetPortBitMapForCopyBits(slidePort[i].world),
-#endif
-                         GWorldContainerBits(&loadPort),
+                         GetGWCPixMap(&loadPort),
                          &rect, &slideDestRect[i], srcCopy, NULL);
             }
         }

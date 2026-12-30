@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the spaceport bar, its news and its race */
 #include <stddef.h>
 #include <string.h>
@@ -19,8 +18,8 @@
 #include "render.h"
 #include "ships.h"
 #include "burger.h"
-#include "cefix.h"
-#include "../mac/include/rt3_ev_nova.h"
+#include "ce.h"
+#include "rt3_ev_nova.h"
 
 #define kBarDlogID          1021    /* with a portrait */
 #define kPlainBarDlogID     1013
@@ -37,56 +36,39 @@
 #define kBarPlayerInfoItem  9
 #define kBarMissionInfoItem 10
 
-NOVA_STATIC PicHandle newsPic;
-NOVA_STATIC PicHandle barPic;
-NOVA_STATIC PicHandle barBackgroundPic;
-NOVA_STATIC PicHandle raceBackgroundPic;
+PicHandle newsPic;
+PicHandle barPic;
+PicHandle barBackgroundPic;
+PicHandle raceBackgroundPic;
 PicHandle raceButtonPic[kRacers][kRacerPicts];
 DialogPtr barDialog;
 DialogPtr newsDialog;
 DialogPtr raceDialog;
-NOVA_STATIC char barDescText[2048];
-NOVA_STATIC char newsString[2048];
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-NOVA_STATIC char sponsorString[255];
-#else
-NOVA_STATIC char sponsorString[256];
-#endif
-#if NOVA_VER > 10006
+char barDescText[2048];
+char newsString[2048];
+char sponsorString[256];
 Rect slotOffRect;
-#endif
-NOVA_STATIC short racePick;
+short racePick;
 short raceWinner;
-NOVA_STATIC short lastRaceWinner;
+short lastRaceWinner;
 short raceCount;
-#if NOVA_VER > 10006
 SoundRef slotBlipSnd;
 SoundRef slotLockSnd;
-#endif
-NOVA_STATIC int32_t raceBetAmount;
-
-EXTERN_C_BEGIN
+int32_t raceBetAmount;
 
 // FUNCTION: EVNOVA 0x0047c8e0
-// MAC: _DoBarDialog i386 0x00048ef5 ppc 0x00051898
 void DoBarDialog(void)
 {
     short itemHit;
-#if NOVA_VER > 10000
     short savedStellar;
     short savedTargetKind;
-#endif
     Boolean done;
-#if NOVA_VER > 10000
     short i;
     short shown;
-#endif
 
     done = 0;
-#if NOVA_VER > 10000
     savedStellar = shipData->targetStellar;
     savedTargetKind = shipData->navTargetKind;
-#endif
     RandomizeNewsDialog();
     missionsOutside = kBarVenue;
     offeringFromShip = 0;
@@ -133,7 +115,6 @@ void DoBarDialog(void)
                 strcpy(textShowString, "");
                 StrcatIndCString(textShowString, kGameStrList, kStrNotEnoughToBet);
                 ShowTextDialog(0, 0, 0);
-                RefreshBehindDialog();
             }
             PortDialogUpdate();
             SetDialogGWorld(barDialog);
@@ -155,13 +136,7 @@ void DoBarDialog(void)
                 DoShipyardDialog();
                 ShipStatsToSystemInfo();
                 DrawStatusCargo();
-#if TARGET_OS_MAC
-                PortDialogUpdate();
-                SetDialogGWorld(barDialog);
-                BarDialogUpdate();
-#else
                 RedrawDialogs(1);
-#endif
             }
         }
         if (itemHit == kBarOfferItem) {
@@ -172,7 +147,6 @@ void DoBarDialog(void)
                 BarDialogUpdate();
             }
         }
-#if NOVA_VER > 10000
         if (itemHit == kBarMapItem) {
             hypergateMapMode = 0;
             DoSystemMap();
@@ -199,7 +173,6 @@ void DoBarDialog(void)
                 RedrawDialog(barDialog);
             }
         }
-#endif
     } while (!done);
     if (barBackgroundPic != NULL) {
         QDReleaseResource(barBackgroundPic);
@@ -207,51 +180,45 @@ void DoBarDialog(void)
     }
     if (barPic != NULL) {
         QDReleaseResource(barPic);
-#if NOVA_VER > 10008
         barPic = NULL;
-#endif
     }
     DisposeDialogNoFlash(barDialog);
     barDialog = NULL;
-    RefreshBehindDialog();
-#if NOVA_VER > 10000
     ResetMissionOfferVenue();
-#endif
 }
 
 #define kCommercialStrList   8100
 #define kGenericNewsStrList  8101    /* used when there is no other news */
 #define kStrDisasterAt       60
 
-#define kNewsDlogID          1014
-#define kRaceDlogID          1023
-#define kDefaultNewsPictID   9000
-#define kRaceBackdropPict    8529
-#define kRaceRunnerPict      8530    /* +i per racer, +10 per animation frame */
-#define kNewsDoneItem        1
-#define kRaceDoneItem        1
-#define kRaceHelpItem        2
-#define kRaceFirstButton     3       /* itemHit 3..6 pick a racer */
-#define kRaceHelpDesc        32764
-#define kRaceResultDesc      32760   /* + the winning racer */
-#define kRacePayoutOdds      4
-#define kMaxRaceBet          10000
-#define kQuickRaceBet        1000
-#define kTitleTop     140
-#define kTitleBottom  180
-#define kBodyTop      170
-#define kTextInset    10
-#define kBodyMargin   4
+#define kNewsDlogID        1014
+#define kRaceDlogID        1023
+#define kDefaultNewsPictID 9000
+#define kRaceBackdropPict  8529
+#define kRaceRunnerPict    8530   /* +i per racer, +10 per animation frame */
+#define kNewsDoneItem      1
+#define kRaceDoneItem      1
+#define kRaceHelpItem      2
+#define kRaceFirstButton   3      /* itemHit 3..6 pick a racer */
+#define kRaceHelpDesc      32764
+#define kRaceResultDesc    32760  /* + the winning racer */
+#define kRacePayoutOdds    4
+#define kMaxRaceBet        10000
+#define kQuickRaceBet      1000
+#define kTitleTop          140
+#define kTitleBottom       180
+#define kBodyTop           170
+#define kTextInset         10
+#define kBodyMargin        4
 
 /* a key that acts like a click leaves as a mouseDown */
 
 // FUNCTION: EVNOVA 0x0047cdb0
-// MAC: _BarFilter i386 0x00047a4b ppc 0x000503e8
-pascal Boolean BarFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean BarFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
-    EventChar key;
+    int key;
 
     if (absquatulateStr[0] != 0) {
         ev->what = kMouseDown;
@@ -259,7 +226,6 @@ pascal Boolean BarFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kKeyDown) {
-#if NOVA_VER > 10000
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map)) {
             ev->what = kMouseDown;
@@ -276,34 +242,30 @@ pascal Boolean BarFilter(int32_t unused, EventRecord *ev, short *itemHit)
             *itemHit = kBarMissionInfoItem;
             return 1;
         }
-#endif
-        key = FilterKeyOf(ev);
+        key = ev->message & charCodeMask;
         if (IsDoneKey(key)) {
             *itemHit = kBarLeaveItem;
             return 1;
         }
-#if NOVA_VER > 10004 && NOVA_VER <= 10010
         key = tolower(key);
-#endif
-        if (key == kGKey || key == kRKey) {
+        if (key == 'g' || key == 'r') {
             ev->what = kMouseDown;
             *itemHit = kBarRaceItem;
             return 1;
         }
-        if (key == kWKey || key == kNKey) {
+        if (key == 'w' || key == 'n') {
             ev->what = kMouseDown;
             *itemHit = kBarNewsItem;
             return 1;
         }
-        if (key == kHKey || key == kEKey) {
+        if (key == 'h' || key == 'e') {
             ev->what = kMouseDown;
             *itemHit = kBarHireItem;
             return 1;
         }
     }
     if (ev->what == kMouseDown) {
-        CopyPoint(where, ev->where);
-        GlobalToLocal(&where);
+        where = ev->where;
         BarDialogUpdate();
         button = TrackBarButtons(where);
         if (button == 0) {
@@ -331,16 +293,13 @@ pascal Boolean BarFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(barDialog));
         BarDialogUpdate();
-        EndUpdate(GetDialogWindow(barDialog));
         return 0;
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x0047cfe0
-// MAC: _BarDialogUpdate i386 0x000477e8 ppc 0x0005020c
 void BarDialogUpdate(void)
 {
     Rect box;
@@ -350,32 +309,28 @@ void BarDialogUpdate(void)
     SetGWorldContainer(&loadPort);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    ForeColor(blackColor);
-    PaintDialogBackground(barDialog, barBackgroundPic, &box);
+    RGBForeColor(blackColor);
+    PaintDialogBackground(barDialog, barBackgroundPic);
     if (barPic != NULL) {
-        GetDialogItemRect(barDialog, kBarPortraitItem, &itemType, &item, &box);
-        ForeColor(blackColor);
+        GetDialogItem(barDialog, kBarPortraitItem, &itemType, &item, &box);
+        RGBForeColor(blackColor);
         DrawPicHandle(barPic, &box);
     }
-    GetDialogItemRect(barDialog, kBarDescItem, &itemType, &item, &box);
-    ForeColor(blackColor);
+    GetDialogItem(barDialog, kBarDescItem, &itemType, &item, &box);
+    RGBForeColor(blackColor);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
     TETextBox(barDescText, strlen(barDescText), &box, 0);
     InvertRect(&box);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     DrawBarButtons(-1);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(barDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(barDialog, NULL, DialogPortRect(barDialog, &box));
-#if TARGET_OS_MAC
-    QDFlushPortBuffer(GetWindowGrafPort(GetDialogWindow(barDialog)), NULL);
-#endif
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(barDialog, NULL);
 }
 
 // FUNCTION: EVNOVA 0x0047d180
-// MAC: _DoNewsDialog i386 0x00047f0a ppc 0x000508b8
 void DoNewsDialog(void)
 {
     Boolean done;
@@ -391,9 +346,7 @@ void DoNewsDialog(void)
     newsPic = GetPicture(pictID);
     if (newsPic == NULL && pictID != kDefaultNewsPictID)
         newsPic = GetPicture(kDefaultNewsPictID);
-#if TARGET_OS_MAC || NOVA_VER > 10006
     newsDialog = NULL;
-#endif
     newsDialog = GetNewDialog(kNewsDlogID, NewsDialogUpdate, NewsDialogFilter);
     if (newsDialog == NULL)
         return;
@@ -412,22 +365,15 @@ void DoNewsDialog(void)
         if (itemHit == kNewsDoneItem)
             done = 1;
     } while (!done);
-#if TARGET_OS_MAC
-    HPurge((Handle)newsPic);
-#endif
     QDReleaseResource(newsPic);
-#if NOVA_VER > 10008
     newsPic = NULL;
-#endif
     DisposeDialogNoFlash(newsDialog);
     newsDialog = NULL;
     FlushAllInput();
     PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
-    RefreshBehindDialog();
 }
 
 // FUNCTION: EVNOVA 0x0047d370
-// MAC: _NewsDialogUpdate i386 0x00047c57 ppc 0x00050688
 void NewsDialogUpdate(void)
 {
     Rect box;
@@ -436,68 +382,36 @@ void NewsDialogUpdate(void)
     SetGWorldContainer(&loadPort);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    ForeColor(blackColor);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    GetDialogPortRect(newsDialog, &bounds);
-    PaintRect(&bounds);
-    DrawPicHandle(newsPic, &bounds);
-    SetRect(&box, bounds.left + kTextInset, bounds.top + kTitleTop,
-            bounds.right - kTextInset, bounds.top + kTitleBottom);
-#else
+    RGBForeColor(blackColor);
     PaintRect(GetDialogPortRect(newsDialog));
     DrawPicHandle(newsPic, GetDialogPortRect(newsDialog));
-#ifdef CEFIX /* F12.40 */
-    SetRect(&box, GetDialogPortRect(newsDialog)->left + CE_Scale(kTextInset),
+    SetRect(&box, GetDialogPortRect(newsDialog)->left + CE_Scale(kTextInset), /* F12.40 */
             GetDialogPortRect(newsDialog)->top + CE_Scale(kTitleTop),
             GetDialogPortRect(newsDialog)->right - CE_Scale(kTextInset),
             GetDialogPortRect(newsDialog)->top + CE_Scale(kTitleBottom));
-#else
-    SetRect(&box, GetDialogPortRect(newsDialog)->left + kTextInset,
-            GetDialogPortRect(newsDialog)->top + kTitleTop,
-            GetDialogPortRect(newsDialog)->right - kTextInset,
-            GetDialogPortRect(newsDialog)->top + kTitleBottom);
-#endif
-#endif
     TETextBox(sponsorString, strlen(sponsorString), &box, 0);
     InvertRect(&box);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    SetRect(&box, bounds.left + kTextInset, bounds.top + kBodyTop,
-            bounds.right - kTextInset, bounds.bottom - kBodyMargin);
-#elif defined(CEFIX) /* F12.41 */
-    SetRect(&box, GetDialogPortRect(newsDialog)->left + CE_Scale(kTextInset),
+    SetRect(&box, GetDialogPortRect(newsDialog)->left + CE_Scale(kTextInset), /* F12.41 */
             GetDialogPortRect(newsDialog)->top + CE_Scale(kBodyTop),
             GetDialogPortRect(newsDialog)->right - CE_Scale(kTextInset),
             GetDialogPortRect(newsDialog)->bottom - CE_Scale(kBodyMargin));
-#else
-    SetRect(&box, GetDialogPortRect(newsDialog)->left + kTextInset,
-            GetDialogPortRect(newsDialog)->top + kBodyTop,
-            GetDialogPortRect(newsDialog)->right - kTextInset,
-            GetDialogPortRect(newsDialog)->bottom - kBodyMargin);
-#endif
     TETextBox(newsString, strlen(newsString), &box, 0);
     InvertRect(&box);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(newsDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(newsDialog, NULL, &bounds);
-#if TARGET_OS_MAC
-    QDFlushPortBuffer(GetDialogPort(newsDialog), NULL);
-#endif
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(newsDialog, NULL);
 }
 
 // FUNCTION: EVNOVA 0x0047d560
-// MAC: _NewsDialogFilter i386 0x00048160 ppc 0x00050acc
-pascal Boolean NewsDialogFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean NewsDialogFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
-    EventChar key;
+    int key;
     Point where;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Rect box;
-#endif
 
     *itemHit = -1;
     if (ev->what == kKeyDown) {
-        key = FilterKeyOf(ev);
+        key = ev->message & charCodeMask;
         if (IsDoneKey(key)) {
             *itemHit = kNewsDoneItem;
             return 1;
@@ -506,23 +420,19 @@ pascal Boolean NewsDialogFilter(int32_t unused, EventRecord *ev, short *itemHit)
     if (ev->what == kMouseDown) {
         where = ev->where;
         SetDialogGWorld(newsDialog);
-        GlobalToLocal(&where);
-        if (PtInRectPoint(where, DialogPortRect(newsDialog, &box)) != 0) {
+        if (PtInRectPoint(where, GetDialogPortRect(newsDialog)) != 0) {
             *itemHit = kNewsDoneItem;
             return 1;
         }
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(newsDialog));
         NewsDialogUpdate();
-        EndUpdate(GetDialogWindow(newsDialog));
         return 0;
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x0047d600
-// MAC: _RandomizeNewsDialog i386 0x00048238 ppc 0x00050bd0
 void RandomizeNewsDialog(void)
 {
     short i;
@@ -535,20 +445,13 @@ void RandomizeNewsDialog(void)
     short matching;
     Boolean anyGovtNews;
     Boolean anyActiveCron;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    short newsID;
-#endif
 
     CODE_PARITY(i, fakeLicenseCode); /* unused */
 
     GetRandomIndString((unsigned char *)sponsorString, kCommercialStrList);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    if (sponsorString[0] == 0) {
-#else
     if ((unsigned char)sponsorString[0] != 0) {
         PtoCstr((unsigned char *)sponsorString);
     } else {
-#endif
         strcpy(sponsorString, "");
         StrcatIndCString(sponsorString, kGameStrList, kStrTopNews);
     }
@@ -575,11 +478,7 @@ void RandomizeNewsDialog(void)
                 i = Rand(kMaxDisasters);
             } while (disasterData[i].loaded == 0 || disasterData[i].countdown <= 1);
         }
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        pstrcpy(line, (unsigned char *)"\0");
-#else
         pstrcpy(line, "\p");
-#endif
         if (disasterData[i].stellarID != -1 && disasterData[i].name[0] != 0) {
             strcpy((char *)line, "");
             StrcatIndCString((char *)line, kGameStrList, kStrTopNews);
@@ -623,9 +522,6 @@ void RandomizeNewsDialog(void)
                     cronNewsID[i] = cronEvent[i].govtValues[j];
                     if (cronNewsID[i] > 0)
                         anyGovtNews = 1;
-#if NOVA_VER <= 10008
-                    break;
-#endif
                 }
             }
             if (cronNewsID[i] < -1 && cronEvent[i].indNewsStr > 0) {
@@ -636,36 +532,23 @@ void RandomizeNewsDialog(void)
     }
     if (anyGovtNews || anyActiveCron) {
         if (anyGovtNews) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            do {
-                newsID = cronNewsID[Rand(kMaxCrons)];
-            } while (newsID <= 0);
-            GetRandomIndString((unsigned char *)newsString, newsID);
-#else
             do {
                 i = Rand(kMaxCrons);
             } while (cronNewsID[i] <= 0);
             GetRandomIndString((unsigned char *)newsString, cronNewsID[i]);
-#endif
         } else {
             do {
                 i = Rand(kMaxCrons);
             } while (cronActive[i] == 0);
             GetRandomIndString((unsigned char *)newsString, cronEvent[i].indNewsStr);
         }
-#if TARGET_OS_MAC || NOVA_VER > 10006
         PtoCstr((unsigned char *)newsString);
-#endif
     }
     if (strlen(newsString) == 0) {
         GetRandomIndString((unsigned char *)newsString, kGenericNewsStrList);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        if (!newsString[0] > 0) { /* sic: the same as !newsString[0] */
-#else
         if ((unsigned char)newsString[0] != 0) {
             PtoCstr((unsigned char *)newsString);
         } else {
-#endif
             strcpy(newsString, (char *)"");
             StrcatIndCString(newsString, kGameStrList, kStrNoNews);
         }
@@ -673,7 +556,6 @@ void RandomizeNewsDialog(void)
 }
 
 // FUNCTION: EVNOVA 0x0047dc50
-// MAC: _DoRaceDialog i386 0x000489ca ppc 0x00051360
 void DoRaceDialog(void)
 {
     short itemHit;
@@ -683,9 +565,7 @@ void DoRaceDialog(void)
     int32_t payout;
     int32_t credits;
 
-#if TARGET_OS_MAC || NOVA_VER > 10006
     raceDialog = NULL;
-#endif
     raceDialog = GetNewDialog(kRaceDlogID, RaceDialogUpdate, RaceFilter);
     if (raceDialog == NULL)
         return;
@@ -783,9 +663,7 @@ void DoRaceDialog(void)
         for (j = 0; j <= kRacerPicts - 1; j++) {
             if (raceButtonPic[i][j] != NULL) {
                 QDReleaseResource(raceButtonPic[i][j]);
-#if NOVA_VER > 10008
                 raceButtonPic[i][j] = NULL;
-#endif
             }
         }
     }
@@ -794,26 +672,21 @@ void DoRaceDialog(void)
 }
 
 // FUNCTION: EVNOVA 0x0047e150
-// MAC: _RaceFilter i386 0x0004890e ppc 0x00051284
-pascal Boolean RaceFilter(int32_t unused, EventRecord *ev, short *itemHit)
+Boolean RaceFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
-    EventChar key;
+    int key;
     Point where;
     short button;
 
     if (ev->what == kKeyDown) {
-        key = FilterKeyOf(ev);
+        key = ev->message & charCodeMask;
         if (IsDoneKey(key)) {
             *itemHit = kRaceDoneItem;
             return 1;
         }
-#if NOVA_VER > 10010
-        return 0;
-#endif
     }
     if (ev->what == kMouseDown) {
-        CopyPoint(where, ev->where);
-        GlobalToLocal(&where);
+        where = ev->where;
         RaceDialogUpdate();
         button = TrackRaceButtons(where);
         if (button >= 0 && button < kRaceButtons) {
@@ -824,16 +697,13 @@ pascal Boolean RaceFilter(int32_t unused, EventRecord *ev, short *itemHit)
         return 1;
     }
     if (ev->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(raceDialog));
         RaceDialogUpdate();
-        EndUpdate(GetDialogWindow(raceDialog));
         return 0;
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x0047e1e0
-// MAC: _RaceDialogUpdate i386 0x0004879d ppc 0x0005115c
 void RaceDialogUpdate(void)
 {
     Rect bounds;
@@ -841,17 +711,12 @@ void RaceDialogUpdate(void)
     SetGWorldContainer(&loadPort);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    ForeColor(blackColor);
-    PaintDialogBackground(raceDialog, raceBackgroundPic, &bounds);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
+    PaintDialogBackground(raceDialog, raceBackgroundPic);
+    RGBForeColor(blackColor);
     DrawRaceButtons(-1);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(raceDialog);
-    ForeColor(blackColor);
-    CopyLoadPortToDialog(raceDialog, NULL, &bounds);
-#if TARGET_OS_MAC
-    QDFlushPortBuffer(GetWindowGrafPort(GetDialogWindow(raceDialog)), NULL);
-#endif
+    RGBForeColor(blackColor);
+    CopyLoadPortToDialog(raceDialog, NULL);
 }
-
-EXTERN_C_END

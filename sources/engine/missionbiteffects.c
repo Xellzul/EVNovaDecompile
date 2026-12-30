@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* what the mission bits switch on and off: systems, ships, persons and more */
 #include "space.h"
 #include "gametypes.h"
@@ -11,7 +10,6 @@
 #include "missions.h"
 
 // FUNCTION: EVNOVA 0x00448090
-// MAC: _PropagateMissionBitEffects i386 0x00099676 ppc 0x000a52a0
 void PropagateMissionBitEffects(void)
 {
     short i;

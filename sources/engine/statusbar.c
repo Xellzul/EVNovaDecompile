@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the status bar: drawn whole, or the parts that have changed */
 #include "macport.h"
 #include "shipobj.h"
@@ -8,36 +7,28 @@
 #include "player.h"
 #include "render.h"
 #include "burger.h"
-#include "cefix.h"
+#include "ce.h"
 
 #define kNotDrawnYet 0x8001 /* no ship's class or shields */
 
-NOVA_STATIC short lastTargetedShipClass;
-NOVA_STATIC short lastTargetedShipShields;
-NOVA_STATIC short radarCount;
-NOVA_STATIC unsigned char lastDebugTargInfoState;
-NOVA_STATIC unsigned char targKeyOnNow;
-#if NOVA_VER > 10006
+short lastTargetedShipClass;
+short lastTargetedShipShields;
+short radarCount;
+unsigned char lastDebugTargInfoState;
+unsigned char targKeyOnNow;
 uint32_t lastJumpFlash;
-#endif
-NOVA_STATIC uint32_t lastRadarUpdateTime;
-#if NOVA_VER > 10006
+uint32_t lastRadarUpdateTime;
 uint32_t lastJumpHilite;
-#endif
 Boolean preventStatusCopy;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-static short interferenceThisFrame; /* the first Windows port's order */
-#endif
-NOVA_STATIC RGBColor *statusBrightColor;
-NOVA_STATIC RGBColor *statusDimColor;
-NOVA_STATIC RGBColor *shieldStatusColor;
-NOVA_STATIC RGBColor *armorStatusColor;
-NOVA_STATIC RGBColor *fuelStatusColor[2];
-NOVA_STATIC RGBColor *radarStatusColor[2];
-NOVA_STATIC short interferenceThisFrame;
+RGBColor *statusBrightColor;
+RGBColor *statusDimColor;
+RGBColor *shieldStatusColor;
+RGBColor *armorStatusColor;
+RGBColor *fuelStatusColor[2];
+RGBColor *radarStatusColor[2];
+short interferenceThisFrame;
 
 // FUNCTION: EVNOVA 0x0045d0a0
-// MAC: _RedrawStatus i386 0x0004cac0 ppc 0x00055a18
 void RedrawStatus(Boolean copyToScreen)
 {
     Rect box;
@@ -45,29 +36,16 @@ void RedrawStatus(Boolean copyToScreen)
 
     if (creatingPilotFile || gPause)
         return;
-#ifdef CEFIX /* F14.03 */
-    SetRect(&box, GetCWindowPortRect(gWind)->right - ceStatusBarWidth,
+    SetRect(&box, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, /* F14.03 */
             GetCWindowPortRect(gWind)->top, GetCWindowPortRect(gWind)->right,
             GetCWindowPortRect(gWind)->bottom);
-#elif !TARGET_OS_MAC && NOVA_VER <= 10006
-    box = *GetCWindowPortRect((WindowRef)gWind);
-    box.left = box.right - kStatusBarWidth;
-#else
-    SetRect(&box, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth,
-            GetCWindowPortRect((WindowRef)gWind)->top, GetCWindowPortRect((WindowRef)gWind)->right,
-            GetCWindowPortRect((WindowRef)gWind)->bottom);
-#endif
-    CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+    CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
              &statusOffPort.bounds, &box, srcCopy, NULL);
     if (HasIFF(shipData)) {
         SetGWorldContainer(&loadPort);
         CopyRect(&box2, &statusOffRect[kRadarRect]);
-#ifdef CEFIX /* F14.04 */
-        OffsetRect(&box, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-        OffsetRect(&box, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0); /* BUG: box2 is meant */
-#endif
-        ForeColor(blackColor);
+        OffsetRect(&box, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.04 BUG: box2 is meant */
+        RGBForeColor(blackColor);
         PaintRect(&box2);
         SWSetPortToWindow(gSpriteWorld);
     }
@@ -85,30 +63,21 @@ void RedrawStatus(Boolean copyToScreen)
     DrawStatus();
     preventStatusCopy = 0;
     if (copyToScreen) {
-        CopyRect(&box, GetCWindowPortRect((WindowRef)gWind));
-#ifdef CEFIX /* F14.05 */
-        box.left = box.right - ceStatusBarWidth;
-#else
-        box.left = box.right - kStatusBarWidth;
-#endif
+        CopyRect(&box, GetCWindowPortRect(gWind));
+        box.left = box.right - ceStatusBarWidth; /* F14.05 */
         if (gSpriteWorld->fastBlit) {
-            CopyBits(GWorldContainerBits(&loadPort),
-                     GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+            CopyBits(GetGWCPixMap(&loadPort),
+                     GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                      &box, &box, srcCopy, NULL);
         } else {
-            CopyBits(GWorldContainerBits(&loadPort),
-                     GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
-                     &box, &box, srcCopy, GetCWindowVisRgn((WindowRef)gWind));
+            CopyBits(GetGWCPixMap(&loadPort),
+                     GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
+                     &box, &box, srcCopy, GetCWindowVisRgn(gWind));
         }
     }
-#if NOVA_VER > 10010
-    if (!useLegacyRenderingPipeline)
-        QDFlushPortBuffer(GetWindowPort(gWind), NULL);
-#endif
 }
 
 // FUNCTION: EVNOVA 0x0045d320
-// MAC: _DrawStatus i386 0x0004c85d ppc 0x00055688
 void DrawStatus(void)
 {
     Boolean drew;
@@ -179,8 +148,4 @@ void DrawStatus(void)
         statusRedraw[kRedrawCargo] = 0;
         drew = 1;
     }
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-    if (drew)
-        QDFlushPortBuffer(GetCWindowGrafPort(gWind), NULL);
-#endif
 }

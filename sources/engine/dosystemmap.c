@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the galaxy map dialog, its drawing, filters and jump routes */
 #include <stddef.h>
 #include <string.h>
@@ -19,23 +18,12 @@
 #include "render.h"
 #include "sound.h"
 #include "stellar.h"
-#include "cefix.h"
+#include "ce.h"
 #include "space.h"
-#include "../mac/include/rt3_ev_nova.h"
-#if TARGET_OS_MAC
-#include "../mac/include/macengine.h"
-#endif
+#include "rt3_ev_nova.h"
 
-EXTERN_C_BEGIN
-
-#if NOVA_VER > 10000
 double mapZoom = 0.5625;                         /* 0x005759d8 */
-#if TARGET_OS_MAC || NOVA_VER > 10006 /* the others have it at the end of the file */
 double floatingMapZoom = 0.5625;                 /* 0x005759e0 */
-#endif
-#else
-double mapZoom;
-#endif
 
 #define kMapDlogID      2000
 #define kMapPictID      8509
@@ -55,14 +43,9 @@ double mapZoom;
 #define kMapSearchButton     5
 
 /* the systems' names are drawn up to this zoom; a larger one shows more of the map */
-#if NOVA_VER > 10000
 #define kMaxNamesZoom 1.1
-#else
-#define kMaxNamesZoom 1.7
-#endif
 
 // FUNCTION: EVNOVA 0x004a3aa0
-// MAC: _DoSystemMap i386 0x000121a3 ppc 0x00015bbc
 void DoSystemMap(void)
 {
     unsigned long long key;
@@ -88,11 +71,7 @@ void DoSystemMap(void)
     Boolean done;
     Rect box;
     Rect r;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Rect itemRect;
-#else
     Rect mapBox;
-#endif
     Rect portRect;
     short itemHit;
     short itemType;
@@ -101,13 +80,9 @@ void DoSystemMap(void)
     Point mouse;
     Point prevMouse;
     Point anchor;
-    CodeCheckFlag mismatch[kMapCodes];
+    char mismatch[kMapCodes];
     MapScroll pos;
     MapScroll click; /* written only */
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    Rect mapBox;
-    Rect *pr;
-#endif
 
     done = 0;
     if (screenFaded != 0)
@@ -147,13 +122,8 @@ void DoSystemMap(void)
     }
     mapCursorSwitchRgn = 0;
     partialMapDialogUpdate = 0;
-#ifdef CEFIX /* F15.01-05 */
-    for (y = 0; y < kCEBordersHeight; y++) {
+    for (y = 0; y < kCEBordersHeight; y++) { /* F15.01-05 */
         for (found = 0; found < kCEBordersWidth; found++) {
-#else
-    for (y = 0; y < kInfluenceGridSize; y++) {
-        for (found = 0; found < kInfluenceGridSize; found++) {
-#endif
             for (k = 0; k < kInfluenceLayers; k++) {
                 influenceOwner[found][y][k] = 0;
                 influenceValue[found][y][k] = 0;
@@ -179,12 +149,7 @@ void DoSystemMap(void)
     SelectWindow(FrontWindow(mapDialog));
     BringToFront(FrontWindow(mapDialog));
     CreateMapTriggerRgn();
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &itemRect);
-    CopyRect(&mapBox, &itemRect);
-#else
-    GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &mapBox);
-#endif
+    GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &mapBox);
     if (settings.showMapBorders != 0)
         RecalcAllMapInfluence(&mapBox);
     do {
@@ -194,25 +159,15 @@ void DoSystemMap(void)
         if (itemHit == kItemAccept)
             done = 1;
         if (itemHit == kMapCursorItem) {
-#if TARGET_OS_MAC
-            OSCursorReset();
-#endif
             cursorHidden = 0;
             ShowTheCursor();
         }
         if (itemHit == kMapBordersItem) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            Rect box; /* BUG: nothing sets it */
-#endif
             settings.showMapBorders = !settings.showMapBorders;
             InvalDialogItem(mapDialog, kMapBordersItem);
             InvalDialogItem(mapDialog, kMapPictItem);
             if (settings.showMapBorders != 0)
-#ifdef CEFIX /* F16.01 */
-                RecalcAllMapInfluence(&mapBox);
-#else
-                RecalcAllMapInfluence(&box);
-#endif
+                RecalcAllMapInfluence(&mapBox); /* F16.01 */
         }
         if (itemHit == kMapZoomOutItem && canZoomOut != 0) {
             mapZoom *= 1.333333;
@@ -253,12 +208,9 @@ void DoSystemMap(void)
         if (itemHit == kMapSearchItem)
             DoSystemSearch();
         if (itemHit == kMapPictItem) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            Rect box;
-#endif
             GetMouse(&mouse);
             prevMouse = mouse;
-            GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
+            GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
             click.h = mouse.h - box.left;
             click.v = mouse.v - box.top;
             w = box.right - box.left;
@@ -286,27 +238,6 @@ void DoSystemMap(void)
                         }
                         if (greenMissionSyst == i)
                             isGreenMissionSyst = 1;
-#if NOVA_VER <= 10003
-                        if (hypergateMapMode != 0) {
-                            for (j = 0; j < kNavSlots; j++) {
-                                if (systemData[shipData->curSystem].navDefault[j] != -1) {
-                                    for (prev = 0; prev < kSpobHyperLinks; prev++) {
-                                        if (stellarData[systemData[shipData->curSystem].navDefault[j]].hyperLinks[prev] != -1) {
-                                            k = stellarData[stellarData[systemData[shipData->curSystem].navDefault[j]].hyperLinks[prev]].system;
-                                            if (k < 0 || k >= kMaxSystems)
-                                                k = FindSystemFromStellar(
-                                                    stellarData[systemData[shipData->curSystem].navDefault[j]].hyperLinks[prev]);
-                                            k = FindActiveCoLocatedSystem(k);
-                                            if (k == i) {
-                                                hyperlinked = 1;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-#else
                         if (hypergateMapMode != 0 && hypergateMapModeStellar >= 0
                             && hypergateMapModeStellar < kMaxStellars) {
                             for (j = 0; j < kSpobHyperLinks; j++) {
@@ -322,7 +253,6 @@ void DoSystemMap(void)
                                 }
                             }
                         }
-#endif
                         if (hypergateMapMode != 0 && !hyperlinked && i != shipData->curSystem)
                             continue;
                         if (systemData[i].known != 0) {
@@ -363,9 +293,9 @@ void DoSystemMap(void)
             if (found != -1)
                 found = FindActiveCoLocatedSystem(found);
             if (found != -1) {
-                InvalDialogItemTempRect(mapDialog, kMapInfoItem, r);
-                InvalDialogItemTempRect(mapDialog, kMapPictItem, r);
-                InvalDialogItemTempRect(mapDialog, kMapRouteItem, r);
+                InvalDialogItem(mapDialog, kMapInfoItem);
+                InvalDialogItem(mapDialog, kMapPictItem);
+                InvalDialogItem(mapDialog, kMapRouteItem);
                 if (ShiftKeyCheck() && hypergateMapMode == 0) {
                     CompactHyperRoute();
                     routeLen = -1;
@@ -437,12 +367,12 @@ void DoSystemMap(void)
                             routeLen = 2;
                             showClearRouteButton = 1;
                         }
-                        InvalDialogItemTempRect(mapDialog, kMapPictItem, r);
-                        InvalDialogItemTempRect(mapDialog, kMapRouteItem, r);
-                        InvalDialogItemTempRect(mapDialog, kMapClearRouteItem, r);
+                        InvalDialogItem(mapDialog, kMapPictItem);
+                        InvalDialogItem(mapDialog, kMapRouteItem);
+                        InvalDialogItem(mapDialog, kMapClearRouteItem);
                         SetGWorldContainer(&loadPort);
-                        ForeColor(blackColor);
-                        PaintDialogBackground(mapDialog, mapBackgroundPic, &portRect);
+                        RGBForeColor(blackColor);
+                        PaintDialogBackground(mapDialog, mapBackgroundPic);
                         UnsetGWorldContainer(&loadPort);
                         SetDialogGWorld(mapDialog);
                         DrawMapButtons(-1);
@@ -499,18 +429,10 @@ void DoSystemMap(void)
                         ScrollMapDisplay(mouse.h - prevMouse.h, mouse.v - prevMouse.v);
                         UpdateDialogWindow(0);
                     }
-#if NOVA_VER > 10001
                     if (settings.showMapBorders != 0)
                         RecalcAllMapInfluence(&mapBox);
                     if (mapScroll.h != savedScroll.h || mapScroll.v != savedScroll.v)
                         MapDialogUpdate();
-#else
-                    if (mapScroll.h != savedScroll.h || mapScroll.v != savedScroll.v) {
-                        if (settings.showMapBorders != 0)
-                            RecalcAllMapInfluence(&mapBox);
-                        MapDialogUpdate();
-                    }
-#endif
                 }
             }
         }
@@ -518,13 +440,8 @@ void DoSystemMap(void)
     for (i = 0; i < kMaxNebulae; i++) {
         for (j = 0; j < kNebulaPicFrames; j++) {
             if (nebulaPic[i][j] != NULL) {
-#if TARGET_OS_MAC
-                HPurge((Handle)nebulaPic[i][j]);
-#endif
                 QDReleaseResource(nebulaPic[i][j]);
-#if NOVA_VER > 10008
                 nebulaPic[i][j] = 0;
-#endif
             }
         }
     }
@@ -532,48 +449,28 @@ void DoSystemMap(void)
         QDReleaseResource(mapBackgroundPic);
         mapBackgroundPic = NULL;
     }
-    GetDialogHalfSize(mapDialog, w, h, &portRect);
-#if TARGET_OS_MAC
-    if (mapCursorSwitchRgn != NULL)
-        DisposeRgn(mapCursorSwitchRgn);
-#endif
+    GetDialogHalfSize(mapDialog, w, h);
     while (KeyCheck(keyPrefs.map))
         BusyIdle();
     DisposeDialogNoFlash(mapDialog);
     mapDialog = NULL;
     SWSetPortToWorkArea(gSpriteWorld);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     PaintRect(&gSpriteWorld->workFrameP->frameRect);
     SWSetPortToBackground(gSpriteWorld);
     SetSystemBackgroundColor();
     PaintRect(&gSpriteWorld->backFrameP->frameRect);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
-    found = (GetCWindowPortRect((WindowRef)gWind)->right - GetCWindowPortRect((WindowRef)gWind)->left) / 2;
-    y = (GetCWindowPortRect((WindowRef)gWind)->bottom - GetCWindowPortRect((WindowRef)gWind)->top) / 2;
-    ForeColor(blackColor);
+    found = (GetCWindowPortRect(gWind)->right - GetCWindowPortRect(gWind)->left) / 2;
+    y = (GetCWindowPortRect(gWind)->bottom - GetCWindowPortRect(gWind)->top) / 2;
+    RGBForeColor(blackColor);
     SetRect(&r, found - w, y - h, found + w, y + h);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    pr = GetCWindowPortRect((WindowRef)gWind);
-    box.right = pr->right;
-    box.top = pr->top;
-    box.bottom = pr->bottom;
-    box.left = pr->right - kStatusBarWidth;
-#else
-    box = *GetCWindowPortRect((WindowRef)gWind);
-#ifdef CEFIX /* F14.17 */
-    box.left = box.right - ceStatusBarWidth;
-#else
-    box.left = box.right - kStatusBarWidth;
-#endif
-#endif
+    box = *GetCWindowPortRect(gWind);
+    box.left = box.right - ceStatusBarWidth; /* F14.17 */
     if (SectRect(&r, &box, &box))
         RedrawStatus(1);
-#if !TARGET_OS_MAC
     RedrawDialogs(1);
-#else
-    RefreshSAT();
-#endif
     OSCursorReset();
     cursorHidden = 0;
     ShowTheCursor();
@@ -584,23 +481,17 @@ void DoSystemMap(void)
             CueNextHyperRouteDest();
     }
     if (portDialog == NULL && playerIsLanded == 0 && settings.showMapBorders != savedShow)
-#if TARGET_OS_MAC && NOVA_VER > 10010
-        SaveMapBordersState();
-#else
         SavePrefs();
-#endif
     FlushEvents(kClickEvents, 0);
 }
 
 /* empty */
 // FUNCTION: EVNOVA 0x004a51e0
-// MAC: _CreateMapTriggerRgn i386 0x0000e2d7 ppc 0x00011a98
 void CreateMapTriggerRgn(void)
 {
 }
 
 // FUNCTION: EVNOVA 0x004a51f0
-// MAC: _MapDialogUpdate i386 0x0000f5d1 ppc 0x00012fe8
 void MapDialogUpdate(void)
 {
     short itemType;
@@ -633,17 +524,10 @@ void MapDialogUpdate(void)
     savedY = mapScroll.v;
     SetGWorldContainer(&loadPort);
     PenSize(1, 1);
-    ForeColor(blackColor);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    GetDialogPortRect(mapDialog, &bounds);
-    PaintRect(&bounds);
-    if (partialMapDialogUpdate == 0 && mapBackgroundPic != NULL)
-        DrawPicHandle(mapBackgroundPic, &bounds);
-#else
+    RGBForeColor(blackColor);
     PaintRect(GetDialogPortRect(mapDialog));
     if (partialMapDialogUpdate == 0 && mapBackgroundPic != NULL)
         DrawPicHandle(mapBackgroundPic, GetDialogPortRect(mapDialog));
-#endif
     if (partialMapDialogUpdate == 0) {
         if (mapZoom > 0.5)
             canZoomIn = 1;
@@ -658,25 +542,25 @@ void MapDialogUpdate(void)
     if (partialMapDialogUpdate != 0) {
         ok = 1;
     } else {
-        GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
-        ok = RectInRgn(&box, GetWindowVisRgn(FrontWindow(mapDialog)));
+        GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
+        ok = RectInRgn(&box, GetCWindowVisRgn(FrontWindow(mapDialog)));
     }
     if (ok) {
         if (partialMapDialogUpdate != 0) {
             SetGWorldContainer(&loadPort);
-            GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
+            GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
         } else {
             SWSetPortToWorkArea(gSpriteWorld);
             PenSize(1, 1);
-            GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
+            GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
         }
         w = box.right - box.left;
         h = box.bottom - box.top;
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         PaintRect(&box);
         if (partialMapDialogUpdate == 0 && settings.showMapBorders != 0) {
             SWSetPortToWorkArea(gSpriteWorld);
-            GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &r2);
+            GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &r2);
             DrawMapInfluence(r2);
         }
         TextFont(smallTextFont);
@@ -697,8 +581,7 @@ void MapDialogUpdate(void)
                     fit = 0;
                     best.x = -1.0; /* unused */
                     best.y = -1.0;
-#ifdef CEFIX /* F17.01-02 */
-                    for (j = 0; j < kNebulaPicFrames; j++) {
+                    for (j = 0; j < kNebulaPicFrames; j++) { /* F17.01-02 */
                         if (nebulaPic[i][j] != 0) {
                             QDGetPictureBounds(nebulaPic[i][j], &r2);
                             fit = j;
@@ -710,39 +593,26 @@ void MapDialogUpdate(void)
                                 RaiseException(kCEPrivilegedInstruction, 0, 0, NULL);
                         }
                     }
-#else
-                    for (j = 0; j < kNebulaPicFrames; j++) {
-                        if (nebulaPic[i][j] != 0) {
-                            QDGetPictureBounds(nebulaPic[i][j], &r2);
-                            if (r2.right - r2.left <= nebulaBox.right - nebulaBox.left
-                                && r2.bottom - r2.top <= nebulaBox.bottom - nebulaBox.top)
-                                fit = j;
-                        }
-                    }
-#endif
                     if (nebulaPic[i][fit] != 0) {
                         SectRect(&box, &nebulaBox, &r2);
                         if (partialMapDialogUpdate != 0) {
                             SWSetPortToWorkArea(gSpriteWorld);
-                            ForeColor(blackColor);
+                            RGBForeColor(blackColor);
                             DrawPicHandle(nebulaPic[i][fit], &nebulaBox);
                             SetGWorldContainer(&loadPort);
-                            ForeColor(blackColor);
-                            CopyBits(GetPortPixMapBits(
-                                         gSpriteWorld->workFrameP->framePort),
-                                     GWorldContainerBits(&loadPort),
+                            RGBForeColor(blackColor);
+                            CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
+                                     GetGWCPixMap(&loadPort),
                                      &r2, &r2, srcCopy, 0);
                         } else {
                             SWSetPortToBackground(gSpriteWorld);
-                            ForeColor(blackColor);
+                            RGBForeColor(blackColor);
                             DrawPicHandle(nebulaPic[i][fit], &nebulaBox);
-                            CopyBits(GetPortPixMapBits(
-                                         gSpriteWorld->backFrameP->framePort),
-                                     GetPortPixMapBits(
-                                         gSpriteWorld->workFrameP->framePort),
+                            CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->backFrameP->framePort),
+                                     GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
                                      &r2, &r2, adMax, 0);
                             SWSetPortToWorkArea(gSpriteWorld);
-                            ForeColor(blackColor);
+                            RGBForeColor(blackColor);
                         }
                     }
                 }
@@ -778,9 +648,9 @@ void MapDialogUpdate(void)
             LineTo(r2.right, r2.top + 4);
             MoveTo(r2.right, r2.bottom - 1);
             LineTo(r2.right, r2.bottom - 4);
-            ForeColor(blackColor);
+            RGBForeColor(blackColor);
         }
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         for (i = 0; i < kMaxSystems; i++) {
             if (systemData[i].loaded != 0 && systemData[i].exploreLevel > kSystemUnexplored
                 && (mapZoom <= kMaxNamesZoom || i == selSystem)) {
@@ -791,34 +661,26 @@ void MapDialogUpdate(void)
                 DrawString(systemData[i].name);
             }
         }
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         didUpdateMap = 1;
         if (partialMapDialogUpdate != 0) {
             SWSetPortToWindow(gSpriteWorld);
             SetDialogGWorld(mapDialog);
-            ForeColor(blackColor);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            CopyBits(GWorldContainerBits(&loadPort),
-#else
-            CopyBits(GetPortPixMapBits(loadPort.world),
-#endif
+            RGBForeColor(blackColor);
+            CopyBits(GetPortBitMapForCopyBits(loadPort.world),
                      GetPortBitMapForCopyBits(GetDialogPort(mapDialog)),
                      &box, &box, srcCopy, 0);
         } else {
             SetGWorldContainer(&loadPort);
-            ForeColor(blackColor);
-            CopyBits(GetPortPixMapBits(
-                         gSpriteWorld->workFrameP->framePort),
-                     GWorldContainerBits(&loadPort),
+            RGBForeColor(blackColor);
+            CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
+                     GetGWCPixMap(&loadPort),
                      &box, &box, srcCopy, 0);
         }
     }
     if (partialMapDialogUpdate == 0) {
-        GetDialogItemRect(mapDialog, kMapInfoItem, &itemType, &item, &box);
-#if TARGET_OS_MAC
-        if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(mapDialog)))) {
-#endif
-        GetDialogItemRect(mapDialog, kMapRouteItem, &itemType, &item, &routeBox);
+        GetDialogItem(mapDialog, kMapInfoItem, &itemType, &item, &box);
+        GetDialogItem(mapDialog, kMapRouteItem, &itemType, &item, &routeBox);
         TextFont(smallTextFont);
         TextSize(smallTextSize);
         MoveTo(routeBox.left + 1, box.top);
@@ -833,7 +695,7 @@ void MapDialogUpdate(void)
             RGBForeColor(&rgbLightGrey);
             MoveTo(box.left + 10, box.top + 12);
             DrawIndString(kGameStrList, kStrPorts);
-            ForeColor(whiteColor);
+            RGBForeColor(whiteColor);
             MoveTo(box.left + 45, box.top + 12);
             if (systemData[sel].exploreLevel > kSystemUnexplored) {
                 count = 0;
@@ -842,22 +704,14 @@ void MapDialogUpdate(void)
                 for (i = 0; i < kNavSlots; i++) {
                     if (systemData[sel].navDefault[i] != -1
                         && (stellarData[systemData[sel].navDefault[i]].flags & kSpobUninhabited) == 0
-#if NOVA_VER > 10000
                         && StellarIsLandable(&stellarData[systemData[sel].navDefault[i]]))
-#else
-                        && StellarIsNormalLandable(&stellarData[systemData[sel].navDefault[i]]))
-#endif
                         count++;
                 }
                 if (count > 0) {
                     for (i = 0; i < kNavSlots; i++) {
                         if (systemData[sel].navDefault[i] != -1
                             && (stellarData[systemData[sel].navDefault[i]].flags & kSpobUninhabited) == 0
-#if NOVA_VER > 10000
                             && StellarIsLandable(&stellarData[systemData[sel].navDefault[i]])) {
-#else
-                            && StellarIsNormalLandable(&stellarData[systemData[sel].navDefault[i]])) {
-#endif
                             sw = StringWidth((StringPtr)stellarData[systemData[sel].navDefault[i]].name);
                             if (box.left + 45 + sw + xoff > routeBox.right - 20) {
                                 MoveTo(box.left + 45, box.top + 24);
@@ -868,8 +722,8 @@ void MapDialogUpdate(void)
                             DrawString((StringPtr)stellarData[systemData[sel].navDefault[i]].name);
                             j++;
                             if (count > j) {
-                                DrawLiteral(", ");
-                                xoff += LiteralWidth(", ");
+                                DrawString("\p, ");
+                                xoff += StringWidth("\p, ");
                             }
                         }
                     }
@@ -887,7 +741,7 @@ void MapDialogUpdate(void)
             RGBForeColor(&rgbLightGrey);
             MoveTo(box.left + 10, box.top + 36);
             DrawIndString(kGameStrList, kStrNavHazards);
-            ForeColor(whiteColor);
+            RGBForeColor(whiteColor);
             MoveTo(box.left + 110, box.top + 36);
             if (systemData[sel].exploreLevel > kSystemUnexplored) {
                 strcpy((char *)buf, "");
@@ -956,22 +810,12 @@ void MapDialogUpdate(void)
             DateToMedString(gameTime, (char *)buf);
             CtoPstr((char *)buf);
         }
-#ifdef CEFIX /* F12.78 */
-        CE_SetPen(box.right - StringWidth(buf) + CE_Scale(-5), box.top + CE_Scale(36));
-#else
-        MoveTo(box.right - StringWidth(buf) - 5, box.top + 36);
-#endif
+        CE_SetPen(box.right - StringWidth(buf) + CE_Scale(-5), box.top + CE_Scale(36)); /* F12.78 */
         DrawString(buf);
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         didUpdateMap = 1;
-#if TARGET_OS_MAC
-        }
-#endif
-        GetDialogItemRect(mapDialog, kMapRouteItem, &itemType, &item, &r2);
-#if TARGET_OS_MAC
-        if (RectInRgn(&r2, GetWindowVisRgn(FrontWindow(mapDialog)))) {
-#endif
-        ForeColor(blackColor);
+        GetDialogItem(mapDialog, kMapRouteItem, &itemType, &item, &r2);
+        RGBForeColor(blackColor);
         MoveTo(r2.left + 1, r2.bottom - 1);
         LineTo(r2.right - 2, r2.bottom - 1);
         TextFont(smallTextFont);
@@ -991,28 +835,6 @@ void MapDialogUpdate(void)
             }
         } else {
             /* BUG: i is the finished name loop's counter (0x800), so an empty link is never skipped */
-#if NOVA_VER <= 10003
-            if (hypergateMapMode != 0) {
-                for (j = 0; j < kNavSlots; j++) {
-                    if (systemData[shipData->curSystem].navDefault[j] != -1) {
-                        for (fit = 0; fit < kSpobHyperLinks; fit++) {
-                            if (stellarData[systemData[shipData->curSystem].navDefault[j]].hyperLinks[fit]
-                                != -i) {
-                                count = stellarData[stellarData[systemData[shipData->curSystem].navDefault[j]].hyperLinks[fit]].system;
-                                if (count < 0 || count >= kMaxSystems)
-                                    count = FindSystemFromStellar(
-                                        stellarData[systemData[shipData->curSystem].navDefault[j]].hyperLinks[fit]);
-                                count = FindActiveCoLocatedSystem(count);
-                                if (count == selSystem) {
-                                    linked = 1;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-#else
             if (hypergateMapMode != 0 && hypergateMapModeStellar >= 0
                 && hypergateMapModeStellar < kMaxStellars) {
                 for (j = 0; j < kSpobHyperLinks; j++) {
@@ -1028,7 +850,6 @@ void MapDialogUpdate(void)
                     }
                 }
             }
-#endif
             if (selSystem == shipData->curSystem) {
                 DrawIndString(kGameStrList, kStrCurrentSystem);
             } else if (linked) {
@@ -1038,7 +859,7 @@ void MapDialogUpdate(void)
             }
         }
         MoveTo(r2.left + 15, r2.top + 26);
-        ForeColor(whiteColor);
+        RGBForeColor(whiteColor);
         if (systemData[sel].exploreLevel <= kSystemUnexplored) {
             if (cheatsActive != 0) {
                 NumToString(sel + kFirstResourceID, buf);
@@ -1057,13 +878,13 @@ void MapDialogUpdate(void)
                 RGBForeColor(&rgbLightGrey);
                 MoveTo(r2.left + 10, r2.top + 75);
                 DrawIndString(kGameStrList, kStrGovernment);
-                ForeColor(whiteColor);
+                RGBForeColor(whiteColor);
                 MoveTo(r2.left + 15, r2.top + 88);
                 if (systemData[sel].govt == -1) {
                     DrawIndString(kGameStrList, kStrIndependent);
                 } else if (cheatsActive != 0) {
                     NumToString(systemData[sel].govt + kFirstResourceID, buf);
-                    DrawLiteral("ID ");
+                    DrawString("\pID ");
                     DrawString(buf);
                 } else {
                     DrawString(govtData[systemData[sel].govt].name);
@@ -1071,7 +892,7 @@ void MapDialogUpdate(void)
                 MoveTo(r2.left + 10, r2.top + 119);
                 RGBForeColor(&rgbLightGrey);
                 DrawIndString(kGameStrList, kStrLegalStatus);
-                ForeColor(whiteColor);
+                RGBForeColor(whiteColor);
                 MoveTo(r2.left + 15, r2.top + 132);
                 if (cheatsActive != 0) {
                     NumToString(playerRecord[sel], buf);
@@ -1082,7 +903,7 @@ void MapDialogUpdate(void)
                 RGBForeColor(&rgbLightGrey);
                 MoveTo(r2.left + 10, r2.top + 155);
                 DrawIndString(kGameStrList, kStrGoodsTraded);
-                ForeColor(whiteColor);
+                RGBForeColor(whiteColor);
                 if (systemData[sel].exploreLevel < kSystemLandedIn) {
                     MoveTo(r2.left + 15, r2.top + 168);
                     DrawIndString(kGameStrList, kStrNotKnown);
@@ -1109,7 +930,7 @@ void MapDialogUpdate(void)
                         temp++;
                 }
                 if (temp > 0) {
-                    ForeColor(whiteColor);
+                    RGBForeColor(whiteColor);
                     if (systemData[sel].exploreLevel < kSystemLandedIn) {
                         MoveTo(r2.left + 15, r2.top + 263);
                         DrawIndString(kGameStrList, kStrNotKnown);
@@ -1126,45 +947,34 @@ void MapDialogUpdate(void)
                 } else {
                     if (systemData[sel].exploreLevel >= kSystemLandedIn) {
                         MoveTo(r2.left + 15, r2.top + 262);
-                        ForeColor(whiteColor);
+                        RGBForeColor(whiteColor);
                         DrawIndString(kGameStrList, kStrNoneAvailable);
                     } else if (systemData[sel].exploreLevel >= kSystemExplored) {
                         MoveTo(r2.left + 15, r2.top + 262);
-                        ForeColor(whiteColor);
+                        RGBForeColor(whiteColor);
                         DrawIndString(kGameStrList, kStrNotKnown);
                     }
                 }
             } else {
                 MoveTo(r2.left + 10, r2.top + 75);
-                ForeColor(whiteColor);
+                RGBForeColor(whiteColor);
                 DrawIndString(kGameStrList, kStrUninhabitedSystem);
             }
         }
         didUpdateMap = 1;
-#if TARGET_OS_MAC
-        }
-#endif
         SetGWorldContainer(&loadPort);
         DrawMapButtons(-1);
         UnsetGWorldContainer(&loadPort);
         SWSetPortToWindow(gSpriteWorld);
         SetDialogGWorld(mapDialog);
-        ForeColor(blackColor);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        GetDialogPortRect(mapDialog, &bounds);
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetDialogPort(mapDialog)),
-                 &bounds, &bounds, srcCopy, 0);
-#else
-        CopyBits(GetPortPixMapBits(loadPort.world),
+        RGBForeColor(blackColor);
+        CopyBits(GetPortBitMapForCopyBits(loadPort.world),
                  GetPortBitMapForCopyBits(GetDialogPort(mapDialog)),
                  GetDialogPortRect(mapDialog), GetDialogPortRect(mapDialog), srcCopy, 0);
-#endif
     }
 }
 
 // FUNCTION: EVNOVA 0x004a7470
-// MAC: _ScrollMapDisplay i386 0x0001128d ppc 0x00014b8c
 void ScrollMapDisplay(short dh, short dv)
 {
     short itemType;
@@ -1174,16 +984,11 @@ void ScrollMapDisplay(short dh, short dv)
     if (dh == 0 && dv == 0)
         return;
     SetDialogGWorld(mapDialog);
-    GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
+    GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
     box.left++;
     box.top++;
     box.right--;
     box.bottom--;
-#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
-    BackPat(&qd.black);
-    ScrollRect(&box, dh, dv, tempRgn);
-    BackPat(&qd.white);
-#endif
     partialMapDialogUpdate = 1;
     MapDialogUpdate();
     partialMapDialogUpdate = 0;
@@ -1191,36 +996,26 @@ void ScrollMapDisplay(short dh, short dv)
 
 /* empty */
 // FUNCTION: EVNOVA 0x004a74e0
-// MAC: _RedrawNebulaeOffscreen i386 0x0000e2d2 ppc 0x00011a94
 void RedrawNebulaeOffscreen(void)
 {
 }
 
 // FUNCTION: EVNOVA 0x004a74f0
-// MAC: _MapFilter i386 0x00013c63 ppc 0x000175a8
-pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
+Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
 {
     short n;
     short i;
     short j;
     short k;
     short count;
-#if NOVA_VER <= 10003
-    short link;
-    short stellar;
-#endif
     short cur;
-    EventChar key;
+    int key;
     short itemType;
     Rect box;
     Handle item;
     Point pt;
     Boolean ok[kMaxSystemLinks];
-#if NOVA_VER <= 10003
-    short list[kNavSlots * kSpobHyperLinks];
-#else
     short list[kSpobHyperLinks];
-#endif
 
     if (mapZoom > 0.5)
         canZoomIn = 1;
@@ -1232,34 +1027,12 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
         canZoomOut = 0;
     didUpdateMap = 0;
     if (event->what == kKeyDown || event->what == kAutoKey) {
-        key = FilterKeyOf(event);
-#if NOVA_VER <= 10010
+        key = event->message & charCodeMask;
         key = tolower(key);
-#endif
         if (event->what == kKeyDown && IsDoneKey(key)) {
             *itemHit = kItemAccept;
             return 1;
-        } else if ((key == kTabKey || key == kBackslashKey) && onPlanet == 0) {
-#if NOVA_VER <= 10003
-            if (hypergateMapMode != 0) {
-                for (i = 0; i < kNavSlots * kSpobHyperLinks; i++)
-                    list[i] = -1;
-                count = 0;
-                for (cur = 0; cur < kNavSlots; cur++) {
-                    if (systemData[shipData[0].curSystem].navDefault[cur] != -1) {
-                        stellar = systemData[shipData[0].curSystem].navDefault[cur];
-                        if ((stellarData[stellar].flags2 & kSpobHypergate) != 0) {
-                            for (link = 0; link < kSpobHyperLinks; link++) {
-                                if (stellarData[stellar].hyperLinks[link] >= 0
-                                    && stellarData[stellar].hyperLinks[link] < kMaxStellars) {
-                                    list[count] = FindSystemFromStellar(stellarData[stellar].hyperLinks[link]);
-                                    count++;
-                                }
-                            }
-                        }
-                    }
-                }
-#else
+        } else if ((key == kTabChar || key == '\\') && onPlanet == 0) {
             if (hypergateMapMode != 0 && hypergateMapModeStellar >= 0
                 && hypergateMapModeStellar < kMaxStellars) {
                 for (i = 0; i < kSpobHyperLinks; i++)
@@ -1273,7 +1046,6 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
                         count++;
                     }
                 }
-#endif
                 if (count > 0) {
                     cur = -1;
                     for (i = 0; i < count; i++) {
@@ -1334,19 +1106,13 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
                 else
                     selSystem = shipData[0].curSystem;
             }
-#if TARGET_OS_MAC && NOVA_VER > 10010
-        } else if (event->what == kKeyDown && key == kSpaceKeyCode) {
-#elif defined(CEFIX) /* F19.03 */
-        } else if (event->what == kKeyDown && key == 'c') {
+        } else if (event->what == kKeyDown && key == 'c') { /* F19.03 */
             *itemHit = kMapClearRouteItem;
             return 1;
         } else if (event->what == kKeyDown && key == 'b') {
             *itemHit = kMapBordersItem;
             return 1;
         } else if (event->what == kKeyDown && key == ' ') {
-#else
-        } else if (event->what == kKeyDown && (key == 'c' || key == ' ')) {
-#endif
             PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
             mapScroll.h = systemData[shipData[0].curSystem].pos.h;
             mapScroll.v = systemData[shipData[0].curSystem].pos.v;
@@ -1354,52 +1120,36 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
             InvalDialogItem(mapDialog, kMapInfoItem);
             InvalDialogItem(mapDialog, kMapRouteItem);
             InvalDialogItem(mapDialog, kMapPictItem);
-#if !TARGET_OS_MAC /* BUG: on the Mac box is a Rect nothing has set */
-            GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
-#endif
+            GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
             if (settings.showMapBorders != 0)
                 RecalcAllMapInfluence(&box);
-#if TARGET_OS_MAC && NOVA_VER > 10010
-        } else if (key == kBKeyCode) {
-            *itemHit = kMapBordersItem;
-            return 1;
-        } else if (key == kCKeyCode) {
-            *itemHit = kMapClearRouteItem;
-            return 1;
-        } else if (key == kMinusKeyCode || key == kPadMinusKeyCode) {
-#else
         } else if (key == '-') {
-#endif
             *itemHit = kMapZoomOutItem;
             return 1;
-#if TARGET_OS_MAC && NOVA_VER > 10010
-        } else if (key == kPadPlusKeyCode || key == kEqualKeyCode) {
-#else
         } else if (key == '+' || key == '=') {
-#endif
             *itemHit = kMapZoomInItem;
             return 1;
-        } else if (key == kLeftArrowKey) {
+        } else if (key == kLeftArrowChar) {
             mapScroll.h -= 10;
             InvalDialogItemGetRect(mapDialog, kMapPictItem, box);
             if (settings.showMapBorders != 0)
                 RecalcAllMapInfluence(&box);
-        } else if (key == kRightArrowKey) {
+        } else if (key == kRightArrowChar) {
             mapScroll.h += 10;
             InvalDialogItemGetRect(mapDialog, kMapPictItem, box);
             if (settings.showMapBorders != 0)
                 RecalcAllMapInfluence(&box);
-        } else if (key == kUpArrowKey) {
+        } else if (key == kUpArrowChar) {
             mapScroll.v -= 10;
             InvalDialogItemGetRect(mapDialog, kMapPictItem, box);
             if (settings.showMapBorders != 0)
                 RecalcAllMapInfluence(&box);
-        } else if (key == kDownArrowKey) {
+        } else if (key == kDownArrowChar) {
             mapScroll.v += 10;
             InvalDialogItemGetRect(mapDialog, kMapPictItem, box);
             if (settings.showMapBorders != 0)
                 RecalcAllMapInfluence(&box);
-        } else if (event->what == kKeyDown && (key == kFKey || key == kSKey)) {
+        } else if (event->what == kKeyDown && (key == 'f' || key == 's')) {
             *itemHit = kMapSearchItem;
             return 1;
         } else if (event->what == kKeyDown && KeyCheck(keyPrefs.map) != 0) {
@@ -1408,9 +1158,8 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
         }
     }
     if (event->what == kMouseDown) {
-        CopyPoint(pt, event->where);
-        GlobalToLocal(&pt);
-        GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
+        pt = event->where;
+        GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
         if (PtInRectPoint(pt, &box) == 0) {
             MapDialogUpdate();
             SetDialogGWorld(mapDialog);
@@ -1442,13 +1191,10 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
         return 1;
     }
     if (event->what == kUpdateEvt) {
-        BeginUpdate(GetDialogWindow(mapDialog));
         MapDialogUpdate();
-        EndUpdate(GetDialogWindow(mapDialog));
     }
     if (event->what == kNullEvent && settings.showMapBorders != 0 && influenceCoordsCached != 0) {
-#ifdef CEFIX /* F15.06-10 F16.02-04 */
-        if (nextInfluenceSyst < 0) {
+        if (nextInfluenceSyst < 0) { /* F15.06-10 F16.02-04 */
             nextInfluenceSyst = 0;
         } else if (nextInfluenceSyst <= kMaxSystems) {
             influenceStepSize = 1;
@@ -1460,7 +1206,7 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
                     }
                 }
             }
-            GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
+            GetDialogItem(mapDialog, kMapPictItem, &itemType, &item, &box);
             while (nextInfluenceSyst < kMaxSystems) {
                 nextInfluenceSyst += 1;
                 n = FindActiveCoLocatedSystem(nextInfluenceSyst - 1);
@@ -1473,44 +1219,11 @@ pascal Boolean MapFilter(DialogPtr dlg, EventRecord *event, short *itemHit)
                 InvalDialogItem(mapDialog, kMapPictItem);
             }
         }
-#else
-        if (nextInfluenceSyst < 0) {
-            nextInfluenceSyst = 0;
-            influenceStepSize = 1;
-            for (n = 0; n < kInfluenceGridSize; n++) {
-                for (j = 0; j < kInfluenceGridSize; j++) {
-                    for (k = 0; k < kInfluenceLayers; k++) {
-                        influenceOwner[n][j][k] = 0;
-                        influenceValue[n][j][k] = 0;
-                    }
-                }
-            }
-        } else {
-            GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
-            while (nextInfluenceSyst < kMaxSystems) {
-                nextInfluenceSyst++;
-                n = FindActiveCoLocatedSystem(nextInfluenceSyst - 1);
-                if (n != -1) {
-                    if (AddSystemInfluenceToMap(n, &box))
-                        break;
-                }
-            }
-            if (nextInfluenceSyst == kMaxSystems) {
-                nextInfluenceSyst = kMaxSystems + 1;
-                SetDialogGWorld(mapDialog);
-                InvalDialogItem(mapDialog, kMapPictItem);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-                GetDialogItemRect(mapDialog, kMapPictItem, &itemType, &item, &box);
-#endif
-            }
-        }
-#endif
     }
     return 0;
 }
 
 // FUNCTION: EVNOVA 0x004a7e80
-// MAC: _CompactHyperRoute i386 0x0000e16a ppc 0x000118c0
 void CompactHyperRoute(void)
 {
     short i;
@@ -1527,7 +1240,6 @@ void CompactHyperRoute(void)
 }
 
 // FUNCTION: EVNOVA 0x004a7fc0
-// MAC: _SpoolNextHyperRouteDest i386 0x00012103 ppc 0x00015adc
 void SpoolNextHyperRouteDest(void)
 {
     short i;
@@ -1549,7 +1261,6 @@ void SpoolNextHyperRouteDest(void)
 /* with kNavTargetLink, targetStellar is a link of the current system */
 
 // FUNCTION: EVNOVA 0x004a8080
-// MAC: _CueNextHyperRouteDest i386 0x0000e2dc ppc 0x00011a9c
 void CueNextHyperRouteDest(void)
 {
     short i;
@@ -1573,11 +1284,10 @@ void CueNextHyperRouteDest(void)
 }
 
 /* where a place of the galaxy lies in the map's box */
-#define MapX(x) (RectOf(box).left + w / 2 + (x) / mapZoom - savedX / mapZoom)
-#define MapY(y) (RectOf(box).top + h / 2 + (y) / mapZoom - savedY / mapZoom)
+#define MapX(x) (box.left + w / 2 + (x) / mapZoom - savedX / mapZoom)
+#define MapY(y) (box.top + h / 2 + (y) / mapZoom - savedY / mapZoom)
 
 // FUNCTION: EVNOVA 0x004a8100
-// MAC: _DrawMap i386 0x0000e568 ppc 0x00011df8
 void (DrawMap)(RectArg box)
 {
     FloatPoint destPt;
@@ -1592,9 +1302,6 @@ void (DrawMap)(RectArg box)
     short savedY;
     short w;
     short h;
-#if NOVA_VER <= 10003
-    short stellar;
-#endif
     short dest;
     MapScroll from;
     MapScroll to;
@@ -1604,8 +1311,8 @@ void (DrawMap)(RectArg box)
     Boolean greenArrow;
     Rect arrowBox;
 
-    w = RectOf(box).right - RectOf(box).left;
-    h = RectOf(box).bottom - RectOf(box).top;
+    w = box.right - box.left;
+    h = box.bottom - box.top;
     savedX = mapScroll.h;
     savedY = mapScroll.v;
     for (i = 0; i < kMaxSystems; i++)
@@ -1633,11 +1340,7 @@ void (DrawMap)(RectArg box)
                 if (hypergateMapMode != 0)
                     RGBForeColor(&rgbRealDarkGrey);
                 else
-#if NOVA_VER > 10000
                     RGBForeColor(&rgbLessDarkGrey);
-#else
-                    RGBForeColor(&rgbDarkGrey);
-#endif
                 from.h = systemData[i].pos.h;
                 from.v = systemData[i].pos.v;
                 to.h = systemData[n].pos.h;
@@ -1661,11 +1364,7 @@ void (DrawMap)(RectArg box)
                         else if (hypergateMapMode != 0)
                             RGBForeColor(&rgbRealDarkGrey);
                         else
-#if NOVA_VER > 10000
                             RGBForeColor(&rgbLessDarkGrey);
-#else
-                            RGBForeColor(&rgbDarkGrey);
-#endif
                         from.h = systemData[i].pos.h;
                         from.v = systemData[i].pos.v;
                         to.h = systemData[n].pos.h;
@@ -1738,12 +1437,12 @@ void (DrawMap)(RectArg box)
                     PenSize(1, 1);
                     InsetRect(&sysBox, -4, -4);
                 }
-                ForeColor(blackColor);
+                RGBForeColor(blackColor);
                 PaintOval(&sysBox);
                 ColorCodeSystem(i, &color);
                 RGBForeColor(&color);
                 FrameOval(&sysBox);
-                ForeColor(blackColor);
+                RGBForeColor(blackColor);
                 if (redArrow) {
                     SetRect(&arrowBox, sysBox.left - 16, sysBox.top - 16, sysBox.left, sysBox.top);
                     if (redMapArrow != NULL)
@@ -1757,9 +1456,7 @@ void (DrawMap)(RectArg box)
             }
         }
     }
-#if NOVA_VER > 10000
     PenSize(1, 1);
-#endif
     if (shipData->curSystem >= 0 && shipData->curSystem < kMaxSystems) {
         from.h = systemData[shipData->curSystem].pos.h;
         from.v = systemData[shipData->curSystem].pos.v;
@@ -1771,25 +1468,11 @@ void (DrawMap)(RectArg box)
             InsetRect(&sysBox, -3, -3);
         else
             InsetRect(&sysBox, -2, -2);
-        ForeColor(cyanColor);
+        RGBForeColor(cyanColor);
         PaintOval(&sysBox);
-#ifdef CEFIX /* F15.11 */
-        FrameOval(&sysBox);
-#endif
-        ForeColor(blackColor);
+        FrameOval(&sysBox); /* F15.11 */
+        RGBForeColor(blackColor);
     }
-#if NOVA_VER <= 10003
-    if (hypergateMapMode != 0) {
-        for (i = 0; i < kNavSlots; i++) {
-            stellar = systemData[shipData->curSystem].navDefault[i];
-            if (stellar == -1)
-                continue;
-        for (j = 0; j < kSpobHyperLinks; j++) {
-            if (stellarData[stellar].hyperLinks[j] != -1) {
-                dest = stellarData[stellarData[stellar].hyperLinks[j]].system;
-                if (dest < 0 || dest >= kMaxSystems)
-                    dest = FindSystemFromStellar(stellarData[stellar].hyperLinks[j]);
-#else
     /* BUG: the upper bound tests hypergateMapMode, not the stellar, and can never fail */
     if (hypergateMapMode != 0 && hypergateMapModeStellar >= 0 && hypergateMapMode < kMaxSystems) {
         for (j = 0; j < kSpobHyperLinks; j++) {
@@ -1797,14 +1480,13 @@ void (DrawMap)(RectArg box)
                 dest = stellarData[stellarData[hypergateMapModeStellar].hyperLinks[j]].system;
                 if (dest < 0 || dest >= kMaxSystems)
                     dest = FindSystemFromStellar(stellarData[hypergateMapModeStellar].hyperLinks[j]);
-#endif
                 dest = FindActiveCoLocatedSystem(dest);
                 if (dest >= 0 && dest < kMaxSystems) {
                     if (dest == selSystem) {
-                        ForeColor(whiteColor);
+                        RGBForeColor(whiteColor);
                         PenSize(3, 3);
                     } else {
-                        ForeColor(cyanColor);
+                        RGBForeColor(cyanColor);
                         PenSize(2, 2);
                     }
                     from.h = systemData[shipData->curSystem].pos.h;
@@ -1830,13 +1512,10 @@ void (DrawMap)(RectArg box)
                 }
             }
         }
-#if NOVA_VER <= 10003
-        }
-#endif
         PenSize(1, 1);
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
     }
-    ForeColor(whiteColor);
+    RGBForeColor(whiteColor);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
     for (i = 0; i < kMaxSystems; i++) {
@@ -1849,7 +1528,6 @@ void (DrawMap)(RectArg box)
 }
 
 // FUNCTION: EVNOVA 0x004a99f0
-// MAC: _DrawMapInFloatingFrame i386 0x00011304 ppc 0x00014c38
 void DrawMapInFloatingFrame(void)
 {
     double savedZoom;
@@ -1859,25 +1537,21 @@ void DrawMapInFloatingFrame(void)
     mapScroll.v = systemData[shipData[0].curSystem].pos.v;
 
     savedZoom = mapZoom;
-#if NOVA_VER > 10000
     mapZoom = floatingMapZoom;
-#else
-    mapZoom = 1.0;
-#endif
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     PaintRect(&floatingMapFrame->frameRect);
 
     if (gSpriteWorld->pixelDepth == 8) {
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         DrawMap(floatingMapFrame->frameRect);
         RGBForeColor(&floatingBorderColor);
         FrameRect(&floatingMapFrame->frameRect);
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
     } else {
         RGBForeColor(&floatingBorderColor);
         FrameRect(&floatingMapFrame->frameRect);
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         DrawMap(floatingMapFrame->frameRect);
     }
 
@@ -1886,10 +1560,8 @@ void DrawMapInFloatingFrame(void)
 }
 
 // FUNCTION: EVNOVA 0x004a9b30
-// MAC: _ShowFloatingMap i386 0x00011440 ppc 0x00014d78
 void ShowFloatingMap(void)
 {
-#if NOVA_VER > 10000
     if (floatingMapZoom <= 0.0)
         floatingMapZoom = 1.0;
     selSystem = -1;
@@ -1901,7 +1573,6 @@ void ShowFloatingMap(void)
         }
     }
     hypergateMapMode = 0;
-#endif
     showFloatingMap = 1;
     floatingMapStartTime = ReadTick();
     RecalcMissionSystsForMap();
@@ -1909,10 +1580,9 @@ void ShowFloatingMap(void)
 }
 
 #define kInfluenceCoarseStep 8
-#define kInfluenceGridMax 255
+#define kInfluenceGridMax    255
 
 // FUNCTION: EVNOVA 0x004a9bf0
-// MAC: _MapPosToInfluenceCoords i386 0x000114f7 ppc 0x00014e78
 void MapPosToInfluenceCoords(short x, short y, Rect *r, short *outX, short *outY)
 {
     short sx;
@@ -1927,22 +1597,16 @@ void MapPosToInfluenceCoords(short x, short y, Rect *r, short *outX, short *outY
 }
 
 // FUNCTION: EVNOVA 0x004a9d10
-// MAC: _RecalcAllMapInfluence i386 0x00011c37 ppc 0x00015694
 void RecalcAllMapInfluence(Rect *r)
 {
     influenceStepSize = kInfluenceCoarseStep;
     nextInfluenceSyst = -1;
     influenceCoordsCached = 0;
-#ifdef CEFIX /* F15.12 */
-    CE_RecalcMapInfluence(0, 0, kInfluenceGridMax, kInfluenceGridMax, r);
-#else
-    RecalcMapInfluence(0, 0, kInfluenceGridMax, kInfluenceGridMax, r);
-#endif
+    CE_RecalcMapInfluence(0, 0, kInfluenceGridMax, kInfluenceGridMax, r); /* F15.12 */
 }
 
 /* always the whole grid; left, top, right and bottom are ignored */
 // FUNCTION: EVNOVA 0x004a9d50
-// MAC: _RecalcMapInfluence i386 0x000119ee ppc 0x0001545c
 void RecalcMapInfluence(short left, short top, short right, short bottom, Rect *r)
 {
     short i;
@@ -1955,8 +1619,7 @@ void RecalcMapInfluence(short left, short top, short right, short bottom, Rect *
     if (influenceStepSize < 1)
         influenceStepSize = 1;
 
-#ifdef CEFIX /* F15.13-23 */
-    for (x = 0; x < kCEBordersWidth; x += influenceStepSize) {
+    for (x = 0; x < kCEBordersWidth; x += influenceStepSize) { /* F15.13-23 */
         for (y = 0; y < kCEBordersHeight; y += influenceStepSize) {
             for (layer = 0; layer < kInfluenceLayers; layer++) {
                 influenceOwner[x][y][layer] = 0;
@@ -1964,16 +1627,6 @@ void RecalcMapInfluence(short left, short top, short right, short bottom, Rect *
             }
         }
     }
-#else
-    for (x = 0; x < kInfluenceGridSize; x += influenceStepSize) {
-        for (y = 0; y < kInfluenceGridSize; y += influenceStepSize) {
-            for (layer = 0; layer < kInfluenceLayers; layer++) {
-                influenceOwner[x][y][layer] = 0;
-                influenceValue[x][y][layer] = 0;
-            }
-        }
-    }
-#endif
 
     for (i = 0; i < kMaxSystems; i++)
         seen[i] = 0;
@@ -1991,8 +1644,7 @@ void RecalcMapInfluence(short left, short top, short right, short bottom, Rect *
     }
 
     if (influenceStepSize > 1) {
-#ifdef CEFIX /* F15.24-31 F16.05-06 */
-        for (x = 0; x < kCEBordersWidth; x += influenceStepSize) {
+        for (x = 0; x < kCEBordersWidth; x += influenceStepSize) { /* F15.24-31 F16.05-06 */
             for (y = 0; y < kCEBordersHeight; y += influenceStepSize) {
                 for (i = 0; i < influenceStepSize; i++) {
                     for (j = 0; j < influenceStepSize; j++) {
@@ -2006,41 +1658,19 @@ void RecalcMapInfluence(short left, short top, short right, short bottom, Rect *
                 }
             }
         }
-#else
-        for (x = 0; x < kInfluenceGridSize; x += influenceStepSize) {
-            for (y = 0; y < kInfluenceGridSize; y += influenceStepSize) {
-                for (i = 0; i < influenceStepSize; i++) {
-                    for (j = 0; j < influenceStepSize; j++) {
-                        if (x + i < kInfluenceGridSize && y + j < kInfluenceGridSize) {
-                            for (layer = 0; layer < kInfluenceLayers; layer++) {
-                                influenceOwner[x + i][y + j][layer] = influenceOwner[x][y][layer];
-                                influenceValue[x + i][y + j][layer] = influenceValue[x][y][layer];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-#endif
     }
 
     influenceCoordsCached = 1;
 }
 
-#ifdef CEFIX /* F15.52-53 */
-#define kInfluenceRadius 22.0
-#define kTightInfluenceRadius 11.0
-#define kInfluenceMargin 12 /* cells added to the rounded radius */
-#define kTightInfluenceMargin 9
-#else
-#define kInfluenceRadius 30.72
-#define kTightInfluenceRadius 15.36
-#endif
-#define kInfluenceFalloff 0.2
+#define kInfluenceRadius       22.0 /* F15.52-53 */
+#define kTightInfluenceRadius  11.0
+#define kInfluenceMargin       12   /* cells added to the rounded radius */
+#define kTightInfluenceMargin  9
+#define kInfluenceFalloff      0.2
 #define kTightInfluenceFalloff 0.4
 
 // FUNCTION: EVNOVA 0x004aa070
-// MAC: _AddSystemInfluenceToMap i386 0x00011592 ppc 0x00014f4c
 Boolean AddSystemInfluenceToMap(short sys, Rect *r)
 {
     short mapX;
@@ -2076,38 +1706,22 @@ Boolean AddSystemInfluenceToMap(short sys, Rect *r)
         }
 
         govt = systemData[sys].govt;
-#ifdef CEFIX /* F15.32-33,52-53 */
-        if ((govtData[govt].flags2 & kGovtMinor) != 0)
+        if ((govtData[govt].flags2 & kGovtMinor) != 0) /* F15.32-33,52-53 */
             radius = CE_RoundD(kTightInfluenceRadius / mapZoom) + kTightInfluenceMargin;
         else
             radius = CE_RoundD(kInfluenceRadius / mapZoom) + kInfluenceMargin;
-#else
-        if ((govtData[govt].flags2 & kGovtMinor) != 0)
-            radius = kTightInfluenceRadius / mapZoom;
-        else
-            radius = kInfluenceRadius / mapZoom;
-#endif
         if (influenceStepSize > 1)
             radius -= radius % influenceStepSize;
         r2 = radius * radius;
         innerR2 = r2 >> 2;
 
-#ifdef CEFIX /* F15.34-45 F16.07-09 */
-        if (mapX >= -radius && mapX <= radius + ceMapBordersVisibleWidth
+        if (mapX >= -radius && mapX <= radius + ceMapBordersVisibleWidth /* F15.34-45 F16.07-09 */
             && mapY >= -radius && mapY <= radius + ceMapBordersVisibleHeight) {
-#else
-        if (mapX >= -radius && mapX <= radius + kInfluenceGridSize
-            && mapY >= -radius && mapY <= radius + kInfluenceGridSize) {
-#endif
             for (gx = mapX - radius; gx <= mapX + radius; gx += influenceStepSize) {
                 for (gy = mapY - radius; gy <= mapY + radius;
                      gy += influenceStepSize) {
-#ifdef CEFIX
                     if (gx >= 0 && gx < ceMapBordersVisibleWidth
                         && gy >= 0 && gy < ceMapBordersVisibleHeight) {
-#else
-                    if (gx >= 0 && gx < kInfluenceGridSize && gy >= 0 && gy < kInfluenceGridSize) {
-#endif
                         distX = gx - mapX;
                         distY = gy - mapY;
                         if (distX < 0)
@@ -2176,7 +1790,6 @@ Boolean AddSystemInfluenceToMap(short sys, Rect *r)
 }
 
 // FUNCTION: EVNOVA 0x004aa620
-// MAC: _DrawMapInfluence i386 0x0000e360 ppc 0x00011b5c
 void (DrawMapInfluence)(RectArg bounds)
 {
     Rect cell;
@@ -2190,39 +1803,34 @@ void (DrawMapInfluence)(RectArg bounds)
     if (influenceStepSize < 1)
         influenceStepSize = 1;
 
-#ifdef CEFIX /* F15.46-51 */
-    for (x = 0; x < kCEBordersWidth; x += influenceStepSize) {
+    for (x = 0; x < kCEBordersWidth; x += influenceStepSize) { /* F15.46-51 */
         for (y = 0; y < kCEBordersHeight; y += influenceStepSize) {
-#else
-    for (x = 0; x < kInfluenceGridSize; x += influenceStepSize) {
-        for (y = 0; y < kInfluenceGridSize; y += influenceStepSize) {
-#endif
             best = 0;
             if (influenceValue[x][y][0] == 0)
                 continue;
 
-            cell.left = x * 2 + RectOf(bounds).left;
+            cell.left = x * 2 + bounds.left;
             cell.right = cell.left + influenceStepSize * 2;
-            cell.top = y * 2 + RectOf(bounds).top;
+            cell.top = y * 2 + bounds.top;
             cell.bottom = cell.top + influenceStepSize * 2;
 
-            if (cell.right < RectOf(bounds).left)
+            if (cell.right < bounds.left)
                 continue;
-            if (cell.left > RectOf(bounds).right)
+            if (cell.left > bounds.right)
                 continue;
-            if (cell.bottom < RectOf(bounds).top)
+            if (cell.bottom < bounds.top)
                 continue;
-            if (cell.top > RectOf(bounds).bottom)
+            if (cell.top > bounds.bottom)
                 continue;
 
-            if (cell.left < RectOf(bounds).left)
-                cell.left = RectOf(bounds).left;
-            if (cell.right > RectOf(bounds).right)
-                cell.right = RectOf(bounds).right;
-            if (cell.top < RectOf(bounds).top)
-                cell.top = RectOf(bounds).top;
-            if (cell.bottom > RectOf(bounds).bottom)
-                cell.bottom = RectOf(bounds).bottom;
+            if (cell.left < bounds.left)
+                cell.left = bounds.left;
+            if (cell.right > bounds.right)
+                cell.right = bounds.right;
+            if (cell.top < bounds.top)
+                cell.top = bounds.top;
+            if (cell.bottom > bounds.bottom)
+                cell.bottom = bounds.bottom;
 
             best = 0;
             for (k = 0; k < kInfluenceLayers; k++) {
@@ -2241,10 +1849,5 @@ void (DrawMapInfluence)(RectArg bounds)
             PaintRect(&cell);
         }
     }
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
 }
-
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-double floatingMapZoom = 0.5625;
-#endif
-EXTERN_C_END

@@ -1,5 +1,27 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
-/* what the main loop does in each frame */
+/* what one frame does with each kind of thing; the frame itself is DoPlayGameWork, initevnova.c. What stands where, in the order of the file:
+   ships' pictures                               HandleShipDisplay
+   boxes, smoke, signs on the screen             HandleBoxes to HandleAlertSprite
+   stellars: pictures, weapons                   HandleStellarSprites, HandleStellarWeapons
+   explosions, stars, target corners             HandleExplods to HandleWeapTargetSprites
+   the message line                              HandleComm
+   beams                                         HandleBeams
+   voices, the sound of a jump                   HandleVoiceSound to WarpUpCallback
+   prices from day to day                        HandleGlobalPriceFlux, HandleLocalPriceFlux
+   homing shots                                  HandleShotGuidance
+   which systems and stellars exist              HandleStellarSystemVisibility
+   the game's speed                              HandleTimeAdjustment
+   a ship's movement and state                   HandleShip
+   a shot's                                      HandleShot
+   asteroids                                     HandleAsteroids to HandleAsteroidHit
+   hits                                          ShipCollisionHandler to PointDefenseCollisionHandler
+   beams drawn                                   BeamEraseCallback, BeamDrawCallback, BeamDrawOffscreenCallback
+   murk                                          HandleSpriteMurkiness
+   the mouse                                     HandleMouse
+   the calendar's events                         CronEventHandler, ActivateCron, TerminateCron
+   what floats over the sprites                  FloaterEraseCallback to PostAnimateHandler
+   reinforcements, point defence                 HandleReinforcements, HandleShipPointDefense
+   gravity, deadly stellars, inertialess ships   HandleGravity to AdjustInertialessShipVelocity
+   escape pods                                   HandleEscapePods */
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -22,7 +44,7 @@
 #include "ai.h"
 #include "game.h"
 #include "stellar.h"
-#include "cefix.h"
+#include "ce.h"
 #include "missions.h"
 #include "crashlog.h"
 #include "gameutil.h"
@@ -49,12 +71,9 @@
     }
 
 // FUNCTION: EVNOVA 0x00428340
-// MAC: _HandleShipDisplay i386 0x0002b514 ppc 0x0002fb54
-SW_FUNC void HandleShipDisplay(ShipObj *ship)
+void HandleShipDisplay(ShipObj *ship)
 {
-#if !TARGET_OS_MAC || NOVA_VER > 10010
     int32_t impact;
-#endif
     unsigned char msg[256];
     unsigned short red;
     unsigned short green;
@@ -68,9 +87,6 @@ SW_FUNC void HandleShipDisplay(ShipObj *ship)
     short n;
     short w;
     short blastRadius;
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-    short impact;
-#endif
     short damage;
     short nFrames;
     short frame;
@@ -286,11 +302,7 @@ SW_FUNC void HandleShipDisplay(ShipObj *ship)
             if (ship->ionization > 0.0F) {
                 f = ShipIonizationFactor(ship);
                 if (f >= 0.33) {
-#if NOVA_VER <= 10004
-                    w = f *= 0.24;
-#else
                     w = f * 24.0F * 0.01;
-#endif
                     /* BUG: w is 0 here: the tint is always 16, however strong the ionization */
                     if (w > 24)
                         w = 24;
@@ -760,24 +772,16 @@ SW_FUNC void HandleShipDisplay(ShipObj *ship)
                     if (ST_IsSoundPlaying(warpOutSnd) != 0)
                         ST_HaltSound(warpOutSnd);
                 }
-#if NOVA_VER > 10000
                 if ((shipClass[ship->type].flags & kShipPlanetType) == 0)
-#endif
                 {
                     if (shipClass[ship->type].mass < kMediumShipMass) {
                         blastRadius = 0;
                         impact = 1;
                         damage = 0;
                     } else {
-#if NOVA_VER <= 10000
-                        blastRadius = shipClass[ship->type].mass * 0.15 + 50.0;
-                        impact = 1000;
-                        damage = shipClass[ship->type].mass * 0.075 + 25.0;
-#else
                         blastRadius = shipClass[ship->type].mass * 0.075 + 50.0;
                         impact = 750;
                         damage = shipClass[ship->type].mass * 0.0375 + 25.0;
-#endif
                     }
                     if (blastRadius > 0) {
                         for (i = 0; i < kMaxShips; i++) {
@@ -894,7 +898,6 @@ SW_FUNC void HandleShipDisplay(ShipObj *ship)
 
 /* one frame of all boxes, like the other Handle...s here */
 // FUNCTION: EVNOVA 0x0042c1b0
-// MAC: _HandleBoxes i386 0x0002df85 ppc 0x00032d4c
 void HandleBoxes(void)
 {
     short i;
@@ -949,7 +952,6 @@ void HandleBoxes(void)
 #define kAgeRate                0.25
 
 // FUNCTION: EVNOVA 0x0042c660
-// MAC: _HandleSmoke i386 0x0002e29f ppc 0x000330d4
 void HandleSmoke(void)
 {
     short i;
@@ -1021,7 +1023,6 @@ void HandleSmoke(void)
 
 /* the sign that the game runs at double speed */
 // FUNCTION: EVNOVA 0x0042cbb0
-// MAC: _HandleDoubleTimeSprite i386 0x0002e5a7 ppc 0x0003347c
 void HandleDoubleTimeSprite(void)
 {
     SWSetSpriteVisible(doubleTimeSprite, doubleTime);
@@ -1033,7 +1034,6 @@ void HandleDoubleTimeSprite(void)
 
 /* the sign that blinks when an enemy comes, shown only if the sound is off or nearly so */
 // FUNCTION: EVNOVA 0x0042cc30
-// MAC: _HandleAlertSprite i386 0x0002e61d ppc 0x000334f8
 void HandleAlertSprite(void)
 {
     if (alertSpritePending > 0) {
@@ -1055,7 +1055,6 @@ void HandleAlertSprite(void)
 #define kApproachSpan       1.1
 
 // FUNCTION: EVNOVA 0x0042cd10
-// MAC: _HandleStellarSprites i386 0x0002e6f1 ppc 0x00033600
 void HandleStellarSprites(void)
 {
     short i;
@@ -1251,7 +1250,6 @@ void HandleStellarSprites(void)
 
 /* stellars fire at ships */
 // FUNCTION: EVNOVA 0x0042d890
-// MAC: _HandleStellarWeapons i386 0x0002ef3a ppc 0x00033eac
 void HandleStellarWeapons(void)
 {
     FloatPoint pos;
@@ -1277,18 +1275,11 @@ void HandleStellarWeapons(void)
             continue;
         if (stellarData[stel].weapon == -1)
             continue;
-#if NOVA_VER > 10004
         if (StellarIsDestroyed(&stellarData[stel]))
             continue;
-#endif
         if (stellarData[stel].reloadTimer <= 0.0) {
             target = -1;
-#if NOVA_VER <= 10004
-            range = weaponStats[stellarData[stel].weapon].speed100
-                    * weaponStats[stellarData[stel].weapon].lifetime;
-#else
             range = weaponStats[stellarData[stel].weapon].totalRange;
-#endif
             range *= range;
             if ((weaponStats[stellarData[stel].weapon].flags2 & kWeapNotDestroying) != 0
                     || weaponStats[stellarData[stel].weapon].damage[kMassDamage] == 0)
@@ -1380,11 +1371,7 @@ void HandleStellarWeapons(void)
             if (weaponStats[stellarData[stel].weapon].burstCount > 0) {
                 stellarData[stel].burstShots++;
                 if (stellarData[stel].burstShots
-#if NOVA_VER <= 10000
-                        >= weaponStats[stellarData[stel].weapon].burstCount) {
-#else
                         >= WeaponBurstInterval(stellarData[stel].weapon, 1)) {
-#endif
                     stellarData[stel].burstShots = 0;
                     reload = weaponStats[stellarData[stel].weapon].burstReload;
                 }
@@ -1405,7 +1392,6 @@ void HandleStellarWeapons(void)
 #define kStarMurkScale      0.9
 
 // FUNCTION: EVNOVA 0x0042e160
-// MAC: _HandleExplods i386 0x0002f5d2 ppc 0x000346c8
 void HandleExplods(void)
 {
     short i;
@@ -1454,7 +1440,6 @@ void HandleExplods(void)
 }
 
 // FUNCTION: EVNOVA 0x0042e590
-// MAC: _HandleStars i386 0x0002f87d ppc 0x00034a14
 void HandleStars(void)
 {
     short i;
@@ -1546,7 +1531,6 @@ void HandleStars(void)
 
 /* the four corners around the player's target stellar */
 // FUNCTION: EVNOVA 0x0042eac0
-// MAC: _HandleNavTargetSprites i386 0x0002fcaf ppc 0x00034f18
 void HandleNavTargetSprites(void)
 {
     short i;
@@ -1602,7 +1586,6 @@ void HandleNavTargetSprites(void)
 
 /* the four corners around his target ship */
 // FUNCTION: EVNOVA 0x0042ede0
-// MAC: _HandleWeapTargetSprites i386 0x0002ff1a ppc 0x00035200
 void HandleWeapTargetSprites(void)
 {
     short i;
@@ -1652,15 +1635,10 @@ void HandleWeapTargetSprites(void)
     }
 }
 
-#if NOVA_VER <= 10000
-#define kFloatingMapTicks 300
-#else
 #define kFloatingMapTicks 500
-#endif
 
 /* takes the message line and the floating map away when their time is over */
 // FUNCTION: EVNOVA 0x0042f1b0
-// MAC: _HandleComm i386 0x000301b9 ppc 0x00035524
 void HandleComm(void)
 {
     if (commCount >= 0) {
@@ -1669,11 +1647,10 @@ void HandleComm(void)
             SWSetPortToBackground(gSpriteWorld);
             SetSystemBackgroundColor();
             PaintRect(&commRect);
-            ForeColor(blackColor);
+            RGBForeColor(blackColor);
             SWSetPortToWindow(gSpriteWorld);
-            CopyBits(GetPortPixMapBits(
-                         gSpriteWorld->backFrameP->framePort),
-                     GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
+            CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->backFrameP->framePort),
+                     GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
                      &commRect, &commRect, srcCopy, NULL);
         }
     }
@@ -1683,13 +1660,12 @@ void HandleComm(void)
     }
 }
 
-#define kMaxCoronaFrames 16
+#define kMaxCoronaFrames    16
 #define kBeamParticleSpread 25
-#define kRockDamageScale 10
-#define kRockSpeedLimit 2.0f
+#define kRockDamageScale    10
+#define kRockSpeedLimit     2.0f
 
 // FUNCTION: EVNOVA 0x0042f270
-// MAC: _HandleBeams i386 0x00030295 ppc 0x0003561c
 void HandleBeams(unsigned char advance)
 {
     FloatPoint off;
@@ -1745,47 +1721,6 @@ void HandleBeams(unsigned char advance)
                 angle *= 360.0 / (float)shipClass[shipData[beamData[i].owner].type].framesPer;
                 shipAngle = angle;
 
-#if NOVA_VER <= 10000
-                if (beamData[i].target != -1) {
-                    if (weaponStats[beamData[i].weapType].guidance == kGuidancePDBeam
-                        && beamData[i].targetIsShot == 1) {
-                        if (shotData[beamData[i].target].life >= 0.0f) {
-                            off.x = shipData[beamData[i].owner].pos.x;
-                            off.y = shipData[beamData[i].owner].pos.y;
-                            if (beamData[i].owner != -1
-                                && beamData[i].lane >= 0 && beamData[i].lane <= kExitLanes - 1
-                                && beamData[i].mount >= 0 && beamData[i].mount <= kWeapExits - 1) {
-                                ownerType = shipData[beamData[i].owner].type;
-                                Accel(shipAngle, shipClass[ownerType]
-                                          .weapPos[beamData[i].mount][beamData[i].lane].v,
-                                      &off);
-                                Accel((shipAngle + kQuarterCircle) % kFullCircle, shipClass[ownerType]
-                                          .weapPos[beamData[i].mount][beamData[i].lane].h,
-                                      &off);
-                                if (off.y < 0.0) {
-                                    off.x *= shipClass[ownerType].compress[0].x;
-                                    off.y *= shipClass[ownerType].compress[0].y;
-                                } else {
-                                    off.x *= shipClass[ownerType].compress[1].x;
-                                    off.y *= shipClass[ownerType].compress[1].y;
-                                }
-                                off.y -= shipClass[ownerType].weapPosZ[beamData[i].mount][beamData[i].lane];
-                            }
-                            angle = CalcInterceptAngle(&off, &shotData[beamData[i].target].pos);
-                        } else {
-                            beamData[i].state = -1;
-                            beamData[i].target = -1;
-                        }
-                    } else {
-                        if (shipData[beamData[i].target].active)
-                            angle = CalcInterceptAngle(&shipData[beamData[i].owner].pos,
-                                &shipData[beamData[i].target].pos);
-                        else
-                            beamData[i].state = -1;
-                    }
-                }
-
-#else
                 if (beamData[i].target != -1
                     && weaponStats[beamData[i].weapType].guidance != kGuidanceBeam) {
                     off.x = off.y = 0.0f;
@@ -1827,7 +1762,6 @@ void HandleBeams(unsigned char advance)
                     }
                 }
 
-#endif
                 if (weaponStats[beamData[i].weapType].inaccuracy > 0
                     && weaponStats[beamData[i].weapType].guidance != kGuidancePDBeam)
                     angle += Rand(weaponStats[beamData[i].weapType].inaccuracy * 2)
@@ -1873,15 +1807,6 @@ void HandleBeams(unsigned char advance)
                                     + screenCenter.v;
                             massDmg = weaponStats[beamData[i].weapType].damage[kMassDamage];
                             energyDmg = weaponStats[beamData[i].weapType].damage[kEnergyDamage] / 2;
-#if NOVA_VER > 10000 && NOVA_VER <= 10009
-                            if (weaponStats[beamData[i].weapType].lifetime
-                                    >= weaponStats[beamData[i].weapType].reload
-                                && beamData[i].owner >= 0 && beamData[i].owner < kMaxShips
-                                && shipData[beamData[i].owner].weap[beamData[i].weapType].count > 1) {
-                                massDmg *= shipData[beamData[i].owner].weap[beamData[i].weapType].count;
-                                energyDmg *= shipData[beamData[i].owner].weap[beamData[i].weapType].count;
-                            }
-#endif
                             if (doubleTime) {
                                 massDmg *= 2;
                                 energyDmg *= 2;
@@ -1897,9 +1822,7 @@ void HandleBeams(unsigned char advance)
                     } else {
                         if (weaponStats[beamData[i].weapType].flags2 & kWeapUsesShipSprite)
                             shipData[beamData[i].owner].weapGlow = kFullGlow;
-#if NOVA_VER > 10008 /* BUG: 1.0.8 stamps no fireTick, so a ship folds up under a long-lived beam */
                         shipData[beamData[i].owner].fireTick = ReadTick();
-#endif
 
                         best = -1;
                         for (j = 0; j < kMaxShips; j++) {
@@ -1963,21 +1886,10 @@ void HandleBeams(unsigned char advance)
                                     unused = 0;
                                     off.x = shipData[beamData[i].owner].pos.x;
                                     off.y = shipData[beamData[i].owner].pos.y;
-#if NOVA_VER <= 10001
-                                    diff = CalcInterceptAngle(&shipData[beamData[i].owner].pos,
-                                        &shipData[j].pos);
-#else
                                     diff = CalcInterceptAngle(&muzzle, &shipData[j].pos);
-#endif
                                     hitAngle = size * 10 / 32;
                                     if (abs(diff - angle) <= hitAngle) {
-#if NOVA_VER <= 10001
-                                        dist = XYFloatSquaredDist(
-                                            &shipData[j].pos,
-                                            &shipData[beamData[i].owner].pos);
-#else
                                         dist = XYFloatSquaredDist(&shipData[j].pos, &muzzle);
-#endif
                                         if (dist < bestDist || best == -1) {
                                             bestDist = dist;
                                             best = j;
@@ -1987,12 +1899,8 @@ void HandleBeams(unsigned char advance)
                             }
                         }
 
-#if NOVA_VER <= 10000
-                        if (best > 0 && AIShipIsAttackingAsteroid(&shipData[best]))
-#else
                         if (beamData[i].owner > 0 && best != -1
                             && AIShipIsAttackingAsteroid(&shipData[beamData[i].owner]))
-#endif
                             best = -1;
 
                         if (best != -1) {
@@ -2004,19 +1912,7 @@ void HandleBeams(unsigned char advance)
                             CreateExplosion(off,
                                 weaponStats[beamData[i].weapType].explodType,
                                 weaponStats[beamData[i].weapType].blastRadius, 1);
-#if NOVA_VER <= 10006
-                            if (weaponStats[beamData[i].weapType].ionization > 0) {
-                                shipData[j].ionization += weaponStats[beamData[i].weapType].ionization;
-                                if (gSpriteWorld->pixelDepth == 8) {
-                                    if (shipData[j].ionColor == 0)
-                                        shipData[j].ionColor =
-                                            weaponStats[beamData[i].weapType].ionizeColor;
-                                } else
-                                    shipData[j].ionColor |= weaponStats[beamData[i].weapType].ionizeColor;
-                            }
-#else
                             IonizeShip(&shipData[j], &weaponStats[beamData[i].weapType], 0);
-#endif
                             if (weaponStats[beamData[i].weapType].hitParticles > 0)
                                 SpawnParticles(off.x, off.y,
                                     weaponStats[beamData[i].weapType].hitPartVel, kBeamParticleSpread,
@@ -2028,16 +1924,6 @@ void HandleBeams(unsigned char advance)
                             massDmg = weaponStats[beamData[i].weapType].damage[kMassDamage];
                             energyDmg = weaponStats[beamData[i].weapType].damage[kEnergyDamage];
                             impact = weaponStats[beamData[i].weapType].impact;
-#if NOVA_VER > 10000 && NOVA_VER <= 10006
-                            if (weaponStats[beamData[i].weapType].lifetime
-                                    >= weaponStats[beamData[i].weapType].reload
-                                && beamData[i].owner >= 0 && beamData[i].owner < kMaxShips
-                                && shipData[beamData[i].owner].weap[beamData[i].weapType].count > 1) {
-                                massDmg *= shipData[beamData[i].owner].weap[beamData[i].weapType].count;
-                                energyDmg *= shipData[beamData[i].owner].weap[beamData[i].weapType].count;
-                                impact *= shipData[beamData[i].owner].weap[beamData[i].weapType].count;
-                            }
-#endif
                             if (doubleTime) {
                                 massDmg *= 2;
                                 energyDmg *= 2;
@@ -2055,26 +1941,13 @@ void HandleBeams(unsigned char advance)
                                             if (shipData[beamData[i].owner].tractorShip == -1)
                                                 shipData[beamData[i].owner].tractorShip = beamData[i].owner;
                                             shipData[beamData[i].owner].tractorTick = ReadTick();
-#if NOVA_VER <= 10001
-                                            if ((FloatAbs(shipData[beamData[i].owner].pos.x
-                                                         - shipData[j].pos.x) >= 50.0f
-                                                 || FloatAbs(shipData[beamData[i].owner].pos.y
-                                                         - shipData[j].pos.y) >= 50.0f)
-#else
                                             if ((FloatAbs(muzzle.x - shipData[j].pos.x) >= 50.0f
                                                  || FloatAbs(muzzle.y - shipData[j].pos.y) >= 50.0f)
-#endif
                                                 && shipClass[shipData[beamData[i].owner]
                                                        .type].mass > 0
                                                 && (shipClass[shipData[beamData[i].owner]
                                                         .type].flags & kShipPlanetType) == 0) {
-#if NOVA_VER <= 10001
-                                                pullAngle = CalcInterceptAngle(
-                                                    &shipData[j].pos,
-                                                    &shipData[beamData[i].owner].pos);
-#else
                                                 pullAngle = CalcInterceptAngle(&shipData[j].pos, &muzzle);
-#endif
                                                 AdjustedAccel(pullAngle, (float)impact / (float)shipClass[
                                                         shipData[beamData[i].owner].type].mass,
                                                     &shipData[beamData[i].owner].vel,
@@ -2092,11 +1965,7 @@ void HandleBeams(unsigned char advance)
                                 if (beamData[i].target != -1) {
                                     if (j == beamData[i].target)
                                         DamageShip(&shipData[j],
-#if NOVA_VER <= 10001
-                                            &shipData[beamData[i].owner].pos,
-#else
                                             &muzzle,
-#endif
                                             impact,
                                             massDmg, energyDmg, beamData[i].owner, 1, 1,
                                             beamData[i].disableOnly, 0,
@@ -2104,11 +1973,7 @@ void HandleBeams(unsigned char advance)
                                                 & kWeapPassesShields, 1);
                                     else
                                         DamageShip(&shipData[j],
-#if NOVA_VER <= 10001
-                                            &shipData[beamData[i].owner].pos,
-#else
                                             &muzzle,
-#endif
                                             impact,
                                             massDmg, energyDmg, beamData[i].owner, 1, 0,
                                             beamData[i].disableOnly, 0,
@@ -2117,11 +1982,7 @@ void HandleBeams(unsigned char advance)
                                 } else {
                                     if (j == shipData[beamData[i].owner].targetShip)
                                         DamageShip(&shipData[j],
-#if NOVA_VER <= 10001
-                                            &shipData[beamData[i].owner].pos,
-#else
                                             &muzzle,
-#endif
                                             impact,
                                             massDmg, energyDmg, beamData[i].owner, 1, 1,
                                             beamData[i].disableOnly, 0,
@@ -2129,11 +1990,7 @@ void HandleBeams(unsigned char advance)
                                                 & kWeapPassesShields, 1);
                                     else
                                         DamageShip(&shipData[j],
-#if NOVA_VER <= 10001
-                                            &shipData[beamData[i].owner].pos,
-#else
                                             &muzzle,
-#endif
                                             impact,
                                             massDmg, energyDmg, beamData[i].owner, 1, 0,
                                             beamData[i].disableOnly, 0,
@@ -2155,28 +2012,16 @@ void HandleBeams(unsigned char advance)
                                                 &asteroidData[j].pos,
                                                 &muzzle) <= range * range) {
                                             unused = 0;
-#if NOVA_VER <= 10001
-                                            off.x = shipData[beamData[i].owner].pos.x;
-                                            off.y = shipData[beamData[i].owner].pos.y;
-                                            diff = CalcInterceptAngle(&shipData[beamData[i].owner].pos,
-                                                &asteroidData[j].pos);
-#else
                                             off.x = muzzle.x;
                                             off.y = muzzle.y;
                                             diff = CalcInterceptAngle(&muzzle, &asteroidData[j].pos);
-#endif
                                             hitAngle = size * 10 / 32;
                                             if (abs(diff - angle) <= hitAngle) {
                                                 /* BUG: measures to ship slot j, not to asteroid j,
                                                    so a beam can hit a farther asteroid */
                                                 dist = XYFloatSquaredDist(
-#if NOVA_VER <= 10001
-                                                    &shipData[j].pos,
-                                                    &shipData[beamData[i].owner].pos);
-#else
                                                     &shipData[j].pos,
                                                     &muzzle);
-#endif
                                                 if (dist < bestDist || bestRoid == -1) {
                                                     bestDist = dist;
                                                     bestRoid = j;
@@ -2206,15 +2051,6 @@ void HandleBeams(unsigned char advance)
 
                                 massDmg = weaponStats[beamData[i].weapType].damage[kMassDamage];
                                 impact = weaponStats[beamData[i].weapType].impact;
-#if NOVA_VER > 10000 && NOVA_VER <= 10009
-                                if (weaponStats[beamData[i].weapType].lifetime
-                                        >= weaponStats[beamData[i].weapType].reload
-                                    && beamData[i].owner >= 0 && beamData[i].owner < kMaxShips
-                                    && shipData[beamData[i].owner].weap[beamData[i].weapType].count > 1) {
-                                    massDmg *= shipData[beamData[i].owner].weap[beamData[i].weapType].count;
-                                    impact *= shipData[beamData[i].owner].weap[beamData[i].weapType].count;
-                                }
-#endif
                                 if (doubleTime)
                                     massDmg *= 2;
                                 if (weaponStats[beamData[i].weapType].flags2 & kWeapBigRockDamage)
@@ -2232,27 +2068,14 @@ void HandleBeams(unsigned char advance)
                                                .mass > 0
                                         && (shipClass[shipData[beamData[i].owner].type]
                                                 .flags & kShipPlanetType) == 0) {
-#if NOVA_VER <= 10001
-                                        if ((FloatAbs(shipData[beamData[i].owner].pos.x
-                                                     - asteroidData[bestRoid].pos.x) >= 50.0f
-                                             || FloatAbs(shipData[beamData[i].owner].pos.y
-                                                     - asteroidData[bestRoid].pos.y) >= 50.0f)
-#else
                                         if ((FloatAbs(muzzle.x - asteroidData[bestRoid].pos.x) >= 50.0f
                                              || FloatAbs(muzzle.y - asteroidData[bestRoid].pos.y) >= 50.0f)
-#endif
                                             && shipClass[shipData[beamData[i].owner]
                                                    .type].mass > 0
                                             && (shipClass[shipData[beamData[i].owner]
                                                     .type].flags & kShipPlanetType) == 0) {
-#if NOVA_VER <= 10001
-                                            pullAngle = CalcInterceptAngle(
-                                                &asteroidData[bestRoid].pos,
-                                                &shipData[beamData[i].owner].pos);
-#else
                                             pullAngle = CalcInterceptAngle(
                                                 &asteroidData[bestRoid].pos, &muzzle);
-#endif
                                             AdjustedAccel(pullAngle, (float)impact / (float)shipClass[
                                                     shipData[beamData[i].owner].type].mass,
                                                 &shipData[beamData[i].owner].vel,
@@ -2296,7 +2119,6 @@ void HandleBeams(unsigned char advance)
 
 /* plays pendingVoiceMsg when the voice before it has ended */
 // FUNCTION: EVNOVA 0x004311f0
-// MAC: _HandleVoiceSound i386 0x00031e20 ppc 0x0003728c
 void HandleVoiceSound(void)
 {
     short id;
@@ -2304,11 +2126,7 @@ void HandleVoiceSound(void)
 
     if (voiceSnd != NULL) {
         if (ST_IsSoundPlaying(voiceSnd) == 0) {
-#if TARGET_OS_MAC && NOVA_VER <= 10009
-            DisposePtr((Ptr)voiceSnd);
-#else
             ST_DisposeSound(voiceSnd);
-#endif
             voiceSnd = NULL;
         }
     }
@@ -2317,11 +2135,7 @@ void HandleVoiceSound(void)
             if (ST_IsSoundPlaying(voiceSnd) != 0) {
                 ST_HaltSound(voiceSnd);
             } else {
-#if TARGET_OS_MAC && NOVA_VER <= 10009
-                DisposePtr((Ptr)voiceSnd);
-#else
                 ST_DisposeSound(voiceSnd);
-#endif
                 voiceSnd = NULL;
             }
         } else {
@@ -2354,21 +2168,14 @@ void HandleVoiceSound(void)
 }
 
 // FUNCTION: EVNOVA 0x004313c0
-// MAC: _KillVoiceSound i386 0x00031f95 ppc 0x0003743c
 void KillVoiceSound(void)
 {
     if (voiceSnd != NULL) {
         ST_HaltSound(voiceSnd);
-#if NOVA_VER <= 10002
-        ST_IsSoundPlaying(voiceSnd); /* the result is dropped */
-        ST_DisposeSound(voiceSnd);
-        voiceSnd = NULL;
-#else
         if (ST_IsSoundPlaying(voiceSnd) == 0) {
             ST_DisposeSound(voiceSnd);
             voiceSnd = NULL;
         }
-#endif
     }
     pendingVoiceMsg = -1;
     pendingVoiceGovt = -1;
@@ -2377,17 +2184,14 @@ void KillVoiceSound(void)
 
 /* at the end of the sound of winding up: the sound of the jump */
 // FUNCTION: EVNOVA 0x00431420
-// MAC: _WarpUpCallback i386 0x00031ff3 ppc 0x000374c4
 void WarpUpCallback(int32_t which, int32_t a, Ptr b)
 {
     if (which != 1)
         return;
     if (warpSoundDone == 0) {
         warpSoundDone = 1;
-#if NOVA_VER > 10004
         if (ST_IsSoundPlaying(warpOutSnd) != 0)
             ST_HaltSound(warpOutSnd);
-#endif
         PlaySound(warpOutSnd, 50, gSoundVolume, gSoundVolume);
     }
 }
@@ -2397,7 +2201,6 @@ void WarpUpCallback(int32_t which, int32_t a, Ptr b)
 
 /* the values drift from day to day; only the pilot file keeps them */
 // FUNCTION: EVNOVA 0x00431480
-// MAC: _HandleGlobalPriceFlux i386 0x00032054 ppc 0x00037554
 void HandleGlobalPriceFlux(void)
 {
     short i;
@@ -2418,7 +2221,6 @@ void HandleGlobalPriceFlux(void)
 
 /* new at each arrival, and unused */
 // FUNCTION: EVNOVA 0x00431500
-// MAC: _HandleLocalPriceFlux i386 0x000320a6 ppc 0x000375f4
 void HandleLocalPriceFlux(void)
 {
     short i;
@@ -2429,7 +2231,6 @@ void HandleLocalPriceFlux(void)
 
 /* turns a homing shot toward its target, unless it is jammed or out-turned */
 // FUNCTION: EVNOVA 0x00431530
-// MAC: _HandleShotGuidance i386 0x000320dc ppc 0x00037640
 void HandleShotGuidance(ShotObj *shot)
 {
     short i;
@@ -2446,17 +2247,10 @@ void HandleShotGuidance(ShotObj *shot)
         return;
 
     if (shot->guidanceState == kShotStateNormal) {
-#if NOVA_VER <= 10001
-        if (shot->target == -1 ||
-            (shot->target != -1 && shipData[shot->target].active != 0 &&
-             shipData[shot->target].curSystem == shot->curSystem)) {
-            if (weaponStats[shot->weapType].guidance == kGuidanceHoming) {
-#else
         if (weaponStats[shot->weapType].guidance == kGuidanceHoming) {
             if (shot->target == -1 ||
                 (shot->target != -1 && shipData[shot->target].active != 0 &&
                  shipData[shot->target].curSystem == shot->curSystem)) {
-#endif
                 if (shot->target != -1)
                     dir = CalcInterceptAngle(&shot->pos, &shipData[shot->target].pos);
                 else
@@ -2477,11 +2271,7 @@ void HandleShotGuidance(ShotObj *shot)
                                     }
                                     if ((weaponStats[shot->weapType].seeker &
                                          kWeapSeekAttacksParent) != 0 && Rand(500) == 0 &&
-#if NOVA_VER <= 10002
-                                        shot->owner != -1) {
-#else
                                         (shot->owner >= 0 && shot->owner < kMaxShips)) {
-#endif
                                         shot->target = shot->owner;
                                         shot->owner = -1;
                                     }
@@ -2492,9 +2282,7 @@ void HandleShotGuidance(ShotObj *shot)
                     }
                     if (shot->guidanceState == kShotStateNormal) {
                         if (shot->target != -1 &&
-#if NOVA_VER > 10002
                             shot->owner >= 0 && shot->owner < kMaxShips &&
-#endif
                             ShipVisibleToShip(&shipData[shot->target], &shipData[shot->owner]) == 0) {
                             turn = 0.0f;
                             if ((weaponStats[shot->weapType].seeker &
@@ -2509,13 +2297,8 @@ void HandleShotGuidance(ShotObj *shot)
                             abs((short)(shipData[shot->target].pos.x - shot->pos.x)) < 250 &&
                             abs((short)(shipData[shot->target].pos.y - shot->pos.y)) < 250) {
                             /* BUG: the difference does not wrap at 360: a target across north reads as far off */
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-                            lock = abs(CalcInterceptAngle(&shot->pos, &shipData[shot->target].pos) -
-                                shot->angle) % kFullCircle;
-#else
                             lock = (short)abs(CalcInterceptAngle(&shot->pos, &shipData[shot->target].pos) -
                                 shot->angle) % kFullCircle;
-#endif
                             if (lock > 45)
                                 shot->target = -1;
                         }
@@ -2542,10 +2325,6 @@ void HandleShotGuidance(ShotObj *shot)
                 SpeedLimit(&shot->vel, weaponStats[shot->weapType].speed100);
             }
         }
-#if NOVA_VER <= 10001
-        else
-            shot->target = -1;
-#endif
         if (weaponStats[shot->weapType].guidance == kGuidanceHoming &&
             (weaponStats[shot->weapType].seeker & kWeapSeekDecoyedByAsteroids) != 0 && Rand(10) == 0) {
             for (i = 0; i < kMaxAsteroids; i++) {
@@ -2553,13 +2332,8 @@ void HandleShotGuidance(ShotObj *shot)
                     if (abs((short)(asteroidData[i].pos.x - shot->pos.x)) < 200 &&
                         abs((short)(asteroidData[i].pos.y - shot->pos.y)) < 200) {
                         /* BUG: the difference does not wrap at 360: a target across north reads as far off */
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-                        lock = abs(CalcInterceptAngle(&shot->pos, &asteroidData[i].pos) -
-                            shot->angle) % kFullCircle;
-#else
                         lock = (short)abs(CalcInterceptAngle(&shot->pos, &asteroidData[i].pos) -
                             shot->angle) % kFullCircle;
-#endif
                         if (lock <= 15) {
                             shot->guidanceState = kShotStateRock;
                             shot->target = i;
@@ -2586,19 +2360,13 @@ void HandleShotGuidance(ShotObj *shot)
         Accel(shot->angle, weaponStats[shot->weapType].speed100, &shot->vel);
         SpeedLimit(&shot->vel, weaponStats[shot->weapType].speed100);
         if ((weaponStats[shot->weapType].seeker & kWeapSeekAttacksParent) != 0 &&
-#if NOVA_VER <= 10002
-            Rand(1000) == 0 && shot->owner != -1) {
-#else
             Rand(1000) == 0 && (shot->owner >= 0 && shot->owner < kMaxShips)) {
-#endif
             shot->guidanceState = kShotStateNormal;
             shot->target = shot->owner;
             shot->owner = -1;
         }
-#if NOVA_VER > 10001
     } else if (shot->guidanceState == kShotStateHeld) {
         dir = shot->angle;
-#endif
     } else {
         if (shot->guidanceState == kShotStateRock) {
             if (shot->target != -1) {
@@ -2664,7 +2432,6 @@ void HandleShotGuidance(ShotObj *shot)
 
 /* after a jump or a change of mission bits: which systems and stellars exist, which are known, their sprites */
 // FUNCTION: EVNOVA 0x00432470
-// MAC: _HandleStellarSystemVisibility i386 0x00032aa5 ppc 0x000382cc
 void HandleStellarSystemVisibility(void)
 {
     short i;
@@ -2751,9 +2518,6 @@ void HandleStellarSystemVisibility(void)
             SWUnlockSprite(masterStellarSprite[i]);
             if (masterStellarSprite[i]->frameArray != NULL) {
                 if (masterStellarSprite[i]->rleDataH != NULL) {
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-                    UnlockAHandle((Handle)masterStellarSprite[i]->rleDataH);
-#endif
                     DeallocAHandle(masterStellarSprite[i]->rleDataH);
                     masterStellarSprite[i]->rleDataH = NULL;
                 }
@@ -2857,50 +2621,26 @@ void HandleStellarSystemVisibility(void)
 
 /* sets gSpeedMult by the time the last frame took, and aiComplexity by gSpeedMult */
 // FUNCTION: EVNOVA 0x00432ea0
-// MAC: _HandleTimeAdjustment i386 0x00033332 ppc 0x00038be0
 void HandleTimeAdjustment(void)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    uint32_t now;
-#else
     UnsignedWide now;
-#endif
     uint32_t ms;
     float rate;
 
-#if NOVA_VER > 10010 /* 1.1.1 drops the 21 ms frame wait */
-    Microseconds(&now);
-    if (now.hi > lastFrameMicroseconds.hi)
-        ms = (0xffffffff - (lastFrameMicroseconds.lo - now.lo)) / 1000;
-    else
-        ms = (now.lo - lastFrameMicroseconds.lo) / 1000;
-    if (ms < 10 && (shipData[0].jumpTimer <= 0.0f || shipData[0].active == 0)) {
-        IterateInGameEventLoop(1);
-        lastEventLoopTime = ReadTick();
-    }
-#else
     do {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        now = ReadTickMicroseconds();
-        ms = (now - lastFrameMicroseconds) / 1000;
-#else
         Microseconds(&now);
         if (now.hi > lastFrameMicroseconds.hi)
             ms = (0xffffffff - (lastFrameMicroseconds.lo - now.lo)) / 1000;
         else
             ms = (now.lo - lastFrameMicroseconds.lo) / 1000;
-#endif
         if (ms < 10 && (shipData[0].jumpTimer <= 0.0f || shipData[0].active == 0)) {
-#if !TARGET_API_MAC_CARBON && (TARGET_OS_MAC || NOVA_VER > 10006)
             if (settings.yieldEvents != 0)
-#endif
             {
                 IterateInGameEventLoop(1);
                 lastEventLoopTime = ReadTick();
             }
         }
     } while (ms <= 20);
-#endif
 
     if (lastFrameTime == 0)
         rate = 1.0;
@@ -2941,7 +2681,6 @@ void HandleTimeAdjustment(void)
      crashlog_print(") " text))
 
 // FUNCTION: EVNOVA 0x00433050
-// MAC: _HandleShip i386 0x00033581 ppc 0x00038f0c
 void HandleShip(ShipObj *ship)
 {
     float d;
@@ -2997,12 +2736,10 @@ void HandleShip(ShipObj *ship)
         ship->parentShip = -1;
         LogShipWarning(ship, "had bad defensive index, setting to -1\n");
     }
-#if NOVA_VER > 10000
     if (ship->specialMission < -1 || ship->specialMission >= kMaxActiveMissions) {
         ship->specialMission = -1;
         LogShipWarning(ship, "was linked to invalid mission index, setting to -1\n");
     }
-#endif
     if (ship->targetShip < -1 || ship->targetShip >= kMaxShips)
         ship->targetShip = -1;
 
@@ -3064,11 +2801,7 @@ void HandleShip(ShipObj *ship)
                     if (ship->formerEscort == kFormerHired)
                         ship->hired = 1;
                     else
-#if NOVA_VER <= 10001 /* BUG: a captured escort comes back as a hired one */
-                        ship->hired = 1;
-#else
                         ship->hired = 0;
-#endif
                     ship->aiType = kAITypeEscort;
                     GetIndString(msg, kGameStrList, kStrEscortRepaired);
                     DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
@@ -3089,9 +2822,6 @@ void HandleShip(ShipObj *ship)
                 && personData[ship->persType].loaded != 0
                 && shipData->jumpTimer <= 0.0f
                 && ShipVisibleToShip(shipData, ship)
-#if NOVA_VER <= 10008
-                && !IsDisabled(ship)
-#endif
                 && !IsDying(ship)
                 && !AIIsShipJumping(ship)) {
             ok = 1;
@@ -3103,11 +2833,7 @@ void HandleShip(ShipObj *ship)
                 if (personData[ship->persType].flags & kPersQuoteIfDisabled)
                     ok = 0;
             }
-#if NOVA_VER <= 10008
-            if (personData[ship->persType].flags & kPersQuoteOnAttack) {
-#else
             if ((personData[ship->persType].flags & kPersQuoteOnAttack) && !IsDisabled(ship)) {
-#endif
                 if (ship->hailed == 0) {
                     if (IsThreatToPlayer(ship)) {
                         ok = 1;
@@ -3129,11 +2855,7 @@ void HandleShip(ShipObj *ship)
                     && (personData[ship->persType].flags & kPersQuoteNeedsMission)) {
                 offeringFromShip = 1;
                 offeringShipIndex = ship->index;
-#if NOVA_VER <= 10004
-                if (!IsMissionAvailable(personData[ship->persType].linkMission))
-#else
                 if (!IsMissionAvailable(personData[ship->persType].linkMission, 0))
-#endif
                     ok = 0;
                 offeringFromShip = 0;
                 offeringShipIndex = -1;
@@ -3243,11 +2965,7 @@ void HandleShip(ShipObj *ship)
     }
 
     if (!disabled && gameFrozen == 0) {
-#if NOVA_VER <= 10000
-        if (ship->aiTimer <= 0.0f) {
-#else
         if (ship->aiTimer <= 0.0f || AIIsShipDoingCountWait(ship)) {
-#endif
             delta = ship->desiredHeading - ship->heading;
             if (delta >= kFullCircleF)
                 delta -= kFullCircleF;
@@ -3311,11 +3029,7 @@ void HandleShip(ShipObj *ship)
         }
     }
 
-#if NOVA_VER <= 10000
-    if (ship->aiTimer <= 0.0f
-#else
     if (ship->aiTimer <= 0.0f || AIIsShipDoingCountWait(ship)
-#endif
             || ship->type == kShipTypeEscapePod) {
         if (ship->thrust != 0.0) {
             if (ship->speedLimit == 0.0) {
@@ -3361,13 +3075,11 @@ void HandleShip(ShipObj *ship)
                     d = -1.0f;
                 if (ship->speedLimit >= -d || ship->speedLimit >= 0.0f) {
                     AIMakeShipStopJumping(ship);
-#if NOVA_VER > 10004
                     if (ShipIsInertialess(ship)) {
                         ship->speedLimit = d;
                         ship->vel.x = 0;
                         ship->vel.y = 0;
                     }
-#endif
                     if (ship->parentShip == -1 && ship->persType != kPersCaptainHector)
                         ship->aiTimer = Rand(30) + 30;
                 }
@@ -3399,11 +3111,7 @@ void HandleShip(ShipObj *ship)
             }
         }
         if (ship->thrust > 0.0f
-#if NOVA_VER <= 10000
-                && ship->aiTimer <= 0.0f) {
-#else
                 && (ship->aiTimer <= 0.0f || AIIsShipDoingCountWait(ship))) {
-#endif
             if (shipClass[ship->type].shanFlags & kShanBanks)
                 ship->bankDir = dir;
             if (ship->thrust >= ShipAccelRate(ship) * 2.0f) {
@@ -3427,20 +3135,12 @@ void HandleShip(ShipObj *ship)
                 ship->fireQueued = 0;
             }
         }
-#if NOVA_VER <= 10000
-    } else {
-        ship->aiTimer -= gSpeedMult;
-        if (ship->engineGlow > 0)
-            ship->engineGlow--;
-    }
-#else
     }
     if (ship->aiTimer > 0.0f && ship->type != kShipTypeEscapePod) {
         ship->aiTimer -= gSpeedMult;
         if (!AIIsShipDoingCountWait(ship) && ship->engineGlow > 0)
             ship->engineGlow--;
     }
-#endif
 
     if (ship->deathTimer > 0.0f) {
         if (gameFrozen == 0)
@@ -3490,13 +3190,8 @@ void HandleShip(ShipObj *ship)
         }
     }
 
-#if NOVA_VER <= 10000
-    if (shipClass[ship->type].fuelRegen > 0 && Rand(abs(shipClass[ship->type].fuelRegen)) == 0)
-        ship->fuel += 1.0f;
-#else
     if (ShipFuelGenRate(ship, &d))
         ship->fuel += d * gSpeedMult;
-#endif
     v = ShipFuelCapacity(ship);
     if (ship->fuel > v)
         ship->fuel = v;
@@ -3519,14 +3214,9 @@ void HandleShip(ShipObj *ship)
         if (TicksReached(ship->tractorTick, 30))
             ship->tractorShip = -1;
     }
-#if NOVA_VER <= 10000
-    if (ship->govt != -1 && (govtData[ship->govt].flags & kGovtAlwaysDisabled) != 0)
-#else
     if (ShipIsDerelict(ship))
-#endif
         ship->engineGlow = 0;
 
-#if NOVA_VER > 10000
     if (IsDying(ship) && HasEscapeShip(ship)) {
         if (ship->deathTimer <= shipClass[ship->type].deathDelay * 0.5) {
             if (Rand(3) == 0) {
@@ -3544,7 +3234,6 @@ void HandleShip(ShipObj *ship)
             }
         }
     }
-#endif
 }
 
 #define kFadeMin                4
@@ -3553,7 +3242,6 @@ void HandleShip(ShipObj *ship)
 #define kProximityFuseFrames    30.0    /* gSpeedMult units before a fuse arms */
 
 // FUNCTION: EVNOVA 0x00435830
-// MAC: _HandleShot i386 0x00035586 ppc 0x0003ae1c
 void HandleShot(ShotObj *shot)
 {
     FloatPoint pt;
@@ -3575,10 +3263,6 @@ void HandleShot(ShotObj *shot)
         }
         if (weaponStats[shot->weapType].guidance == kGuidancePointDef)
             shot->target = -1;
-#if NOVA_VER <= 10001
-        else if (shot->target < -1 || shot->target >= kMaxShips)
-            shot->target = -1;
-#else
         else if (shot->target >= 0 && shot->target < kMaxShips) {
             if (shot->guidanceState == kShotStateNormal && shipData[shot->target].active == 0) {
                 shot->guidanceState = kShotStateHeld;
@@ -3586,7 +3270,6 @@ void HandleShot(ShotObj *shot)
             }
         } else
             shot->target = -1;
-#endif
 
         armed = 0;
         if (weaponStats[shot->weapType].guidance == kGuidanceHoming
@@ -3603,11 +3286,9 @@ void HandleShot(ShotObj *shot)
             noSub = 1;
             shot->life = kShotKilledLife;
         } else if (shot->life <= 0.0f) {
-#if NOVA_VER > 10004
             shot->life = kShotSpentLife;
-#endif
             if ((weaponStats[shot->weapType].flags2 & kWeapNoSubsOnExpire) != 0)
-                noSub = 1; /* BUG: up to 1.0.6 forgotten by the next call, which is the one that launches them */
+                noSub = 1;
             else
                 noSub = 0;
         }
@@ -3622,10 +3303,8 @@ void HandleShot(ShotObj *shot)
                 && shot->target > 0
                 && shot->guidanceState == kShotStateNormal
                 && shipData[shot->target].parentShip != 0
-#if NOVA_VER > 10001
                 && shot->owner <= 0 /* BUG: >= is meant: only the player's shots alarm their target on the way */
                 && shot->owner < kMaxShips
-#endif
                 && kAIShotLifeScale * weaponStats[shot->weapType].lifetime - shot->life
                    > kProximityFuseFrames * gSpeedMult
                 && !ShipsShareParent(&shipData[shot->target], &shipData[shot->owner]))
@@ -3757,23 +3436,17 @@ void HandleShot(ShotObj *shot)
         if (shot->curSystem == shipData->curSystem
                 && shot->life > kShotKilledLife
                 && shot->sprite->isVisible != 0) {
-#if NOVA_VER > 10006
             if ((weaponStats[shot->weapType].flags2 & kWeapNoSubsOnExpire) != 0)
                 noSub = 1;
-#endif
             if (weaponStats[shot->weapType].subCount > 0 && !noSub)
                 SpawnShotSubmunitions(shot, shot->target);
             if ((weaponStats[shot->weapType].flags & kWeapDetonatesAtEnd) != 0) {
                 CreateExplosion(shot->pos,
                                 weaponStats[shot->weapType].explodType,
                                 weaponStats[shot->weapType].blastRadius, 1);
-#if NOVA_VER <= 10000
-                if (weaponStats[shot->weapType].blastRadius > 0) {
-#else
                 if (weaponStats[shot->weapType].blastRadius > 0
                         && (weaponStats[shot->weapType].flags2
                             & kWeapPlanetType) == 0) {
-#endif
                     for (i = 0; i < kMaxShips; i++) {
                         hit = 1;
                         if (i == shot->owner
@@ -3781,13 +3454,9 @@ void HandleShot(ShotObj *shot)
                                      & kWeapBlastSparesPlayer) != 0
                                     || shot->owner != 0))
                             hit = 0;
-#if NOVA_VER <= 10000
-                        if (shipData[i].active != 0 && hit) {
-#else
                         if (shipData[i].active != 0 && hit
                                 && (shipClass[shipData[i].type].flags
                                     & kShipPlanetType) == 0) {
-#endif
                             pt.x = FloatAbs(shipData[i].pos.x - shot->pos.x);
                             pt.y = FloatAbs(shipData[i].pos.y - shot->pos.y);
                             if (pt.x <= weaponStats[shot->weapType].blastRadius
@@ -3800,9 +3469,7 @@ void HandleShot(ShotObj *shot)
                                            (weaponStats[shot->weapType].flags
                                                            & kWeapPassesShields),
                                            weaponStats[shot->weapType].reload);
-#if NOVA_VER > 10006
                                 IonizeShip(&shipData[i], &weaponStats[shot->weapType], &shot->pos);
-#endif
                             }
                         }
                     }
@@ -3821,7 +3488,6 @@ void HandleShot(ShotObj *shot)
 #define kDeadStrength           (-32000)
 
 // FUNCTION: EVNOVA 0x00436910
-// MAC: _HandleAsteroids i386 0x000361ac ppc 0x0003bd5c
 void HandleAsteroids(void)
 {
     short i;
@@ -3839,9 +3505,7 @@ void HandleAsteroids(void)
                 asteroidData[0].pos.y = asteroidData[i].pos.y;
                 asteroidData[0].vel.x = asteroidData[i].vel.x;
                 asteroidData[0].vel.y = asteroidData[i].vel.y;
-#if NOVA_VER > 10000 /* BUG: 1.0.0 leaves the type behind */
                 asteroidData[0].type = asteroidData[i].type;
-#endif
                 asteroidData[0].frame = asteroidData[i].frame;
                 asteroidData[0].frameRate = asteroidData[i].frameRate;
                 asteroidData[0].strength = asteroidData[i].strength;
@@ -3930,8 +3594,7 @@ void HandleAsteroids(void)
 
 /* called by SpriteWorld for each asteroid and shot that overlap */
 // FUNCTION: EVNOVA 0x00436f70
-// MAC: _AsteroidCollisionHandler i386 0x000369c8 ppc 0x0003c79c
-SW_FUNC void AsteroidCollisionHandler(SpriteRec *roidSpr, SpriteRec *otherSpr, Rect *sectRect)
+void AsteroidCollisionHandler(SpriteRec *roidSpr, SpriteRec *otherSpr, Rect *sectRect)
 {
     ShotObj *shot;
 
@@ -3943,9 +3606,7 @@ SW_FUNC void AsteroidCollisionHandler(SpriteRec *roidSpr, SpriteRec *otherSpr, R
     HandleAsteroidHit(shot, &asteroidData[roidSpr->userData]);
 }
 
-
 // FUNCTION: EVNOVA 0x00436ff0
-// MAC: _HandleAsteroidHit i386 0x00036637 ppc 0x0003c360
 void HandleAsteroidHit(ShotObj *shot, AsteroidObj *roid)
 {
     FloatPoint delta;
@@ -3963,24 +3624,16 @@ void HandleAsteroidHit(ShotObj *shot, AsteroidObj *roid)
                                    * kParticleLifeScale),
                      weaponStats[shot->weapType].hitPartColor, kHiliteFull,
                      weaponStats[shot->weapType].hitParticles, 0);
-#if NOVA_VER <= 10000
-    if (shot->owner == 0 && weaponStats[shot->weapType].blastRadius > 0) {
-#else
     if (shot->owner == 0 && weaponStats[shot->weapType].blastRadius > 0
             && (weaponStats[shot->weapType].flags2 & kWeapPlanetType) == 0) {
-#endif
         for (i = 0; i < kMaxShips; i++) {
             inRange = 1;
             if (i == shot->owner
                     && ((weaponStats[shot->weapType].flags & kWeapBlastSparesPlayer) != 0
                         || shot->owner != 0))
                 inRange = 0;
-#if NOVA_VER <= 10000
-            if (shipData[i].active != 0 && inRange) {
-#else
             if (shipData[i].active != 0 && inRange
                     && (shipClass[shipData[i].type].flags & kShipPlanetType) == 0) {
-#endif
                 delta.x = FloatAbs(shipData[i].pos.x - shot->pos.x);
                 delta.y = FloatAbs(shipData[i].pos.y - shot->pos.y);
                 if (delta.x <= weaponStats[shot->weapType].blastRadius
@@ -3992,9 +3645,7 @@ void HandleAsteroidHit(ShotObj *shot, AsteroidObj *roid)
                                shot->owner, 0, 0, shot->disableOnly, 0,
                                (weaponStats[shot->weapType].flags & kWeapPassesShields),
                                weaponStats[shot->weapType].reload);
-#if NOVA_VER > 10006
                     IonizeShip(&shipData[i], &weaponStats[shot->weapType], &shot->pos);
-#endif
                 }
             }
         }
@@ -4018,14 +3669,12 @@ void HandleAsteroidHit(ShotObj *shot, AsteroidObj *roid)
     shot->sprite->needsToBeErased = 1;
 }
 
-
 #define kBigSpriteWidth 32
 #define kSlowFrame      2.0
 
 /* called by SpriteWorld for each ship and shot or box that overlap */
 // FUNCTION: EVNOVA 0x004374f0
-// MAC: _ShipCollisionHandler i386 0x00036f87 ppc 0x0003cde8
-SW_FUNC void ShipCollisionHandler(SpriteRec *shipSpr, SpriteRec *otherSpr, Rect *sectRect)
+void ShipCollisionHandler(SpriteRec *shipSpr, SpriteRec *otherSpr, Rect *sectRect)
 {
     ShipObj *ship;
     ShotObj *shot;
@@ -4078,7 +3727,6 @@ SW_FUNC void ShipCollisionHandler(SpriteRec *shipSpr, SpriteRec *otherSpr, Rect 
 
 /* spawnSubs: the shot may split into its submunitions */
 // FUNCTION: EVNOVA 0x00437780
-// MAC: _HandleShipHit i386 0x00036a45 ppc 0x0003c84c
 void HandleShipHit(ShotObj *shot, ShipObj *ship, Boolean spawnSubs)
 {
     FloatPoint delta;
@@ -4107,18 +3755,7 @@ void HandleShipHit(ShotObj *shot, ShipObj *ship, Boolean spawnSubs)
         if (shieldDmg < 0)
             shieldDmg = 0;
     }
-#if NOVA_VER <= 10006
-    if (weaponStats[shot->weapType].ionization > 0) {
-        ship->ionization += weaponStats[shot->weapType].ionization;
-        if (gSpriteWorld->pixelDepth == 8) {
-            if (ship->ionColor == 0)
-                ship->ionColor = weaponStats[shot->weapType].ionizeColor;
-        } else
-            ship->ionColor |= weaponStats[shot->weapType].ionizeColor;
-    }
-#else
     IonizeShip(ship, &weaponStats[shot->weapType], 0);
-#endif
     if (weaponStats[shot->weapType].hitParticles > 0)
         SpawnParticles(shot->pos.x, shot->pos.y,
                      weaponStats[shot->weapType].hitPartVel, kParticleSpread,
@@ -4176,9 +3813,7 @@ void HandleShipHit(ShotObj *shot, ShipObj *ship, Boolean spawnSubs)
                                (weaponStats[shot->weapType].flags
                                                & kWeapPassesShields),
                                0);
-#if NOVA_VER > 10006
                     IonizeShip(&shipData[i], &weaponStats[shot->weapType], &shot->pos);
-#endif
                 }
             }
         }
@@ -4198,7 +3833,6 @@ void HandleShipHit(ShotObj *shot, ShipObj *ship, Boolean spawnSubs)
 
 /* shots at stellars, and shots with a proximity fuse */
 // FUNCTION: EVNOVA 0x00437e20
-// MAC: _CheckShotProximities i386 0x000371bc ppc 0x0003d0f0
 void CheckShotProximities(void)
 {
     int32_t range;
@@ -4302,8 +3936,7 @@ void CheckShotProximities(void)
 
 /* called by SpriteWorld for each shot of point defence and guided shot that overlap */
 // FUNCTION: EVNOVA 0x00438630
-// MAC: _PointDefenseCollisionHandler i386 0x00037776 ppc 0x0003d738
-SW_FUNC void PointDefenseCollisionHandler(SpriteRec *shotSpr, SpriteRec *otherSpr, Rect *sectRect)
+void PointDefenseCollisionHandler(SpriteRec *shotSpr, SpriteRec *otherSpr, Rect *sectRect)
 {
     ShotObj *shot1;
     ShotObj *shot2;
@@ -4326,10 +3959,6 @@ SW_FUNC void PointDefenseCollisionHandler(SpriteRec *shotSpr, SpriteRec *otherSp
 
 /* this and the callbacks below: SpriteWorld calls them in the middle of drawing a frame */
 // FUNCTION: EVNOVA 0x004386f0
-// MAC: _BeamEraseCallback i386 0x0003785e ppc 0x0003d83c
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-inline
-#endif
 void BeamEraseCallback(SpriteWorldPtr world)
 {
     short i;
@@ -4357,50 +3986,8 @@ void BeamEraseCallback(SpriteWorldPtr world)
     }
 }
 
-/* 1.1.1 without its old pipeline draws into the work area alone, which gets the beam again */
-#if NOVA_VER > 10010
-#define EraseScreenLightning(screen, p1, p2, width, density, amplitude) \
-    { \
-        if (useLegacyRenderingPipeline) \
-            EraseLightningBeam(gSpriteWorld->workFrameP, screen, p1, p2, width, density, amplitude); \
-        else \
-            EraseLightningBeam(gSpriteWorld->workFrameP, gSpriteWorld->workFrameP, p1, p2, width, density, amplitude); \
-    }
-#define EraseScreenBeam(screen, p1, p2, width, falloff) \
-    { \
-        if (useLegacyRenderingPipeline) \
-            EraseBeam(gSpriteWorld->workFrameP, screen, p1, p2, width, falloff); \
-        else \
-            EraseBeam(gSpriteWorld->workFrameP, gSpriteWorld->workFrameP, p1, p2, width, falloff); \
-    }
-#define DrawScreenLightning(screen, p1, p2, color, width, density, amplitude, fade) \
-    { \
-        if (useLegacyRenderingPipeline) \
-            DrawLightningBeam(gSpriteWorld->workFrameP, screen, p1, p2, color, width, density, amplitude, fade); \
-        else \
-            DrawLightningBeam(gSpriteWorld->workFrameP, gSpriteWorld->workFrameP, p1, p2, color, width, density, amplitude, fade); \
-    }
-#define DrawScreenBeam(screen, p1, p2, color, width, corona, falloff) \
-    { \
-        if (useLegacyRenderingPipeline) \
-            DrawBeam(screen, p1, p2, color, width, corona, falloff); \
-        else \
-            DrawBeam(gSpriteWorld->workFrameP, p1, p2, color, width, corona, falloff); \
-    }
-#else
-#define EraseScreenLightning(screen, p1, p2, width, density, amplitude) \
-    EraseLightningBeam(gSpriteWorld->workFrameP, screen, p1, p2, width, density, amplitude)
-#define EraseScreenBeam(screen, p1, p2, width, falloff) \
-    EraseBeam(gSpriteWorld->workFrameP, screen, p1, p2, width, falloff)
-#define DrawScreenLightning(screen, p1, p2, color, width, density, amplitude, fade) \
-    DrawLightningBeam(gSpriteWorld->workFrameP, screen, p1, p2, color, width, density, amplitude, fade)
-#define DrawScreenBeam(screen, p1, p2, color, width, corona, falloff) \
-    DrawBeam(screen, p1, p2, color, width, corona, falloff)
-#endif
-
 // FUNCTION: EVNOVA 0x00438810
-// MAC: _BeamDrawCallback i386 0x00037952 ppc 0x0003d928
-SW_FUNC void BeamDrawCallback(SpriteWorldPtr world)
+void BeamDrawCallback(SpriteWorldPtr world)
 {
     short i;
     Point p1, p2;
@@ -4414,12 +4001,12 @@ SW_FUNC void BeamDrawCallback(SpriteWorldPtr world)
                 p2.h = beamData[i].lastTail.h;
                 p2.v = beamData[i].lastTail.v;
                 if (weaponStats[beamData[i].weapType].lightningDensity > 0) {
-                    EraseScreenLightning(gSpriteWorld->windowFrameP, p1, p2,
-                                 weaponStats[beamData[i].weapType].beamWidth,
-                                 weaponStats[beamData[i].weapType].lightningDensity,
-                                 weaponStats[beamData[i].weapType].lightningAmplitude);
+                    EraseLightningBeam(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP, p1, p2,
+                                       weaponStats[beamData[i].weapType].beamWidth,
+                                       weaponStats[beamData[i].weapType].lightningDensity,
+                                       weaponStats[beamData[i].weapType].lightningAmplitude);
                 } else {
-                    EraseScreenBeam(gSpriteWorld->windowFrameP, p1, p2, 32, 16);
+                    EraseBeam(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP, p1, p2, 32, 16);
                 }
             }
             i++;
@@ -4436,14 +4023,13 @@ SW_FUNC void BeamDrawCallback(SpriteWorldPtr world)
                     p2.h = beamData[i].tail.h;
                     p2.v = beamData[i].tail.v;
                     if (weaponStats[beamData[i].weapType].lightningDensity > 0) {
-                        EraseScreenLightning(gSpriteWorld->windowFrameP, p1, p2,
-                                     weaponStats[beamData[i].weapType].beamWidth,
-                                     weaponStats[beamData[i].weapType].lightningDensity,
-                                     weaponStats[beamData[i].weapType].lightningAmplitude);
+                        EraseLightningBeam(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP, p1, p2,
+                                           weaponStats[beamData[i].weapType].beamWidth,
+                                           weaponStats[beamData[i].weapType].lightningDensity,
+                                           weaponStats[beamData[i].weapType].lightningAmplitude);
                     } else {
-                        EraseScreenBeam(gSpriteWorld->windowFrameP, p1, p2,
-                                     weaponStats[beamData[i].weapType].beamWidth,
-                                     weaponStats[beamData[i].weapType].coronaFalloff);
+                        EraseBeam(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP, p1, p2,
+                                  weaponStats[beamData[i].weapType].beamWidth, weaponStats[beamData[i].weapType].coronaFalloff);
                     }
                 }
             } else {
@@ -4453,19 +4039,19 @@ SW_FUNC void BeamDrawCallback(SpriteWorldPtr world)
                 p2.v = beamData[i].tail.v;
                 if (weaponStats[beamData[i].weapType].lightningDensity > 0) {
                     if (world->fastBlit != 0) {
-                        DrawScreenLightning(gSpriteWorld->windowFrameP, p1, p2,
-                                     weaponStats[beamData[i].weapType].beamColor,
-                                     weaponStats[beamData[i].weapType].beamWidth,
-                                     weaponStats[beamData[i].weapType].lightningDensity,
-                                     weaponStats[beamData[i].weapType].lightningAmplitude,
-                                     32 - beamData[i].frame);
+                        DrawLightningBeam(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP, p1, p2,
+                                          weaponStats[beamData[i].weapType].beamColor,
+                                          weaponStats[beamData[i].weapType].beamWidth,
+                                          weaponStats[beamData[i].weapType].lightningDensity,
+                                          weaponStats[beamData[i].weapType].lightningAmplitude,
+                                          32 - beamData[i].frame);
                     } else {
-                        DrawScreenLightning(0, p1, p2,
-                                     weaponStats[beamData[i].weapType].beamColor,
-                                     weaponStats[beamData[i].weapType].beamWidth,
-                                     weaponStats[beamData[i].weapType].lightningDensity,
-                                     weaponStats[beamData[i].weapType].lightningAmplitude,
-                                     32 - beamData[i].frame);
+                        DrawLightningBeam(gSpriteWorld->workFrameP, 0, p1, p2,
+                                          weaponStats[beamData[i].weapType].beamColor,
+                                          weaponStats[beamData[i].weapType].beamWidth,
+                                          weaponStats[beamData[i].weapType].lightningDensity,
+                                          weaponStats[beamData[i].weapType].lightningAmplitude,
+                                          32 - beamData[i].frame);
                     }
                 } else {
                     DrawBeam(gSpriteWorld->workFrameP, p1, p2,
@@ -4474,11 +4060,10 @@ SW_FUNC void BeamDrawCallback(SpriteWorldPtr world)
                                  weaponStats[beamData[i].weapType].coronaColor,
                                  weaponStats[beamData[i].weapType].coronaFalloff + beamData[i].frame);
                     if (world->fastBlit != 0) {
-                        DrawScreenBeam(gSpriteWorld->windowFrameP, p1, p2,
-                                     weaponStats[beamData[i].weapType].beamColor,
-                                     weaponStats[beamData[i].weapType].beamWidth,
-                                     weaponStats[beamData[i].weapType].coronaColor,
-                                     weaponStats[beamData[i].weapType].coronaFalloff + beamData[i].frame);
+                        DrawBeam(gSpriteWorld->windowFrameP, p1, p2, weaponStats[beamData[i].weapType].beamColor,
+                                 weaponStats[beamData[i].weapType].beamWidth,
+                                 weaponStats[beamData[i].weapType].coronaColor,
+                                 weaponStats[beamData[i].weapType].coronaFalloff + beamData[i].frame);
                     }
                 }
             }
@@ -4489,8 +4074,7 @@ SW_FUNC void BeamDrawCallback(SpriteWorldPtr world)
 
 /* beams that lie under the ships */
 // FUNCTION: EVNOVA 0x00438c40
-// MAC: _BeamDrawOffscreenCallback i386 0x00037e90 ppc 0x0003dd70
-SW_FUNC void BeamDrawOffscreenCallback(SpriteWorldPtr world)
+void BeamDrawOffscreenCallback(SpriteWorldPtr world)
 {
     short i;
     Point p1, p2;
@@ -4525,12 +4109,11 @@ SW_FUNC void BeamDrawOffscreenCallback(SpriteWorldPtr world)
 }
 
 #define kMurkScale 1.2e-05
-#define kMaxMurk 31
-#define kMaxMurk8 24 /* in 256 colours */
+#define kMaxMurk   31
+#define kMaxMurk8  24       /* in 256 colours */
 
 /* tints a sprite the more, the farther it is from the player */
 // FUNCTION: EVNOVA 0x00438db0
-// MAC: _HandleSpriteMurkiness i386 0x0002b42f ppc 0x0002fa00
 void HandleSpriteMurkiness(short x, short y, SpriteRec *sprite)
 {
     int32_t dx, dy;
@@ -4558,7 +4141,6 @@ void HandleSpriteMurkiness(short x, short y, SpriteRec *sprite)
 
 /* the cursor over the game's window; it blinks over what can be chosen */
 // FUNCTION: EVNOVA 0x00438f40
-// MAC: _HandleMouse i386 0x00037fba ppc 0x0003de90
 void HandleMouse(void)
 {
     short stellar;
@@ -4569,34 +4151,16 @@ void HandleMouse(void)
     short frame;
     short i;
     Boolean hit;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    RECT client;
-    POINT cursor;
-#endif
 
     SWSetPortToWindow(gSpriteWorld);
     GetGlobalMouse(&mouse);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    GetClientRect((HWND)Win95MainWindow, &client);
-    ClientToScreen((HWND)Win95MainWindow, (POINT *)&client.left);
-    ClientToScreen((HWND)Win95MainWindow, (POINT *)&client.right);
-    GetCursorPos(&cursor);
-#endif
-    CopyRect(&box, GetCWindowPortRect((WindowRef)gWind));
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    if ((PtInRect)(&client, cursor)) /* Win32's */
-#else
+    CopyRect(&box, GetCWindowPortRect(gWind));
     if (PtInRectPoint(mouse, &box))
-#endif
         HideTheCursor();
     else
         ShowTheCursor();
     /* unused: box is set again before it is read */
-#ifdef CEFIX /* F14.01 */
-    box.right -= ceStatusBarWidth;
-#else
-    box.right -= kStatusBarWidth;
-#endif
+    box.right -= ceStatusBarWidth; /* F14.01 */
 
     if (mouse.h != lastMousePos.h || mouse.v != lastMousePos.v || Button()) {
         lastMousePos.h = mouse.h;
@@ -4702,7 +4266,6 @@ void HandleMouse(void)
 
 /* one day of the calendar events */
 // FUNCTION: EVNOVA 0x00439500
-// MAC: _CronEventHandler i386 0x0003874f ppc 0x0003e6d4
 void CronEventHandler(void)
 {
     short i;
@@ -4769,7 +4332,6 @@ void CronEventHandler(void)
 }
 
 // FUNCTION: EVNOVA 0x00439750
-// MAC: _ActivateCron i386 0x000385db ppc 0x0003e564
 void ActivateCron(short index)
 {
     short count;
@@ -4805,7 +4367,6 @@ void ActivateCron(short index)
 }
 
 // FUNCTION: EVNOVA 0x004398b0
-// MAC: _TerminateCron i386 0x00038467 ppc 0x0003e3f4
 void TerminateCron(short index)
 {
     short count;
@@ -4844,7 +4405,7 @@ void TerminateCron(short index)
 #define CopyFloater(src, dst, rect) \
     { \
         if (inBackground != 0 || gSpriteWorld->fastBlit == 0 || !AreWeFrontProcess()) \
-            CopyBits(GetPortPixMapBits((src)->framePort), GetPortPixMapBits((dst)->framePort), \
+            CopyBits(GetPortBitMapForCopyBits((src)->framePort), GetPortBitMapForCopyBits((dst)->framePort), \
                      rect, rect, srcCopy, NULL); \
         else \
             BlitPixieRectDrawProc(src, dst, rect, rect); \
@@ -4852,8 +4413,7 @@ void TerminateCron(short index)
 
 /* message line, floating map and escort menu, which float over the sprites */
 // FUNCTION: EVNOVA 0x00439a10
-// MAC: _FloaterEraseCallback i386 0x00038920 ppc 0x0003e924
-SW_FUNC void FloaterEraseCallback(SpriteWorldPtr world)
+void FloaterEraseCallback(SpriteWorldPtr world)
 {
     if (commCount >= 0)
         CopyFloater(gSpriteWorld->backFrameP, gSpriteWorld->workFrameP, &commRect);
@@ -4864,8 +4424,7 @@ SW_FUNC void FloaterEraseCallback(SpriteWorldPtr world)
 }
 
 // FUNCTION: EVNOVA 0x00439bb0
-// MAC: _FloaterDrawCallback i386 0x00038b2d ppc 0x0003eb98
-SW_FUNC void FloaterDrawCallback(SpriteWorldPtr world)
+void FloaterDrawCallback(SpriteWorldPtr world)
 {
     short blink;
     short tick;
@@ -4894,27 +4453,21 @@ SW_FUNC void FloaterDrawCallback(SpriteWorldPtr world)
                      &floatingEscortMenuFrame->frameRect, &escortMenuRect,
                      32 - escortMenuOnscreen, gSpriteWorld->backgroundValue);
         if (redrawEscortMenu != 0) {
-#if TARGET_OS_MAC || NOVA_VER <= 10006
-            DrawEscortMenuInFrame(-1);
-#else
             DrawEscortMenuInFrame();
-#endif
             redrawEscortMenu = 0;
         }
     }
 }
 
 // FUNCTION: EVNOVA 0x00439d00
-// MAC: _PostDrawCallback i386 0x00038c80 ppc 0x0003ed10
-SW_FUNC void PostDrawCallback(SpriteWorldPtr world)
+void PostDrawCallback(SpriteWorldPtr world)
 {
     FloaterDrawCallback(world);
     DrawParticlesOffscreen(world);
 }
 
 // FUNCTION: EVNOVA 0x00439d20
-// MAC: _PostEraseCallback i386 0x00038c9f ppc 0x0003ed40
-SW_FUNC void PostEraseCallback(SpriteWorldPtr world)
+void PostEraseCallback(SpriteWorldPtr world)
 {
     BeamEraseCallback(world);
     FloaterEraseCallback(world);
@@ -4922,22 +4475,16 @@ SW_FUNC void PostEraseCallback(SpriteWorldPtr world)
 }
 
 // FUNCTION: EVNOVA 0x00439d40
-// MAC: _PostAnimateHandler i386 0x00038cc6 ppc 0x0003ed78
 void PostAnimateHandler(void)
 {
     short i;
 
-#if TARGET_OS_MAC && NOVA_VER > 10010
-    if (useLegacyRenderingPipeline)
-#endif
     {
         if (commCount >= 0) {
             if (inBackground != 0 || gSpriteWorld->fastBlit == 0 || !AreWeFrontProcess()) {
-#if !TARGET_OS_MAC || NOVA_VER <= 10010
                 SWSetPortToWindow(gSpriteWorld);
-#endif
-                CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
-                         GetPortPixMapBits(gSpriteWorld->windowFrameP->framePort),
+                CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
+                         GetPortBitMapForCopyBits(gSpriteWorld->windowFrameP->framePort),
                          &commRect, &commRect, srcCopy, NULL);
             } else {
                 BlitPixieRectDrawProc(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP,
@@ -4959,26 +4506,12 @@ void PostAnimateHandler(void)
             SetParticleScrollOffset((short)(shipData->pos.x - screenCenter.h),
                                     (short)(shipData->pos.y - screenCenter.v));
     }
-#if TARGET_OS_MAC && NOVA_VER > 10010
-    else {
-        SWSetPortToWindow(gSpriteWorld);
-        UpdateParticlesInWindow(gSpriteWorld);
-        for (i = 0; i < (doubleTime ? 2 : 1); i++)
-            SetParticleScrollOffset((short)(shipData->pos.x - screenCenter.h),
-                                    (short)(shipData->pos.y - screenCenter.v));
-        CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
-                 GetPortPixMapBits(gSpriteWorld->windowFrameP->framePort),
-                 &gSpriteWorld->workFrameP->frameRect,
-                 &gSpriteWorld->windowFrameP->frameRect, srcCopy, NULL);
-    }
-#endif
 }
 
 #define kAnnounceFraction 0.25 /* of reinforceTime */
 
 /* when reinforceTimer runs out: the fleet jumps in */
 // FUNCTION: EVNOVA 0x0043a020
-// MAC: _HandleReinforcements i386 0x00039048 ppc 0x0003f228
 void HandleReinforcements(void)
 {
     Str255 msg;
@@ -4989,11 +4522,7 @@ void HandleReinforcements(void)
     if (systemData[sys].reinforceFleet != -1 && systemData[sys].reinforceTimer > 0.0F) {
         systemData[sys].reinforceTimer -= gSpeedMult;
         if (systemData[sys].reinforceTimer <= 0.0F) {
-#if NOVA_VER > 10001
             HyperSpawnFleet(sys, systemData[sys].reinforceFleet, kAITypeInterceptor, 1);
-#else
-            HyperSpawnFleet(sys, systemData[sys].reinforceFleet, 1);
-#endif
             systemData[sys].reinforceTimer = -1.0;
             systemData[sys].reinforceDaysLeft = systemData[sys].reinforceInterval;
             if (systemData[sys].reinforceDaysLeft < 1)
@@ -5028,7 +4557,6 @@ void HandleReinforcements(void)
 
 /* point defence weapons fire at shots, and at fighters */
 // FUNCTION: EVNOVA 0x0043a310
-// MAC: _HandleShipPointDefense i386 0x000392c4 ppc 0x0003f48c
 void HandleShipPointDefense(ShipObj *ship)
 {
     short i;
@@ -5041,9 +4569,7 @@ void HandleShipPointDefense(ShipObj *ship)
     int32_t bestDist;
     int32_t range;
     short slot;
-#if NOVA_VER > 10008
     Boolean fired;
-#endif
 
     if (ship->jumpTimer > 0.0f)
         return;
@@ -5051,9 +4577,7 @@ void HandleShipPointDefense(ShipObj *ship)
     weap = -1;
     target = -1;
     targetIsShip = -1;
-#if NOVA_VER > 10008
     fired = 0;
-#endif
     for (i = 0; i < kMaxWeapTypes; i++) {
         if ((weaponStats[i].guidance == kGuidancePointDef
                     || weaponStats[i].guidance == kGuidancePDBeam)
@@ -5070,11 +4594,7 @@ void HandleShipPointDefense(ShipObj *ship)
         return;
 
     if (weaponStats[weap].guidance == kGuidancePointDef) {
-#if NOVA_VER <= 10004
-        range = weaponStats[weap].speed100 * weaponStats[weap].lifetime;
-#else
         range = weaponStats[weap].totalRange;
-#endif
         range *= kPDRangeSlack;
     } else {
         range = weaponStats[weap].beamLength;
@@ -5085,11 +4605,7 @@ void HandleShipPointDefense(ShipObj *ship)
         if (shotData[i].life > 0.0f
                 && weaponStats[shotData[i].weapType].guidance == kGuidanceHoming
                 && shotData[i].guidanceState == kShotStateNormal
-#if NOVA_VER <= 10001 /* BUG: tests the fast-target flag, so kWeapNoPDTarget has no effect */
-                && (weaponStats[shotData[i].weapType].flags & kWeapNoFastTargets) == 0
-#else
                 && (weaponStats[shotData[i].weapType].flags & kWeapNoPDTarget) == 0
-#endif
                 && (shotData[i].target == ship->index
                     || (ship->parentShip != -1
                         && ship->parentShip == shotData[i].target))) {
@@ -5126,11 +4642,7 @@ void HandleShipPointDefense(ShipObj *ship)
             if (dist > range)
                 continue;
             if (dist < bestDist || target == -1) {
-#if NOVA_VER <= 10001 /* BUG: aims at shot i, not at ship i */
-                angle = CalcInterceptAngle(&ship->pos, &shotData[i].pos);
-#else
                 angle = CalcInterceptAngle(&ship->pos, &shipData[i].pos);
-#endif
                 if (TurretBlindSpot(ship, angle, weap))
                     continue;
                 if ((i == 0 && ExtendedIsThreatToPlayer(ship))
@@ -5161,7 +4673,6 @@ void HandleShipPointDefense(ShipObj *ship)
                 shotData[i].angle = CalcInterceptAngle(&shotData[i].pos, &shotData[target].pos);
             else if (targetIsShip == 1)
                 shotData[i].angle = CalcLeadAngle(ship, &shipData[target], weap, &shotData[i].pos);
-#if NOVA_VER > 10000
             if (weaponStats[weap].inaccuracy > 0)
                 shotData[i].angle += Rand(weaponStats[weap].inaccuracy * 2)
                         - weaponStats[weap].inaccuracy;
@@ -5169,19 +4680,8 @@ void HandleShipPointDefense(ShipObj *ship)
                 shotData[i].angle += kFullCircleF;
             if (shotData[i].angle >= kFullCircleF)
                 shotData[i].angle -= kFullCircleF;
-#endif
             Accel(shotData[i].angle, weaponStats[weap].speed100, &shotData[i].vel);
-#if NOVA_VER <= 10008
-            ship->weap[weap].reloadTimer += weaponStats[weap].reload / (float)ship->weap[weap].count;
-            if (weaponStats[weap].recoil > 0) {
-                AdjustedAccel((short)(ship->heading + kHalfTurn) % kFullCircle, (float)weaponStats[weap].recoil
-                                  / (float)shipClass[ship->type].mass,
-                              &ship->vel,
-                              shipClass[ship->type].maxSpeed);
-            }
-#else
             fired = 1;
-#endif
             if (targetIsShip == 1)
                 PutSpriteInLayer(shotData[i].sprite, shotLayer);
         }
@@ -5190,17 +4690,11 @@ void HandleShipPointDefense(ShipObj *ship)
             SpawnBeam(ship->index, target, weap, bestAngle, -1, 1);
         else
             SpawnBeam(ship->index, target, weap, bestAngle, -1, -1);
-#if NOVA_VER > 10008
         fired = 1;
-#endif
     }
 
-#if NOVA_VER <= 10008
-    { /* BUG: a beam sets no reload, and a shot that found no slot still uses ammunition */
-#else
     if (fired) {
         ship->weap[weap].reloadTimer += weaponStats[weap].reload / (float)ship->weap[weap].count;
-#endif
         if (weaponStats[weap].sound >= 0) {
             if ((weaponStats[weap].flags & kWeapLoopSound) != 0) {
                 if (!ST_IsSoundPlaying(shotSnd[weaponStats[weap].sound]))
@@ -5242,11 +4736,7 @@ void HandleShipPointDefense(ShipObj *ship)
         if (weaponStats[weap].burstCount > 0) {
             ship->weap[weap].burstCount++;
             if (ship->weap[weap].burstCount
-#if NOVA_VER <= 10000
-                    >= weaponStats[weap].burstCount) {
-#else
                     >= WeaponBurstInterval(weap, ship->weap[weap].count)) {
-#endif
                 ship->weap[weap].burstCount = 0;
                 ship->weap[weap].reloadTimer = weaponStats[weap].burstReload;
                 if ((weaponStats[weap].flags3 & kWeapAmmoAtBurstEnd) != 0
@@ -5266,7 +4756,6 @@ void HandleShipPointDefense(ShipObj *ship)
 
 /* stellars that attract ships */
 // FUNCTION: EVNOVA 0x0043adb0
-// MAC: _HandleGravity i386 0x00039bc3 ppc 0x0003fe94
 void HandleGravity(void)
 {
     short i;
@@ -5297,7 +4786,6 @@ void HandleGravity(void)
 
 /* stellars that destroy what touches them */
 // FUNCTION: EVNOVA 0x0043aed0
-// MAC: _HandleDeadlyStellars i386 0x00039ccd ppc 0x00040058
 void HandleDeadlyStellars(void)
 {
     short i;
@@ -5334,7 +4822,6 @@ void HandleDeadlyStellars(void)
 }
 
 // FUNCTION: EVNOVA 0x0043b020
-// MAC: _AdjustInertialessShipVelocity i386 0x0003349c ppc 0x00038e10
 void AdjustInertialessShipVelocity(ShipObj *ship)
 {
     FloatPoint vel;
@@ -5364,7 +4851,6 @@ void AdjustInertialessShipVelocity(ShipObj *ship)
 #define kPodFadeLife 32.0f
 
 // FUNCTION: EVNOVA 0x0043b170
-// MAC: _HandleEscapePods i386 0x00039e48 ppc 0x00040204
 void HandleEscapePods(void)
 {
     short i;

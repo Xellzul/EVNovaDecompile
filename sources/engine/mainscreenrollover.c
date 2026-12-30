@@ -1,23 +1,18 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the main screen's variables, and the button under the mouse drawn */
 
 #include "render.h"
 #include "game.h"
 
 /* the main screen's globals */
-NOVA_STATIC PicHandle keyPic;
-#if NOVA_VER > 10006
+PicHandle keyPic;
 PicHandle aboutPic;
 PicHandle prefPic[5];
 PicHandle sliderPic[2];
 MenuHandle fileMenu;
 MenuHandle editMenu;
-#endif
 short keyDialogSel;
 short newSoundVol;
-#if NOVA_VER > 10006
 short sliderPos;
-#endif
 short introTextID;
 short introPictID[kIntroSlides];
 short introPictDelay[kIntroSlides];
@@ -32,17 +27,9 @@ Rect rolloverDestRect;
 Rect slideDestRect[kMainSlides];
 Boolean didSpeak;
 Boolean doMainScreenAnim;
-#if NOVA_VER <= 10010
 Boolean majorPrefsChange;
-#endif
 Boolean creatingPilotFile;
-#if TARGET_OS_MAC
-#if NOVA_VER > 10010 /* up to 1.0.10 at the head of mainscreen.c */
-Boolean gUpdateFlag = 0;
-#endif
-#else
 Boolean gUpdateFlag;
-#endif
 Boolean regNoticeShown;
 Boolean showingIntroText;
 unsigned char origLicenseName[256];
@@ -70,16 +57,11 @@ uint32_t lastLogoAnimTime;
 uint32_t lastRolloverAnimTime;
 uint32_t lastSlideAnimTime;
 Boolean mainScreenBackgroundDirty;
-#if !TARGET_OS_MAC || NOVA_VER > 10010 /* up to 1.0.10 at the head of mainscreen.c */
 int32_t reggieStarted = 0;
 char reggieVersion[256] = "";
-#if NOVA_VER > 10006
 Boolean reggieSuccess = 0;
-#endif
-#endif
 
 // FUNCTION: EVNOVA 0x0048c580
-// MAC: _MainScreenRolloverDraw i386 0x00017ad4 ppc 0x0001b76c
 void MainScreenRolloverDraw(void)
 {
     short idx;
@@ -114,10 +96,8 @@ void MainScreenRolloverDraw(void)
     }
 }
 
-#ifdef __cplusplus
 /* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x0048c720
 void CrtInitHook4(void)
 {
 }
-#endif

@@ -28,8 +28,5 @@ extern unsigned short *UnicodeFindDelimiter(const unsigned short *s, const unsig
 extern char *U2CStringCopySafe(char *dst, const unsigned short *src, ULong dstBytes, ULong maxChars);
 extern unsigned short *UTF32_2UStringCopySafe(unsigned short *dst, const ULong *src, ULong dstBytes,
                                               int32_t maxChars);
-#ifdef IT_UNICODE
-extern unsigned short *C2UStringAppendSafe(unsigned short *dst, const char *src, ULong size, ULong count);
-#endif
 
 #endif

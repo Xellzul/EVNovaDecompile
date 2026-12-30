@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the Windows program's entry */
 #include <stdlib.h>
 #include <stddef.h>
@@ -12,43 +11,22 @@
 #include "render.h"
 #include "sound.h"
 #include "dialogs.h"
-#include "cefix.h"
+#include "ce.h"
 
-#if NOVA_VER <= 10006
-static int32_t gRezOpenPending;
-static int32_t paintBlackFlag;
-static OSVERSIONINFOA gOSVersionInfo;
-static int32_t gUseKeyboardHook;
-static HHOOK gKeyboardHook;
-#else
 int32_t gRezOpenPending;
 int32_t paintBlackFlag;
 HHOOK gKeyboardHook;
 int32_t gUseKeyboardHook;
 OSVERSIONINFOA gOSVersionInfo;
-#endif
 
 #define kMinMemory 0x8000000    /* 128 MB */
 
 #define kMainWindowStyle (WS_POPUP | WS_VISIBLE | WS_BORDER | WS_SYSMENU | WS_MINIMIZEBOX)
 
-EXTERN_C_BEGIN
-
-/* eats the two Windows keys */
+/* F27.01: the Windows keys go through, as every other key */
 // FUNCTION: EVNOVA 0x004d23f0
 LRESULT __stdcall KeyboardHookProc(int code, WPARAM wParam, LPARAM lParam)
 {
-    int32_t *key;
-
-    key = (int32_t *)lParam;
-#ifndef CEFIX /* F27.01 */
-    if (code == HC_ACTION) {
-        if (*key == VK_LWIN)
-            return 1;
-        if (*key == VK_RWIN)
-            return 1;
-    }
-#endif
     return CallNextHookEx(gKeyboardHook, code, wParam, lParam);
 }
 
@@ -58,9 +36,7 @@ LRESULT __stdcall WinGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     PAINTSTRUCT ps;
     RECT windowRect;
     RECT br;
-#if NOVA_VER > 10006
     RECT lr;
-#endif
     RECT maxRect;
     HDC dc;
     int32_t savedSuspend;
@@ -138,9 +114,7 @@ LRESULT __stdcall WinGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         RedrawComm(1);
                     }
                 } else {
-#if NOVA_VER > 10006
                     if (loadPort.world != NULL)
-#endif
                     {
                         CopyBits(GetGWCPixMap(&loadPort),
                                  GetPortBitMapForCopyBits(
@@ -148,12 +122,10 @@ LRESULT __stdcall WinGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                                  GetCWindowPortRect(gWind),
                                  GetCWindowPortRect(gWind), srcCopy, NULL);
                     }
-#if NOVA_VER > 10006
                     else {
                         GetWindowRect(hwnd, &lr);
                         FillRect(dc, &lr, (HBRUSH)GetStockObject(BLACK_BRUSH));
                     }
-#endif
                 }
                 UpdateDialogWindow(1);
                 gDisableUpdatesMode = savedSuspend;
@@ -175,9 +147,7 @@ LRESULT __stdcall WinGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_QUIT:
         exit(0);
     }
-#if NOVA_VER > 10006
     HandleIntroMusic(0);
-#endif
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
@@ -216,11 +186,7 @@ void CreateGameWindow(HINSTANCE hInstance, int32_t nCmdShow)
 
     FastMemSet(&wc, 0, sizeof(wc));
     wc.style = CS_OWNDC | CS_DBLCLKS;
-#ifdef CEFIX /* F05.01 */
-    wc.lpfnWndProc = CE_WndProc;
-#else
-    wc.lpfnWndProc = WinGameWndProc;
-#endif
+    wc.lpfnWndProc = CE_WndProc; /* F05.01 */
     wc.hInstance = hInstance;
     wc.lpszClassName = "WinGameClass";
     classAtom = RegisterClassA(&wc);
@@ -249,38 +215,25 @@ void CreateGameWindow(HINSTANCE hInstance, int32_t nCmdShow)
 }
 
 // FUNCTION: EVNOVA 0x004d2a80
-int __stdcall WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
+extern "C" int __stdcall WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
     MEMORYSTATUS ms;
     char buf[256];
 
-#ifdef CEFIX /* F07.13 */
-    if (CE_Startup(lpCmdLine, nCmdShow) != 0)
+    if (CE_Startup(lpCmdLine, nCmdShow) != 0) /* F07.13 */
         return 0;
-#endif
     if (Win95Allow1Instance("Lock for EV Nova") == 0) {
         CreateGameWindow(hInstance, nCmdShow);
         ms.dwLength = sizeof(ms);
         GlobalMemoryStatus(&ms);
-#ifdef CEFIX /* F30.01-02 */
-        MaxMemSize = kCEMemoryPoolSize;
-#else
-        MaxMemSize = ms.dwTotalPhys * 2 / 4; /* half */
-#endif
+        MaxMemSize = kCEMemoryPoolSize; /* F30.01-02 */
         if (MaxMemSize < kMinMemory)
             MaxMemSize = kMinMemory;
         InitMemory();
         SetDefaultPrefixs();
         atexit(ShutdownWinGame);
         OSCursorReset();
-#if !defined(CEFIX) && NOVA_VER > 10006 /* F07.12 */
-        if (DoesFileExist("9:Nova Files:Nova Music.mp3") == 0) /* 9: the game's folder */
-            OkAlertMessage("Nova Music.mp3 is missing",
-                           "The file \"Nova Music.mp3\" is missing. Please make sure "
-                           "that you've properly updated your copy of EV Nova for "
-                           "Windows by copying this file into the \"Nova Files\" "
-                           "folder.");
-#endif
+        /* F07.12: the game starts with or without Nova Music.mp3 */
         InitializeQTML(2);
         gRezOpenPending = 1;
         EVOpenResourceFile("9:Nova.rez");
@@ -292,14 +245,10 @@ int __stdcall WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
         GetLastError();
         LoadStringA(hInstance, 952, buf, 256);
         GetLastError();
-#ifdef CEFIX /* F12.88 */
-        CE_InitScaleFactor();
-#endif
+        CE_InitScaleFactor(); /* F12.88 */
         InitFonts();
         InitEVNova();
         TerminateQTML();
     }
     return 0;
 }
-
-EXTERN_C_END

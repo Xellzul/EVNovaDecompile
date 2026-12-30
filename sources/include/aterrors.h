@@ -44,17 +44,6 @@ enum {
     kNetErrRefused = -7110
 };
 
-#define kNetErrUnexpectedText    "Unexpected network error"
-#define kNetErrNoStackText       "Network protocol is not available"
-#define kNetErrOpenFailedText    "Unable to open network endpoint"
-#define kNetErrBindFailedText    "Unable to use that network port"
-#define kNetErrNameFailedText    "Unable to register network name"
-#define kNetErrConnectFailedText "Unable to connect to that address"
-#define kNetErrReceiveFailedText "Unable to receive network data"
-#define kNetErrNoAddressText     "Can't find that network address"
-#define kNetErrNotOpenText       "Network connection is not open"
-#define kNetErrRefusedText       "Network connection was refused"
-
 /* the file tool */
 enum {
     kFTErrUnexpected = -7200,
@@ -74,22 +63,6 @@ enum {
     kFTErrBadResource = -7215
 };
 
-#define kFTErrUnexpectedText   "Unexpected filesystem error"
-#define kFTErrBadNameText      "Illegal file name specified"
-#define kFTErrPathNotFoundText "Unable to follow specified path"
-#define kFTErrFileNotFoundText "Can't find that file/folder"
-#define kFTErrExistsText       "File/folder already exists"
-#define kFTErrIsFolderText     "Specified file is a folder"
-#define kFTErrBadChunkText     "Chunk operation on invalid data"
-#define kFTErrBusyText         "File is already in use"
-#define kFTErrPermissionText   "Can't open with those permissions"
-#define kFTErrPastEndText      "Can't read past end of file"
-#define kFTErrDiskFullText     "Disk is full"
-#define kFTErrNoVolumeText     "Disk has been unmounted"
-#define kFTErrTooManyFilesText "Too many open files"
-#define kFTErrIsRootText       "Can't open root of virtual filesystem"
-#define kFTErrBadResourceText  "Unable to read that resource"
-
 /* the drawing tool */
 enum {
     kDTErrInternal = -7300,
@@ -103,13 +76,6 @@ enum {
     kDTErrPrinterBusy = -7353
 };
 
-#define kDTErrInternalText    "Internal Image Error"
-#define kDTErrNotImageText    "Not an image File"
-#define kDTErrBadImageText    "Invalid image file"
-#define kDTErrBadDepthText    "Invalid pixel depth"
-#define kDTErrLockedText      "Cannot modify locked image"
-#define kDTErrPrintFailedText "Unable to print"
-
 /* the sound tool */
 enum {
     kSTErrUnexpected = -7400,
@@ -120,22 +86,6 @@ enum {
     kSTErrBadData = -7405
 };
 
-#define kSTErrUnexpectedText   "Unexpected sound error"
-#define kSTErrNoDeviceText     "No sound output device"
-#define kSTErrNoDriverText     "Unable to load the sound driver"
-#define kSTErrVolumeFailedText "Unable to access the sound volume"
-#define kSTErrBadFormatText    0 /* these two texts are unknown */
-#define kSTErrBadDataText      0
-
-/* the video tool */
-enum {
-    kVTErrUnexpected = -8300,
-    kVTErrBusy = -8301
-};
-
-#define kVTErrUnexpectedText "Unexpected video error"
-#define kVTErrBusyText       "Display is in use"
-
 /* the interface tool */
 enum {
     kITErrUnexpected = -8400,
@@ -145,12 +95,5 @@ enum {
     kITErrNoIndex = -8405,
     kITErrNoUnicode = -8406
 };
-
-#define kITErrUnexpectedText   "Unexpected interface error"
-#define kITErrNotInterfaceText "Not a valid interface file"
-#define kITErrOpenURLText      "Unable to load indicated page or URL"
-#define kITErrInvalidDataText  "User has entered invalid data on page"
-#define kITErrNoIndexText      "No index file in that directory"
-#define kITErrNoUnicodeText    "Unicode interface files are not supported"
 
 #endif

@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the buttons of the map, the shipyard and the outfitter: Draw and Track for each */
 #include "macport.h"
 #include "gameconst.h"
@@ -9,29 +8,28 @@
 #include "burger.h"
 #include "gametypes.h"
 
-#define kGridPageCells 20    /* items on one page */
-#define kGridScrollStep 4    /* items in a row */
+#define kGridPageCells  20  /* items on one page */
+#define kGridScrollStep 4   /* items in a row */
 
 /* button slots: the index into a dialog's Rects */
-#define kMapDoneButton 0
-#define kMapZoomOutButton 1
-#define kMapZoomInButton 2
+#define kMapDoneButton       0
+#define kMapZoomOutButton    1
+#define kMapZoomInButton     2
 #define kMapClearRouteButton 3
-#define kMapBordersButton 4
-#define kMapSearchButton 5
-#define kShipyardDoneButton 0
-#define kShipyardBuyButton 1
-#define kShipyardInfoButton 2
-#define kShipyardUpButton 3
-#define kShipyardDownButton 4
-#define kOutfitDoneButton 0
-#define kOutfitBuyButton 1
-#define kOutfitSellButton 2
-#define kOutfitUpButton 3
-#define kOutfitDownButton 4
+#define kMapBordersButton    4
+#define kMapSearchButton     5
+#define kShipyardDoneButton  0
+#define kShipyardBuyButton   1
+#define kShipyardInfoButton  2
+#define kShipyardUpButton    3
+#define kShipyardDownButton  4
+#define kOutfitDoneButton    0
+#define kOutfitBuyButton     1
+#define kOutfitSellButton    2
+#define kOutfitUpButton      3
+#define kOutfitDownButton    4
 
 // FUNCTION: EVNOVA 0x0049eef0
-// MAC: _TrackMapButtons i386 0x0002aafa ppc 0x0002f048
 short TrackMapButtons(Point where)
 {
     short drawnButton;
@@ -42,13 +40,13 @@ short TrackMapButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(mapDialog, kItemAccept, &itemType, &item, &box[kMapDoneButton]);
-    GetDialogItemRect(mapDialog, kMapZoomOutItem, &itemType, &item, &box[kMapZoomOutButton]);
-    GetDialogItemRect(mapDialog, kMapZoomInItem, &itemType, &item, &box[kMapZoomInButton]);
-    GetDialogItemRect(mapDialog, kMapClearRouteItem, &itemType, &item, &box[kMapClearRouteButton]);
-    GetDialogItemRect(mapDialog, kMapBordersItem, &itemType, &item, &box[kMapBordersButton]);
-    GetDialogItemRect(mapDialog, kMapSearchItem, &itemType, &item, &box[kMapSearchButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(mapDialog, kItemAccept, &itemType, &item, &box[kMapDoneButton]);
+    GetDialogItem(mapDialog, kMapZoomOutItem, &itemType, &item, &box[kMapZoomOutButton]);
+    GetDialogItem(mapDialog, kMapZoomInItem, &itemType, &item, &box[kMapZoomInButton]);
+    GetDialogItem(mapDialog, kMapClearRouteItem, &itemType, &item, &box[kMapClearRouteButton]);
+    GetDialogItem(mapDialog, kMapBordersItem, &itemType, &item, &box[kMapBordersButton]);
+    GetDialogItem(mapDialog, kMapSearchItem, &itemType, &item, &box[kMapSearchButton]);
     drawnButton = -1;
     if (PtInRectPoint(where, &box[kMapDoneButton]) != 0)
         drawnButton = kMapDoneButton;
@@ -95,7 +93,6 @@ short TrackMapButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x0049f1f0
-// MAC: _DrawMapButtons i386 0x0002a86e ppc 0x0002ee28
 void DrawMapButtons(short hilited)
 {
     short i;
@@ -104,13 +101,13 @@ void DrawMapButtons(short hilited)
     Handle item;
     Boolean enabled[kMapButtons];
 
-    ForeColor(blackColor);
-    GetDialogItemRect(mapDialog, kItemAccept, &itemType, &item, &box[kMapDoneButton]);
-    GetDialogItemRect(mapDialog, kMapZoomOutItem, &itemType, &item, &box[kMapZoomOutButton]);
-    GetDialogItemRect(mapDialog, kMapZoomInItem, &itemType, &item, &box[kMapZoomInButton]);
-    GetDialogItemRect(mapDialog, kMapClearRouteItem, &itemType, &item, &box[kMapClearRouteButton]);
-    GetDialogItemRect(mapDialog, kMapBordersItem, &itemType, &item, &box[kMapBordersButton]);
-    GetDialogItemRect(mapDialog, kMapSearchItem, &itemType, &item, &box[kMapSearchButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(mapDialog, kItemAccept, &itemType, &item, &box[kMapDoneButton]);
+    GetDialogItem(mapDialog, kMapZoomOutItem, &itemType, &item, &box[kMapZoomOutButton]);
+    GetDialogItem(mapDialog, kMapZoomInItem, &itemType, &item, &box[kMapZoomInButton]);
+    GetDialogItem(mapDialog, kMapClearRouteItem, &itemType, &item, &box[kMapClearRouteButton]);
+    GetDialogItem(mapDialog, kMapBordersItem, &itemType, &item, &box[kMapBordersButton]);
+    GetDialogItem(mapDialog, kMapSearchItem, &itemType, &item, &box[kMapSearchButton]);
     enabled[kMapDoneButton] = 1;
     enabled[kMapZoomOutButton] = canZoomOut;
     enabled[kMapZoomInButton] = canZoomIn;
@@ -141,7 +138,6 @@ void DrawMapButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x0049f3f0
-// MAC: _TrackShipyardButtons i386 0x0002a54e ppc 0x0002eb08
 short TrackShipyardButtons(Point where)
 {
     short drawnButton;
@@ -154,12 +150,12 @@ short TrackShipyardButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(shipyardDialog, kShipyardDoneItem, &itemType, &item, &box[kShipyardDoneButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardBuyItem, &itemType, &item, &box[kShipyardBuyButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardShipInfoItem, &itemType, &item, &box[kShipyardInfoButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardScrollUpItem, &itemType, &item, &box[kShipyardUpButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardScrollDownItem, &itemType, &item, &box[kShipyardDownButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(shipyardDialog, kShipyardDoneItem, &itemType, &item, &box[kShipyardDoneButton]);
+    GetDialogItem(shipyardDialog, kShipyardBuyItem, &itemType, &item, &box[kShipyardBuyButton]);
+    GetDialogItem(shipyardDialog, kShipyardShipInfoItem, &itemType, &item, &box[kShipyardInfoButton]);
+    GetDialogItem(shipyardDialog, kShipyardScrollUpItem, &itemType, &item, &box[kShipyardUpButton]);
+    GetDialogItem(shipyardDialog, kShipyardScrollDownItem, &itemType, &item, &box[kShipyardDownButton]);
     drawnButton = -1;
     if (PtInRectPoint(where, &box[kShipyardBuyButton]) != 0 && canBuy != 0)
         drawnButton = kShipyardBuyButton;
@@ -216,7 +212,6 @@ short TrackShipyardButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x0049f6f0
-// MAC: _DrawShipyardButtons i386 0x0002a2e2 ppc 0x0002e8b8
 void DrawShipyardButtons(short hilited)
 {
     short i;
@@ -226,11 +221,11 @@ void DrawShipyardButtons(short hilited)
     Boolean enabled[kShipyardButtons];
     short count;
 
-    GetDialogItemRect(shipyardDialog, kShipyardDoneItem, &itemType, &item, &box[kShipyardDoneButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardBuyItem, &itemType, &item, &box[kShipyardBuyButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardShipInfoItem, &itemType, &item, &box[kShipyardInfoButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardScrollUpItem, &itemType, &item, &box[kShipyardUpButton]);
-    GetDialogItemRect(shipyardDialog, kShipyardScrollDownItem, &itemType, &item, &box[kShipyardDownButton]);
+    GetDialogItem(shipyardDialog, kShipyardDoneItem, &itemType, &item, &box[kShipyardDoneButton]);
+    GetDialogItem(shipyardDialog, kShipyardBuyItem, &itemType, &item, &box[kShipyardBuyButton]);
+    GetDialogItem(shipyardDialog, kShipyardShipInfoItem, &itemType, &item, &box[kShipyardInfoButton]);
+    GetDialogItem(shipyardDialog, kShipyardScrollUpItem, &itemType, &item, &box[kShipyardUpButton]);
+    GetDialogItem(shipyardDialog, kShipyardScrollDownItem, &itemType, &item, &box[kShipyardDownButton]);
     shipyardButtonTable[kShipyardDoneButton] = kDoneButtonLabel;
     if (shipBuyMode == kModeBuyShip)
         shipyardButtonTable[kShipyardBuyButton] = kBuyShipButtonLabel;
@@ -263,7 +258,6 @@ void DrawShipyardButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x0049f8f0
-// MAC: _TrackOutfitButtons i386 0x0002a029 ppc 0x0002e628
 short TrackOutfitButtons(Point where)
 {
     short drawnButton;
@@ -276,12 +270,12 @@ short TrackOutfitButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(outfitDialog, kOutfitDoneItem, &itemType, &item, &box[kOutfitDoneButton]);
-    GetDialogItemRect(outfitDialog, kOutfitBuyItem, &itemType, &item, &box[kOutfitBuyButton]);
-    GetDialogItemRect(outfitDialog, kOutfitSellItem, &itemType, &item, &box[kOutfitSellButton]);
-    GetDialogItemRect(outfitDialog, kOutfitScrollUpItem, &itemType, &item, &box[kOutfitUpButton]);
-    GetDialogItemRect(outfitDialog, kOutfitScrollDownItem, &itemType, &item, &box[kOutfitDownButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(outfitDialog, kOutfitDoneItem, &itemType, &item, &box[kOutfitDoneButton]);
+    GetDialogItem(outfitDialog, kOutfitBuyItem, &itemType, &item, &box[kOutfitBuyButton]);
+    GetDialogItem(outfitDialog, kOutfitSellItem, &itemType, &item, &box[kOutfitSellButton]);
+    GetDialogItem(outfitDialog, kOutfitScrollUpItem, &itemType, &item, &box[kOutfitUpButton]);
+    GetDialogItem(outfitDialog, kOutfitScrollDownItem, &itemType, &item, &box[kOutfitDownButton]);
     drawnButton = -1;
     if (PtInRectPoint(where, &box[kOutfitDoneButton]) != 0)
         drawnButton = kOutfitDoneButton;
@@ -331,7 +325,6 @@ short TrackOutfitButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x0049fbb0
-// MAC: _DrawOutfitButtons i386 0x00029d6a ppc 0x0002e398
 void DrawOutfitButtons(short hilited)
 {
     short i;
@@ -342,12 +335,12 @@ void DrawOutfitButtons(short hilited)
     Handle item;
     short count;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(outfitDialog, kOutfitDoneItem, &itemType, &item, &box[kOutfitDoneButton]);
-    GetDialogItemRect(outfitDialog, kOutfitBuyItem, &itemType, &item, &box[kOutfitBuyButton]);
-    GetDialogItemRect(outfitDialog, kOutfitSellItem, &itemType, &item, &box[kOutfitSellButton]);
-    GetDialogItemRect(outfitDialog, kOutfitScrollUpItem, &itemType, &item, &box[kOutfitUpButton]);
-    GetDialogItemRect(outfitDialog, kOutfitScrollDownItem, &itemType, &item, &box[kOutfitDownButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(outfitDialog, kOutfitDoneItem, &itemType, &item, &box[kOutfitDoneButton]);
+    GetDialogItem(outfitDialog, kOutfitBuyItem, &itemType, &item, &box[kOutfitBuyButton]);
+    GetDialogItem(outfitDialog, kOutfitSellItem, &itemType, &item, &box[kOutfitSellButton]);
+    GetDialogItem(outfitDialog, kOutfitScrollUpItem, &itemType, &item, &box[kOutfitUpButton]);
+    GetDialogItem(outfitDialog, kOutfitScrollDownItem, &itemType, &item, &box[kOutfitDownButton]);
     for (i = 0; i <= kOutfitButtons - 1; i++)
         enabled[i] = 1;
     if (canBuy == 0)

@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the main screen's sounds, logo and button animations */
 #include "gametypes.h"
 
@@ -17,21 +16,14 @@
 #define kSlideSpinBase  608
 
 // FUNCTION: EVNOVA 0x0048bbb0
-// MAC: _DisposeMainScreenSounds i386 0x00016cae ppc 0x0001a960
 void DisposeMainScreenSounds(void)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    int i;
-#else
     short i;
-#endif
 
     for (i = 0; i < kMainScreenSounds; i++) {
         if (mainScreenSnd[i] != NULL) {
-#if NOVA_VER <= 10010
             while (ST_IsSoundPlaying(mainScreenSnd[i]) != 0)
                 BusyIdle();
-#endif
             ST_HaltSound(mainScreenSnd[i]);
             ST_DisposeSound(mainScreenSnd[i]);
             mainScreenSnd[i] = NULL;
@@ -40,7 +32,6 @@ void DisposeMainScreenSounds(void)
 }
 
 // FUNCTION: EVNOVA 0x0048bc20
-// MAC: _PlayMainScreenClickSound i386 0x000177af ppc 0x0001b38c
 void PlayMainScreenClickSound(void)
 {
     PlaySound(mainScreenSnd[kButtonDownSnd], 10, gSoundVolume, gSoundVolume);
@@ -50,7 +41,6 @@ void PlayMainScreenClickSound(void)
 }
 
 // FUNCTION: EVNOVA 0x0048bc90
-// MAC: _LoadMainScreenAnim i386 0x0001781d ppc 0x0001b404
 void LoadMainScreenAnim(void)
 {
     short spriteID;
@@ -104,16 +94,10 @@ void LoadMainScreenAnim(void)
 }
 
 // FUNCTION: EVNOVA 0x0048bf40
-// MAC: _DisposeMainScreenAnim i386 0x00017a81 ppc 0x0001b6ec
 void DisposeMainScreenAnim(void)
 {
     short i;
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006 /* DisposeGWorldContainer tests and clears world itself */
-    DisposeGWorldContainer(&logoPort);
-    for (i = 0; i < kMainSlides; i++)
-        DisposeGWorldContainer(&slidePort[i]);
-#else
     if (logoPort.world != NULL) {
         DisposeGWorldContainer(&logoPort);
         logoPort.world = NULL;
@@ -124,11 +108,9 @@ void DisposeMainScreenAnim(void)
             slidePort[i].world = NULL;
         }
     }
-#endif
 }
 
 // FUNCTION: EVNOVA 0x0048bfb0
-// MAC: _MainScreenAnimIdle i386 0x0001883c ppc 0x0001c414
 void MainScreenAnimIdle(void)
 {
     short i;
@@ -166,26 +148,24 @@ void MainScreenAnimIdle(void)
     MainScreenAnimDraw();
     MainScreenUpdate(kUpdateSlides);
 
-    SetPortWindowPort((WindowRef)gWind);
-    ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort), GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+    SetPortWindowPort(gWind);
+    RGBForeColor(blackColor);
+    CopyBits(GetGWCPixMap(&loadPort), GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
              &logoDestRect, &logoDestRect, srcCopy, NULL);
 
     CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
-             GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+             GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
              &rolloverDestRect, &rolloverDestRect, srcCopy, NULL);
 
     for (i = 0; i < kMainSlides; i++) {
         if (slidePort[i].world != NULL && slideIndex[i] < kAnimDone) {
             CopyBits(GetPortBitMapForCopyBits(gSpriteWorld->workFrameP->framePort),
-                     GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+                     GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                      &slideDestRect[i], &slideDestRect[i], srcCopy, NULL);
             if (slideIndex[i] >= slideFrameCount[i])
                 slideIndex[i] = kAnimDone;
         }
     }
 
-#if !TARGET_OS_MAC
     ScreenEndScene();
-#endif
 }

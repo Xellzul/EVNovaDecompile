@@ -4,30 +4,16 @@
 
 #include "macport.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 extern void crashlog_open(char *name);
 extern void crashlog_close(void);
 extern void crashlog_print(const char *str);
 extern void crashlog_print_pstr(StringPtr pstr);
 extern void crashlog_print_mdy(GameDate *dtr);
 extern void crashlog_print_num(int num);
-#if NOVA_VER <= 10004
-extern void crashlog_print_ostype(OSType type);
-#endif
 /* num: beside a name, whether that is a Pascal string; else the number to print */
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-extern void crashlog_mission_bit_set(char *action, char *name, int num, int id, char *setString);
-#else
 extern void crashlog_mission_bit_set(char *action, char *name, short num, short id, char *setString);
-#endif
 extern void crashlog(char *str);
-#if TARGET_OS_MAC && NOVA_VER <= 10010
-extern evn_FILE *crashlog_get_file(void);
-#endif
-extern Bool crashlog_isactive(void);
+extern unsigned char crashlog_isactive(void);
 
 #define LogNumber(text, number) \
     (crashlog_print(text), \
@@ -50,9 +36,5 @@ extern Bool crashlog_isactive(void);
     (LogWarning(kind, index, "makes reference to nonexistent " resource " resource "), \
      crashlog_print_num(id), \
      crashlog_print("\n"))
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

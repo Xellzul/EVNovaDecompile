@@ -4,9 +4,7 @@
 
 #include "burgertypes.h"
 
-#ifdef __cplusplus
 extern "C" {
-#endif
 
 typedef int32_t Fixed32;                         /* 16.16 */
 
@@ -36,25 +34,19 @@ typedef struct FixedVector3D_t {
     Fixed32 x, y, z;
 } FixedVector3D_t;
 
-#define ANGLERANGE 2048                          /* a full circle */
-#define ANGLEMASK (ANGLERANGE - 1)
-#define TANTABLESIZE 2048
+#define ANGLERANGE          2048              /* a full circle */
+#define ANGLEMASK           (ANGLERANGE - 1)
+#define TANTABLESIZE        2048
 #define FLOATRECIPTABLESIZE 1024
 
 extern float FAngleArray[TANTABLESIZE + 1];
-extern Fixed32 FixedArcCosineTable[ANGLERANGE + 1];
-extern Fixed32 FixedArcSineTable[ANGLERANGE + 1];
 extern float FloatRecipTable[FLOATRECIPTABLESIZE];
 
 extern float SqrtFast(float Input);
-extern float CeilingFast(float Input);
-extern float FloorFast(float Input);
 extern int FloatToInt(float Input);
 extern Fixed32 FloatArcCosine(float c);
 extern Fixed32 FloatArcSine(float s);
 
-#ifdef __cplusplus
 }
-#endif
 
 #endif

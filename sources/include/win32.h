@@ -148,111 +148,110 @@ struct RGBQUAD;
 #define MAKEINTRESOURCEA(id) ((LPCSTR)(DWORD)(WORD)(id))
 
 /* user32 window styles, virtual keys and other constants */
-#define WS_POPUP            0x80000000UL
-#define WS_CHILD            0x40000000UL
-#define WS_VISIBLE          0x10000000UL
-#define WS_CAPTION          0x00c00000UL
-#define WS_THICKFRAME       0x00040000UL
-#define WS_BORDER           0x00800000UL
-#define WS_SYSMENU          0x00080000UL
-#define WS_MINIMIZEBOX      0x00020000UL
-#define WS_TABSTOP          0x00010000UL
-#define WS_EX_TRANSPARENT   0x00000020
-#define WS_EX_APPWINDOW     0x00040000
-#define ES_CENTER           0x0001
-#define ES_RIGHT            0x0002
-#define ES_MULTILINE        0x0004
-#define ES_AUTOVSCROLL      0x0040
-#define ES_AUTOHSCROLL      0x0080
-#define BS_DEFPUSHBUTTON    0x0001
-#define BS_CHECKBOX         0x0002
-#define BS_RADIOBUTTON      0x0004
-#define BST_CHECKED         1
-#define CBS_DROPDOWNLIST    0x0003
-#define CS_DBLCLKS          0x0008
-#define CS_OWNDC            0x0020
-#define CS_NOCLOSE          0x0200
-#define DS_MODALFRAME       0x0080
-#define DS_CENTER           0x0800
-#define SW_HIDE             0
-#define SW_SHOWNORMAL       1
-#define SW_SHOW             5
-#define SC_CLOSE            0xf060
-#define WA_ACTIVE           1
-#define WA_CLICKACTIVE      2
-#define MB_OK               0
-#define GWL_HINSTANCE       (-6)
-#define GWL_STYLE           (-16)
-#define GWL_EXSTYLE         (-20)
-#define HWND_NOTOPMOST      ((HWND)-2)
-#define SWP_NOSIZE          0x0001
-#define SWP_NOMOVE          0x0002
-#define SWP_NOZORDER        0x0004
-#define SWP_NOACTIVATE      0x0010
-#define SPI_GETWORKAREA     0x0030
+#define WS_POPUP               0x80000000UL
+#define WS_CHILD               0x40000000UL
+#define WS_VISIBLE             0x10000000UL
+#define WS_CAPTION             0x00c00000UL
+#define WS_THICKFRAME          0x00040000UL
+#define WS_BORDER              0x00800000UL
+#define WS_SYSMENU             0x00080000UL
+#define WS_MINIMIZEBOX         0x00020000UL
+#define WS_TABSTOP             0x00010000UL
+#define WS_EX_TRANSPARENT      0x00000020
+#define WS_EX_APPWINDOW        0x00040000
+#define ES_CENTER              0x0001
+#define ES_RIGHT               0x0002
+#define ES_MULTILINE           0x0004
+#define ES_AUTOVSCROLL         0x0040
+#define ES_AUTOHSCROLL         0x0080
+#define BS_DEFPUSHBUTTON       0x0001
+#define BS_CHECKBOX            0x0002
+#define BS_RADIOBUTTON         0x0004
+#define BST_CHECKED            1
+#define CBS_DROPDOWNLIST       0x0003
+#define CS_DBLCLKS             0x0008
+#define CS_OWNDC               0x0020
+#define CS_NOCLOSE             0x0200
+#define DS_MODALFRAME          0x0080
+#define DS_CENTER              0x0800
+#define SW_HIDE                0
+#define SW_SHOWNORMAL          1
+#define SW_SHOW                5
+#define SC_CLOSE               0xf060
+#define WA_ACTIVE              1
+#define WA_CLICKACTIVE         2
+#define MB_OK                  0
+#define GWL_HINSTANCE          (-6)
+#define GWL_STYLE              (-16)
+#define GWL_EXSTYLE            (-20)
+#define HWND_NOTOPMOST         ((HWND)-2)
+#define SWP_NOSIZE             0x0001
+#define SWP_NOMOVE             0x0002
+#define SWP_NOZORDER           0x0004
+#define SWP_NOACTIVATE         0x0010
+#define SPI_GETWORKAREA        0x0030
 #define SPI_SCREENSAVERRUNNING 0x0061
-#define WH_KEYBOARD_LL      13
-#define HC_ACTION           0
-#define DT_WORDBREAK        0x0010
-#define DT_SINGLELINE       0x0020
-#define DT_NOCLIP           0x0100
-#define DT_CALCRECT         0x0400
-#define DT_NOPREFIX         0x0800
-#define SM_CXSCREEN         0
-#define SM_CYSCREEN         1
-#define SM_CYVTHUMB         9
-#define SM_CXHTHUMB         10
-#define SM_MOUSEPRESENT     19
-#define SM_SWAPBUTTON       23
-#define COLOR_WINDOW        5
-#define COLOR_HIGHLIGHT     13
-#define COLOR_HIGHLIGHTTEXT 14
-#define PM_NOREMOVE         0
-#define PM_REMOVE           1
-#define PM_NOYIELD          2
-#define HTCLIENT            1
-#define IDC_ARROW           32512    /* numbers: MAKEINTRESOURCEA makes the name */
-#define IDC_WAIT            32514
-#define IDC_HAND            32649
-#define VK_LBUTTON          0x01
-#define VK_RBUTTON          0x02
-#define VK_CANCEL           0x03
-#define VK_MBUTTON          0x04
-#define VK_TAB              0x09
-#define VK_RETURN           0x0d
-#define VK_SHIFT            0x10
-#define VK_CONTROL          0x11
-#define VK_MENU             0x12
-#define VK_PAUSE            0x13
-#define VK_CAPITAL          0x14
-#define VK_ESCAPE           0x1b
-#define VK_PRIOR            0x21
-#define VK_NEXT             0x22
-#define VK_END              0x23
-#define VK_HOME             0x24
-#define VK_LEFT             0x25
-#define VK_UP               0x26
-#define VK_RIGHT            0x27
-#define VK_DOWN             0x28
-#define VK_PRINT            0x2a
-#define VK_INSERT           0x2d
-#define VK_DELETE           0x2e
-#define VK_LWIN             0x5b
-#define VK_RWIN             0x5c
-#define VK_F1               0x70
-#define VK_F2               0x71
-#define VK_F3               0x72
-#define VK_F4               0x73
-#define VK_F5               0x74
-#define VK_F6               0x75
-#define VK_F7               0x76
-#define VK_F8               0x77
-#define VK_F9               0x78
-#define VK_F10              0x79
-#define VK_F11              0x7a
-#define VK_F12              0x7b
-#define VK_NUMLOCK          0x90
-#define VK_SCROLL           0x91
+#define WH_KEYBOARD_LL         13
+#define DT_WORDBREAK           0x0010
+#define DT_SINGLELINE          0x0020
+#define DT_NOCLIP              0x0100
+#define DT_CALCRECT            0x0400
+#define DT_NOPREFIX            0x0800
+#define SM_CXSCREEN            0
+#define SM_CYSCREEN            1
+#define SM_CYVTHUMB            9
+#define SM_CXHTHUMB            10
+#define SM_MOUSEPRESENT        19
+#define SM_SWAPBUTTON          23
+#define COLOR_WINDOW           5
+#define COLOR_HIGHLIGHT        13
+#define COLOR_HIGHLIGHTTEXT    14
+#define PM_NOREMOVE            0
+#define PM_REMOVE              1
+#define PM_NOYIELD             2
+#define HTCLIENT               1
+#define IDC_ARROW              32512         /* numbers: MAKEINTRESOURCEA makes the name */
+#define IDC_WAIT               32514
+#define IDC_HAND               32649
+#define VK_LBUTTON             0x01
+#define VK_RBUTTON             0x02
+#define VK_CANCEL              0x03
+#define VK_MBUTTON             0x04
+#define VK_TAB                 0x09
+#define VK_RETURN              0x0d
+#define VK_SHIFT               0x10
+#define VK_CONTROL             0x11
+#define VK_MENU                0x12
+#define VK_PAUSE               0x13
+#define VK_CAPITAL             0x14
+#define VK_ESCAPE              0x1b
+#define VK_PRIOR               0x21
+#define VK_NEXT                0x22
+#define VK_END                 0x23
+#define VK_HOME                0x24
+#define VK_LEFT                0x25
+#define VK_UP                  0x26
+#define VK_RIGHT               0x27
+#define VK_DOWN                0x28
+#define VK_PRINT               0x2a
+#define VK_INSERT              0x2d
+#define VK_DELETE              0x2e
+#define VK_LWIN                0x5b
+#define VK_RWIN                0x5c
+#define VK_F1                  0x70
+#define VK_F2                  0x71
+#define VK_F3                  0x72
+#define VK_F4                  0x73
+#define VK_F5                  0x74
+#define VK_F6                  0x75
+#define VK_F7                  0x76
+#define VK_F8                  0x77
+#define VK_F9                  0x78
+#define VK_F10                 0x79
+#define VK_F11                 0x7a
+#define VK_F12                 0x7b
+#define VK_NUMLOCK             0x90
+#define VK_SCROLL              0x91
 
 /* gdi32 */
 #define CLR_INVALID         0xffffffffUL
@@ -272,7 +271,7 @@ struct RGBQUAD;
 #define RGN_OR              2
 #define RGN_COPY            5
 #define NULLREGION          1
-#define TRANSPARENT         1        /* the two background modes */
+#define TRANSPARENT         1             /* the two background modes */
 #define OPAQUE              2
 #define MM_TEXT             1
 #define R2_COPYPEN          13
@@ -287,7 +286,7 @@ struct RGBQUAD;
 #define BI_BITFIELDS        3
 #define DIB_RGB_COLORS      0
 #define BITSPIXEL           12
-#define HORZSIZE            4        /* millimetres */
+#define HORZSIZE            4             /* millimetres */
 #define VERTSIZE            6
 #define HORZRES             8
 #define VERTRES             10
@@ -300,31 +299,31 @@ struct RGBQUAD;
 #define SRCCOPY             0x00cc0020UL
 #define SRCAND              0x008800c6UL
 #define SRCPAINT            0x00ee0086UL
-#define ROP_DSNA            0x00220326UL /* dest AND ~source */
+#define ROP_DSNA            0x00220326UL  /* dest AND ~source */
 
 /* kernel32 files */
-#define MAX_PATH                 260
-#define CO_E_NOTINITIALIZED      0x800401f0UL    /* CoInitialize is missing */
-#define GENERIC_READ             0x80000000UL
-#define OPEN_EXISTING            3
-#define HEAP_ZERO_MEMORY         0x00000008
-#define FILE_ATTRIBUTE_NORMAL    0x00000080
-#define FILE_BEGIN               0
-#define INVALID_HANDLE_VALUE     ((HANDLE)-1)
-#define INVALID_SET_FILE_POINTER ((uint32_t)-1)
-#define FILE_CURRENT             1
-#define GENERIC_WRITE            0x40000000UL
-#define FILE_SHARE_READ          0x00000001
-#define CREATE_NEW               1
-#define FILE_ATTRIBUTE_READONLY  0x0001
-#define FILE_ATTRIBUTE_HIDDEN    0x0002
-#define FILE_ATTRIBUTE_SYSTEM    0x0004
-#define FILE_ATTRIBUTE_DIRECTORY 0x0010
-#define FILE_ATTRIBUTE_OFFLINE   0x1000
-#define SEM_FAILCRITICALERRORS   0x0001
-#define SEM_NOOPENFILEERRORBOX   0x8000
-#define PAGE_READONLY            0x02
-#define GMEM_NOT_BANKED          0x1000
+#define MAX_PATH                   260
+#define CO_E_NOTINITIALIZED        0x800401f0UL    /* CoInitialize is missing */
+#define GENERIC_READ               0x80000000UL
+#define OPEN_EXISTING              3
+#define HEAP_ZERO_MEMORY           0x00000008
+#define FILE_ATTRIBUTE_NORMAL      0x00000080
+#define FILE_BEGIN                 0
+#define INVALID_HANDLE_VALUE       ((HANDLE)-1)
+#define INVALID_SET_FILE_POINTER   ((uint32_t)-1)
+#define FILE_CURRENT               1
+#define GENERIC_WRITE              0x40000000UL
+#define FILE_SHARE_READ            0x00000001
+#define CREATE_NEW                 1
+#define FILE_ATTRIBUTE_READONLY    0x0001
+#define FILE_ATTRIBUTE_HIDDEN      0x0002
+#define FILE_ATTRIBUTE_SYSTEM      0x0004
+#define FILE_ATTRIBUTE_DIRECTORY   0x0010
+#define FILE_ATTRIBUTE_OFFLINE     0x1000
+#define SEM_FAILCRITICALERRORS     0x0001
+#define SEM_NOOPENFILEERRORBOX     0x8000
+#define PAGE_READONLY              0x02
+#define GMEM_NOT_BANKED            0x1000
 #define VER_PLATFORM_WIN32_WINDOWS 1
 
 /* kernel32: GetDriveTypeA's answers */
@@ -475,7 +474,6 @@ typedef struct RECT {
     int32_t bottom;
 } RECT;
 
-
 typedef struct RGNDATAHEADER {
     uint32_t dwSize;
     uint32_t iType;
@@ -580,6 +578,7 @@ struct XFORM;
 __declspec(dllimport) HDC __stdcall GetDC(HWND hwnd);
 __declspec(dllimport) int __stdcall ReleaseDC(HWND hwnd, HDC hdc);
 __declspec(dllimport) BOOL __stdcall DeleteObject(HGDIOBJ obj);
+__declspec(dllimport) int __stdcall GetObjectA(HGDIOBJ object, int size, void *out);
 __declspec(dllimport) BOOL __stdcall UpdateWindow(HWND hwnd);
 __declspec(dllimport) BOOL __stdcall MoveWindow(HWND hwnd, int x, int y, int w, int h, BOOL repaint);
 __declspec(dllimport) HWND __stdcall SetFocus(HWND hwnd);
@@ -707,7 +706,6 @@ __declspec(dllimport) HANDLE __stdcall CreateMutexA(SECURITY_ATTRIBUTES *sa, BOO
 __declspec(dllimport) UINT __stdcall GetSystemDirectoryA(char *buf, UINT size);
 __declspec(dllimport) DWORD __stdcall GetModuleFileNameA(HMODULE module, char *out, DWORD size);
 __declspec(dllimport) DWORD __stdcall SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD size, char *out, char **filePart);
-__declspec(dllimport) char * __stdcall GetCommandLineA(void);
 __declspec(dllimport) DWORD __stdcall GetTickCount(void);
 __declspec(dllimport) DWORD __stdcall GetCurrentThreadId(void);
 __declspec(dllimport) void __stdcall InitializeCriticalSection(CRITICAL_SECTION *section);
@@ -799,9 +797,6 @@ typedef BOOL (__stdcall *PHANDLER_ROUTINE)(DWORD ctrlType);
 __declspec(dllimport) HANDLE __stdcall GetProcessHeap(void);
 __declspec(dllimport) void * __stdcall HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
 __declspec(dllimport) BOOL __stdcall HeapFree(HANDLE heap, DWORD flags, void *mem);
-#if NOVA_VER <= 10006
-__declspec(dllimport) SIZE_T __stdcall HeapSize(HANDLE heap, DWORD flags, const void *mem);
-#endif
 __declspec(dllimport) SIZE_T __stdcall GlobalSize(HGLOBAL mem);
 __declspec(dllimport) BOOL __stdcall VirtualUnlock(void *address, SIZE_T size);
 __declspec(dllimport) HGLOBAL __stdcall GlobalFree(HGLOBAL mem);
@@ -854,10 +849,10 @@ __declspec(dllimport) HHOOK __stdcall SetWindowsHookExA(int idHook, HOOKPROC pro
 __declspec(dllimport) LRESULT __stdcall CallNextHookEx(HHOOK hook, int code, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) int __stdcall FillRect(HDC hdc, const RECT *r, HBRUSH brush);
 __declspec(dllimport) int __stdcall DrawTextA(HDC hdc, LPCSTR text, int count, RECT *r, UINT format);
+__declspec(dllimport) int __stdcall DrawTextW(HDC hdc, LPCWSTR text, int count, RECT *r, UINT format);
 __declspec(dllimport) UINT __stdcall RegisterWindowMessageA(LPCSTR name);
 __declspec(dllimport) HWND __stdcall GetDesktopWindow(void);
 __declspec(dllimport) HWND __stdcall GetForegroundWindow(void);
-__declspec(dllimport) HWND __stdcall GetActiveWindow(void);
 __declspec(dllimport) BOOL __stdcall PostMessageA(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) BOOL __stdcall WaitMessage(void);
 __declspec(dllimport) HWND __stdcall SetCapture(HWND hwnd);
@@ -968,9 +963,6 @@ __declspec(dllimport) HWND __stdcall ChildWindowFromPointEx(HWND hwnd, POINT pt,
 __declspec(dllimport) HWND __stdcall WindowFromPoint(POINT pt);
 __declspec(dllimport) BOOL __stdcall ScreenToClient(HWND hwnd, POINT *point);
 __declspec(dllimport) BOOL __stdcall GetCursorPos(POINT *point);
-#if NOVA_VER <= 10006
-__declspec(dllimport) BOOL __stdcall (PtInRect)(const RECT *r, POINT pt);
-#endif
 __declspec(dllimport) BOOL __stdcall DestroyWindow(HWND hwnd);
 __declspec(dllimport) BOOL __stdcall ShowWindow(HWND hwnd, int show);
 __declspec(dllimport) HWND __stdcall GetParent(HWND hwnd);
@@ -1036,13 +1028,8 @@ __declspec(dllimport) BOOL __stdcall EndPaint(HWND hwnd, const PAINTSTRUCT *ps);
 #define PD_RETURNDEFAULT 0x0400
 BOOL __stdcall PrintDlgA(struct PRINTDLG *dialog);
 BOOL __stdcall GetSaveFileNameA(OPENFILENAMEA *ofn);
-#if NOVA_VER <= 10006 /* called through the import library */
-DWORD __stdcall CommDlgExtendedError(void);
-BOOL __stdcall GetOpenFileNameA(OPENFILENAMEA *ofn);
-#else
 __declspec(dllimport) DWORD __stdcall CommDlgExtendedError(void);
 __declspec(dllimport) BOOL __stdcall GetOpenFileNameA(OPENFILENAMEA *ofn);
-#endif
 
 /* kernel32 */
 __declspec(dllimport) int __stdcall MulDiv(int a, int b, int c);
@@ -1050,10 +1037,17 @@ __declspec(dllimport) void __stdcall SetLastError(DWORD err);
 __declspec(dllimport) void __stdcall GlobalMemoryStatus(MEMORYSTATUS *ms);
 __declspec(dllimport) BOOL __stdcall GetVersionExA(OSVERSIONINFOA *info);
 __declspec(dllimport) int __stdcall LoadStringA(HINSTANCE hInstance, UINT id, char *buf, int bufMax);
+__declspec(dllimport) UINT __stdcall GetPrivateProfileIntA(LPCSTR app, LPCSTR key, int def, LPCSTR file);
+__declspec(dllimport) DWORD __stdcall GetPrivateProfileStringA(LPCSTR app, LPCSTR key, LPCSTR def,
+    LPSTR out, DWORD size, LPCSTR file);
+__declspec(dllimport) int __stdcall MultiByteToWideChar(UINT codePage, DWORD flags, LPCSTR src, int srcCount,
+    unsigned short *dst, int dstCount);
+__declspec(dllimport) void __stdcall RaiseException(DWORD code, DWORD flags, DWORD count, const DWORD *args);
 
 /* shell32 */
 __declspec(dllimport) HINSTANCE __stdcall ShellExecuteA(HWND hwnd, LPCSTR op, LPCSTR file, LPCSTR params, LPCSTR dir,
     int show);
+__declspec(dllimport) void __stdcall SHChangeNotify(LONG eventId, UINT flags, const void *item1, const void *item2);
 
 /* advapi32 */
 #define HKEY_CURRENT_USER   ((HKEY)0x80000001)
@@ -1072,11 +1066,6 @@ __declspec(dllimport) LONG __stdcall RegSetValueExA(HKEY key, LPCSTR name, DWORD
     const BYTE *data, DWORD size);
 __declspec(dllimport) LONG __stdcall RegFlushKey(HKEY key);
 __declspec(dllimport) BOOL __stdcall GetUserNameA(char *buf, DWORD *size);
-
-/* iconv */
-__declspec(dllimport) void *libiconv_open(const char *tocode, const char *fromcode);
-__declspec(dllimport) uint32_t libiconv(void *cd, char **inbuf, uint32_t *inbytesleft,
-                                             char **outbuf, uint32_t *outbytesleft);
 
 /* winmm */
 typedef UINT MMRESULT;
@@ -1155,7 +1144,7 @@ __declspec(dllimport) MMRESULT __stdcall waveOutGetDevCapsA(UINT_PTR device, WAV
 __declspec(dllimport) MMRESULT __stdcall waveOutGetVolume(HWAVEOUT wave, DWORD *volume);
 __declspec(dllimport) MMRESULT __stdcall waveOutSetVolume(HWAVEOUT wave, DWORD volume);
 
-/* wsock32; 1.0.10 calls it through the linker's jump thunks: no dllimport */
+/* wsock32: no dllimport, the calls go through the linker's jump thunks */
 typedef unsigned int SOCKET;
 struct sockaddr;
 typedef struct hostent {
@@ -1166,11 +1155,6 @@ typedef struct hostent {
     char **h_addr_list;
 } HOSTENT;
 
-#if NOVA_VER <= 10006
-#define WINSOCK_API __declspec(dllimport)
-#else
-#define WINSOCK_API extern
-#endif
 typedef struct WSADATA {
     unsigned short wVersion;
     unsigned short wHighVersion;
@@ -1181,26 +1165,26 @@ typedef struct WSADATA {
     char *lpVendorInfo;
 } WSADATA;
 
-WINSOCK_API int __stdcall WSAStartup(WORD version, WSADATA *data);
-WINSOCK_API int __stdcall WSACleanup(void);
-WINSOCK_API int __stdcall WSAGetLastError(void);
-WINSOCK_API SOCKET __stdcall socket(int af, int type, int protocol);
-WINSOCK_API int __stdcall closesocket(SOCKET s);
-WINSOCK_API int __stdcall bind(SOCKET s, const struct sockaddr *name, int nameLen);
-WINSOCK_API int __stdcall getsockname(SOCKET s, struct sockaddr *name, int *nameLen);
-WINSOCK_API int __stdcall getsockopt(SOCKET s, int level, int name, char *value, int *length);
-WINSOCK_API int __stdcall setsockopt(SOCKET s, int level, int name, const char *value, int length);
-WINSOCK_API int __stdcall recvfrom(SOCKET s, char *buf, int length, int flags, struct sockaddr *from, int *fromLen);
-WINSOCK_API int __stdcall sendto(SOCKET s, const char *buf, int length, int flags, const struct sockaddr *to,
+extern int __stdcall WSAStartup(WORD version, WSADATA *data);
+extern int __stdcall WSACleanup(void);
+extern int __stdcall WSAGetLastError(void);
+extern SOCKET __stdcall socket(int af, int type, int protocol);
+extern int __stdcall closesocket(SOCKET s);
+extern int __stdcall bind(SOCKET s, const struct sockaddr *name, int nameLen);
+extern int __stdcall getsockname(SOCKET s, struct sockaddr *name, int *nameLen);
+extern int __stdcall getsockopt(SOCKET s, int level, int name, char *value, int *length);
+extern int __stdcall setsockopt(SOCKET s, int level, int name, const char *value, int length);
+extern int __stdcall recvfrom(SOCKET s, char *buf, int length, int flags, struct sockaddr *from, int *fromLen);
+extern int __stdcall sendto(SOCKET s, const char *buf, int length, int flags, const struct sockaddr *to,
     int toLen);
-WINSOCK_API struct hostent * __stdcall gethostbyname(const char *name);
-WINSOCK_API int __stdcall gethostname(char *name, int length);
-WINSOCK_API SOCKET __stdcall accept(SOCKET s, struct sockaddr *addr, int *addrLen);
-WINSOCK_API int __stdcall connect(SOCKET s, const struct sockaddr *name, int nameLen);
-WINSOCK_API int __stdcall recv(SOCKET s, char *buf, int length, int flags);
-WINSOCK_API int __stdcall send(SOCKET s, const char *buf, int length, int flags);
-WINSOCK_API int __stdcall shutdown(SOCKET s, int how);
-WINSOCK_API struct hostent * __stdcall gethostbyaddr(const char *addr, int length, int type);
+extern struct hostent * __stdcall gethostbyname(const char *name);
+extern int __stdcall gethostname(char *name, int length);
+extern SOCKET __stdcall accept(SOCKET s, struct sockaddr *addr, int *addrLen);
+extern int __stdcall connect(SOCKET s, const struct sockaddr *name, int nameLen);
+extern int __stdcall recv(SOCKET s, char *buf, int length, int flags);
+extern int __stdcall send(SOCKET s, const char *buf, int length, int flags);
+extern int __stdcall shutdown(SOCKET s, int how);
+extern struct hostent * __stdcall gethostbyaddr(const char *addr, int length, int type);
 
 typedef struct sockaddr_in {
     short sin_family;
@@ -1218,11 +1202,6 @@ typedef struct linger {
 typedef int (__stdcall *WSAIoctlProc)(SOCKET s, uint32_t code, void *in, uint32_t inSize,
                                       void *out, uint32_t outSize, uint32_t *returned,
                                       void *overlapped, void *completion);
-
-/* version.dll's */
-extern DWORD __stdcall GetFileVersionInfoSizeA(LPCSTR name, DWORD *handle);
-extern BOOL __stdcall GetFileVersionInfoA(LPCSTR name, DWORD handle, DWORD size, void *data);
-extern BOOL __stdcall VerQueryValueA(const void *block, char *subBlock, void **buffer, UINT *size);
 
 #ifdef __cplusplus
 }

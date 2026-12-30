@@ -1,5 +1,4 @@
-"""PE post-steps of the Windows link: the date pin, the large-address-aware bit, the copied
-Authenticode signature, and reading the icon resources out of the user's exe."""
+"""The exe's file format: its date, its checksum, its header, and the resources of your own copy of the game."""
 import struct
 from pathlib import Path
 
@@ -14,13 +13,11 @@ class Pe:
         if d[lfanew:lfanew + 4] != b"PE\0\0":
             raise ValueError("not a PE file")
         coff = lfanew + 4
-        self.stamp_off = coff + 4
-        self.chars_off = coff + 18
+        self.stamp_off, self.chars_off = coff + 4, coff + 18
         nsec, = struct.unpack_from("<H", d, coff + 2)
         optsize, = struct.unpack_from("<H", d, coff + 16)
         opt = coff + 20
         self.chk_off = opt + 64
-        self.sec_off = opt + 96 + 4 * 8                # IMAGE_DIRECTORY_ENTRY_SECURITY (PE32)
         self.sections = []
         for i in range(nsec):
             o = opt + optsize + 40 * i
@@ -54,38 +51,13 @@ def set_stamp(path, stamp):
     Path(path).write_bytes(_finish(d, pe))
 
 
-def section_bytes(path, name, offset, size):
-    d = Path(path).read_bytes()
-    ptr = next(s[3] for s in Pe(d).sections if s[0] == name)
-    return d[ptr + offset:ptr + offset + size]
-
-
 def set_large_address_aware(path):
+    """Say in the header that the program can use addresses above 2 GiB: mwld has no switch for it."""
     d = bytearray(Path(path).read_bytes())
     pe = Pe(d)
     chars = struct.unpack_from("<H", d, pe.chars_off)[0]
     struct.pack_into("<H", d, pe.chars_off, chars | LARGE_ADDRESS_AWARE)
     Path(path).write_bytes(_finish(d, pe))
-
-
-def copy_signature(path, original):
-    """Append the WIN_CERTIFICATE the user's own exe ends with, at the next 8-byte boundary, and
-    point the security directory at it; returns its size. Valid only for an image identical to the original's."""
-    o = Path(original).read_bytes()
-    off, size = struct.unpack_from("<II", o, Pe(o).sec_off)
-    if not size or off + size != len(o):
-        raise ValueError("%s has no certificate table at its end" % original)
-    d = bytearray(Path(path).read_bytes())
-    pe = Pe(d)
-    have_off, have_size = struct.unpack_from("<II", d, pe.sec_off)
-    if have_size:
-        del d[have_off:]
-    d += b"\0" * (-len(d) & 7)
-    at = len(d)
-    d += o[off:off + size]
-    struct.pack_into("<II", d, pe.sec_off, at, size)
-    Path(path).write_bytes(_finish(d, pe))
-    return size
 
 
 def resources(path):

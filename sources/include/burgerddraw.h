@@ -306,28 +306,28 @@ typedef struct IDirect3DExecuteBuffer {
     D3DExecuteBufferVtbl *vtbl;
 } IDirect3DExecuteBuffer;
 
-#define DDENUMRET_CANCEL        0
-#define DDENUMRET_OK            1
-#define DDSCL_FULLSCREEN        1
-#define DDSCL_NORMAL            8
-#define DDSCL_EXCLUSIVE         0x10
-#define DDSCL_ALLOWMODEX        0x40
-#define DDSD_CAPS               1
-#define DDSD_HEIGHT             2
-#define DDSD_WIDTH              4
-#define DDSD_BACKBUFFERCOUNT    0x20
-#define DDSCAPS_BACKBUFFER      4
-#define DDSCAPS_COMPLEX         8
-#define DDSCAPS_FLIP            0x10
-#define DDSCAPS_OFFSCREENPLAIN  0x40
-#define DDSCAPS_PRIMARYSURFACE  0x200
-#define DDSCAPS_3DDEVICE        0x2000
-#define DDPCAPS_8BIT            4
-#define DDGBS_ISBLTDONE         2
-#define DDLOCK_WAIT             1
-#define DDFLIP_WAIT             1
-#define DDBLT_ASYNC         0x200
-#define DDBLT_COLORFILL     0x400
+#define DDENUMRET_CANCEL                0
+#define DDENUMRET_OK                    1
+#define DDSCL_FULLSCREEN                1
+#define DDSCL_NORMAL                    8
+#define DDSCL_EXCLUSIVE                 0x10
+#define DDSCL_ALLOWMODEX                0x40
+#define DDSD_CAPS                       1
+#define DDSD_HEIGHT                     2
+#define DDSD_WIDTH                      4
+#define DDSD_BACKBUFFERCOUNT            0x20
+#define DDSCAPS_BACKBUFFER              4
+#define DDSCAPS_COMPLEX                 8
+#define DDSCAPS_FLIP                    0x10
+#define DDSCAPS_OFFSCREENPLAIN          0x40
+#define DDSCAPS_PRIMARYSURFACE          0x200
+#define DDSCAPS_3DDEVICE                0x2000
+#define DDPCAPS_8BIT                    4
+#define DDGBS_ISBLTDONE                 2
+#define DDLOCK_WAIT                     1
+#define DDFLIP_WAIT                     1
+#define DDBLT_ASYNC                     0x200
+#define DDBLT_COLORFILL                 0x400
 #define DDENUM_ATTACHEDSECONDARYDEVICES 1
 #define DDENUM_DETACHEDSECONDARYDEVICES 2
 #define DDENUM_NONDISPLAYDEVICES        4
@@ -336,8 +336,8 @@ typedef struct IDirect3DExecuteBuffer {
 #define DDERR_WASSTILLDRAWING    0x8876021cUL
 #define DDERR_IMPLICITLYCREATED  0x8876024cUL
 
-extern IDirectDrawSurface *Win95FrontBuffer;     /* 0x008701b0 */
-extern IDirectDrawPalette *Win95WindowPalettePtr; /* 0x008707d0 */
+extern IDirectDrawSurface *Win95FrontBuffer;
+extern IDirectDrawPalette *Win95WindowPalettePtr;
 extern IDirect3DExecuteBuffer *Direct3DExecBufPtr;
 extern Word8 *Direct3DExecDataBuf;
 extern Word8 *Direct3DExecInstBuf;

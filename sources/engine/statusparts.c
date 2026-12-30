@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the parts of the status bar: navigation, shields, fuel, target, weapon, cargo */
 #include <math.h>
 #include <stddef.h>
@@ -18,11 +17,10 @@
 #include "ai.h"
 #include "game.h"
 #include "missions.h"
-#include "cefix.h"
+#include "ce.h"
 #include "burgermath.h"
 
 // FUNCTION: EVNOVA 0x0045e400
-// MAC: _DrawStatusNav i386 0x00049f43 ppc 0x00052bcc
 void DrawStatusNav(void)
 {
     Rect dstRect;
@@ -40,15 +38,11 @@ void DrawStatusNav(void)
         statusOffRect[kNavRect].top >= statusOffRect[kNavRect].bottom)
         return;
     SetGWorldContainer(&loadPort);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     CopyRect(&srcRect, &statusOffRect[kNavRect]);
     dstRect = srcRect;
-#ifdef CEFIX /* F14.07 */
-    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-    OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
-    CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.07 */
+    CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
              &srcRect, &dstRect, srcCopy, NULL);
     TextFont(statusFontID);
     TextSize(statusFontSize[0]);
@@ -56,37 +50,20 @@ void DrawStatusNav(void)
     if (shipData[0].navTargetKind == -1) {
         RGBForeColor(statusDimColor);
         GetIndString(buf, kGameStrList, kStrNavSystemOff);
-#ifdef CEFIX /* F12.11 */
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(22));
-#else
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 22);
-#endif
+        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(22)); /* F12.11 */
     }
     if (shipData[0].navTargetKind == kNavTargetStellar) {
         RGBForeColor(statusDimColor);
         GetIndString(buf, kGameStrList, kStrStellarNavigation);
-#ifdef CEFIX /* F12.12 */
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(12));
-#else
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 12);
-#endif
+        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(12)); /* F12.12 */
         if (shipData[0].targetStellar != -1) {
             RGBForeColor(statusBrightColor);
-#ifdef CEFIX /* F12.13 */
-            DrawCenteredText((StringPtr)stellarData[shipData[0].targetStellar].name,
+            DrawCenteredText((StringPtr)stellarData[shipData[0].targetStellar].name, /* F12.13 */
                              dstRect.left, dstRect.right, dstRect.top + CE_Scale(29));
-#else
-            DrawCenteredText((StringPtr)stellarData[shipData[0].targetStellar].name,
-                             dstRect.left, dstRect.right, dstRect.top + 29);
-#endif
         } else {
             RGBForeColor(statusDimColor);
             GetIndString(buf, kGameStrList, kStrNoDestination);
-#ifdef CEFIX /* F12.14 */
-            DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29));
-#else
-            DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 29);
-#endif
+            DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29)); /* F12.14 */
         }
     }
     if (shipData[0].navTargetKind == kNavTargetLink) {
@@ -95,11 +72,7 @@ void DrawStatusNav(void)
         else
             RGBForeColor(statusDimColor);
         GetIndString(buf, kGameStrList, kStrHyperspace);
-#ifdef CEFIX /* F12.10 */
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(12));
-#else
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 12);
-#endif
+        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(12)); /* F12.10 */
         if (shipData[0].targetStellar != -1) {
             origin.x = origin.y = 0.0f;
             shipPos.x = shipData[0].pos.x;
@@ -125,43 +98,29 @@ void DrawStatusNav(void)
                 RGBForeColor(statusDimColor);
             i = systemData[shipData[0].curSystem].links[shipData[0].targetStellar];
             if (systemData[i].exploreLevel > kSystemUnexplored) {
-#ifdef CEFIX /* F12.15 */
-                DrawCenteredText(systemData[systemData[shipData[0].curSystem]
+                DrawCenteredText(systemData[systemData[shipData[0].curSystem] /* F12.15 */
                                        .links[shipData[0].targetStellar]].name,
                                  dstRect.left, dstRect.right, dstRect.top + CE_Scale(29));
-#else
-                DrawCenteredText(systemData[i].name,
-                                 dstRect.left, dstRect.right, dstRect.top + 29);
-#endif
             } else {
                 GetIndString(buf, kGameStrList, kStrUnexploredSystem);
-#ifdef CEFIX /* F12.15 */
-                DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29));
-#else
-                DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 29);
-#endif
+                DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29)); /* F12.15 */
             }
         } else {
             RGBForeColor(statusDimColor);
             GetIndString(buf, kGameStrList, kStrNoDestination);
-#ifdef CEFIX /* F12.15 */
-            DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29));
-#else
-            DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 29);
-#endif
+            DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29)); /* F12.15 */
         }
     }
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
     if (preventStatusCopy == 0)
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+        CopyBits(GetGWCPixMap(&loadPort),
+                 GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                  &dstRect, &dstRect, srcCopy, NULL);
 }
 
 // FUNCTION: EVNOVA 0x0045e9c0
-// MAC: _DrawStatusShield i386 0x0004a452 ppc 0x000530b8
 void DrawStatusShield(void)
 {
     Rect dstRect;
@@ -172,21 +131,10 @@ void DrawStatusShield(void)
     SetGWorldContainer(&loadPort);
     if (statusOffRect[kShieldRect].right > statusOffRect[kShieldRect].left &&
         statusOffRect[kShieldRect].bottom > statusOffRect[kShieldRect].top) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        srcRect.top = statusOffRect[kShieldRect].top;
-        srcRect.left = statusOffRect[kShieldRect].left;
-        srcRect.bottom = statusOffRect[kShieldRect].bottom;
-        srcRect.right = statusOffRect[kShieldRect].right;
-#else
         CopyRect(&srcRect, &statusOffRect[kShieldRect]);
-#endif
         dstRect = srcRect;
-#ifdef CEFIX /* F14.08 */
-        OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-        OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
-        CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+        OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.08 */
+        CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
                  &srcRect, &dstRect, srcCopy, NULL);
         if (shipData[0].shield > 0.0f) {
             barRect = dstRect;
@@ -204,17 +152,14 @@ void DrawStatusShield(void)
             }
             RGBForeColor(shieldStatusColor);
             PaintRect(&barRect);
-            ForeColor(blackColor);
+            RGBForeColor(blackColor);
         }
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         SWSetPortToWindow(gSpriteWorld);
         if (gSpriteWorld->fastBlit != 0 && preventStatusCopy == 0) {
             barRect = dstRect;
-#if TARGET_API_MAC_CARBON
-            OffsetRect(&barRect, GetCWindowPortRect(gWind)->left, GetCWindowPortRect(gWind)->top);
-#endif
-            CopyBits(GWorldContainerBits(&loadPort),
-                     GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+            CopyBits(GetGWCPixMap(&loadPort),
+                     GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                      &dstRect, &barRect, srcCopy, NULL);
         }
     }
@@ -222,21 +167,10 @@ void DrawStatusShield(void)
     SetGWorldContainer(&loadPort);
     if (statusOffRect[kArmorRect].right > statusOffRect[kArmorRect].left &&
         statusOffRect[kArmorRect].bottom > statusOffRect[kArmorRect].top) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        srcRect.top = statusOffRect[kArmorRect].top;
-        srcRect.right = statusOffRect[kArmorRect].right;
-        srcRect.bottom = statusOffRect[kArmorRect].bottom;
-        srcRect.left = statusOffRect[kArmorRect].left;
-#else
         CopyRect(&srcRect, &statusOffRect[kArmorRect]);
-#endif
         dstRect = srcRect;
-#ifdef CEFIX /* F14.09 */
-        OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-        OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
-        CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+        OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.09 */
+        CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
                  &srcRect, &dstRect, srcCopy, NULL);
         if (shipData[0].armor > 0.0f) {
             barRect = dstRect;
@@ -254,24 +188,20 @@ void DrawStatusShield(void)
             }
             RGBForeColor(armorStatusColor);
             PaintRect(&barRect);
-            ForeColor(blackColor);
+            RGBForeColor(blackColor);
         }
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
         SWSetPortToWindow(gSpriteWorld);
         if (gSpriteWorld->fastBlit != 0 && preventStatusCopy == 0) {
             barRect = dstRect;
-#if TARGET_API_MAC_CARBON
-            OffsetRect(&barRect, GetCWindowPortRect(gWind)->left, GetCWindowPortRect(gWind)->top);
-#endif
-            CopyBits(GWorldContainerBits(&loadPort),
-                     GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+            CopyBits(GetGWCPixMap(&loadPort),
+                     GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                      &dstRect, &barRect, srcCopy, NULL);
         }
     }
 }
 
 // FUNCTION: EVNOVA 0x0045efe0
-// MAC: _DrawStatusFuel i386 0x0004a8ff ppc 0x0005366c
 void DrawStatusFuel(void)
 {
     Rect dstRect;
@@ -285,21 +215,10 @@ void DrawStatusFuel(void)
         statusOffRect[kFuelRect].top >= statusOffRect[kFuelRect].bottom)
         return;
     SetGWorldContainer(&loadPort);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    srcRect.top = statusOffRect[kFuelRect].top;
-    srcRect.right = statusOffRect[kFuelRect].right;
-    srcRect.bottom = statusOffRect[kFuelRect].bottom;
-    srcRect.left = statusOffRect[kFuelRect].left;
-#else
     CopyRect(&srcRect, &statusOffRect[kFuelRect]);
-#endif
     dstRect = srcRect;
-#ifdef CEFIX /* F14.10 */
-    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-    OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
-    CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.10 */
+    CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
              &srcRect, &dstRect, srcCopy, NULL);
     if (shipData[0].fuel > 0.0f && !IsDisabled(shipData)) {
         RGBForeColor(fuelStatusColor[0]);
@@ -331,21 +250,17 @@ void DrawStatusFuel(void)
             PaintRect(&jumpRect);
         }
     }
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
     if (gSpriteWorld->fastBlit != 0 && preventStatusCopy == 0) {
         barRect = dstRect;
-#if TARGET_API_MAC_CARBON
-        OffsetRect(&barRect, GetCWindowPortRect(gWind)->left, GetCWindowPortRect(gWind)->top);
-#endif
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+        CopyBits(GetGWCPixMap(&loadPort),
+                 GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                  &dstRect, &barRect, srcCopy, NULL);
     }
 }
 
 // FUNCTION: EVNOVA 0x0045f530
-// MAC: _DrawStatusTarg i386 0x0004ace1 ppc 0x00053ba4
 void DrawStatusTarg(void)
 {
     short h;
@@ -357,9 +272,7 @@ void DrawStatusTarg(void)
     Str255 buf;
     Rect srcRect;
     double capacity;
-#if NOVA_VER > 10001
     Boolean waiting;
-#endif
     Rect picRect;
 
     if (statusOffRect[kTargRect].left >= statusOffRect[kTargRect].right ||
@@ -379,22 +292,11 @@ void DrawStatusTarg(void)
     TextFont(statusFontID);
     TextSize(statusFontSize[0]);
 
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    srcRect.top = statusOffRect[kTargRect].top;
-    srcRect.right = statusOffRect[kTargRect].right;
-    srcRect.bottom = statusOffRect[kTargRect].bottom;
-    srcRect.left = statusOffRect[kTargRect].left;
-#else
     srcRect = statusOffRect[kTargRect];
-#endif
     dstRect = srcRect;
-#ifdef CEFIX /* F14.11 */
-    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-    OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
-    ForeColor(blackColor);
-    CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.11 */
+    RGBForeColor(blackColor);
+    CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
              &srcRect, &dstRect, srcCopy, NULL);
 
     if (targKeyOnNow != 0 && cheatsActive != 0) {
@@ -417,80 +319,80 @@ void DrawStatusTarg(void)
 
         MoveTo(dstRect.left + 5, dstRect.top + 40);
         RGBForeColor(statusDimColor);
-        DrawLiteral("hg: ");
+        DrawString("\phg: ");
         RGBForeColor(statusBrightColor);
         DrawHighGoalAbbreviation(shipData[shipData[0].targetShip].aiState);
 
         MoveTo(dstRect.left + 70, dstRect.top + 40);
         RGBForeColor(statusDimColor);
-        DrawLiteral("lg: ");
+        DrawString("\plg: ");
         RGBForeColor(statusBrightColor);
         DrawLowGoalAbbreviation(shipData[shipData[0].targetShip].aiSubstate);
 
         MoveTo(dstRect.left + 5, dstRect.top + 55);
         RGBForeColor(statusDimColor);
-        DrawLiteral("tnav: ");
+        DrawString("\ptnav: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].targetStellar, numBuf);
         DrawString(numBuf);
 
         MoveTo(dstRect.left + 70, dstRect.top + 55);
         RGBForeColor(statusDimColor);
-        DrawLiteral("twep: ");
+        DrawString("\ptwep: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].targetShip, numBuf);
         DrawString(numBuf);
 
         MoveTo(dstRect.left + 5, dstRect.top + 70);
         RGBForeColor(statusDimColor);
-        DrawLiteral("cnt: ");
+        DrawString("\pcnt: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].aiTimer, numBuf);
         DrawString(numBuf);
 
         MoveTo(dstRect.left + 70, dstRect.top + 70);
         RGBForeColor(statusDimColor);
-        DrawLiteral("wp: ");
+        DrawString("\pwp: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].selectedWeapon, numBuf);
         DrawString(numBuf);
 
         MoveTo(dstRect.left + 5, dstRect.top + 85);
         RGBForeColor(statusDimColor);
-        DrawLiteral("swl: ");
+        DrawString("\pswl: ");
         RGBForeColor(statusBrightColor);
         NumToString(AIFindSwarmLeader(&shipData[shipData[0].targetShip]), numBuf);
         DrawString(numBuf);
 
         MoveTo(dstRect.left + 55, dstRect.top + 85);
         RGBForeColor(statusDimColor);
-        DrawLiteral("ai: ");
+        DrawString("\pai: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].aiType, numBuf);
         DrawString(numBuf);
         if (shipData[shipData[0].targetShip].defenseStellar != -1) {
-            DrawLiteral("d");
+            DrawString("\pd");
         } else {
             if ((shipClass[shipData[shipData[0].targetShip].type].flags3 & kShipMiner) != 0 &&
                 shipData[shipData[0].targetShip].parentShip == -1) {
-                DrawLiteral("m");
+                DrawString("\pm");
             } else if (shipData[shipData[0].targetShip].aiType == kAITypeWarship &&
                        shipData[shipData[0].targetShip].govt != -1 &&
                        (govtData[shipData[shipData[0].targetShip].govt].flags & kGovtPlunders) != 0) {
-                DrawLiteral("p");
+                DrawString("\pp");
             }
         }
 
         MoveTo(dstRect.left + 120, dstRect.top + 85);
         RGBForeColor(statusDimColor);
-        DrawLiteral("fl: ");
+        DrawString("\pfl: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].formLeader, numBuf);
         DrawString(numBuf);
 
         MoveTo(dstRect.left + 150, dstRect.top + 85);
         RGBForeColor(statusDimColor);
-        DrawLiteral("sl: ");
+        DrawString("\psl: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].swarmLeader, numBuf);
         DrawString(numBuf);
@@ -498,21 +400,21 @@ void DrawStatusTarg(void)
         if (shipData[shipData[0].targetShip].parentShip != -1) {
             MoveTo(dstRect.left + 85, dstRect.top + 85);
             if (shipData[shipData[0].targetShip].parentShip == 0)
-                ForeColor(cyanColor);
+                RGBForeColor(cyanColor);
             else
                 RGBForeColor(statusDimColor);
-            DrawLiteral("or: ");
+            DrawString("\por: ");
             RGBForeColor(statusBrightColor);
             if (shipData[shipData[0].targetShip].escortOrder == kOrderFormation)
-                DrawLiteral("form");
+                DrawString("\pform");
             else if (shipData[shipData[0].targetShip].escortOrder == kOrderDefend)
-                DrawLiteral("def");
+                DrawString("\pdef");
             else if (shipData[shipData[0].targetShip].escortOrder == kOrderAttack)
-                DrawLiteral("atk");
+                DrawString("\patk");
             else if (shipData[shipData[0].targetShip].escortOrder == kOrderHold)
-                DrawLiteral("wait");
+                DrawString("\pwait");
             else if (shipData[shipData[0].targetShip].escortOrder == kOrderRegroup)
-                DrawLiteral("ret");
+                DrawString("\pret");
             else {
                 NumToString(shipData[shipData[0].targetShip].escortOrder, numBuf);
                 DrawString(numBuf);
@@ -522,22 +424,22 @@ void DrawStatusTarg(void)
         MoveTo(dstRect.left + 45, dstRect.top + 100);
         RGBForeColor(statusBrightColor);
         if (shipData[shipData[0].targetShip].defenseStellar != -1) {
-            DrawLiteral("Df "); /* BUG: "gov: " is drawn over it, and over "Sp" */
+            DrawString("\pDf "); /* BUG: "gov: " is drawn over it, and over "Sp" */
         } else {
             if (shipData[shipData[0].targetShip].specialMission != -1)
-                DrawLiteral("Sp");
+                DrawString("\pSp");
         }
 
         MoveTo(dstRect.left + 45, dstRect.top + 100);
         RGBForeColor(statusDimColor);
-        DrawLiteral("gov: ");
+        DrawString("\pgov: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].govt, numBuf);
         DrawString(numBuf);
 
         MoveTo(dstRect.left + 5, dstRect.top + 100);
         RGBForeColor(statusDimColor);
-        DrawLiteral("t: ");
+        DrawString("\pt: ");
         RGBForeColor(statusBrightColor);
         NumToString(shipData[shipData[0].targetShip].type + kFirstResourceID, numBuf);
         DrawString(numBuf);
@@ -553,20 +455,12 @@ void DrawStatusTarg(void)
                 found = 1;
         }
         if (found) {
-#ifdef CEFIX /* F12.16 */
-            DrawCenteredText((unsigned char *)
+            DrawCenteredText((unsigned char *) /* F12.16 */
                              currentMissions[shipData[shipData[0].targetShip].specialMission].shipName,
                              dstRect.left, dstRect.right,
                              dstRect.top + CE_Scale(16));
-#else
-            DrawCenteredText((unsigned char *)
-                             currentMissions[shipData[shipData[0].targetShip].specialMission].shipName,
-                             dstRect.left, dstRect.right,
-                             dstRect.top + 16);
-#endif
         } else {
-#ifdef CEFIX /* F12.21-22 */
-            if (shipData[shipData[0].targetShip].persType != -1)
+            if (shipData[shipData[0].targetShip].persType != -1) /* F12.21-22 */
                 DrawCenteredText((unsigned char *)
                                  personData[shipData[shipData[0].targetShip].persType].name,
                                  dstRect.left, dstRect.right,
@@ -574,31 +468,13 @@ void DrawStatusTarg(void)
             else
                 DrawCenteredText(shipClass[shipData[shipData[0].targetShip].type].name, dstRect.left,
                                  dstRect.right, dstRect.top + CE_Scale(16));
-#else
-            if (shipData[shipData[0].targetShip].persType != -1)
-                DrawCenteredText((unsigned char *)
-                                 personData[shipData[shipData[0].targetShip].persType].name,
-                                 dstRect.left, dstRect.right,
-                                 dstRect.top + 16);
-            else
-                DrawCenteredText(shipClass[shipData[shipData[0].targetShip].type].name, dstRect.left,
-                                 dstRect.right, dstRect.top + 16);
-#endif
         }
 
         h = (dstRect.left + dstRect.right) / 2;
         v = (dstRect.top + dstRect.bottom) / 2;
-#ifdef CEFIX /* F12.17 */
-        SetRect(&picRect, h - CE_Scale(64), v - CE_Scale(32), h + CE_Scale(64), v + CE_Scale(32));
-#else
-        SetRect(&picRect, h - 64, v - 32, h + 64, v + 32);
-#endif
-        ForeColor(blackColor);
-#if NOVA_VER > 10000
+        SetRect(&picRect, h - CE_Scale(64), v - CE_Scale(32), h + CE_Scale(64), v + CE_Scale(32)); /* F12.17 */
+        RGBForeColor(blackColor);
         h = shipClass[shipData[shipData[0].targetShip].type].targetPictID;
-#else
-        h = shipClass[shipData[shipData[0].targetShip].type].spriteIndex;
-#endif
         if (targetInfoPic[h] != NULL)
             DrawPicHandle(targetInfoPic[h], &picRect);
 
@@ -621,32 +497,19 @@ void DrawStatusTarg(void)
         }
         TextSize(statusFontSize[1]);
         RGBForeColor(statusBrightColor);
-#ifdef CEFIX /* F12.18 */
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29));
-#else
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 29);
-#endif
+        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(29)); /* F12.18 */
         TextSize(statusFontSize[0]);
-        ForeColor(blackColor);
+        RGBForeColor(blackColor);
 
         if (shipData[shipData[0].targetShip].persType == kPersCaptainHector) {
             RGBForeColor(statusBrightColor);
-#ifdef CEFIX /* F12.23 */
-            DrawLiteralCentered("Ambrosia", dstRect.left, dstRect.right, dstRect.bottom - CE_Scale(6));
-#else
-            DrawLiteralCentered("Ambrosia", dstRect.left, dstRect.right, dstRect.bottom - 6);
-#endif
+            DrawCenteredText("\pAmbrosia", dstRect.left, dstRect.right, dstRect.bottom - CE_Scale(6)); /* F12.23 */
         } else if ((shipClass[shipData[shipData[0].targetShip].type].flags & kShipHideStatus) != 0) {
             if (shipData[shipData[0].targetShip].govt >= 0) {
                 RGBForeColor(statusDimColor);
                 MoveTo(dstRect.left + 87, dstRect.bottom - 6); /* unused: DrawCenteredText moves the pen */
-#ifdef CEFIX /* F12.19 */
-                DrawCenteredText(govtTargStrings[shipData[shipData[0].targetShip].govt], dstRect.left,
+                DrawCenteredText(govtTargStrings[shipData[shipData[0].targetShip].govt], dstRect.left, /* F12.19 */
                                  dstRect.right, dstRect.bottom - CE_Scale(6));
-#else
-                DrawCenteredText(govtTargStrings[shipData[shipData[0].targetShip].govt], dstRect.left,
-                                 dstRect.right, dstRect.bottom - 6);
-#endif
             }
         } else {
             unbreakable = 0;
@@ -657,30 +520,16 @@ void DrawStatusTarg(void)
                 if (shipData[shipData[0].targetShip].govt >= 0) {
                     RGBForeColor(statusDimColor);
                     MoveTo(dstRect.left + 87, dstRect.bottom - 6);
-#ifdef CEFIX /* F12.24 */
-                    DrawCenteredText(govtTargStrings[shipData[shipData[0].targetShip].govt], dstRect.left,
+                    DrawCenteredText(govtTargStrings[shipData[shipData[0].targetShip].govt], dstRect.left, /* F12.24 */
                                      dstRect.right, dstRect.bottom - CE_Scale(6));
-#else
-                    DrawCenteredText(govtTargStrings[shipData[shipData[0].targetShip].govt], dstRect.left,
-                                     dstRect.right, dstRect.bottom - 6);
-#endif
                 }
             } else {
-#ifdef CEFIX /* F12.25 */
-                CE_SetPen(dstRect.left + CE_Scale(5), dstRect.bottom - CE_Scale(6));
-#else
-                MoveTo(dstRect.left + 5, dstRect.bottom - 6);
-#endif
+                CE_SetPen(dstRect.left + CE_Scale(5), dstRect.bottom - CE_Scale(6)); /* F12.25 */
                 if (shipData[shipData[0].targetShip].shield <= 0.0f
                     || IsDisabled(&shipData[shipData[0].targetShip])) {
                     RGBForeColor(statusBrightColor);
-#ifdef CEFIX /* F12.27 */
-                    CE_SetPen(dstRect.left + CE_Scale(5), dstRect.bottom - CE_Scale(6));
-#else
-                    MoveTo(dstRect.left + 5, dstRect.bottom - 6);
-#endif
+                    CE_SetPen(dstRect.left + CE_Scale(5), dstRect.bottom - CE_Scale(6)); /* F12.27 */
                     if (IsDisabled(&shipData[shipData[0].targetShip])) {
-#if NOVA_VER > 10001
                         waiting = 0;
                         if (shipData[shipData[0].targetShip].specialMission != -1) {
                             if (currentMissionObjectives[shipData[shipData[0].targetShip].specialMission].active != 0 &&
@@ -702,38 +551,31 @@ void DrawStatusTarg(void)
                             }
                         }
                         if (waiting)
-                            DrawStatusString(kStrWaiting);
+                            DrawIndString(kGameStrList, kStrWaiting);
                         else
-#endif
-                            DrawStatusString(kStrDisabled);
+                            DrawIndString(kGameStrList, kStrDisabled);
                     } else {
                         if ((shipClass[shipData[shipData[0].targetShip].type].flags & kShipShowArmorPercent)
                             != 0) {
                             RGBForeColor(statusDimColor);
                             DrawString(armorString[kArmorLabel]);
-                            DrawLiteral(" ");
+                            DrawString("\p ");
                             RGBForeColor(statusBrightColor);
                             capacity = ShipArmorCapacity(&shipData[shipData[0].targetShip]);
                             if (capacity > 0.0) {
-#if NOVA_VER > 10000
-#if NOVA_VER <= 10004
-                                if (shipData[shipData[0].targetShip].armor < 0.0f) {
-#else
                                 if (shipData[shipData[0].targetShip].armor <= 0.0f) {
-#endif
-                                    DrawLiteral("0%");
+                                    DrawString("\p0%");
                                 } else
-#endif
                                 if (shipData[shipData[0].targetShip].armor <= capacity) {
                                     NumToString(shipData[shipData[0].targetShip].armor * 100.0f / capacity,
                                                 numBuf);
                                     DrawString(numBuf);
-                                    DrawLiteral("%");
+                                    DrawString("\p%");
                                 } else {
-                                    DrawLiteral("100%");
+                                    DrawString("\p100%");
                                 }
                             } else {
-                                DrawStatusString(kStrNA);
+                                DrawIndString(kGameStrList, kStrNA);
                             }
                         } else {
                             if (shipClass[shipData[shipData[0].targetShip].type].shield <= 0)
@@ -745,29 +587,23 @@ void DrawStatusTarg(void)
                 } else {
                     RGBForeColor(statusDimColor);
                     DrawString(shieldString[kShieldPercentLabel]);
-                    DrawLiteral(" ");
+                    DrawString("\p ");
                     RGBForeColor(statusBrightColor);
                     capacity = ShipShieldCapacity(&shipData[shipData[0].targetShip]);
                     if (shipData[shipData[0].targetShip].shield <= capacity) {
                         NumToString(shipData[shipData[0].targetShip].shield / capacity * 100.0, numBuf);
                         DrawString(numBuf);
-                        DrawLiteral("%");
+                        DrawString("\p%");
                     } else {
-                        DrawLiteral("100%");
+                        DrawString("\p100%");
                     }
                 }
 
                 if (shipData[shipData[0].targetShip].govt >= 0) {
                     RGBForeColor(statusDimColor);
-#ifdef CEFIX /* F12.28 */
-                    CE_SetPen(dstRect.right - CE_Scale(7)
+                    CE_SetPen(dstRect.right - CE_Scale(7) /* F12.28 */
                               - StringWidth(govtTargStrings[shipData[shipData[0].targetShip].govt]),
                               dstRect.bottom - CE_Scale(6));
-#else
-                    MoveTo(dstRect.right - 7
-                           - StringWidth(govtTargStrings[shipData[shipData[0].targetShip].govt]),
-                           dstRect.bottom - 6);
-#endif
                     DrawString(govtTargStrings[shipData[shipData[0].targetShip].govt]);
                 } else {
                     if (shipData[shipData[0].targetShip].parentShip == 0
@@ -782,12 +618,8 @@ void DrawStatusTarg(void)
                             GetIndString(numBuf, kGameStrList, kStrEscort);
                         }
                         RGBForeColor(statusDimColor);
-#ifdef CEFIX /* F12.26 */
-                        CE_SetPen(dstRect.right - CE_Scale(7) - StringWidth(numBuf),
+                        CE_SetPen(dstRect.right - CE_Scale(7) - StringWidth(numBuf), /* F12.26 */
                                   dstRect.bottom - CE_Scale(6));
-#else
-                        MoveTo(dstRect.right - 7 - StringWidth(numBuf), dstRect.bottom - 6);
-#endif
                         DrawString(numBuf);
                     }
                 }
@@ -796,24 +628,19 @@ void DrawStatusTarg(void)
     } else {
         RGBForeColor(statusDimColor);
         GetIndString(numBuf, kGameStrList, kStrNoTarget);
-#ifdef CEFIX /* F12.20 */
-        DrawCenteredText(numBuf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(47));
-#else
-        DrawCenteredText(numBuf, dstRect.left, dstRect.right, dstRect.top + 47);
-#endif
+        DrawCenteredText(numBuf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(47)); /* F12.20 */
     }
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     if (preventStatusCopy == 0)
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+        CopyBits(GetGWCPixMap(&loadPort),
+                 GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                  &dstRect, &dstRect, srcCopy, NULL);
 }
 
 // FUNCTION: EVNOVA 0x00460ec0
-// MAC: _DrawStatusWeap i386 0x0004c00a ppc 0x00054e90
 void DrawStatusWeap(void)
 {
     Str255 buf;
@@ -827,41 +654,21 @@ void DrawStatusWeap(void)
     SetGWorldContainer(&loadPort);
     TextFont(statusFontID);
     TextSize(statusFontSize[0]);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    srcRect.top = statusOffRect[kWeapRect].top;
-    srcRect.right = statusOffRect[kWeapRect].right;
-    srcRect.bottom = statusOffRect[kWeapRect].bottom;
-    srcRect.left = statusOffRect[kWeapRect].left;
-#else
     srcRect = statusOffRect[kWeapRect];
-#endif
     dstRect = srcRect;
-#ifdef CEFIX /* F14.12 */
-    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-    OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
-    CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.12 */
+    CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
              &srcRect, &dstRect, srcCopy, NULL);
     if (shipData[0].selectedWeapon == -1) {
         RGBForeColor(statusDimColor);
         GetIndString(buf, kGameStrList, kStrNoSecondaryWeapon);
-#ifdef CEFIX /* F12.29 */
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(12));
-#else
-        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + 12);
-#endif
+        DrawCenteredText(buf, dstRect.left, dstRect.right, dstRect.top + CE_Scale(12)); /* F12.29 */
     } else {
         RGBForeColor(statusBrightColor);
         if (weaponStats[shipData[0].selectedWeapon].ammoType == -1 ||
             (weaponStats[shipData[0].selectedWeapon].flags2 & kWeapNoAmmoDisplay) != 0) {
-#ifdef CEFIX /* F12.31 */
-            DrawCenteredText(weapName[shipData[0].selectedWeapon], dstRect.left,
+            DrawCenteredText(weapName[shipData[0].selectedWeapon], dstRect.left, /* F12.31 */
                              dstRect.right, dstRect.top + CE_Scale(12));
-#else
-            DrawCenteredText(weapName[shipData[0].selectedWeapon], dstRect.left,
-                             dstRect.right, dstRect.top + 12);
-#endif
         } else if (weaponStats[shipData[0].selectedWeapon].ammoType > -kWeapAmmoFuelBase) {
             pstrcpy(buf, weapName[shipData[0].selectedWeapon]);
             PtoCstr(buf);
@@ -877,34 +684,23 @@ void DrawStatusWeap(void)
             PtoCstr(numBuf);
             strcat((char *)buf, (char *)numBuf);
             CtoPstr((char *)buf);
-#ifdef CEFIX /* F12.32 */
-            DrawCenteredText(buf, dstRect.left, dstRect.right,
+            DrawCenteredText(buf, dstRect.left, dstRect.right, /* F12.32 */
                              dstRect.top + CE_Scale(12));
-#else
-            DrawCenteredText(buf, dstRect.left, dstRect.right,
-                             dstRect.top + 12);
-#endif
         } else if (weaponStats[shipData[0].selectedWeapon].ammoType <= -kWeapAmmoFuelBase) {
-#ifdef CEFIX /* F12.30 */
-            DrawCenteredText(weapName[shipData[0].selectedWeapon], dstRect.left,
+            DrawCenteredText(weapName[shipData[0].selectedWeapon], dstRect.left, /* F12.30 */
                              dstRect.right, dstRect.top + CE_Scale(12));
-#else
-            DrawCenteredText(weapName[shipData[0].selectedWeapon], dstRect.left,
-                             dstRect.right, dstRect.top + 12);
-#endif
         }
     }
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
     if (preventStatusCopy == 0) {
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+        CopyBits(GetGWCPixMap(&loadPort),
+                 GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                  &dstRect, &dstRect, srcCopy, NULL);
     }
 }
 
 // FUNCTION: EVNOVA 0x004612c0
-// MAC: _DrawStatusCargo i386 0x0004c313 ppc 0x00055174
 void DrawStatusCargo(void)
 {
     Rect dstRect;
@@ -921,24 +717,13 @@ void DrawStatusCargo(void)
         statusOffRect[kCargoRect].top >= statusOffRect[kCargoRect].bottom)
         return;
     SetGWorldContainer(&loadPort);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     TextFont(statusFontID);
     TextSize(statusFontSize[0]);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    srcRect.left = statusOffRect[kCargoRect].left;
-    srcRect.top = statusOffRect[kCargoRect].top;
-    srcRect.right = statusOffRect[kCargoRect].right;
-    srcRect.bottom = statusOffRect[kCargoRect].bottom;
-#else
     srcRect = statusOffRect[kCargoRect];
-#endif
     dstRect = srcRect;
-#ifdef CEFIX /* F14.13 */
-    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
-#else
-    OffsetRect(&dstRect, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0);
-#endif
-    CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+    OffsetRect(&dstRect, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0); /* F14.13 */
+    CopyBits(GetGWCPixMap(&statusOffPort), GetGWCPixMap(&loadPort),
              &srcRect, &dstRect, srcCopy, NULL);
     for (i = 0; i <= kLastCommodity; i++) {
         if (shipData[0].cargo[i] > 0) {
@@ -951,18 +736,10 @@ void DrawStatusCargo(void)
             DrawString(buf);
         }
     }
-#ifdef CEFIX /* F12.33 */
-    CE_SetPen(dstRect.left + CE_Scale(77), dstRect.top + CE_Scale(12));
-#else
-    MoveTo(dstRect.left + 77, dstRect.top + 12);
-#endif
+    CE_SetPen(dstRect.left + CE_Scale(77), dstRect.top + CE_Scale(12)); /* F12.33 */
     RGBForeColor(statusDimColor);
-    DrawStatusString(kStrFree);
-#ifdef CEFIX /* F12.34 */
-    CE_SetPen(dstRect.left + CE_Scale(110), dstRect.top + CE_Scale(12));
-#else
-    MoveTo(dstRect.left + 110, dstRect.top + 12);
-#endif
+    DrawIndString(kGameStrList, kStrFree);
+    CE_SetPen(dstRect.left + CE_Scale(110), dstRect.top + CE_Scale(12)); /* F12.34 */
     RGBForeColor(statusBrightColor);
     missionCargoCount = TotalFleetHolds() - TotalCargo(shipData);
     if (missionCargoCount < 0)
@@ -989,62 +766,38 @@ void DrawStatusCargo(void)
         }
     }
     if (missionCargoCount > 0 || junkCount > 0) {
-#ifdef CEFIX /* F12.37 */
-        CE_SetPen(dstRect.left + CE_Scale(77), dstRect.top + CE_Scale(30));
-#else
-        MoveTo(dstRect.left + 77, dstRect.top + 30);
-#endif
+        CE_SetPen(dstRect.left + CE_Scale(77), dstRect.top + CE_Scale(30)); /* F12.37 */
         RGBForeColor(statusDimColor);
-        DrawStatusString(kStrSpecial);
-#ifdef CEFIX /* F12.38 */
-        CE_SetPen(dstRect.left + CE_Scale(87), dstRect.top + CE_Scale(46));
-#else
-        MoveTo(dstRect.left + 87, dstRect.top + 46);
-#endif
+        DrawIndString(kGameStrList, kStrSpecial);
+        CE_SetPen(dstRect.left + CE_Scale(87), dstRect.top + CE_Scale(46)); /* F12.38 */
         RGBForeColor(statusBrightColor);
         if (missionCargoCount == 1) {
             DrawString(cargoAbbrev[missionCargoType]);
         } else {
             if (junkCount == 1) {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-                DrawCString(junkData[junkIndex].abbrev);
-#else
                 strcpy((char *)buf, junkData[junkIndex].abbrev);
                 CtoPstr((char *)buf);
                 DrawString(buf);
-#endif
             } else {
-                DrawStatusString(kStrMultiple);
+                DrawIndString(kGameStrList, kStrMultiple);
             }
         }
     }
-#ifdef CEFIX /* F12.35 */
-    CE_SetPen(dstRect.left + CE_Scale(77), dstRect.top + CE_Scale(66));
-#else
-    MoveTo(dstRect.left + 77, dstRect.top + 66);
-#endif
+    CE_SetPen(dstRect.left + CE_Scale(77), dstRect.top + CE_Scale(66)); /* F12.35 */
     RGBForeColor(statusDimColor);
     pstrcpy(buf, creditsString);
     if (buf[0] != 0)
         buf[1] = toupper(buf[1]);
     DrawString(buf);
-    DrawLiteral(":");
-#ifdef CEFIX /* F12.36 */
-    CE_SetPen(dstRect.left + CE_Scale(87), dstRect.top + CE_Scale(82));
-#else
-    MoveTo(dstRect.left + 87, dstRect.top + 82);
-#endif
+    DrawString("\p:");
+    CE_SetPen(dstRect.left + CE_Scale(87), dstRect.top + CE_Scale(82)); /* F12.36 */
     RGBForeColor(statusBrightColor);
     DrawCommaNumber(shipData[0].credits);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
     if (preventStatusCopy == 0) {
-        CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
+        CopyBits(GetGWCPixMap(&loadPort),
+                 GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                  &dstRect, &dstRect, srcCopy, NULL);
     }
-#if NOVA_VER > 10010
-    if (!useLegacyRenderingPipeline)
-        QDFlushPortBuffer(GetWindowPort(gWind), NULL);
-#endif
 }

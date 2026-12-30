@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the picture buttons that lie over the dialogs' own items */
 #include "macport.h"
 
@@ -11,7 +10,7 @@
 #include "render.h"
 #include "burger.h"
 #include "missions.h"
-#include "cefix.h"
+#include "ce.h"
 
 #define kButtonPictID         7500
 #define kButtonMaskPictID     7600
@@ -32,21 +31,17 @@
 #define kRaceRunnerItem        3       /* the first of four */
 
 /* button slots: the index into a dialog's Rects */
-#define kTradeDoneButton 0
-#define kTradeBuyButton 1
-#define kTradeSellButton 2
-#define kMissionAcceptButton 0
-#define kMissionLeaveButton 1
-#define kMissionInfoDoneButton 0
+#define kTradeDoneButton        0
+#define kTradeBuyButton         1
+#define kTradeSellButton        2
+#define kMissionAcceptButton    0
+#define kMissionLeaveButton     1
+#define kMissionInfoDoneButton  0
 #define kMissionInfoAbortButton 1
-#define kHaggleYesButton 0
-#define kHaggleNoButton 1
+#define kHaggleYesButton        0
+#define kHaggleNoButton         1
 
-#if NOVA_VER <= 10000
-#define kPlayerInfoButtonCount 5
-#else
 #define kPlayerInfoButtonCount 6 /* the sixth is Jettison */
-#endif
 
 GWorldContainer buttonPort;
 GWorldContainer buttonImagePort;
@@ -56,17 +51,13 @@ short shipyardButtonTable[kShipyardButtons];
 short outfitButtonTable[kOutfitButtons];
 short planetButtonTable[kPortButtons];
 short tradeButtonTable[kTradeButtons];
-NOVA_STATIC short commButtonTable[kCommButtons];
-NOVA_STATIC short planetCommButtonTable[kStellarCommButtons];
+short commButtonTable[kCommButtons];
+short planetCommButtonTable[kStellarCommButtons];
 short missionButtonTable[2];
 short missionInfoButtonTable[2];
-NOVA_STATIC short escortButtonTable[kEscortButtons];
+short escortButtonTable[kEscortButtons];
 short haggleButtonTable[2];
-#if NOVA_VER > 10002
 short playerInfoButtonTable[kPlayerInfoButtonCount];
-#else
-short playerInfoButtonTable[5]; /* BUG: the sixth button's label goes to barButtonTable[0] */
-#endif
 short barButtonTable[kBarButtons];
 short plunderButtonTable[kPlunderButtons];
 short capAssignButtonTable[2];
@@ -79,7 +70,6 @@ unsigned char buttonLabel[kButtonLabelCount][256];
 unsigned char missionButtonLabel[kMissionButtonLabelCount][256];
 
 // FUNCTION: EVNOVA 0x004a04d0
-// MAC: _TrackTradeButtons i386 0x000294cd ppc 0x0002dae4
 short TrackTradeButtons(Point where)
 {
     short drawnButton;
@@ -90,10 +80,10 @@ short TrackTradeButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(tradeDialog, kTradeDoneItem, &itemType, &item, &box[kTradeDoneButton]);
-    GetDialogItemRect(tradeDialog, kTradeBuyItem, &itemType, &item, &box[kTradeBuyButton]);
-    GetDialogItemRect(tradeDialog, kTradeSellItem, &itemType, &item, &box[kTradeSellButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(tradeDialog, kTradeDoneItem, &itemType, &item, &box[kTradeDoneButton]);
+    GetDialogItem(tradeDialog, kTradeBuyItem, &itemType, &item, &box[kTradeBuyButton]);
+    GetDialogItem(tradeDialog, kTradeSellItem, &itemType, &item, &box[kTradeSellButton]);
     drawnButton = -1;
     if (PtInRectPoint(where, &box[kTradeDoneButton]) != 0)
         drawnButton = kTradeDoneButton;
@@ -128,23 +118,18 @@ short TrackTradeButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a06a0
-// MAC: _DrawTradeButtons i386 0x000292e2 ppc 0x0002d960
 void DrawTradeButtons(short hilited)
 {
     Rect box[kTradeButtons];
     short itemType;
     Handle item;
     Boolean enabled[kTradeButtons];
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    int i;
-#else
     short i;
-#endif
 
-    ForeColor(blackColor);
-    GetDialogItemRect(tradeDialog, kTradeDoneItem, &itemType, &item, &box[kTradeDoneButton]);
-    GetDialogItemRect(tradeDialog, kTradeBuyItem, &itemType, &item, &box[kTradeBuyButton]);
-    GetDialogItemRect(tradeDialog, kTradeSellItem, &itemType, &item, &box[kTradeSellButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(tradeDialog, kTradeDoneItem, &itemType, &item, &box[kTradeDoneButton]);
+    GetDialogItem(tradeDialog, kTradeBuyItem, &itemType, &item, &box[kTradeBuyButton]);
+    GetDialogItem(tradeDialog, kTradeSellItem, &itemType, &item, &box[kTradeSellButton]);
     enabled[kTradeDoneButton] = 1;
     enabled[kTradeBuyButton] = CanBuyGoods(selTradeItem);
     enabled[kTradeSellButton] = CanSellGoods(selTradeItem);
@@ -166,7 +151,6 @@ void DrawTradeButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a0810
-// MAC: _TrackCapAssignButtons i386 0x000291c7 ppc 0x0002d824
 short TrackCapAssignButtons(Point where)
 {
     short drawnButton;
@@ -179,7 +163,7 @@ short TrackCapAssignButtons(Point where)
     Point mouse;
 
     for (i = 0; i <= 1; i++)
-        GetDialogItemRect(captureDialog, i + 1, &itemType, &item, (Rect *)&box + i);
+        GetDialogItem(captureDialog, i + 1, &itemType, &item, (Rect *)&box + i);
     drawnButton = -1;
     for (i = 0; i <= 1; i++) {
         if (PtInRectPoint(where, &box[i]) != 0) {
@@ -214,7 +198,6 @@ short TrackCapAssignButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a0950
-// MAC: _DrawCapAssignButtons i386 0x000290c7 ppc 0x0002d738
 void DrawCapAssignButtons(short hilited)
 {
     short i;
@@ -225,7 +208,7 @@ void DrawCapAssignButtons(short hilited)
     capAssignButtonTable[0] = kUseAsMyShipButtonLabel;
     capAssignButtonTable[1] = kUseAsEscortButtonLabel;
     for (i = 0; i <= 1; i++) {
-        GetDialogItemRect(captureDialog, i + 1, &itemType, &item, &box);
+        GetDialogItem(captureDialog, i + 1, &itemType, &item, &box);
         if (i == hilited)
             DrawButton(GetDialogPort(captureDialog), &box, buttonLabel[capAssignButtonTable[i]], 0, 1, 0);
         else
@@ -234,7 +217,6 @@ void DrawCapAssignButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a09e0
-// MAC: _TrackCommDialogButtons i386 0x00028eff ppc 0x0002d55c
 short TrackCommDialogButtons(Point where)
 {
     Boolean wontTalk;
@@ -252,12 +234,12 @@ short TrackCommDialogButtons(Point where)
             && (govtData[commShip->govt].flags2 & kGovtNotTalkative) != 0)
         wontTalk = 1;
     if (wontTalk) {
-        GetDialogItemRect(commDialog, kCommCloseItem, &itemType, &item, &box[0]);
-        GetDialogItemRect(commDialog, kCommUnusedItem, &itemType, &item, &box[1]);
-        GetDialogItemRect(commDialog, kCommGreetItem, &itemType, &item, &box[2]);
+        GetDialogItem(commDialog, kCommCloseItem, &itemType, &item, &box[0]);
+        GetDialogItem(commDialog, kCommUnusedItem, &itemType, &item, &box[1]);
+        GetDialogItem(commDialog, kCommGreetItem, &itemType, &item, &box[2]);
     } else {
         for (i = 0; i <= kCommButtons - 1; i++)
-            GetDialogItemRect(commDialog, i + 1, &itemType, &item, &box[i]);
+            GetDialogItem(commDialog, i + 1, &itemType, &item, &box[i]);
     }
     drawnButton = -1;
     for (i = 0; i <= kCommButtons - 1; i++) {
@@ -293,7 +275,6 @@ short TrackCommDialogButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a0bc0
-// MAC: _DrawCommDialogButtons i386 0x00028c43 ppc 0x0002d2a8
 void DrawCommDialogButtons(short hilited)
 {
     Rect box[kCommButtons];
@@ -304,36 +285,24 @@ void DrawCommDialogButtons(short hilited)
     short i;
     Boolean enabled[4]; /* only three are used */
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     wontTalk = 0;
     if (commShip != NULL && commShip->govt != -1
             && (govtData[commShip->govt].flags2 & kGovtNotTalkative) != 0)
         wontTalk = 1;
     if (wontTalk) {
-        GetDialogItemRect(commDialog, kCommCloseItem, &itemType, &item, &box[0]);
-        GetDialogItemRect(commDialog, kCommUnusedItem, &itemType, &item, &box[1]);
-        GetDialogItemRect(commDialog, kCommGreetItem, &itemType, &item, &box[2]);
+        GetDialogItem(commDialog, kCommCloseItem, &itemType, &item, &box[0]);
+        GetDialogItem(commDialog, kCommUnusedItem, &itemType, &item, &box[1]);
+        GetDialogItem(commDialog, kCommGreetItem, &itemType, &item, &box[2]);
     } else {
         for (i = 0; i <= kCommButtons - 1; i++)
-            GetDialogItemRect(commDialog, i + 1, &itemType, &item, &box[i]);
+            GetDialogItem(commDialog, i + 1, &itemType, &item, &box[i]);
     }
     hasMission = 0;
     if (commShip != NULL && commShip->specialMission != -1
             && currentMissionObjectives[commShip->specialMission].active != 0
-#if NOVA_VER > 10003
             && currentMissions[commShip->specialMission].specialShipBehavior == kShipBehavProtectPlayer)
         hasMission = 1;
-#else
-            ) {
-#if NOVA_VER > 10002
-        currentMissions[commShip->specialMission].specialShipBehavior = kShipBehavProtectPlayer; /* BUG: hailing any mission ship makes it an escort */
-#else
-        if (currentMissions[commShip->specialMission].specialShipBehavior == kShipBehavProtectPlayer)
-            ; /* BUG: an empty statement, so a ship of any mission counts */
-#endif
-        hasMission = 1;
-    }
-#endif
     enabled[0] = 1;
     enabled[2] = 1;
     commButtonTable[0] = kCloseChannelButtonLabel;
@@ -365,7 +334,6 @@ void DrawCommDialogButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a0e50
-// MAC: _TrackPlanetCommDialogButtons i386 0x00028b28 ppc 0x0002d16c
 short TrackPlanetCommDialogButtons(Point where)
 {
     short drawnButton;
@@ -378,7 +346,7 @@ short TrackPlanetCommDialogButtons(Point where)
     Point mouse;
 
     for (i = 0; i <= kStellarCommButtons - 1; i++)
-        GetDialogItemRect(commDialog, i + 1, &itemType, &item, (Rect *)&box + i);
+        GetDialogItem(commDialog, i + 1, &itemType, &item, (Rect *)&box + i);
     drawnButton = -1;
     for (i = 0; i <= kStellarCommButtons - 1; i++) {
         if (PtInRectPoint(where, &box[i]) != 0) {
@@ -413,7 +381,6 @@ short TrackPlanetCommDialogButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a0f90
-// MAC: _DrawPlanetCommDialogButtons i386 0x0002893c ppc 0x0002cf8c
 void DrawPlanetCommDialogButtons(short hilited)
 {
     short i;
@@ -422,9 +389,9 @@ void DrawPlanetCommDialogButtons(short hilited)
     Handle item;
     Boolean enabled[kStellarCommButtons];
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i < kStellarCommButtons; i++)
-        GetDialogItemRect(commDialog, i + 1, &itemType, &item, &box[i]);
+        GetDialogItem(commDialog, i + 1, &itemType, &item, &box[i]);
     enabled[0] = 1;
     enabled[1] = 1;
     planetCommButtonTable[0] = kCloseChannelButtonLabel;
@@ -455,11 +422,10 @@ void DrawPlanetCommDialogButtons(short hilited)
             DrawButton(GetDialogPort(commDialog), &box[i],
                        buttonLabel[planetCommButtonTable[i]], kButtonDim, 0, 0);
     }
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
 }
 
 // FUNCTION: EVNOVA 0x004a1130
-// MAC: _TrackMissionButtons i386 0x000287f5 ppc 0x0002ce34
 short TrackMissionButtons(Point where)
 {
     short drawnButton;
@@ -470,9 +436,9 @@ short TrackMissionButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(missionDialog, kMissionAcceptItem, &itemType, &item, &box[kMissionAcceptButton]);
-    GetDialogItemRect(missionDialog, kMissionLeaveItem, &itemType, &item, &box[kMissionLeaveButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(missionDialog, kMissionAcceptItem, &itemType, &item, &box[kMissionAcceptButton]);
+    GetDialogItem(missionDialog, kMissionLeaveItem, &itemType, &item, &box[kMissionLeaveButton]);
     drawnButton = -1;
     if (PtInRectPoint(where, &box[kMissionAcceptButton]) != 0 && selMissionListItem != -1)
         drawnButton = kMissionAcceptButton;
@@ -503,7 +469,6 @@ short TrackMissionButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a1290
-// MAC: _DrawMissionButtons i386 0x00028657 ppc 0x0002ccc8
 void DrawMissionButtons(short hilited)
 {
     short i;
@@ -512,9 +477,9 @@ void DrawMissionButtons(short hilited)
     Handle item;
     Boolean enabled[2];
 
-    ForeColor(blackColor);
-    GetDialogItemRect(missionDialog, kMissionAcceptItem, &itemType, &item, &box[kMissionAcceptButton]);
-    GetDialogItemRect(missionDialog, kMissionLeaveItem, &itemType, &item, &box[kMissionLeaveButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(missionDialog, kMissionAcceptItem, &itemType, &item, &box[kMissionAcceptButton]);
+    GetDialogItem(missionDialog, kMissionLeaveItem, &itemType, &item, &box[kMissionLeaveButton]);
     missionButtonTable[kMissionAcceptButton] = kAcceptButtonLabel;
     missionButtonTable[kMissionLeaveButton] = kLeaveButtonLabel;
     if (selMissionListItem == -1)
@@ -537,7 +502,6 @@ void DrawMissionButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a13c0
-// MAC: _TrackMissionInfoButtons i386 0x0002850e ppc 0x0002cb74
 short TrackMissionInfoButtons(Point where)
 {
     short drawnButton;
@@ -548,10 +512,10 @@ short TrackMissionInfoButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(missionInfoDialog, kMissionInfoDoneItem, &itemType, &item,
+    RGBForeColor(blackColor);
+    GetDialogItem(missionInfoDialog, kMissionInfoDoneItem, &itemType, &item,
                       &box[kMissionInfoDoneButton]);
-    GetDialogItemRect(missionInfoDialog, kMissionInfoAbortItem, &itemType, &item,
+    GetDialogItem(missionInfoDialog, kMissionInfoAbortItem, &itemType, &item,
                       &box[kMissionInfoAbortButton]);
     drawnButton = -1;
     if (PtInRectPoint(where, &box[kMissionInfoDoneButton]) != 0)
@@ -583,7 +547,6 @@ short TrackMissionInfoButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a1520
-// MAC: _DrawMissionInfoButtons i386 0x00028359 ppc 0x0002c9f4
 void DrawMissionInfoButtons(short hilited)
 {
     short i;
@@ -592,9 +555,9 @@ void DrawMissionInfoButtons(short hilited)
     Handle item;
     Boolean enabled[2];
 
-    ForeColor(blackColor);
-    GetDialogItemRect(missionInfoDialog, kMissionInfoDoneItem, &itemType, &item, &box[kMissionInfoDoneButton]);
-    GetDialogItemRect(missionInfoDialog, kMissionInfoAbortItem, &itemType, &item, &box[kMissionInfoAbortButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(missionInfoDialog, kMissionInfoDoneItem, &itemType, &item, &box[kMissionInfoDoneButton]);
+    GetDialogItem(missionInfoDialog, kMissionInfoAbortItem, &itemType, &item, &box[kMissionInfoAbortButton]);
     enabled[kMissionInfoDoneButton] = 1;
     if (selMissionListItem == -1 || showAbortMissionButton == 0)
         enabled[kMissionInfoAbortButton] = 0;
@@ -617,7 +580,6 @@ void DrawMissionInfoButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a1670
-// MAC: _TrackSingleMissionButtons i386 0x00028188 ppc 0x0002c820
 short TrackSingleMissionButtons(Point where)
 {
     short drawnButton;
@@ -629,16 +591,16 @@ short TrackSingleMissionButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     if (canRefuseMission != 0) {
         for (i = 0; i <= 1; i++)
-            GetDialogItemRect(missionDialog, i + kMissionYesItem, &itemType, &item, &box[i]);
+            GetDialogItem(missionDialog, i + kMissionYesItem, &itemType, &item, &box[i]);
     } else {
-        GetDialogItemRect(missionDialog, kMissionOkItem, &itemType, &item, &box[0]);
+        GetDialogItem(missionDialog, kMissionOkItem, &itemType, &item, &box[0]);
         SetRect(&box[1], -1, -1, 0, 0);
     }
     for (i = 0; i <= 1; i++)
-        GetDialogItemRect(missionDialog, i + kMissionScrollUpItem, &itemType, &item, &box[i + 2]);
+        GetDialogItem(missionDialog, i + kMissionScrollUpItem, &itemType, &item, &box[i + 2]);
     drawnButton = -1;
     for (i = 0; i <= kSingleMissionButtons - 1; i++) {
         if (PtInRectPoint(where, &box[i]) != 0)
@@ -669,7 +631,6 @@ short TrackSingleMissionButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a1820
-// MAC: _DrawSingleMissionButtons i386 0x00027db8 ppc 0x0002c4d8
 void DrawSingleMissionButtons(short hilited)
 {
     short itemType;
@@ -678,7 +639,7 @@ void DrawSingleMissionButtons(short hilited)
     Rect box[kSingleMissionButtons];
     short dimmed[kSingleMissionButtons];
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     singleMissionButtonTable[2] = kScrollUpButtonLabel;
     singleMissionButtonTable[3] = kScrollDownButtonLabel;
     if (canScrollTextUp != 0 || canScrollTextDown != 0) {
@@ -694,11 +655,11 @@ void DrawSingleMissionButtons(short hilited)
         dimmed[2] = kButtonDisabled;
         dimmed[3] = kButtonDisabled;
     }
-    GetDialogItemRect(missionDialog, kMissionScrollUpItem, &itemType, &item, &box[2]);
-    GetDialogItemRect(missionDialog, kMissionScrollDownItem, &itemType, &item, &box[3]);
+    GetDialogItem(missionDialog, kMissionScrollUpItem, &itemType, &item, &box[2]);
+    GetDialogItem(missionDialog, kMissionScrollDownItem, &itemType, &item, &box[3]);
     if (canRefuseMission) {
         for (i = 0; i <= 1; i++)
-            GetDialogItemRect(missionDialog, i + kMissionYesItem, &itemType, &item, &box[i]);
+            GetDialogItem(missionDialog, i + kMissionYesItem, &itemType, &item, &box[i]);
         singleMissionButtonTable[0] = kYesButtonLabel;
         singleMissionButtonTable[1] = kNoButtonLabel;
         dimmed[0] = 0;
@@ -710,8 +671,8 @@ void DrawSingleMissionButtons(short hilited)
                 DrawButton(GetDialogPort(missionDialog), &box[i], missionButtonLabel[i], dimmed[i], 0, 0);
         }
     } else {
-        GetDialogItemRect(missionDialog, kMissionOkItem, &itemType, &item, &box[0]);
-        GetDialogItemRect(missionDialog, kMissionOkItem, &itemType, &item, &box[1]);
+        GetDialogItem(missionDialog, kMissionOkItem, &itemType, &item, &box[0]);
+        GetDialogItem(missionDialog, kMissionOkItem, &itemType, &item, &box[1]);
         singleMissionButtonTable[0] = kOkButtonLabel;
         dimmed[0] = 0;
         dimmed[1] = kButtonDisabled;
@@ -731,7 +692,6 @@ void DrawSingleMissionButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a1ae0
-// MAC: _TrackPlayerInfoButtons i386 0x00027c4d ppc 0x0002c370
 short TrackPlayerInfoButtons(short page, Point where)
 {
     short drawnButton;
@@ -743,12 +703,10 @@ short TrackPlayerInfoButtons(short page, Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i <= 4; i++)
-        GetDialogItemRect(infoDialog, i + 1, &itemType, &item, (Rect *)&box + i);
-#if NOVA_VER > 10000
-    GetDialogItemRect(infoDialog, kInfoJettisonItem, &itemType, &item, &box[5]);
-#endif
+        GetDialogItem(infoDialog, i + 1, &itemType, &item, (Rect *)&box + i);
+    GetDialogItem(infoDialog, kInfoJettisonItem, &itemType, &item, &box[5]);
     drawnButton = -1;
     for (i = 0; i <= kPlayerInfoButtonCount - 1; i++) {
         if (PtInRectPoint(where, &box[i]) != 0) {
@@ -783,42 +741,33 @@ short TrackPlayerInfoButtons(short page, Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a1c40
-// MAC: _DrawPlayerInfoButtons i386 0x00027aae ppc 0x0002c1e4
 void DrawPlayerInfoButtons(short page, short hilited)
 {
     short itemType;
     short i;
     Handle item;
     Rect box[kPlayerInfoButtonCount];
-#if NOVA_VER > 10000
     Boolean enabled[kPlayerInfoButtonCount];
-#endif
 
     playerInfoButtonTable[0] = kDoneButtonLabel;
     playerInfoButtonTable[1] = kGeneralButtonLabel;
     playerInfoButtonTable[2] = kCargoButtonLabel;
     playerInfoButtonTable[3] = kExtrasButtonLabel;
     playerInfoButtonTable[4] = kHonorsButtonLabel;
-#if NOVA_VER > 10000
     playerInfoButtonTable[5] = kJettisonButtonLabel;
     for (i = 0; i <= 4; i++) {
         enabled[i] = 1;
-        GetDialogItemRect(infoDialog, i + 1, &itemType, &item, &box[i]);
+        GetDialogItem(infoDialog, i + 1, &itemType, &item, &box[i]);
     }
-    GetDialogItemRect(infoDialog, kInfoJettisonItem, &itemType, &item, &box[5]);
+    GetDialogItem(infoDialog, kInfoJettisonItem, &itemType, &item, &box[5]);
     if (page == 2)
         enabled[5] = PlayerHasJettisonableCargo();
     else
         enabled[5] = 0;
-#endif
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i <= kPlayerInfoButtonCount - 1; i++) {
-#if NOVA_VER <= 10000
-        GetDialogItemRect(infoDialog, i + 1, &itemType, &item, &box[i]);
-#else
         if (enabled[i] == 0)
             continue;
-#endif
         if (hilited == i || page == i)
             DrawButton(GetDialogPort(infoDialog), &box[i],
                        buttonLabel[playerInfoButtonTable[i]], 0, 1, 0);
@@ -829,7 +778,6 @@ void DrawPlayerInfoButtons(short page, short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a1d90
-// MAC: _TrackEscortButtons i386 0x00027987 ppc 0x0002c0a0
 short TrackEscortButtons(Point where)
 {
     short drawnButton;
@@ -841,9 +789,9 @@ short TrackEscortButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i <= kEscortButtons - 1; i++)
-        GetDialogItemRect(commDialog, i + 1, &itemType, &item, (Rect *)&box + i);
+        GetDialogItem(commDialog, i + 1, &itemType, &item, (Rect *)&box + i);
     drawnButton = -1;
     for (i = 0; i <= kEscortButtons - 1; i++) {
         if (PtInRectPoint(where, &box[i]) != 0) {
@@ -878,7 +826,6 @@ short TrackEscortButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a1ed0
-// MAC: _DrawEscortButtons i386 0x000277a4 ppc 0x0002bea0
 void DrawEscortButtons(short hilited)
 {
     short i;
@@ -887,9 +834,9 @@ void DrawEscortButtons(short hilited)
     Handle item;
     Boolean enabled[kEscortButtons];
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i < kEscortButtons; i++)
-        GetDialogItemRect(commDialog, i + 1, &itemType, &item, &box[i]);
+        GetDialogItem(commDialog, i + 1, &itemType, &item, &box[i]);
     enabled[0] = 1;
     enabled[1] = 1;
     if (canUpgradeEscort != 0)
@@ -930,7 +877,6 @@ void DrawEscortButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a2090
-// MAC: _TrackHaggleButtons i386 0x00027670 ppc 0x0002bd78
 short TrackHaggleButtons(Point where)
 {
     short drawnButton;
@@ -941,9 +887,9 @@ short TrackHaggleButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(haggleDialog, kHaggleYesItem, &itemType, &item, &box[kHaggleYesButton]);
-    GetDialogItemRect(haggleDialog, kHaggleNoItem, &itemType, &item, &box[kHaggleNoButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(haggleDialog, kHaggleYesItem, &itemType, &item, &box[kHaggleYesButton]);
+    GetDialogItem(haggleDialog, kHaggleNoItem, &itemType, &item, &box[kHaggleNoButton]);
     drawnButton = -1;
     if (PtInRectPoint(where, &box[kHaggleYesButton]) != 0)
         drawnButton = kHaggleYesButton;
@@ -974,7 +920,6 @@ short TrackHaggleButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a21e0
-// MAC: _DrawHaggleButtons i386 0x0002750d ppc 0x0002bc34
 void DrawHaggleButtons(short hilited)
 {
     short i;
@@ -982,9 +927,9 @@ void DrawHaggleButtons(short hilited)
     short itemType;
     Handle item;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(haggleDialog, kHaggleYesItem, &itemType, &item, &box[kHaggleYesButton]);
-    GetDialogItemRect(haggleDialog, kHaggleNoItem, &itemType, &item, &box[kHaggleNoButton]);
+    RGBForeColor(blackColor);
+    GetDialogItem(haggleDialog, kHaggleYesItem, &itemType, &item, &box[kHaggleYesButton]);
+    GetDialogItem(haggleDialog, kHaggleNoItem, &itemType, &item, &box[kHaggleNoButton]);
     if (haggleMode == 1) {
         haggleButtonTable[kHaggleYesButton] = kAcceptPaymentButtonLabel;
         haggleButtonTable[kHaggleNoButton] = kDemandMoreButtonLabel;
@@ -1001,7 +946,6 @@ void DrawHaggleButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a22e0
-// MAC: _TrackPlunderButtons i386 0x0002732a ppc 0x0002b9e0
 short TrackPlunderButtons(Point where)
 {
     short i;
@@ -1011,17 +955,14 @@ short TrackPlunderButtons(Point where)
     Rect box[kPlunderButtons];
     short itemType;
     Handle item;
-#if NOVA_VER > 10000
     Boolean enabled[kPlunderButtons];
-#endif
     Point mouse;
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i <= 3; i++)
-        GetDialogItemRect(plunderDialog, i + 1, &itemType, &item, (Rect *)&box + i);
+        GetDialogItem(plunderDialog, i + 1, &itemType, &item, (Rect *)&box + i);
     for (i = 4; i <= kPlunderButtons - 1; i++)
-        GetDialogItemRect(plunderDialog, i + 2, &itemType, &item, &box[i]);
-#if NOVA_VER > 10000
+        GetDialogItem(plunderDialog, i + 2, &itemType, &item, &box[i]);
     enabled[0] = 1;
     if (salvageType != -1)
         enabled[1] = 1;
@@ -1043,14 +984,9 @@ short TrackPlunderButtons(Point where)
         enabled[5] = 1;
     else
         enabled[5] = 0;
-#endif
     drawnButton = -1;
     for (i = 0; i <= kPlunderButtons - 1; i++) {
-#if NOVA_VER <= 10000
-        if (PtInRectPoint(where, &box[i]) != 0)
-#else
         if (enabled[i] != 0 && PtInRectPoint(where, &box[i]) != 0)
-#endif
             drawnButton = i;
     }
     downButton = drawnButton;
@@ -1062,11 +998,7 @@ short TrackPlunderButtons(Point where)
             GetMouse(&mouse);
             over = -1;
             for (i = 0; i <= kPlunderButtons - 1; i++) {
-#if NOVA_VER <= 10000
-                if (PtInRectPoint(mouse, &box[i]) != 0)
-#else
                 if (enabled[i] != 0 && PtInRectPoint(mouse, &box[i]) != 0)
-#endif
                     over = i;
             }
             if (over != drawnButton && over != downButton)
@@ -1082,28 +1014,24 @@ short TrackPlunderButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a24e0
-// MAC: _DrawPlunderButtons i386 0x00027109 ppc 0x0002b784
 void DrawPlunderButtons(short hilited)
 {
     short i;
     Rect box[kPlunderButtons];
     short itemType;
     Handle item;
-#if NOVA_VER > 10000
     Boolean enabled[kPlunderButtons];
-#endif
 
     for (i = 0; i <= 3; i++)
-        GetDialogItemRect(plunderDialog, i + 1, &itemType, &item, &box[i]);
+        GetDialogItem(plunderDialog, i + 1, &itemType, &item, &box[i]);
     for (i = 4; i <= kPlunderButtons - 1; i++)
-        GetDialogItemRect(plunderDialog, i + 2, &itemType, &item, &box[i]);
+        GetDialogItem(plunderDialog, i + 2, &itemType, &item, &box[i]);
     plunderButtonTable[0] = kAbortButtonLabel;
     plunderButtonTable[1] = kPlunderCargoButtonLabel;
     plunderButtonTable[2] = kCreditsButtonLabel;
     plunderButtonTable[3] = kAmmoButtonLabel;
     plunderButtonTable[4] = kEnergyButtonLabel;
     plunderButtonTable[5] = kCaptureShipButtonLabel;
-#if NOVA_VER > 10000
     enabled[0] = 1;
     if (salvageType != -1)
         enabled[1] = 1;
@@ -1125,17 +1053,8 @@ void DrawPlunderButtons(short hilited)
         enabled[5] = 1;
     else
         enabled[5] = 0;
-#endif
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i <= kPlunderButtons - 1; i++) {
-#if NOVA_VER <= 10000
-        if (i == hilited)
-            DrawButton(GetDialogPort(plunderDialog), &box[i],
-                       buttonLabel[plunderButtonTable[i]], 0, 1, 0);
-        else
-            DrawButton(GetDialogPort(plunderDialog), &box[i],
-                       buttonLabel[plunderButtonTable[i]], 0, 0, 0);
-#else
         if (enabled[i] != 0) {
             if (i == hilited)
                 DrawButton(GetDialogPort(plunderDialog), &box[i],
@@ -1146,12 +1065,10 @@ void DrawPlunderButtons(short hilited)
         } else
             DrawButton(GetDialogPort(plunderDialog), &box[i],
                        buttonLabel[plunderButtonTable[i]], kButtonDim, 0, 0);
-#endif
     }
 }
 
 // FUNCTION: EVNOVA 0x004a26e0
-// MAC: _TrackBarButtons i386 0x00026fd5 ppc 0x0002b644
 short TrackBarButtons(Point where)
 {
     short i;
@@ -1163,9 +1080,9 @@ short TrackBarButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i <= kBarButtons - 1; i++)
-        GetDialogItemRect(barDialog, i + 1, &itemType, &item, (Rect *)&box + i);
+        GetDialogItem(barDialog, i + 1, &itemType, &item, (Rect *)&box + i);
     drawnButton = -1;
     for (i = 0; i <= kBarButtons - 1; i++) {
         if (PtInRectPoint(where, &box[i]) != 0)
@@ -1196,7 +1113,6 @@ short TrackBarButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a2810
-// MAC: _DrawBarButtons i386 0x00026e1d ppc 0x0002b4d0
 void DrawBarButtons(short hilited)
 {
     short i;
@@ -1206,7 +1122,7 @@ void DrawBarButtons(short hilited)
     Boolean enabled[kBarButtons];
 
     for (i = 0; i <= kBarButtons - 1; i++)
-        GetDialogItemRect(barDialog, i + 1, &itemType, &item, &box[i]);
+        GetDialogItem(barDialog, i + 1, &itemType, &item, &box[i]);
     enabled[0] = 1;
     enabled[1] = 1;
     enabled[2] = 1;
@@ -1217,7 +1133,7 @@ void DrawBarButtons(short hilited)
     barButtonTable[1] = kGambleButtonLabel;
     barButtonTable[2] = kHolovidButtonLabel;
     barButtonTable[4] = kHireEscortButtonLabel;
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i < kBarButtons; i++) {
         if (enabled[i] != 0) {
             if (i == hilited)
@@ -1231,7 +1147,6 @@ void DrawBarButtons(short hilited)
 }
 
 /* unused */
-// MAC: _TrackOkButton i386 0x00026d7a ppc 0x0002b428
 Boolean TrackOkButton(Rect box)
 {
     Point mouse;
@@ -1252,7 +1167,6 @@ Boolean TrackOkButton(Rect box)
     return inside;
 }
 
-// MAC: _DrawOkButton i386 0x00026d06 ppc 0x0002b3b0
 void DrawOkButton(Rect box, Boolean hilited)
 {
     CGrafPtr port;
@@ -1265,7 +1179,6 @@ void DrawOkButton(Rect box, Boolean hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a2960
-// MAC: _TrackTextButtons i386 0x00026bb0 ppc 0x0002b25c
 short TrackTextButtons(Point where)
 {
     short i;
@@ -1277,10 +1190,10 @@ short TrackTextButtons(Point where)
     Handle item;
     Point mouse;
 
-    ForeColor(blackColor);
-    GetDialogItemRect(textDialog, kTextOkItem, &itemType, &item, &box[0]);
-    GetDialogItemRect(textDialog, kTextScrollUpItem, &itemType, &item, &box[1]);
-    GetDialogItemRect(textDialog, kTextScrollDownItem, &itemType, &item, &box[2]);
+    RGBForeColor(blackColor);
+    GetDialogItem(textDialog, kTextOkItem, &itemType, &item, &box[0]);
+    GetDialogItem(textDialog, kTextScrollUpItem, &itemType, &item, &box[1]);
+    GetDialogItem(textDialog, kTextScrollDownItem, &itemType, &item, &box[2]);
     drawnButton = -1;
     for (i = 0; i < kTextButtons; i++) {
         if (PtInRectPoint(where, &box[i]) != 0)
@@ -1311,7 +1224,6 @@ short TrackTextButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a2ac0
-// MAC: _DrawTextButtons i386 0x000269ea ppc 0x0002b090
 void DrawTextButtons(short hilited)
 {
     short i;
@@ -1320,9 +1232,9 @@ void DrawTextButtons(short hilited)
     Handle item;
     short dimmed[kTextButtons];
 
-    GetDialogItemRect(textDialog, kTextOkItem, &itemType, &item, &box[0]);
-    GetDialogItemRect(textDialog, kTextScrollUpItem, &itemType, &item, &box[1]);
-    GetDialogItemRect(textDialog, kTextScrollDownItem, &itemType, &item, &box[2]);
+    GetDialogItem(textDialog, kTextOkItem, &itemType, &item, &box[0]);
+    GetDialogItem(textDialog, kTextScrollUpItem, &itemType, &item, &box[1]);
+    GetDialogItem(textDialog, kTextScrollDownItem, &itemType, &item, &box[2]);
     textButtonTable[0] = kOkButtonLabel;
     textButtonTable[1] = kScrollUpButtonLabel;
     textButtonTable[2] = kScrollDownButtonLabel;
@@ -1340,7 +1252,7 @@ void DrawTextButtons(short hilited)
         dimmed[1] = kButtonDisabled;
         dimmed[2] = kButtonDisabled;
     }
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (i = 0; i < kTextButtons; i++) {
         if (hilited == i)
             DrawButton(GetDialogPort(textDialog), &box[i],
@@ -1352,7 +1264,6 @@ void DrawTextButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a2c30
-// MAC: _DrawRaceButtons i386 0x00026617 ppc 0x0002acc4
 void DrawRaceButtons(short hilited)
 {
     short i;
@@ -1363,7 +1274,7 @@ void DrawRaceButtons(short hilited)
     Rect box[kRaceButtons];
 
     for (i = 0; i <= 1; i++) {
-        GetDialogItemRect(raceDialog, i + 1, &itemType, &item, &box[i]);
+        GetDialogItem(raceDialog, i + 1, &itemType, &item, &box[i]);
         dimmed[i] = 0;
     }
     if (raceWinner == -1 && raceCount == 0)
@@ -1372,7 +1283,7 @@ void DrawRaceButtons(short hilited)
         raceButtonTable[0] = kDoneButtonLabel;
     raceButtonTable[1] = kHelpButtonLabel;
     for (i = 0; i < kRacers; i++) {
-        GetDialogItemRect(raceDialog, i + kRaceRunnerItem, &itemType, &item, &box[i + 2]);
+        GetDialogItem(raceDialog, i + kRaceRunnerItem, &itemType, &item, &box[i + 2]);
         dimmed[i + 2] = kButtonPicture;
         raceButtonTable[i + 2] = 0;
     }
@@ -1399,7 +1310,6 @@ void DrawRaceButtons(short hilited)
 }
 
 // FUNCTION: EVNOVA 0x004a2de0
-// MAC: _TrackRaceButtons i386 0x0002689d ppc 0x0002af18
 short TrackRaceButtons(Point where)
 {
     short drawnButton;
@@ -1412,9 +1322,9 @@ short TrackRaceButtons(Point where)
     Point mouse;
 
     for (i = 0; i <= 1; i++)
-        GetDialogItemRect(raceDialog, i + 1, &itemType, &item, (Rect *)&box + i);
+        GetDialogItem(raceDialog, i + 1, &itemType, &item, (Rect *)&box + i);
     for (i = 0; i < kRacers; i++)
-        GetDialogItemRect(raceDialog, i + kRaceRunnerItem, &itemType, &item, &box[i + 2]);
+        GetDialogItem(raceDialog, i + kRaceRunnerItem, &itemType, &item, &box[i + 2]);
     drawnButton = -1;
     for (i = 0; i < kRaceButtons; i++) {
         if (PtInRectPoint(where, &box[i]) != 0) {
@@ -1449,7 +1359,6 @@ short TrackRaceButtons(Point where)
 }
 
 // FUNCTION: EVNOVA 0x004a2f50
-// MAC: _InitButtons i386 0x00025aa1 ppc 0x0002a1e0
 void InitButtons(void)
 {
     PicHandle buttonPic[kButtonPieceCount];
@@ -1459,11 +1368,7 @@ void InitButtons(void)
 
     for (n = 0; n < kButtonPieceCount; n++) {
         buttonPic[n] = GetPicture(n + kButtonPictID);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        buttonMaskPic[n] = GetPictureNoGamma(n + kButtonMaskPictID);
-#else
         buttonMaskPic[n] = GetPicture(n + kButtonMaskPictID);
-#endif
         if (buttonPic[n] != NULL) {
             QDGetPictureBounds(buttonPic[n], &buttonPieceRect[n]);
             OffsetRect(&buttonPieceRect[n], -buttonPieceRect[n].left, -buttonPieceRect[n].top);
@@ -1489,13 +1394,9 @@ void InitButtons(void)
     bounds.bottom = (bounds.bottom > buttonPieceRect[8].bottom) ?
                      bounds.bottom : buttonPieceRect[8].bottom;
     CreateGWorldContainer(&buttonImagePort, kOffscreenDevice, gSpriteWorld->pixelDepth, &bounds);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    CreateGWorldContainer(&buttonMaskPort, kOffscreenDevice, 0, &bounds);
-#else
     CreateGWorldContainer(&buttonMaskPort, kOffscreenDevice, 1, &bounds);
-#endif
     SetGWorldContainer(&buttonImagePort);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (n = 0; n < kButtonPieceCount; n++) {
         PaintRect(&buttonPieceRect[n]);
         if (buttonPic[n] != NULL)
@@ -1503,7 +1404,7 @@ void InitButtons(void)
     }
     UnsetGWorldContainer(&buttonImagePort);
     SetGWorldContainer(&buttonMaskPort);
-    ForeColor(blackColor);
+    RGBForeColor(blackColor);
     for (n = 0; n < kButtonPieceCount; n++) {
         PaintRect(&buttonPieceRect[n]);
         if (buttonMaskPic[n] != NULL)
@@ -1521,30 +1422,19 @@ void InitButtons(void)
     buttonColor[0].red = buttonColor[0].green = buttonColor[0].blue = 0xffff;
     buttonColor[1].red = buttonColor[1].green = buttonColor[1].blue = 0x8000;
     buttonColor[2].red = buttonColor[2].green = buttonColor[2].blue = 0x8000;
-#ifdef CEFIX /* F12.73-74 */
-    SetRect(&bounds, 0, 0, 500, 75);
-#else
-    SetRect(&bounds, 0, 0, 200, 50);
-#endif
+    SetRect(&bounds, 0, 0, 500, 75); /* F12.73-74 */
     CreateGWorldContainer(&buttonPort, kOffscreenDevice, gSpriteWorld->pixelDepth, &bounds);
 }
 
 // FUNCTION: EVNOVA 0x004a3300
-// MAC: _DisposeButtons i386 0x00025e67 ppc 0x0002a55c
 void DisposeButtons(void)
 {
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    DisposeGWorldContainer(&buttonPort);
-    DisposeGWorldContainer(&buttonImagePort);
-    DisposeGWorldContainer(&buttonMaskPort);
-#else
     if (buttonPort.world != NULL)
         DisposeGWorldContainer(&buttonPort);
     if (buttonImagePort.world != NULL)
         DisposeGWorldContainer(&buttonImagePort);
     if (buttonMaskPort.world != NULL)
         DisposeGWorldContainer(&buttonMaskPort);
-#endif
 }
 
 /* the labels that are drawn as a sign */
@@ -1553,7 +1443,6 @@ void DisposeButtons(void)
 #define kGlyphPlus  '+'
 #define kGlyphMinus '-'
 // FUNCTION: EVNOVA 0x004a3340
-// MAC: _DrawButton i386 0x00025ea8 ppc 0x0002a5dc
 void DrawButton(CGrafPtr port, Rect *bounds, unsigned char *label,
                 short state, short selected, PicHandle pic)
 {
@@ -1573,45 +1462,41 @@ void DrawButton(CGrafPtr port, Rect *bounds, unsigned char *label,
         mode = 2;
     GetPort((GrafPtr *)&savedPort);
     if (state == kButtonPicture) {
-        GWorldContainerSetPort(&loadPort);
-        ForeColor(blackColor);
+        SetGWorldContainer(&loadPort);
+        RGBForeColor(blackColor);
         DrawPicHandle(pic, bounds);
         SetPort((GrafPtr)savedPort);
-        ForeColor(blackColor);
-        CopyBits(GWorldContainerBits(&loadPort), GetPortBitMapForCopyBits(savedPort),
+        RGBForeColor(blackColor);
+        CopyBits(GetGWCPixMap(&loadPort), GetPortBitMapForCopyBits(savedPort),
                  bounds, bounds, srcCopy, GetPortVisRgn(port));
     } else {
-        GWorldContainerSetPort(&buttonPort);
-        ForeColor(blackColor);
+        SetGWorldContainer(&buttonPort);
+        RGBForeColor(blackColor);
         mid = box = *bounds;
         OffsetRect(&box, -box.left, -box.top);
         OffsetRect(&mid, -mid.left, -mid.top);
-        CopyBits(GWorldContainerBits(&loadPort), GWorldContainerBits(&buttonPort),
+        CopyBits(GetGWCPixMap(&loadPort), GetGWCPixMap(&buttonPort),
                  bounds, &box, srcCopy, NULL);
         if (state == 0 || state == kButtonDim) {
             piece = buttonPieceRect[mode * 3];
             OffsetRect(&piece, -piece.left, -piece.top);
             OffsetRect(&piece, box.left, box.top);
             piece.bottom = box.bottom;
-#ifdef CEFIX /* F12.75 */
-            piece.right = piece.left + CE_Scale(piece.right - piece.left);
-#endif
-            CopyMask(GWorldContainerBits(&buttonImagePort), GWorldContainerBits(&buttonMaskPort),
-                     GWorldContainerBits(&buttonPort), &buttonPieceRect[mode * 3],
+            piece.right = piece.left + CE_Scale(piece.right - piece.left); /* F12.75 */
+            CopyMask(GetGWCPixMap(&buttonImagePort), GetGWCPixMap(&buttonMaskPort),
+                     GetGWCPixMap(&buttonPort), &buttonPieceRect[mode * 3],
                      &buttonPieceRect[mode * 3], &piece);
             mid.left = piece.right;
             piece = buttonPieceRect[mode * 3 + 2];
             OffsetRect(&piece, -piece.left, -piece.top);
             OffsetRect(&piece, box.right - piece.right, box.top);
             piece.bottom = box.bottom;
-#ifdef CEFIX /* F12.76 */
-            piece.left = piece.right - CE_Scale(piece.right - piece.left);
-#endif
-            CopyMask(GWorldContainerBits(&buttonImagePort), GWorldContainerBits(&buttonMaskPort),
-                     GWorldContainerBits(&buttonPort), &buttonPieceRect[mode * 3 + 2],
+            piece.left = piece.right - CE_Scale(piece.right - piece.left); /* F12.76 */
+            CopyMask(GetGWCPixMap(&buttonImagePort), GetGWCPixMap(&buttonMaskPort),
+                     GetGWCPixMap(&buttonPort), &buttonPieceRect[mode * 3 + 2],
                      &buttonPieceRect[mode * 3 + 2], &piece);
             mid.right = piece.left;
-            CopyBits(GWorldContainerBits(&buttonImagePort), GWorldContainerBits(&buttonPort),
+            CopyBits(GetGWCPixMap(&buttonImagePort), GetGWCPixMap(&buttonPort),
                      &buttonPieceRect[mode * 3 + 1], &mid, srcCopy, NULL);
             RGBForeColor(&buttonColor[mode]);
             if (label[1] == kGlyphUp) {
@@ -1647,30 +1532,20 @@ void DrawButton(CGrafPtr port, Rect *bounds, unsigned char *label,
             } else {
                 TextFont(buttonFontID);
                 TextSize(buttonFontSize);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-                TextFace(1);
-#endif
-#ifdef CEFIX /* F12.77 */
-                CE_SetPen((box.left + box.right) / 2 - StringWidth(label) / 2,
+                CE_SetPen((box.left + box.right) / 2 - StringWidth(label) / 2, /* F12.77 */
                           (box.top + box.bottom) / 2 + CE_Scale(5));
-#else
-                MoveTo((box.left + box.right) / 2 - StringWidth(label) / 2,
-                       (box.top + box.bottom) / 2 + 5);
-#endif
                 DrawString(label);
             }
         }
         SetPort((GrafPtr)savedPort);
-        ForeColor(blackColor);
-        CopyBits(GWorldContainerBits(&buttonPort), GetPortBitMapForCopyBits(savedPort),
+        RGBForeColor(blackColor);
+        CopyBits(GetGWCPixMap(&buttonPort), GetPortBitMapForCopyBits(savedPort),
                  &box, bounds, srcCopy, GetPortVisRgn(port));
     }
 }
 
-#ifdef __cplusplus
 /* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x004a3a90
 void CrtInitHook6(void)
 {
 }
-#endif

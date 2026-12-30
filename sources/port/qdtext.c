@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the port's QuickDraw text calls, over DrawText and the fonts of fontcache.c */
 
 #include <stddef.h>
@@ -8,9 +7,7 @@
 #include "burger.h"
 #include "player.h"
 #include "win32.h"
-#include "cefix.h"
-
-#define iconv libiconv /* as GNU iconv.h does */
+#include "ce.h"
 
 // FUNCTION: EVNOVA 0x004bc760
 void DrawTextRun(const void *text, uint32_t byteCount, const Rect *box, char clipped, int height)
@@ -32,24 +29,16 @@ void DrawTextRun(const void *text, uint32_t byteCount, const Rect *box, char cli
     if (text == NULL || byteCount == 0)
         return;
 
-#ifdef CEFIX /* F08.02 */
-    buf = (char *)AllocAPointer(byteCount * sizeof(unsigned short));
-#else
-    buf = (char *)AllocAPointer(byteCount);
-#endif
+    buf = (char *)AllocAPointer(byteCount * sizeof(unsigned short)); /* F08.02 */
     n = byteCount;
     outPtr = (char *)text;
-    do { /* V106 pad: the walk did something that left no code */
+    do { /* a guess: the loop did something that left no code */
         if (*outPtr++ == '\r')
             flags = DT_WORDBREAK;
     } while (--n != 0);
     inLeft = outLeft = byteCount;
     outPtr = buf;
-#ifdef CEFIX /* F08.03 */
-    CE_MacRomanToWide(text, inLeft, outPtr, outLeft);
-#else
-    iconv(gMacRomanToCP1252, (char **)&text, &inLeft, &outPtr, &outLeft);
-#endif
+    CE_MacRomanToWide(text, inLeft, outPtr, outLeft); /* F08.03 */
 
     hpos = CurrentGrafPort->pnLoc.h - CurrentGrafPort->pix.bounds.left;
     vpos = CurrentGrafPort->pnLoc.v - CurrentGrafPort->pix.bounds.top;
@@ -94,19 +83,11 @@ void DrawTextRun(const void *text, uint32_t byteCount, const Rect *box, char cli
         r.top -= height;
     }
     flags |= DT_NOPREFIX;
-#ifdef CEFIX /* F08.04 */
-    CE_DrawTextW(hdc, buf, byteCount, &r, flags);
-#else
-    DrawTextA(hdc, buf, byteCount, &r, flags);
-#endif
+    CE_DrawTextW(hdc, buf, byteCount, &r, flags); /* F08.04 */
     if (clipped != 0) {
         SelectClipRgn(hdc, NULL);
     } else {
-#ifdef CEFIX /* F08.05 */
-        if (CE_DrawTextW(hdc, buf, byteCount, &r, DT_CALCRECT) != 0)
-#else
-        if (DrawTextA(hdc, buf, byteCount, &r, DT_CALCRECT) != 0)
-#endif
+        if (CE_DrawTextW(hdc, buf, byteCount, &r, DT_CALCRECT) != 0) /* F08.05 */
             CurrentGrafPort->pnLoc.h += r.right - r.left;
     }
 

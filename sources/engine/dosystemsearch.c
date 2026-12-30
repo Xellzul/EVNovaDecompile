@@ -1,9 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* the map's search for a system by name */
 
-#if TARGET_OS_MAC
-#include <ctype.h>
-#endif
 #include <stddef.h>
 #include "gametypes.h"
 #include "shipobj.h"
@@ -16,14 +12,14 @@
 #include "ships.h"
 #include "macport.h"
 #include "dialogs.h"
-#include "cefix.h"
+#include "ce.h"
 
 /* the map's globals */
 CIconHandle redMapArrow;
 CIconHandle greenMapArrow;
 RgnHandle mapCursorSwitchRgn;
-NOVA_STATIC PicHandle nebulaPic[kMaxNebulae][kNebulaPicFrames];
-NOVA_STATIC PicHandle mapBackgroundPic;
+PicHandle nebulaPic[kMaxNebulae][kNebulaPicFrames];
+PicHandle mapBackgroundPic;
 Boolean partialMapDialogUpdate;
 Boolean didUpdateMap;
 Boolean canZoomIn;
@@ -40,13 +36,8 @@ short influenceStepSize;
 short nextInfluenceSyst;
 DialogPtr mapDialog;
 Rect nebulaOffRect[kMaxNebulae];
-#ifdef CEFIX
 unsigned char influenceValue[kCEBordersWidth][kCEBordersHeight][kInfluenceLayers];
 unsigned char influenceOwner[kCEBordersWidth][kCEBordersHeight][kInfluenceLayers];
-#else
-unsigned char influenceValue[kInfluenceGridSize][kInfluenceGridSize][kInfluenceLayers];
-unsigned char influenceOwner[kInfluenceGridSize][kInfluenceGridSize][kInfluenceLayers];
-#endif
 
 #define kSearchDlogID     3005
 #define kSearchOKItem     1
@@ -54,16 +45,10 @@ unsigned char influenceOwner[kInfluenceGridSize][kInfluenceGridSize][kInfluenceL
 #define kSearchTextItem   5
 
 // FUNCTION: EVNOVA 0x004aab30
-// MAC: _DoSystemSearch i386 0x00011c86 ppc 0x000156dc
 void DoSystemSearch(void)
 {
-#if NOVA_VER > 10010
-    short itemType;
-    short itemHit;
-#else
     short itemHit;
     short itemType;
-#endif
     Handle item;
     Rect box;
     DialogPtr dlg;
@@ -79,9 +64,6 @@ void DoSystemSearch(void)
     Str255 rawText;
     Str255 typedText;
     Str255 candText;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    char buf[256];
-#endif
 
     dlg = NULL;
     dlg = GetNewDialog(kSearchDlogID, NULL, NULL);
@@ -95,12 +77,8 @@ void DoSystemSearch(void)
     SetDialogGWorld(dlg);
     FrameDefaultButton(dlg, 1);
 
-    GetDialogItemHandle(dlg, kSearchTextItem, &itemType, &item, &box);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    SetControlText((ControlPtr)item, "");
-#else
+    GetDialogItem(dlg, kSearchTextItem, &itemType, &item, &box);
     SetDialogItemText(item, "\p");
-#endif
     SelectDialogItemText(dlg, kSearchTextItem, 0, 1);
     FlushEvents(everyEvent - diskMask, 0);
     ShowTheCursor();
@@ -110,18 +88,10 @@ void DoSystemSearch(void)
     do {
         ModalDialog(0, &itemHit);
         if (itemHit == kSearchOKItem) {
-            GetDialogItemHandle(dlg, kSearchTextItem, &itemType, &item, &box);
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-            GetControlText((ControlPtr)item, buf);
-            CStr2PStr((char *)rawText, buf);
-#else
+            GetDialogItem(dlg, kSearchTextItem, &itemType, &item, &box);
             GetDialogItemText(item, rawText);
-#endif
             searchNow = 1;
         }
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-        else
-#endif
         if (itemHit == kSearchCancelItem)
             searchNow = 1;
     } while (!searchNow);
@@ -194,10 +164,8 @@ void DoSystemSearch(void)
     }
 }
 
-#ifdef __cplusplus
 /* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x004aaf50
 void CrtInitHook7(void)
 {
 }
-#endif

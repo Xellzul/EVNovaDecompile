@@ -4,16 +4,12 @@
 #define BURGERCHAN_H
 #include "burgertypes.h"
 
-#if NOVA_VER <= 10003
-#define kSoundChannels 8
-#else
 #define kSoundChannels 16
-#endif
 
-#define kSampleBits    16
+#define kSampleBits     16
 #define kSampleChannels 2
-#define kVolumeUnit    256
-#define kVoiceStepShift 4 /* 16.16 rate to the decoder's 20.12 */
+#define kVolumeUnit     256
+#define kVoiceStepShift 4    /* 16.16 rate to the decoder's 20.12 */
 
 #define kMinPriority   1
 #define kMaxLevel      128
@@ -23,14 +19,12 @@
 #define kSoundTick     3
 
 /* Mac `snd ' resources */
-#if !TARGET_OS_MAC
 #define stdSH             0x00
 #define cmpSH             0xfe
 #define extSH             0xff
 #define firstSoundFormat  1
 #define secondSoundFormat 2
 #define dataOffsetFlag    0x8000
-#endif
 #define kStandardSkip     22
 #define kExtendedSkip     64
 #define kSixteenBit       16
@@ -114,9 +108,6 @@ extern int32_t _ST_CreateSoundPump(void);
 extern void _ST_DisposeSoundPump(void);
 extern int32_t _ST_GetCurrentSampleRate(ULong *rate);
 extern int32_t _ST_SetSystemVolume(ULong left, ULong right);
-#if TARGET_OS_MAC
-extern ULong gSndMgrVersion;
-#endif
 extern void _ST_MixerDispatch(void *buffer, ULong frames);
 extern unsigned char _ST_CheckAIFF(void *data, ULong size);
 extern int32_t _ST_ParseAIFF(unsigned char *data, ULong size, SoundDesc *desc);
@@ -131,8 +122,6 @@ extern ULong gNumChannels;
 extern ULong gSamplesPerBuffer;
 extern ULong gBytesPerBuffer;
 extern ULong gDurationBuffer; /* ms */
-#if !TARGET_OS_MAC
 extern int (__stdcall *gDirectSoundCreate)(); /* dsound.dll's, found at the opening */
-#endif
 
 #endif

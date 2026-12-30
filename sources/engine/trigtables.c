@@ -1,4 +1,3 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 /* sine and cosine by table; the functions return through trigResult */
 #include <math.h>
 
@@ -14,14 +13,13 @@
 #define kArctanScale 100.0f
 #define kArctanLast  1023
 
-NOVA_STATIC float tableSin[kFullCircle];
-NOVA_STATIC float tableCos[kFullCircle];
-NOVA_STATIC float tableTan[kFullCircle];
+float tableSin[kFullCircle];
+float tableCos[kFullCircle];
+float tableTan[kFullCircle]; /* 0x007cb6e8 */
 float trigResult;
-NOVA_STATIC short tableArcTan[kArctanLast + 1];
+short tableArcTan[kArctanLast + 1]; /* 0x007cbc8c */
 
 // FUNCTION: EVNOVA 0x00461830
-// MAC: _BuildTrigTable i386 0x00025828 ppc 0x00029e50
 void BuildTrigTable(void)
 {
     int32_t i;
@@ -44,12 +42,7 @@ void BuildTrigTable(void)
 }
 
 // FUNCTION: EVNOVA 0x00461930
-// MAC: _TableSin i386 0x0002590a ppc 0x00029fa0
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-void TableSin(int angle)
-#else
 void TableSin(short angle)
-#endif
 {
     while (angle < 0)
         angle += kFullCircle;
@@ -59,12 +52,7 @@ void TableSin(short angle)
 }
 
 // FUNCTION: EVNOVA 0x00461970
-// MAC: _TableCos i386 0x0002593c ppc 0x00029fe8
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-void TableCos(int angle)
-#else
 void TableCos(short angle)
-#endif
 {
     while (angle < 0)
         angle += kFullCircle;
@@ -74,7 +62,6 @@ void TableCos(short angle)
 }
 
 /* unused */
-// MAC: _TableTan i386 0x0002596e ppc 0x0002a030
 void TableTan(short angle)
 {
     while (angle < 0)
@@ -85,32 +72,11 @@ void TableTan(short angle)
 }
 
 // FUNCTION: EVNOVA 0x004619b0
-// MAC: _TableArcTan i386 0x000259a0 ppc 0x0002a078
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-int TableArcTan(float dx, float dy)
-#else
 short TableArcTan(float dx, float dy)
-#endif
 {
     float ratio;
     float ax;
     float ay;
-#if !TARGET_OS_MAC && NOVA_VER <= 10006
-    int idx;
-    int ang;
-
-    if (dx == 0.0f && dy == 0.0f)
-        return 0;
-
-    if (dx < 0.0f)
-        ax = dx * -1.0f;
-    else
-        ax = dx;
-    if (dy < 0.0f)
-        ay = dy * -1.0f;
-    else
-        ay = dy;
-#else
     short idx;
     short ang;
 
@@ -125,7 +91,6 @@ short TableArcTan(float dx, float dy)
         ay = dy * -1.0;
     else
         ay = dy;
-#endif
     if (ax < ay)
         ratio = ax / ay;
     else
