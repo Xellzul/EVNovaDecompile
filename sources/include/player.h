@@ -1,4 +1,4 @@
-/* player.h -- the player's record, standing, pilot file and preferences. Notes: Research/notes/player.md */
+/* the player's record, standing, pilot file and preferences */
 #ifndef PLAYER_H
 #define PLAYER_H
 #include "burger.h"
@@ -19,8 +19,8 @@ extern Settings settings;
 extern short recentActivatedRank;
 extern KeyPrefs keyPrefs;
 extern uint32_t lastEscortMenuTime;
-extern double DAT_00735450;
-extern Boolean DAT_00735488;
+extern double userSpeedSetting;
+extern Boolean showMMMWarning;
 extern float playerRepairInhibit;
 extern Boolean playerHasIllegalJunk;
 extern Boolean playerHasIllegalOutfits;
@@ -55,7 +55,7 @@ extern short lastEscortCount;
 EXTERN_CPP_END
 #pragma cplusplus reset
 extern void DrawCombatRatingString(void);
-extern void DrawLegalStatusString(short curSystem);
+extern void DrawLegalStatusString(short sys);
 extern void DumpPilotLog(void);
 extern Boolean HasCloak(ShipObj *ship);
 extern Boolean HasAreaCloak(ShipObj *ship);
@@ -64,69 +64,74 @@ extern Boolean ShipDecloaksWhenHit(ShipObj *ship);
 extern short CloakShieldUsage(ShipObj *ship);
 extern Boolean ShipCanSeeCloakedShips(ShipObj *ship, short which);
 extern short ShipHyperTransitTime(ShipObj *ship);
-extern void KeyPrefsToSlotTable(void);
-extern void SlotTableToKeyPrefs(void);
+extern void PopKeyPrefs(void);
+extern void PushKeyPrefs(void);
 extern float ShipDeionizationRate(ShipObj *ship);
 extern short PlayerEffectiveMurk(void);
 extern short ShipJumpsPerJump(ShipObj *ship);
 extern Boolean ShipCanExpiditeJumps(ShipObj *ship);
 extern float ShipAfterburnerFuelUsage(ShipObj *ship);
-extern void SetDefaultPrefs(void);
-extern void SetDefaultKeys(void);
+extern void DefaultPrefs(void);
+extern void DefaultKeys(void);
 extern int32_t ShipFreeMass(void);
 extern void LoadStellarResponse(short which);
-extern void HandlePlayer(ShipObj *ship);
+extern void HandlePlayer(ShipObj *player);
 extern void HandlePlayerDockRequest(void);
 extern Boolean HasAfterburner(ShipObj *ship);
 extern Boolean HasDensityScanner(ShipObj *ship);
 extern Boolean HasIFF(ShipObj *ship);
-#if defined(MACBUILD) && V111 /* the 1.1.1 preferences layer (EVPrefsDialogWrapper.o) takes a flag */
-extern void LoadPrefs(Boolean loadWindowed);
+#if NOVA_VER > 10010 /* 1.1.1's preferences layer takes a flag */
+extern void LoadPrefs(Boolean loadMajor);
 #else
 extern void LoadPrefs(void);
 #endif
 extern void LoadResponse(short which);
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
 extern OSErr DoEncryption(Handle h, uint32_t key);
-#elif defined(MACBUILD)
+#elif TARGET_OS_MAC
 extern OSErr DoEncryption(void *buf, uint32_t len, uint32_t key);
 #else
 extern int32_t DoEncryption(void *buf, uint32_t len, uint32_t key);
 #endif
-extern int32_t SaveAFile(const char *path, const void *data, uint32_t length);
-#ifdef MAC1010
+extern Word SaveAFile(const char *path, const void *data, uint32_t length);
+#if TARGET_OS_MAC && NOVA_VER <= 10010
 extern short LoadPilotData(FSSpec *spec);
-#elif defined(MACBUILD)
+#elif TARGET_OS_MAC
 extern short LoadPilotData(const FSRef *ref);
 #else
 extern short LoadPilotData(char *path);
 #endif
 extern void OpenLastPilotFile(void);
+#if NOVA_VER <= 10004
+extern Boolean OpenPilotFile(void);
+#else
 extern Boolean OpenPilotFile(char *missingResource);
+#endif
+#if NOVA_VER <= 10000
+extern short QuickKeyCheck(short scanCode);
+extern short QuickKeyCheckPlusEscorts(short scanCode);
+#else
 extern unsigned char QuickKeyCheck(short scanCode);
+extern unsigned char QuickKeyCheckPlusEscorts(short scanCode);
+#endif
 extern void QuickKeyCheckHandler(void);
-extern unsigned char RawKeyCheck(short scanCode);
 extern void RecursivePenaltySlap(short sys, short govt, short type,
                                  double amount);
-extern unsigned char RegScramA(unsigned int x);
-extern int RegScramC(unsigned char x);
 extern void ResetPlayerPrecalcedValues(void);
-extern short SWFlagRectAsChanged(SpriteWorldPtr sw, Rect *r);
-extern void SWHideAllSprites(SpriteWorldPtr sw);
 extern void SavePrefs(void);
 extern void ScanPlayer(ShipObj *ship);
 extern void SetAllKeyCmdFlags(void);
 extern short ShipAntiInterference(void);
 extern Boolean ShipCanScoop(ShipObj *ship);
-extern Boolean ShipCanTargetCloakedShips(ShipObj *ship);
-extern Boolean ShipCanTargetUntargetableShips(ShipObj *ship);
+extern unsigned char ShipCanTargetCloakedShips(ShipObj *ship);
+extern unsigned char ShipCanTargetUntargetableShips(ShipObj *ship);
 extern Boolean ShipCloakVisibleOnRadar(ShipObj *ship);
 extern int32_t ShipHyperSafeDist(ShipObj *ship);
 extern float ShipIonizationFactor(ShipObj *ship);
 extern short ShipResistsDeadlyStellars(ShipObj *ship);
 extern short ShipResistsGravity(ShipObj *ship);
-extern void ShowAlert(const char *title, const char *message);
-extern void SlapWithPenalty(short sys, short govt, short kind,
+extern void OkAlertMessage(const char *title, const char *message);
+extern void SlapWithPenalty(short sys, short govt, short crime,
                             short mission);
 extern short WritePilotData(short stellar);
 #pragma cplusplus on
@@ -155,7 +160,9 @@ extern short playerResistsDeadlyStellars;
 extern float playerShieldRechargeRate;
 extern short playerHasDensityScanner;
 extern short playerHasIFF;
-extern char gPrefsDirectory[];
+#if !TARGET_OS_MAC /* an FSRef on the mac */
+extern char prefsFolder[];
+#endif
 extern short selEscortGroup;
 extern short globalPriceFlux[2];
 extern Boolean quickKeyCheckResult;
@@ -171,13 +178,13 @@ extern short newbieFlag;
 extern Boolean noSavePilotFiles;
 extern Boolean noUpdatePilotData;
 extern Boolean oldPlayerThreatened;
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
 extern short pilotsVRefNum;
 extern int32_t pilotsDirID;
 extern short prefsVRefNum;
 extern int32_t prefsDirID;
 #endif
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 extern FSRef pilotsFolder;
 #else
 extern char pilotsFolder[];
@@ -197,7 +204,7 @@ extern Boolean systemFlag[kMaxSystems];
 extern Boolean weapLawFlag;
 extern float weapTargetExpand;
 
-extern Boolean escortGroupFlag[5];
+extern Boolean escortGroupFlag[kEscortTypes + 1];
 extern short newKeyPrefs[40];
 EXTERN_CPP_END
 #pragma cplusplus reset
@@ -208,8 +215,8 @@ EXTERN_CPP_BEGIN
 extern double gSpeedMult;
 extern unsigned char shipName[256];
 extern PilotRec2 **altPlayerFileHand;
-extern PrefsRecord **gPrefsHandle;
-#ifdef MAC1010
+extern PrefsRecord **prefsFileHand;
+#if TARGET_OS_MAC && NOVA_VER <= 10010
 extern short gPrefsRefNum;
 #endif
 extern PilotRec **playerFileHand;
@@ -219,16 +226,17 @@ EXTERN_CPP_END
 extern short SavePilotFile(short stellar);
 extern void HandlePlayerCommunication(void);
 extern void ActivateCharResource(const unsigned char *name, Boolean applyStats);
-#ifdef MACBUILD
-extern void DeletePilotFile(ConstStr255Param name);
+#if TARGET_OS_MAC || NOVA_VER <= 10006
+extern void DeletePilotFile(const unsigned char *name);
 #else
 extern void DeletePilotFile(const char *name);
 #endif
-extern void ActivateRank(char *rank);
-extern void DeactivateRank(char *rank);
+struct RankRecord;
+extern void ActivateRank(struct RankRecord *rank);
+extern void DeactivateRank(struct RankRecord *rank);
 #pragma cplusplus on
 EXTERN_CPP_BEGIN
-extern short playerRecord[0x800];
+extern short playerRecord[kMaxSystems];
 EXTERN_CPP_END
 #pragma cplusplus reset
 extern void ResetPlayer(Boolean newPilot);

@@ -1,24 +1,35 @@
-/* evplugins.c -- OpenEVPlugins and CountEVPlugins over an FSRef folder, the mac 1.1.1 EV Plugins.o (mac only; win: engine/filescan.c). Notes: Research/notes/filescan.md */
 #include "macport.h"
 #include "gameutil.h"
 #include "crashlog.h"
 
-#ifdef MAC1010
-extern OSErr GetPluginSubfolder(short refNum, ConstStr255Param name, int32_t *dirID, short *vRefNum);
+#if NOVA_VER <= 10010
+/* skips "Icon\r" and files that lack a type or a creator */
+#define WorthLogging(spec, info) \
+    ((spec).name[0] != 0 && (spec).name[(spec).name[0]] != '.' && (spec).name[(spec).name[0]] != '\r' \
+     && (spec).name[(spec).name[0]] != '\n' && (info).fdType != 0 && (info).fdCreator != 0)
 
+#if NOVA_VER > 10004
 short OpenEVPlugins(short refNum, ConstStr255Param folderName, OSType type, FILE *log)
+#else
+short OpenEVPlugins(short refNum, ConstStr255Param folderName, OSType type)
+#endif
 {
+    FInfo info;
     Boolean isFolder;
     Boolean wasAliased;
     short vRefNum;
     int32_t dirID;
-    FInfo info;
     FSSpec spec;
     Str255 name;
+#if NOVA_VER > 10004
     char cName[255];
+#endif
     OSErr result;
     OSErr err;
+#if NOVA_VER > 10001
     Boolean logged;
+#endif
+    short pluginRef;
     CInfoPBRec *pb;
 
     result = noErr;
@@ -42,28 +53,48 @@ short OpenEVPlugins(short refNum, ConstStr255Param folderName, OSType type, FILE
                     spec.vRefNum = pb->hFileInfo.ioVRefNum;
                     spec.parID = dirID;
                     BlockMove(name, spec.name, name[0] + 1);
-                    ResolveAliasFile(&spec, true, &isFolder, &wasAliased);
-                    err = FSpGetFInfo(&spec, &info);
+                    err = ResolveAliasFile(&spec, true, &isFolder, &wasAliased);
+                    err = FSpGetFInfo(&spec, &info); /* BUG: one unreadable file ends the search */
                     if (isFolder)
                         err = noErr;
                     else if (info.fdType == type || type == kAnyPluginType) {
-                        logged = 0;
-                        if (log != NULL && spec.name[0] != 0 && spec.name[spec.name[0]] != '.'
-                                && spec.name[spec.name[0]] != '\r' && spec.name[spec.name[0]] != '\n'
-                                && info.fdType != 0 && info.fdCreator != 0) {
-                            logged = 1;
+#if NOVA_VER > 10004
+                        logged = false;
+                        if (log != NULL && WorthLogging(spec, info)) {
+                            logged = true;
                             strncpy(cName, (char *)&spec.name[1], spec.name[0]);
                             cName[spec.name[0]] = 0;
                             fprintf(log, "  %s", cName);
                             fflush(log);
                         }
-                        refNum = FSpOpenResFile(&spec, fsCurPerm);
+                        pluginRef = FSpOpenResFile(&spec, fsCurPerm);
                         if (logged) {
-                            if (refNum == -1)
+                            if (pluginRef == -1)
                                 fprintf(log, " - failed or has no resource fork");
                             fprintf(log, "\n");
                             fflush(log);
                         }
+#elif NOVA_VER > 10001
+                        logged = false;
+                        if (WorthLogging(spec, info)) {
+                            logged = true;
+                            crashlog_print("  ");
+                            crashlog_print_pstr(spec.name);
+                            crashlog_print("  (");
+                            crashlog_print_ostype(info.fdType);
+                            crashlog_print("/");
+                            crashlog_print_ostype(info.fdCreator);
+                            crashlog_print(")");
+                        }
+                        pluginRef = FSpOpenResFile(&spec, fsRdWrPerm);
+                        if (logged) {
+                            if (pluginRef == -1)
+                                crashlog_print(" - failed or has no resource fork");
+                            crashlog_print("\n");
+                        }
+#else
+                        pluginRef = FSpOpenResFile(&spec, fsRdWrPerm);
+#endif
                     }
                 }
             }
@@ -75,16 +106,22 @@ short OpenEVPlugins(short refNum, ConstStr255Param folderName, OSType type, FILE
     return result;
 }
 
+#if NOVA_VER > 10004
 short CountEVPlugins(short refNum, ConstStr255Param folderName, OSType type, FILE *log)
+#else
+short CountEVPlugins(short refNum, ConstStr255Param folderName, OSType type)
+#endif
 {
+    FInfo info;
     Boolean isFolder;
     Boolean wasAliased;
     short vRefNum;
     int32_t dirID;
-    FInfo info;
     FSSpec spec;
     Str255 name;
+#if NOVA_VER > 10004
     char cName[255];
+#endif
     OSErr result;
     OSErr err;
     short count;
@@ -112,20 +149,20 @@ short CountEVPlugins(short refNum, ConstStr255Param folderName, OSType type, FIL
                     spec.vRefNum = pb->hFileInfo.ioVRefNum;
                     spec.parID = dirID;
                     BlockMove(name, spec.name, name[0] + 1);
-                    ResolveAliasFile(&spec, true, &isFolder, &wasAliased);
-                    err = FSpGetFInfo(&spec, &info);
+                    err = ResolveAliasFile(&spec, true, &isFolder, &wasAliased);
+                    err = FSpGetFInfo(&spec, &info); /* BUG: one unreadable file ends the search */
                     if (isFolder)
                         err = noErr;
                     else if (info.fdType == type || type == kAnyPluginType) {
                         count++;
-                        if (log != NULL && spec.name[0] != 0 && spec.name[spec.name[0]] != '.'
-                                && spec.name[spec.name[0]] != '\r' && spec.name[spec.name[0]] != '\n'
-                                && info.fdType != 0 && info.fdCreator != 0) {
+#if NOVA_VER > 10004
+                        if (log != NULL && WorthLogging(spec, info)) {
                             strncpy(cName, (char *)&spec.name[1], spec.name[0]);
                             cName[spec.name[0]] = 0;
                             fprintf(log, "  %s\n", cName);
                             fflush(log);
                         }
+#endif
                     }
                 }
             }
@@ -134,7 +171,9 @@ short CountEVPlugins(short refNum, ConstStr255Param folderName, OSType type, FIL
             result = memFullErr;
     } else
         result = err;
-    return result == noErr ? count : (short)0;
+    if (result == noErr)
+        return count;
+    return 0;
 }
 
 OSErr GetPluginSubfolder(short refNum, ConstStr255Param name, int32_t *dirID, short *vRefNum)
@@ -146,7 +185,6 @@ OSErr GetPluginSubfolder(short refNum, ConstStr255Param name, int32_t *dirID, sh
     Str255 fileName;
     CInfoPBRec *pb;
     OSErr err;
-    OSErr aliasErr;
 
     fcb.ioRefNum = refNum;
     fcb.ioNamePtr = fileName;
@@ -160,8 +198,8 @@ OSErr GetPluginSubfolder(short refNum, ConstStr255Param name, int32_t *dirID, sh
             spec.parID = fcb.ioFCBParID;
             BlockMove(name, spec.name, name[0] + 1);
             BlockMove(name, fileName, name[0] + 1);
-            aliasErr = ResolveAliasFile(&spec, true, &isFolder, &wasAliased);
-            if (aliasErr == noErr && wasAliased) {
+            err = ResolveAliasFile(&spec, true, &isFolder, &wasAliased);
+            if (err == noErr && wasAliased) {
                 pb->dirInfo.ioNamePtr = spec.name;
                 pb->dirInfo.ioVRefNum = spec.vRefNum;
                 pb->dirInfo.ioDrDirID = spec.parID;
@@ -183,25 +221,24 @@ OSErr GetPluginSubfolder(short refNum, ConstStr255Param name, int32_t *dirID, sh
     return err;
 }
 #else
-/* OpenEVPlugins (mac _OpenEVPlugins, mac-only). STATE: see the mac gate. */
 // MAC: _OpenEVPlugins i386 0x000a40e7 ppc 0x000afb10
 short OpenEVPlugins(FSRef folder, OSType type)
 {
     FSIterator iterator;
     ItemCount count;
-    FSCatalogInfo info;
+    FSCatalogInfo catalogInfo;
+    FInfo info;
     FSRef ref;
     OSErr err;
-    OSType wantedType;
 
-    wantedType = type;
     count = 1;
     err = FSOpenIterator(&folder, kFSIterateFlat, &iterator);
     require_noerr(err, bail);
     while (err == noErr && count != 0) {
-        err = FSGetCatalogInfoBulk(iterator, 1, &count, NULL, kFSCatInfoFinderInfo, &info, &ref, NULL, NULL);
+        err = FSGetCatalogInfoBulk(iterator, 1, &count, NULL, kFSCatInfoFinderInfo, &catalogInfo, &ref, NULL, NULL);
         if (err == noErr && count == 1) {
-            if (wantedType == ((FileInfo *)info.finderInfo)->fileType || wantedType == kAnyPluginType) {
+            info = *(FInfo *)catalogInfo.finderInfo;
+            if (info.fdType == type || type == kAnyPluginType) {
                 if (EVOpenResourceFile(&ref, fsRdPerm) == -1)
                     crashlog_print(" - failed or has no resource fork");
                 crashlog_print("\n");
@@ -214,27 +251,26 @@ bail:
     return err;
 }
 
-/* CountEVPlugins (mac _CountEVPlugins, mac-only). STATE: see the mac gate. OPEN: none */
 // MAC: _CountEVPlugins i386 0x000a41f1 ppc 0x000afc44
 short CountEVPlugins(FSRef folder, OSType type)
 {
     FSIterator iterator;
     ItemCount count;
-    FSCatalogInfo info;
+    FSCatalogInfo catalogInfo;
+    FInfo info;
     FSRef ref;
     OSErr err;
     int total;
 
     total = 0;
-    if (total == 0 && type != 0) /* V111 pad: total is still 0 here, folds away */
-        total = 0;
     count = 1;
     err = FSOpenIterator(&folder, kFSIterateFlat, &iterator);
     require_noerr(err, bail);
     while (err == noErr && count != 0) {
-        err = FSGetCatalogInfoBulk(iterator, 1, &count, NULL, kFSCatInfoFinderInfo, &info, &ref, NULL, NULL);
+        err = FSGetCatalogInfoBulk(iterator, 1, &count, NULL, kFSCatInfoFinderInfo, &catalogInfo, &ref, NULL, NULL);
         if (err == noErr && count == 1) {
-            if (type == ((FileInfo *)info.finderInfo)->fileType || type == kAnyPluginType)
+            info = *(FInfo *)catalogInfo.finderInfo;
+            if (info.fdType == type || type == kAnyPluginType)
                 total++;
         }
     }

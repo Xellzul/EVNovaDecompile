@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* loadbar.c -- the startup progress bar (win 0x004ab1b0..0x004ab3d0). Notes: Research/notes/loadbar.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the bars and texts shown while the game loads */
 #include <stdlib.h>
 #include "macport.h"
 #include "burger.h"
@@ -10,13 +10,9 @@
 #include "sound.h"
 #include "missions.h"
 #include "player.h"
-#ifdef MACBUILD
-extern GWorldContainer progressLoadPort;
-#endif
 
-/* the bar's rect comes out of the colr resource */
+#define kBarWidth 198.0 /* the filled part, in pixels */
 
-/* InitIntroProgressBar. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ab1b0
 // MAC: _InitIntroProgressBar i386 0x00061263 ppc 0x0006904c
 void InitIntroProgressBar(void)
@@ -25,20 +21,23 @@ void InitIntroProgressBar(void)
     Rect fill;
     short midH;
     short midV;
-#ifndef MACBUILD
-    RGBColor *barColor;
-#endif
 
     progressMax = CountResources(kShipType);
     progressCount = 0;
 
-    midH = ((GetCWindowPortRect((WindowRef)gWind)->left
-                    + GetCWindowPortRect((WindowRef)gWind)->right) / 2);
-    midV = ((GetCWindowPortRect((WindowRef)gWind)->top
-                    + GetCWindowPortRect((WindowRef)gWind)->bottom) / 2);
+    midH = (GetCWindowPortRect((WindowRef)gWind)->left
+            + GetCWindowPortRect((WindowRef)gWind)->right) / 2;
+    midV = (GetCWindowPortRect((WindowRef)gWind)->top
+            + GetCWindowPortRect((WindowRef)gWind)->bottom) / 2;
 
-#ifdef MACBUILD
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    progressRect.top = progressDefRect.top;
+    progressRect.left = progressDefRect.left;
+    progressRect.bottom = progressDefRect.bottom;
+    progressRect.right = progressDefRect.right;
+#else
     progressRect = progressDefRect;
+#endif
     OffsetRect(&progressRect, midH, midV);
 
     line = progressRect;
@@ -52,84 +51,49 @@ void InitIntroProgressBar(void)
         InsetRect(&fill, 1, 1);
         PaintRect(&fill);
         InsetRect(&line, 0, -1);
-#ifdef MAC1010
+#if NOVA_VER <= 10010
         HandleIntroMusic(0);
 #endif
         Delay(2, &tix);
     }
-#else
-    progressRect.top = progressDefRect.top;
-    progressRect.left = progressDefRect.left;
-    progressRect.bottom = progressDefRect.bottom;
-    progressRect.right = progressDefRect.right;
-    OffsetRect(&progressRect, midH, midV);
-
-    line.top = progressRect.top;
-    line.left = progressRect.left;
-    line.bottom = progressRect.bottom;
-    line.right = progressRect.right;
-    InsetRect(&line, 0, (line.bottom - line.top) / 2);
-
-    if (line.bottom <= progressRect.bottom) {
-        barColor = &progressColor[2];
-        do {
-        RGBForeColor(barColor);
-        FrameRect(&line);
-        ForeColor(blackColor);
-        fill.top = line.top;
-        fill.left = line.left;
-        fill.bottom = line.bottom;
-        fill.right = line.right;
-        InsetRect(&fill, 1, 1);
-        PaintRect(&fill);
-        InsetRect(&line, 0, -1);
-        HandleIntroMusic(0);
-        Delay(2, &tix);
-        } while (line.bottom <= progressRect.bottom);
-    }
-#endif
     DrawIntroProgressBar();
 }
 
-/* DisposeIntroProgressBar (mac _DisposeIntroProgressBar). STATE: MATCH, byte-identical. OPEN: none */
+/* empty */
 // FUNCTION: EVNOVA 0x004ab3a0
 // MAC: _DisposeIntroProgressBar i386 0x000613ef ppc 0x00069200
 void DisposeIntroProgressBar(void)
 {
 }
 
-/* DeltaIntroProgressBar. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ab3b0
 // MAC: _DeltaIntroProgressBar i386 0x000613f4 ppc 0x00069204
 void DeltaIntroProgressBar(double amount)
 {
-    progressCount = progressCount + amount;
+    progressCount += amount;
     DrawIntroProgressBar();
 }
 
-/* DrawIntroProgressBar. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ab3d0
 // MAC: _DrawIntroProgressBar i386 0x000610ba ppc 0x00068e7c
 void DrawIntroProgressBar(void)
 {
     Rect box;
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
     Rect bar;
-    Rect start;
 
-    start = progressLoadPort.bounds;
-    bar = start;
-    bar.right = (progressCount / progressMax * 198.0 + bar.left);
+    bar = progressLoadPort.bounds;
+    bar.right = progressCount / progressMax * kBarWidth + bar.left;
     if (bar.right > progressLoadPort.bounds.right)
         bar.right = progressLoadPort.bounds.right;
-    box = start;
-#elif defined(MACBUILD)
+#endif
+#if TARGET_OS_MAC || NOVA_VER <= 10006
     box = progressLoadPort.bounds;
 #else
-    box.left = gLoadBarBase.left;
-    box.top = gLoadBarBase.top;
-    box.bottom = gLoadBarBase.bottom;
-    box.right = gLoadBarBase.right;
+    box.left = progressLoadPort.bounds.left;
+    box.top = progressLoadPort.bounds.top;
+    box.bottom = progressLoadPort.bounds.bottom;
+    box.right = progressLoadPort.bounds.right;
 #endif
     box.right = box.left + 30;
 
@@ -141,7 +105,7 @@ void DrawIntroProgressBar(void)
     box = progressRect;
     InsetRect(&box, 1, 1);
 
-    box.right = (box.left + progressCount / progressMax * 198.0);
+    box.right = box.left + progressCount / progressMax * kBarWidth;
     if (box.right >= progressRect.right)
         box.right = progressRect.right - 1;
 
@@ -160,25 +124,25 @@ void DrawIntroProgressBar(void)
     ForeColor(blackColor);
     CopyBits(GWorldContainerBits(&loadPort),
              GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
-             &progressRect, &progressRect, 0, 0);
-#ifndef MACBUILD
+             &progressRect, &progressRect, srcCopy, NULL);
+#if !TARGET_OS_MAC
     ScreenEndScene();
 #endif
 }
 
-/* not linked, not verified against the exe (mac _ShowScrollingText) */
-#define kStrListType        0x53545223          /* 'STR#' */
+/* QuickDraw's color numbers: macport.h has other values under their names */
 #define kQDWhiteColor       30
 #define kQDBlackColor       33
 #define kMaxScrollLines     128
 #define kScrollLineHeight   30
 #define kScrollFadeRange    32
+/* BUG: the port asks for the Mac's codes too */
 #define kScanReturn         MacKey(0x24)
 #define kScanSpace          MacKey(0x31)
 #define kScanDown           MacKey(0x7d)
 #define kScanUp             MacKey(0x7e)
 
-/* ShowScrollingText (mac _ShowScrollingText): mac only. */
+/* a line "<REG>" becomes the registered name */
 // MAC: _ShowScrollingText i386 0x0006140f ppc 0x0006921c
 unsigned char ShowScrollingText(short strListID)
 {
@@ -188,7 +152,7 @@ unsigned char ShowScrollingText(short strListID)
     Rect box;
     Rect screen;
     RGBColor shade;
-    unsigned char text[256];
+    Str255 text;
     char *line[kMaxScrollLines];
     short offset;
     short width;
@@ -201,7 +165,7 @@ unsigned char ShowScrollingText(short strListID)
     unsigned char shown;
     unsigned char finished;
 
-    strs = GetResource(kStrListType, strListID);
+    strs = GetResource(kStringListType, strListID);
     if (strs == 0)
         return 0;
     HLock(strs);
@@ -218,7 +182,7 @@ unsigned char ShowScrollingText(short strListID)
     screen.top -= 20;
     PaintRect(&screen);
     PaintRect(&screen);
-    TextFont(20);
+    TextFont(kFontIDTimes);
     TextSize(24);
 
     if (count > kMaxScrollLines)
@@ -253,7 +217,7 @@ unsigned char ShowScrollingText(short strListID)
     view = box;
 
     SetGWorldContainer(&loadPort);
-    TextFont(20);
+    TextFont(kFontIDTimes);
     TextSize(24);
     (ForeColor)(kQDBlackColor);
     PaintRect(&loadPort.bounds);
@@ -291,7 +255,7 @@ unsigned char ShowScrollingText(short strListID)
         SWSetPortToWindow(gSpriteWorld);
         (ForeColor)(kQDBlackColor);
         CopyBits(GWorldContainerBits(&loadPort),
-                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)), &view, &box, 0, 0);
+                 GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)), &view, &box, srcCopy, NULL);
         SetGWorldContainer(&loadPort);
         (ForeColor)(kQDBlackColor);
         PaintRect(&view);

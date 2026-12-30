@@ -1,9 +1,7 @@
-/* blitpixiemaskcolor.c -- BlitPixieMaskColor, the mac 1.1.1 BlitPixieMask.o's last function (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
 
-/* BlitPixieMaskColor (mac _BlitPixieMaskColor, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieMaskColor i386 0x000c105e ppc 0x000ccf1c
 void BlitPixieMaskColor(
 	uint32_t srcColor,

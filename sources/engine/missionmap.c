@@ -1,14 +1,11 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* missionmap.c -- rebuild the starmap's mission-marker system list (win TU region around 0x004aa980, after the map-influence code at 0x004aa070). Notes: Research/notes/missionmap.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* which systems the map marks for missions */
 #include "gametypes.h"
 #include "resources.h"
 #include "gameconst.h"
-#include "prototypes.h"
+#include "missions.h"
 #include "stellar.h"
 
-#define kMissionSystMax    32
-
-/* RecalcMissionSystsForMap. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004aa980
 // MAC: _RecalcMissionSystsForMap i386 0x0000e1b5 ppc 0x00011924
 void RecalcMissionSystsForMap(void)
@@ -18,7 +15,7 @@ void RecalcMissionSystsForMap(void)
     short result;
     short sys;
 
-    for (i = 0; i < kMissionSystMax; i++)
+    for (i = 0; i < kMaxMissionSysts; i++)
         missionSyst[i] = -1;
 
     count = 0;
@@ -27,13 +24,13 @@ void RecalcMissionSystsForMap(void)
             continue;
 
         result = -1;
-        if (currentMissions[i].travelStellar >= 0 &&
-            stellarData[currentMissions[i].travelStellar].loaded != 0) {
-            result = stellarData[currentMissions[i].travelStellar].system;
+        if (currentMissions[i].destStellar >= 0 &&
+            stellarData[currentMissions[i].destStellar].loaded != 0) {
+            result = stellarData[currentMissions[i].destStellar].system;
         }
         if (currentMissions[i].returnStellar >= 0 &&
-            currentMissions[i].travelStellar != currentMissions[i].returnStellar &&
-            currentMissionObjectives[i].returnDone != 0 &&
+            currentMissions[i].destStellar != currentMissions[i].returnStellar &&
+            currentMissionObjectives[i].travelObjComplete != 0 &&
             stellarData[currentMissions[i].returnStellar].loaded != 0) {
             result = stellarData[currentMissions[i].returnStellar].system;
         }
@@ -44,9 +41,9 @@ void RecalcMissionSystsForMap(void)
 
         if ((currentMissions[i].flags & kMissionExtraArrow) != 0 &&
             (currentMissions[i].flags & kMissionNoDestArrows) == 0 &&
-            currentMissions[i].shipCount > 0 &&
-            currentMissions[i].shipSyst >= 0) {
-            sys = FindActiveCoLocatedSystem(currentMissions[i].shipSyst);
+            currentMissions[i].specialShipCount > 0 &&
+            currentMissions[i].specialShipSyst >= 0) {
+            sys = FindActiveCoLocatedSystem(currentMissions[i].specialShipSyst);
             if (sys != -1) {
                 missionSyst[count] = sys;
                 count++;

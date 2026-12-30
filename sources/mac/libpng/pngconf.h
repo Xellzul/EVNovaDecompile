@@ -1377,26 +1377,26 @@ typedef z_stream FAR *  png_zstreamp;
 #  define CVT_PTR(ptr)         (ptr)
 #  define CVT_PTR_NOCHECK(ptr) (ptr)
 /* Altered for EV Nova 1.0.10: this libpng has a private runtime, png128_pngcrt.c. */
-#  define png_strcpy  pngcrt_strcpy
+#  define png_strcpy  __libpng_strcpy
 #  define png_strncpy strncpy
-#  define png_strlen  pngcrt_strlen
-#  define png_memcmp  pngcrt_memcmp
-#  define png_memcpy  pngcrt_memcpy
-#  define png_memset  pngcrt_memset
-extern void *pngcrt_malloc(size_t size);
-extern void pngcrt_free(void *ptr);
-extern void *pngcrt_memcpy(void *dest, const void *source, size_t len);
-extern size_t pngcrt_strlen(const char *s);
-extern char *pngcrt_strcpy(char *dest, const char *source);
-extern int pngcrt_memcmp(const void *s1, const void *s2, size_t len);
-extern void *pngcrt_memset(void *dest, int c, size_t len);
-extern double pngcrt_strtod(const char *s, char **endptr);
-extern int pngcrt_abs(int x);
-#  define malloc pngcrt_malloc
-#  define free pngcrt_free
-#  define strtod pngcrt_strtod
+#  define png_strlen  __libpng_strlen
+#  define png_memcmp  __libpng_memcmp
+#  define png_memcpy  __libpng_memcpy
+#  define png_memset  __libpng_memset
+extern void *__libpng_malloc(size_t size);
+extern void __libpng_free(void *ptr);
+extern void *__libpng_memcpy(void *dest, const void *source, size_t len);
+extern size_t __libpng_strlen(const char *s);
+extern char *__libpng_strcpy(char *dest, const char *source);
+extern int __libpng_memcmp(const void *s1, const void *s2, size_t len);
+extern void *__libpng_memset(void *dest, int c, size_t len);
+extern double __libpng_strtod(const char *s, char **endptr);
+extern int __libpng_abs(int x);
+#  define malloc __libpng_malloc
+#  define free __libpng_free
+#  define strtod __libpng_strtod
 #  undef abs
-#  define abs pngcrt_abs
+#  define abs __libpng_abs
 #endif
 /* End of memory model independent support */
 

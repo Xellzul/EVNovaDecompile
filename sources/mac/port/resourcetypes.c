@@ -1,25 +1,15 @@
-/* resourcetypes.c -- opening a resource file by FSRef and the Core Endian flippers for Nova's resources, the mac 1.1.1 ResourceTypes.o (mac only; win: engine/rezopen.c and engine/rezfixup.c). Notes: Research/notes/resourcetypes.md */
+/* opening a resource file by FSRef, and the Core Endian flippers of Nova's resources */
 #include "macport.h"
+#include "gameconst.h"
 #include "gametypes.h"
 #include "pilotfile.h"
 #include "resources.h"
-
-#define kCsumType 0x63739f6d     /* 'csüm' */
-#define kYearType 0x79918aa8     /* 'yëä®' */
-#define kTtabType 0x54748a62     /* 'Ttäb' */
-#define kMprfType 0x4d70a8c4     /* 'Mp®ƒ' */
-#define kRle8Type 0x726c9138     /* 'rlë8' */
-#define kRleDType 0x726c9144     /* 'rlëD' */
-#define kPilotResID 128          /* the pilot file's first record; 129 is the galaxy record */
+#include "../include/macengine.h"
 
 #define FLIP16(field) ((field) = Endian16_Swap(field))
 #define FLIP32(field) ((field) = Endian32_Swap(field))
 
 #pragma options align=mac68k
-
-typedef struct EbugRes {
-    short words[32];
-} EbugRes;
 
 typedef struct Rle8Res {
     short width;
@@ -30,34 +20,8 @@ typedef struct Rle8Res {
     short reserved[3];
 } Rle8Res;
 
-typedef struct MprfRes {
-    short version;
-    short musicEnabled;
-    short unk04;
-    short volume;
-    short keys[36];
-    short unk50;
-    DateTimeRec date;
-    short unk60;
-    short earlyOut;
-    short unk64;
-    short noDebris;
-    short windowed;
-    short loadShipSets;
-    short loadShipGlow;
-    short loadShipWeapons;
-    short loadShipLights;
-    short parallaxStars;
-    short planetSounds;
-    short showInfluence;
-    short noHyperGamma;
-    short noVersionCheck;
-    short reserved[8];
-} MprfRes;
-
 #pragma options align=reset
 
-/* EVOpenResourceFile (mac _EVOpenResourceFile, mac-only). STATE: see the mac gate. */
 // MAC: _EVOpenResourceFile i386 0x000a5287 ppc 0x000b0fcc
 short EVOpenResourceFile(const FSRef *ref, SInt8 permission)
 {
@@ -65,8 +29,8 @@ short EVOpenResourceFile(const FSRef *ref, SInt8 permission)
     short refNum;
 
     refNum = -1;
-#if V111
-    CFURLCreateFromFSRef(kCFAllocatorDefault, ref);
+#if NOVA_VER > 10010
+    CFURLCreateFromFSRef(kCFAllocatorDefault, ref); /* BUG: the URL is neither used nor released */
 #endif
     FSGetDataForkName(&forkName);
     if (FSOpenResourceFile(ref, forkName.length, forkName.unicode, permission, &refNum) != noErr) {
@@ -76,7 +40,6 @@ short EVOpenResourceFile(const FSRef *ref, SInt8 permission)
     return refNum;
 }
 
-/* EVEnumerateResources (mac _EVEnumerateResources, mac-only). STATE: see the mac gate. */
 // MAC: _EVEnumerateResources i386 0x000a5342 ppc 0x000b1068
 void EVEnumerateResources(short refNum)
 {
@@ -96,51 +59,24 @@ void EVEnumerateResources(short refNum)
 }
 
 #if TARGET_RT_LITTLE_ENDIAN
-extern void BlitPixieRLESwap(unsigned char *tokens, RLEPixelData *header);
-static OSStatus FlipYear(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipTtab(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipDesc(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipLeet(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipOops(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipBoom(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipDude(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipJunk(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipSpin(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipFlet(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipNebu(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipShan(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipEbug(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipRle8(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipMprf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipCsum(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipGovt(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipMisn(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipSpob(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipCron(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipRoid(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipColr(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipShip(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipChar(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipIntf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipOutf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipPers(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipRank(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipSyst(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
-static OSStatus FlipWeap(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon);
+typedef OSStatus Flipper(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon);
+static Flipper FlipYear, FlipTtab, FlipDesc, FlipLeet, FlipOops, FlipBoom, FlipDude, FlipJunk, FlipSpin,
+               FlipFlet, FlipNebu, FlipShan, FlipEbug, FlipRle8, FlipMprf, FlipCsum, FlipGovt,
+               FlipMisn, FlipSpob, FlipCron, FlipRoid, FlipColr, FlipShip, FlipChar, FlipIntf,
+               FlipOutf, FlipPers, FlipRank, FlipSyst, FlipWeap;
 #endif
 
-/* EVInstallCsumFlipper (mac _EVInstallCsumFlipper, mac-only). STATE: see the mac gate. */
 // MAC: _EVInstallCsumFlipper i386 0x000a53a5 ppc 0x000b10d8
 OSStatus EVInstallCsumFlipper(void)
 {
 #if TARGET_RT_LITTLE_ENDIAN
-    return CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kCsumType, FlipCsum, NULL);
+    return CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kChecksumResType, FlipCsum, NULL);
 #else
     return noErr;
 #endif
 }
 
-/* EVInstallEndianFlippers (mac _EVInstallEndianFlippers, mac-only). STATE: see the mac gate. */
 // MAC: _EVInstallEndianFlippers i386 0x000a53d1 ppc 0x000b10e0
 OSStatus EVInstallEndianFlippers(void)
 {
@@ -225,22 +161,21 @@ OSStatus EVInstallEndianFlippers(void)
     err = CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kLeetType, FlipLeet, NULL);
     if (err != noErr)
         return err;
-    err = CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kMprfType, FlipMprf, NULL);
+    err = CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kPrefsResType, FlipMprf, NULL);
     if (err != noErr)
         return err;
     err = CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kEBugType, FlipEbug, NULL);
     if (err != noErr)
         return err;
-    err = CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kRle8Type, FlipRle8, NULL);
+    err = CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kRLE8ResType, FlipRle8, NULL);
     if (err != noErr)
         return err;
-    return CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kRleDType, FlipRle8, NULL);
+    return CoreEndianInstallFlipper(kCoreEndianResourceManagerDomain, kRLEDResType, FlipRle8, NULL);
 #else
     return noErr;
 #endif
 }
 
-/* OSType2String (mac _OSType2String, mac-only). STATE: see the mac gate. */
 // MAC: _OSType2String i386 0x000a58ed ppc 0x000b10e8
 void OSType2String(OSType type, char *string)
 {
@@ -252,39 +187,39 @@ void OSType2String(OSType type, char *string)
 }
 
 #if TARGET_RT_LITTLE_ENDIAN
-/* FlipYear (mac _FlipYear, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipYear i386 0x000a5916 ppc -
-static OSStatus FlipYear(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipYear(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     return noErr;
 }
 
-/* FlipTtab (mac _FlipTtab, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipTtab i386 0x000a591d ppc -
-static OSStatus FlipTtab(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipTtab(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    if (dataSize < 0x50000)
+    if (dataSize < 5 * 256 * 256) /* the alpha table: five levels of 256 x 256 */
         return errCoreEndianDataTooShortForFormat;
     return noErr;
 }
 
-/* FlipDesc (mac _FlipDesc, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipDesc i386 0x000a5930 ppc -
-static OSStatus FlipDesc(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipDesc(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     return noErr;
 }
 
-/* FlipLeet (mac _FlipLeet, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipLeet i386 0x000a5937 ppc -
-static OSStatus FlipLeet(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipLeet(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     return noErr;
 }
 
-/* FlipOops (mac _FlipOops, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipOops i386 0x000a593e ppc -
-static OSStatus FlipOops(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipOops(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     OopsRes *oops = dataPtr;
     int i;
@@ -301,9 +236,9 @@ static OSStatus FlipOops(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipBoom (mac _FlipBoom, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipBoom i386 0x000a5983 ppc -
-static OSStatus FlipBoom(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipBoom(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     BoomRes *boom = dataPtr;
 
@@ -315,9 +250,9 @@ static OSStatus FlipBoom(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipDude (mac _FlipDude, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipDude i386 0x000a59a6 ppc -
-static OSStatus FlipDude(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipDude(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     DudeRes *dude = dataPtr;
     int i;
@@ -337,9 +272,9 @@ static OSStatus FlipDude(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipJunk (mac _FlipJunk, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipJunk i386 0x000a59ff ppc -
-static OSStatus FlipJunk(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipJunk(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     JunkRes *junk = dataPtr;
     int i;
@@ -356,13 +291,13 @@ static OSStatus FlipJunk(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipSpin (mac _FlipSpin, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipSpin i386 0x000a5a44 ppc -
-static OSStatus FlipSpin(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipSpin(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    SpinRec *spin = dataPtr;
+    SpinRes *spin = dataPtr;
 
-    if (dataSize < sizeof(SpinRec))
+    if (dataSize < sizeof(SpinRes))
         return errCoreEndianDataTooShortForFormat;
     FLIP16(spin->spriteID);
     FLIP16(spin->maskID);
@@ -373,9 +308,9 @@ static OSStatus FlipSpin(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipFlet (mac _FlipFlet, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipFlet i386 0x000a5a76 ppc -
-static OSStatus FlipFlet(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipFlet(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     FletRes *flet = dataPtr;
     int i;
@@ -398,9 +333,9 @@ static OSStatus FlipFlet(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipNebu (mac _FlipNebu, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipNebu i386 0x000a5af6 ppc -
-static OSStatus FlipNebu(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipNebu(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     NebuRes *nebu = dataPtr;
 
@@ -413,7 +348,6 @@ static OSStatus FlipNebu(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* RectSwap (mac _RectSwap, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _RectSwap i386 0x000a5b21 ppc -
 static void RectSwap(Rect *r)
 {
@@ -423,14 +357,14 @@ static void RectSwap(Rect *r)
     FLIP16(r->right);
 }
 
-/* FlipShan (mac _FlipShan, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipShan i386 0x000a5b39 ppc -
-static OSStatus FlipShan(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipShan(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    ShanRec *shan = dataPtr;
+    ShanRes *shan = dataPtr;
     int i;
 
-    if (dataSize < sizeof(ShanRec))
+    if (dataSize < sizeof(ShanRes))
         return errCoreEndianDataTooShortForFormat;
     FLIP16(shan->baseImageID);
     FLIP16(shan->baseMaskID);
@@ -466,6 +400,7 @@ static OSStatus FlipShan(OSType dataDomain, OSType dataType, SInt16 id, void *da
     FLIP16(shan->shieldMaskID);
     FLIP16(shan->shieldXSize);
     FLIP16(shan->shieldYSize);
+    /* four shorts swapped as a Rect, in FlipShip too */
     RectSwap((Rect *)shan->mountPos[0].x);
     RectSwap((Rect *)shan->mountPos[0].y);
     RectSwap((Rect *)shan->mountPos[1].x);
@@ -483,27 +418,27 @@ static OSStatus FlipShan(OSType dataDomain, OSType dataType, SInt16 id, void *da
     RectSwap((Rect *)shan->mountPosZ[2]);
     RectSwap((Rect *)shan->mountPosZ[3]);
     for (i = 0; i < 8; i++)
-        FLIP16(shan->unkB0[i]);
+        FLIP16(shan->reserved[i]);
     return noErr;
 }
 
-/* FlipEbug (mac _FlipEbug, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipEbug i386 0x000a5cb2 ppc -
-static OSStatus FlipEbug(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipEbug(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    EbugRes *ebug = dataPtr;
+    EBugRes *ebug = dataPtr;
     int i;
 
-    if (dataSize < sizeof(EbugRes))
+    if (dataSize < sizeof(EBugRes))
         return errCoreEndianDataTooShortForFormat;
-    for (i = 0; i < 32; i++)
-        FLIP16(ebug->words[i]);
+    for (i = 0; i <= kEBugLastField; i++)
+        FLIP16(ebug->flag[i]);
     return noErr;
 }
 
-/* FlipRle8 (mac _FlipRle8, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipRle8 i386 0x000a5cd6 ppc -
-static OSStatus FlipRle8(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipRle8(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     Rle8Res *rle = dataPtr;
 
@@ -523,7 +458,6 @@ static OSStatus FlipRle8(OSType dataDomain, OSType dataType, SInt16 id, void *da
 
 #endif
 
-/* DateTimeRecSwap (mac _DateTimeRecSwap, mac-only; inlined on ppc). STATE: see the mac gate. */
 // MAC: _DateTimeRecSwap i386 0x000a5d26 ppc -
 static void DateTimeRecSwap(DateTimeRec *date)
 {
@@ -537,27 +471,27 @@ static void DateTimeRecSwap(DateTimeRec *date)
 }
 
 #if TARGET_RT_LITTLE_ENDIAN
-/* FlipMprf (mac _FlipMprf, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipMprf i386 0x000a5d4d ppc -
-static OSStatus FlipMprf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipMprf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    MprfRes *mprf = dataPtr;
+    PrefsRecord *mprf = dataPtr;
     int i;
 
-    if (dataSize < sizeof(MprfRes))
+    if (dataSize < sizeof(PrefsRecord))
         return errCoreEndianDataTooShortForFormat;
-    FLIP16(mprf->version);
+    FLIP16(mprf->sig);
     FLIP16(mprf->musicEnabled);
-    FLIP16(mprf->unk04);
+    FLIP16(mprf->voicesOn);
     FLIP16(mprf->volume);
-    for (i = 0; i < 36; i++)
+    for (i = 0; i < kPrefsKeys; i++)
         FLIP16(mprf->keys[i]);
-    FLIP16(mprf->unk50);
+    FLIP16(mprf->speedPercent);
     DateTimeRecSwap(&mprf->date);
-    FLIP16(mprf->unk60);
+    FLIP16(mprf->showMMMWarning);
     FLIP16(mprf->earlyOut);
-    FLIP16(mprf->unk64);
-    FLIP16(mprf->noDebris);
+    FLIP16(mprf->yieldEvents);
+    FLIP16(mprf->noSmokeTrails);
     FLIP16(mprf->windowed);
     FLIP16(mprf->loadShipSets);
     FLIP16(mprf->loadShipGlow);
@@ -573,18 +507,17 @@ static OSStatus FlipMprf(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipCsum (mac _FlipCsum, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipCsum i386 0x000a5dfb ppc -
-static OSStatus FlipCsum(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipCsum(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    int32_t csum = Endian32_Swap(*(int32_t *)dataPtr);
-
+    Endian32_Swap(*(int32_t *)dataPtr); /* BUG: the swapped sum is not stored */
     return noErr;
 }
 
-/* FlipGovt (mac _FlipGovt, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipGovt i386 0x000a5e02 ppc -
-static OSStatus FlipGovt(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipGovt(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     GovtRes *govt = dataPtr;
     int i;
@@ -621,9 +554,9 @@ static OSStatus FlipGovt(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipMisn (mac _FlipMisn, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipMisn i386 0x000a5eff ppc -
-static OSStatus FlipMisn(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipMisn(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     MisnRes *misn = dataPtr;
     int i;
@@ -631,7 +564,7 @@ static OSStatus FlipMisn(OSType dataDomain, OSType dataType, SInt16 id, void *da
     if (dataSize < sizeof(MisnRes))
         return errCoreEndianDataTooShortForFormat;
     FLIP16(misn->availStel);
-    FLIP16(misn->unused02);
+    FLIP16(misn->availBitSet);
     FLIP16(misn->availLoc);
     FLIP16(misn->availRecord);
     FLIP16(misn->availRating);
@@ -643,7 +576,7 @@ static OSStatus FlipMisn(OSType dataDomain, OSType dataType, SInt16 id, void *da
     FLIP16(misn->pickupMode);
     FLIP16(misn->dropOffMode);
     FLIP16(misn->scanMask);
-    FLIP16(misn->unused1A);
+    FLIP16(misn->failIfScan);
     FLIP32(misn->payVal);
     FLIP16(misn->shipCount);
     FLIP16(misn->shipSyst);
@@ -664,15 +597,15 @@ static OSStatus FlipMisn(OSType dataDomain, OSType dataType, SInt16 id, void *da
     FLIP16(misn->timeLimit);
     FLIP16(misn->canAbort);
     FLIP16(misn->shipDoneText);
-    FLIP16(misn->unused46);
+    FLIP16(misn->availBitClr);
     FLIP16(misn->auxShipCount);
     FLIP16(misn->auxShipDude);
     FLIP16(misn->auxShipSyst);
-    FLIP16(misn->unused4E);
+    FLIP16(misn->compBitSet2);
     FLIP16(misn->flags);
     FLIP16(misn->flags2);
-    FLIP16(misn->unused54);
-    FLIP16(misn->unused56);
+    FLIP16(misn->compBitSet4);
+    FLIP16(misn->failBitSet2);
     FLIP16(misn->refuseText);
     FLIP16(misn->availShipType);
     FLIP32(misn->require1);
@@ -684,9 +617,9 @@ static OSStatus FlipMisn(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipSpob (mac _FlipSpob, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipSpob i386 0x000a603f ppc -
-static OSStatus FlipSpob(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipSpob(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     SpobRes *spob = dataPtr;
     int i;
@@ -726,9 +659,9 @@ static OSStatus FlipSpob(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipCron (mac _FlipCron, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipCron i386 0x000a613b ppc -
-static OSStatus FlipCron(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipCron(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     CronRes *cron = dataPtr;
     int i;
@@ -745,8 +678,8 @@ static OSStatus FlipCron(OSType dataDomain, OSType dataType, SInt16 id, void *da
     FLIP16(cron->duration);
     FLIP16(cron->preHoldoff);
     FLIP16(cron->postHoldoff);
-    FLIP16(cron->flags);
     FLIP16(cron->indNewsStr);
+    FLIP16(cron->flags);
     for (i = 0; i < 2; i++)
         FLIP32(cron->contribute[i]);
     for (i = 0; i < 2; i++)
@@ -758,9 +691,9 @@ static OSStatus FlipCron(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipRoid (mac _FlipRoid, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipRoid i386 0x000a61f8 ppc -
-static OSStatus FlipRoid(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipRoid(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     RoidRes *roid = dataPtr;
     int i;
@@ -783,9 +716,9 @@ static OSStatus FlipRoid(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipColr (mac _FlipColr, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipColr i386 0x000a6260 ppc -
-static OSStatus FlipColr(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipColr(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     ColrRes *colr = dataPtr;
     int i;
@@ -818,9 +751,9 @@ static OSStatus FlipColr(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipShip (mac _FlipShip, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipShip i386 0x000a637b ppc -
-static OSStatus FlipShip(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipShip(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     ShipRes *ship = dataPtr;
     int i;
@@ -893,14 +826,14 @@ static OSStatus FlipShip(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipChar (mac _FlipChar, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipChar i386 0x000a6593 ppc -
-static OSStatus FlipChar(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipChar(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    CharRecord *chr = dataPtr;
+    CharRes *chr = dataPtr;
     int i;
 
-    if (dataSize < sizeof(CharRecord))
+    if (dataSize < sizeof(CharRes))
         return errCoreEndianDataTooShortForFormat;
     FLIP32(chr->cash);
     FLIP16(chr->shipType);
@@ -921,31 +854,31 @@ static OSStatus FlipChar(OSType dataDomain, OSType dataType, SInt16 id, void *da
     FLIP16(chr->startMonth);
     FLIP16(chr->startYear);
     for (i = 0; i < 8; i++)
-        FLIP16(chr->unk15a[i]);
+        FLIP16(chr->reserved[i]);
     return noErr;
 }
 
-/* FlipIntf (mac _FlipIntf, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipIntf i386 0x000a6656 ppc -
-static OSStatus FlipIntf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipIntf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
-    IntfRec *intf = dataPtr;
+    IntfRes *intf = dataPtr;
     int i;
 
-    if (dataSize < sizeof(IntfRec))
+    if (dataSize < sizeof(IntfRes))
         return errCoreEndianDataTooShortForFormat;
-    FLIP32(intf->brightText.rgb);
-    FLIP32(intf->dimText.rgb);
+    FLIP32(intf->brightText);
+    FLIP32(intf->dimText);
     RectSwap(&intf->radarArea);
-    FLIP32(intf->brightRadar.rgb);
-    FLIP32(intf->dimRadar.rgb);
+    FLIP32(intf->brightRadar);
+    FLIP32(intf->dimRadar);
     RectSwap(&intf->shieldArea);
-    FLIP32(intf->shieldColor.rgb);
+    FLIP32(intf->shieldColor);
     RectSwap(&intf->armorArea);
-    FLIP32(intf->armorColor.rgb);
+    FLIP32(intf->armorColor);
     RectSwap(&intf->fuelArea);
-    FLIP32(intf->fuelFull.rgb);
-    FLIP32(intf->fuelPartial.rgb);
+    FLIP32(intf->fuelFull);
+    FLIP32(intf->fuelPartial);
     RectSwap(&intf->navArea);
     RectSwap(&intf->weapArea);
     RectSwap(&intf->targArea);
@@ -956,9 +889,9 @@ static OSStatus FlipIntf(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipOutf (mac _FlipOutf, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipOutf i386 0x000a6715 ppc -
-static OSStatus FlipOutf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipOutf(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     OutfRes *outf = dataPtr;
     int i;
@@ -992,9 +925,9 @@ static OSStatus FlipOutf(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipPers (mac _FlipPers, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipPers i386 0x000a67ce ppc -
-static OSStatus FlipPers(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipPers(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     PersRes *pers = dataPtr;
     int i;
@@ -1027,9 +960,9 @@ static OSStatus FlipPers(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipRank (mac _FlipRank, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipRank i386 0x000a6890 ppc -
-static OSStatus FlipRank(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipRank(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     RankRes *rank = dataPtr;
     int i;
@@ -1038,18 +971,18 @@ static OSStatus FlipRank(OSType dataDomain, OSType dataType, SInt16 id, void *da
         return errCoreEndianDataTooShortForFormat;
     FLIP16(rank->weight);
     FLIP16(rank->attachTo);
-    FLIP16(rank->flags);
+    FLIP16(rank->priceMod);
     FLIP32(rank->salary);
     FLIP32(rank->salaryCap);
     for (i = 0; i < 2; i++)
         FLIP32(rank->contribute[i]);
-    FLIP16(rank->priceMod);
+    FLIP16(rank->flags);
     return noErr;
 }
 
-/* FlipSyst (mac _FlipSyst, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipSyst i386 0x000a68e2 ppc -
-static OSStatus FlipSyst(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipSyst(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     SystRes *syst = dataPtr;
     int i;
@@ -1086,9 +1019,9 @@ static OSStatus FlipSyst(OSType dataDomain, OSType dataType, SInt16 id, void *da
     return noErr;
 }
 
-/* FlipWeap (mac _FlipWeap, mac-only, i386 only). STATE: see the mac gate. */
 // MAC: _FlipWeap i386 0x000a69da ppc -
-static OSStatus FlipWeap(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize, Boolean currentlyNative, void *refcon)
+static OSStatus FlipWeap(OSType dataDomain, OSType dataType, SInt16 id, void *dataPtr, ByteCount dataSize,
+                         Boolean currentlyNative, void *refcon)
 {
     WeapRes *weap = dataPtr;
     int i;
@@ -1153,7 +1086,6 @@ static OSStatus FlipWeap(OSType dataDomain, OSType dataType, SInt16 id, void *da
 }
 #endif
 
-/* RGBColorSwap: inlined into FlipNpil on both slices (no N_FUN). */
 static void RGBColorSwap(RGBColor *color)
 {
     FLIP16(color->red);
@@ -1161,8 +1093,6 @@ static void RGBColorSwap(RGBColor *color)
     FLIP16(color->green);
 }
 
-/* FlipNpil (mac _FlipNpil, mac-only). STATE: MATCH on both slices (pilotfile.h carries unk59 as
-   long[2] and flags2 unsigned on MACBUILD, priceFlux[2][2] everywhere). OPEN: none */
 // MAC: _FlipNpil i386 0x000a6b27 ppc 0x000b1110
 OSStatus FlipNpil(short resID, void *data, int32_t size, Boolean toDisk)
 {
@@ -1181,35 +1111,35 @@ OSStatus FlipNpil(short resID, void *data, int32_t size, Boolean toDisk)
         FLIP16(player->month);
         FLIP16(player->day);
         FLIP16(player->year);
-        for (i = 0; i < 0x800; i++)
+        for (i = 0; i < kMaxSystems; i++)
             FLIP16(player->explore[i]);
-        for (i = 0; i < 0x200; i++)
+        for (i = 0; i < kMaxOutfits; i++)
             FLIP16(player->outfits[i]);
-        for (i = 0; i < 0x800; i++)
+        for (i = 0; i < kMaxSystems; i++)
             FLIP16(player->legalStatus[i]);
-        for (i = 0; i < 0x100; i++)
+        for (i = 0; i < kMaxWeapTypes; i++)
             FLIP16(player->weapCount[i]);
-        for (i = 0; i < 0x100; i++)
+        for (i = 0; i < kMaxWeapTypes; i++)
             FLIP16(player->weapAmmo[i]);
         FLIP32(player->credits);
-        for (i = 0; i < 16; i++) {
+        for (i = 0; i < kMaxActiveMissions; i++) {
             MissionState *obj = &player->objectives[i];
 
             FLIP16(obj->flags);
             DateTimeRecSwap(&obj->dueDate);
         }
-        for (i = 0; i < 16; i++) {
+        for (i = 0; i < kMaxActiveMissions; i++) {
             MissionRecord *m = &player->missions[i];
 
-            FLIP16(m->travelStellar);
+            FLIP16(m->destStellar);
             FLIP16(m->unk2);
             FLIP16(m->returnStellar);
-            FLIP16(m->shipCount);
-            FLIP16(m->shipDude);
-            FLIP16(m->shipGoal);
-            FLIP16(m->shipBehav);
-            FLIP16(m->shipStart);
-            FLIP16(m->shipSyst);
+            FLIP16(m->specialShipCount);
+            FLIP16(m->specialShipDude);
+            FLIP16(m->specialShipGoal);
+            FLIP16(m->specialShipBehavior);
+            FLIP16(m->specialShipStart);
+            FLIP16(m->specialShipSyst);
             FLIP16(m->cargoType);
             FLIP16(m->cargoQty);
             FLIP16(m->pickupMode);
@@ -1218,7 +1148,7 @@ OSStatus FlipNpil(short resID, void *data, int32_t size, Boolean toDisk)
             FLIP16(m->compGovt);
             FLIP16(m->compReward);
             FLIP16(m->datePostIncrement);
-            FLIP32(m->payment);
+            FLIP32(m->pay);
             FLIP16(m->specialShipsKilled);
             FLIP16(m->specialShipsBoarded);
             FLIP16(m->specialShipsDisabled);
@@ -1233,14 +1163,14 @@ OSStatus FlipNpil(short resID, void *data, int32_t size, Boolean toDisk)
             FLIP16(m->failDesc);
             FLIP16(m->refuseDesc);
             FLIP16(m->shipDoneDesc);
-            FLIP16(m->timeLimit);
-            FLIP16(m->destStrList);
-            FLIP16(m->destStrIndex);
+            FLIP16(m->timeLeft);
+            FLIP16(m->specialShipNameStrID);
+            FLIP16(m->specialShipNameIndex);
             FLIP16(m->shipDelay);
             FLIP16(m->misnIndex);
-            FLIP16(m->shipStrList);
-            FLIP16(m->shipStrIndex);
-            FLIP16(m->shipTypeIndex);
+            FLIP16(m->specialShipSubtitleStrID);
+            FLIP16(m->specialShipSubtitleIndex);
+            FLIP16(m->specialShipPreselectType);
             FLIP16(m->flags);
             FLIP16(m->flags2);
             for (j = 0; j < 2; j++)
@@ -1252,55 +1182,55 @@ OSStatus FlipNpil(short resID, void *data, int32_t size, Boolean toDisk)
             FLIP16(m->auxShipDelay);
             FLIP16(m->auxShipsLeft);
         }
-        for (i = 0; i < 0x40; i++)
+        for (i = 0; i < kMaxShips; i++)
             FLIP16(player->escortType[i]);
-        for (i = 0; i < 0x40; i++)
+        for (i = 0; i < kMaxShips; i++)
             FLIP16(player->fighterType[i]);
-        for (i = 0; i < 0x40; i++)
-            FLIP16(player->escortA[i]);
-        for (i = 0; i < 0x40; i++)
-            FLIP16(player->escortB[i]);
-        for (i = 0; i < 0x40; i++)
+        for (i = 0; i < kMaxShips; i++)
+            FLIP16(player->escortUpgrade[i]);
+        for (i = 0; i < kMaxShips; i++)
+            FLIP16(player->escortSell[i]);
+        for (i = 0; i < kMaxShips; i++)
             FLIP16(player->fighterVoice[i]);
         FLIP32(player->kills);
-    } else if (resID == kPilotResID + 1) {
+    } else if (resID == kGalaxyResID) {
         FLIP16(galaxy->version);
         FLIP16(galaxy->strict);
         FLIP16(galaxy->gender);
-        for (i = 0; i < 0x800; i++)
-            FLIP16(galaxy->defWave[i]);
-        for (i = 0; i < 0x400; i++)
+        for (i = 0; i < kMaxStellars; i++)
+            FLIP16(galaxy->defShipsLeft[i]);
+        for (i = 0; i < kMaxPersons; i++)
             FLIP16(galaxy->persActive[i]);
-        for (i = 0; i < 0x400; i++)
-            FLIP16(galaxy->persB[i]);
-        for (i = 0; i < 0x40; i++)
-            FLIP16(galaxy->unk2006[i]);
-        for (i = 0; i < 0x800; i++)
-            FLIP16(galaxy->tribute[i]);
-        for (i = 0; i < 0x100; i++)
-            FLIP16(galaxy->newsC[i]);
-        for (i = 0; i < 0x100; i++)
-            FLIP16(galaxy->newsB[i]);
-        for (i = 0; i < 0x80; i++)
+        for (i = 0; i < kMaxPersons; i++)
+            FLIP16(galaxy->persGrudge[i]);
+        for (i = 0; i < 64; i++)
+            FLIP16(galaxy->reserved[i]);
+        for (i = 0; i < kMaxStellars; i++)
+            FLIP16(galaxy->daysDominated[i]);
+        for (i = 0; i < kMaxDisasters; i++)
+            FLIP16(galaxy->disasterCountdown[i]);
+        for (i = 0; i < kMaxDisasters; i++)
+            FLIP16(galaxy->disasterStellar[i]);
+        for (i = 0; i < kMaxJunks; i++)
             FLIP16(galaxy->junkHeld[i]);
         for (i = 0; i < 2; i++)
             for (j = 0; j < 2; j++)
                 FLIP16(galaxy->priceFlux[i][j]);
-        for (i = 0; i < 0x200; i++)
-            FLIP16(galaxy->cronA[i]);
-        for (i = 0; i < 0x200; i++)
-            FLIP16(galaxy->cronB[i]);
-        for (i = 0; i < 0x800; i++)
-            FLIP16(galaxy->systState[i]);
-        for (i = 0; i < 0x800; i++)
-            FLIP16(galaxy->spobDead[i]);
-        for (i = 0; i < 4; i++)
+        for (i = 0; i < kMaxCrons; i++)
+            FLIP16(galaxy->cronDaysLeft[i]);
+        for (i = 0; i < kMaxCrons; i++)
+            FLIP16(galaxy->cronHoldoffLeft[i]);
+        for (i = 0; i < kMaxSystems; i++)
+            FLIP16(galaxy->reinforceDaysLeft[i]);
+        for (i = 0; i < kMaxStellars; i++)
+            FLIP16(galaxy->stellarDeadDays[i]);
+        for (i = 0; i < kEscortTypes; i++)
             FLIP16(galaxy->escortOrders[i]);
         RGBColorSwap(&galaxy->paint);
-        for (i = 0; i < 0x80; i++)
+        for (i = 0; i < kMaxRanks; i++)
             FLIP16(galaxy->rankOwned[i]);
-        for (i = 0; i < 0x400; i++)
-            FLIP16(galaxy->unk5efe[i]);
+        for (i = 0; i < 1024; i++)
+            FLIP16(galaxy->reserved2[i]);
     }
     return noErr;
 }

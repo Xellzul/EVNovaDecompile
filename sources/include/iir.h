@@ -1,4 +1,7 @@
-/* iir.h -- libvorbis 1.0rc3 lib/iir.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy: IIR_init/clear/filter/filter_Band/reset renamed IIRStateInit/Destroy/Filter/FilterBand/Reset (the archive members' symbols); altered: comments removed. Notes: Research/notes/burgervorbis.md */
+/* libvorbis 1.0rc3 lib/iir.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy: IIR_init/clear/filter/filter_Band/reset renamed
+   IIRStateInit/Destroy/Filter/FilterBand/Reset (the archive members' symbols); altered: comments removed
+   */
 #ifndef _V_IIR_H_
 #define _V_IIR_H_
 

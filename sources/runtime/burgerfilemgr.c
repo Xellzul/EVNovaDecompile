@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgerfilemgr.c -- BurgerLib FmFileManager: path prefixes, expansion, existence, loading and saving, the stream helpers. Notes: Research/notes/burgerfilemgr.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib FmFileManager */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,14 +15,12 @@ extern "C" {
 
 #define kFirstHardDrive 2                        /* C: */
 
-int32_t SaveAFileFP(evn_FILE *file, const void *data, uint32_t length);
-void *LoadAFileHandleFP(evn_FILE *file);
+Word SaveAFileFP(evn_FILE *Filefp, const void *DataPtr, uint32_t Length);
+void **LoadAFileHandleFP(evn_FILE *Filefp);
 
-Handle PrefixHandles[PREFIXMAX];                /* 0x0087071c */
+Handle PrefixHandles[PREFIXMAX];                 /* 0x0087071c */
 static Word8 SetPfxInited;                       /* 0x00867488 */
 
-/* ReleasePrefixs (BurgerLib FmFileManager, the atexit hook SetAPrefix installs).
-   STATE: MATCH 100.0%, exe 18 / obj 18, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1cb0
 void ReleasePrefixs(void)
 {
@@ -36,58 +34,52 @@ void ReleasePrefixs(void)
     }
 }
 
-/* DoesFileExist (BurgerLib FmFileManager). STATE: MATCH 100.0%, exe 12 / obj 12,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1cf0
-Word DoesFileExist(const char *name)
+Word DoesFileExist(const char *FileName)
 {
-    char path[kPathBufferSize];
+    char path[FULLPATHSIZE];
 
-    ExpandAPathToBufferNative(path, name);
+    ExpandAPathToBufferNative(path, FileName);
     return DoesFileExistNative(path);
 }
 
-/* CreateDirectoryPath (BurgerLib CreateDirectoryPath). STATE: MATCH 100.0%, exe 12 / obj 12,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1d30
-int32_t CreateDirectoryPath(const char *path)
+Word CreateDirectoryPath(const char *FileName)
 {
-    char expanded[kPathBufferSize];
+    char expanded[FULLPATHSIZE];
 
-    ExpandAPathToBufferNative(expanded, path);
+    ExpandAPathToBufferNative(expanded, FileName);
     return CreateDirectoryPathNative(expanded);
 }
 
-/* GetADirectoryEntryExtension (BurgerLib FmFileManager): the next file (not directory, not
-   empty) whose extension is ext; 1 at the end. STATE: MATCH 100.0%, exe 41 / obj 41,
-   byte-identical yes. OPEN: none */
+/* passes over directories and empty files; 1 at the end */
 // FUNCTION: EVNOVA 0x004f1d70
-Word GetADirectoryEntryExtension(DirectorySearch_t *dir, const char *ext)
+Word GetADirectoryEntryExtension(DirectorySearch_t *Input, const char *ExtPtr)
 {
     char *found;
 
-    while (GetADirectoryEntry(dir) == 0) {
-        if (dir->Dir == 0 && dir->FileSize != 0) {
-            found = GetFileExtension(dir->Name);
-            if (found != 0 && stricmp(found, ext) == 0)
+    while (GetADirectoryEntry(Input) == 0) {
+        if (Input->Dir == 0 && Input->FileSize != 0) {
+            found = GetFileExtension(Input->Name);
+            if (found != 0 && stricmp(found, ExtPtr) == 0)
                 return 0;
         }
     }
     return 1;
 }
 
-/* FOpenExpandedPath. STATE: MATCH 100%, exe 13 / obj 13 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1df0
-FILE *FOpenExpandedPath(const char *path, const char *mode)
+FILE *OpenAFile(const char *FileName, const char *type)
 {
-    char expanded[kPathBufferSize];
+    char expanded[FULLPATHSIZE];
 
-    ExpandAPathToBufferNative(expanded, path);
-    return fopen(expanded, mode);
+    ExpandAPathToBufferNative(expanded, FileName);
+    return fopen(expanded, type);
 }
 
-/* CopyAFile (BurgerLib FmFileManager): a file copied in 64K pieces. Not linked. */
-Word CopyAFile(const char *dest, const char *source)
+#define kCopyBuffer 0x10000
+
+Word CopyAFile(const char *DestFile, const char *SrcFile)
 {
     FILE *in;
     FILE *out;
@@ -97,18 +89,18 @@ Word CopyAFile(const char *dest, const char *source)
     Word result;
 
     result = 1;
-    buffer = AllocAPointer(0x10000);
+    buffer = AllocAPointer(kCopyBuffer);
     if (buffer != 0) {
-        in = FOpenExpandedPath(source, "rb");
+        in = OpenAFile(SrcFile, "rb");
         if (in != 0) {
-            out = FOpenExpandedPath(dest, "wb");
+            out = OpenAFile(DestFile, "wb");
             if (out != 0) {
                 result = 0;
                 size = fgetfilesize(in);
                 while (size != 0) {
                     chunk = size;
-                    if (chunk > 0x10000)
-                        chunk = 0x10000;
+                    if (chunk > kCopyBuffer)
+                        chunk = kCopyBuffer;
                     if (fread(buffer, 1, chunk, in) != chunk ||
                         fwrite(buffer, 1, chunk, out) != chunk) {
                         result = 1;
@@ -126,39 +118,35 @@ Word CopyAFile(const char *dest, const char *source)
     return result;
 }
 
-/* DeleteAFile (BurgerLib FmFileManager). STATE: MATCH 100.0%, exe 12 / obj 12,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1e30
-Word DeleteAFile(const char *name)
+Word DeleteAFile(const char *FileName)
 {
-    char path[kPathBufferSize];
+    char path[FULLPATHSIZE];
 
-    ExpandAPathToBufferNative(path, name);
+    ExpandAPathToBufferNative(path, FileName);
     return DeleteAFileNative(path);
 }
 
-/* ExpandAPathToBuffer (BurgerLib FmFileManager): a name into BurgerLib's own form, the prefix
-   ("8:" when none is given) expanded, "." and ".." resolved against it, one ':' at the end.
-   STATE: MATCH 100%, exe 158 / obj 158, byte-identical yes. OPEN: none */
+/* the prefix ("8:" when none is given) expanded, "." and ".." resolved, one ':' at the end */
 // FUNCTION: EVNOVA 0x004f1e70
-void ExpandAPathToBuffer(char *out, const char *name)
+void ExpandAPathToBuffer(char *BufferPtr, const char *FileName)
 {
-    Handle prefix;
     Word length;
     Word index;
+    Handle prefix;
     Word Temp;
     Word c;
 
     prefix = 0;
-    if (name == 0)
-        name = "";
-    length = strlen(name);
+    if (FileName == 0)
+        FileName = "";
+    length = strlen(FileName);
     if (length != 0) {
-        Temp = (Word8)name[0];
+        Temp = (Word8)FileName[0];
         index = 1;
         if (Temp == ':')
             goto Copy;
-        if (Temp == '.' && ((Word8)name[1] == 'D' || (Word8)name[1] == 'd'))
+        if (Temp == '.' && ((Word8)FileName[1] == 'D' || (Word8)FileName[1] == 'd'))
             goto Copy;
         if (Temp == '$') {
             Temp = PREFIXSYSTEM;
@@ -172,39 +160,40 @@ void ExpandAPathToBuffer(char *out, const char *name)
             Temp = PREFIXPREFS;
             goto Skip;
         }
-        if (Temp >= '0' && Temp < '9' + 1) {
-            Temp &= 0xf;
-            for (;;) {
-                if (index == length || (c = (Word8)name[index]) == ':') {
-                    if (Temp >= PREFIXMAX)
-                        break;
-                    goto Skip;
-                }
-                if (c < '0' || c >= '9' + 1)
-                    break;
-                Temp = Temp * 10 + (c & 0xf);
-                ++index;
+        if (Temp < '0' || Temp >= '9' + 1) {
+Current:
+            Temp = kPrefixCurrent;
+            goto Lookup;
+        }
+        Temp &= 0xf;
+        for (;;) {
+            if (index == length || (c = ((Word8 *)FileName)[index]) == ':') {
+                if (Temp >= PREFIXMAX)
+                    goto Current;
+                goto Skip;
             }
+            if (c < '0' || c >= '9' + 1)
+                goto Current;
+            Temp = Temp * 10 + (c & 0xf);
+            ++index;
         }
     }
-    Temp = kPrefixCurrent;
-    goto Lookup;
+    goto Current;
 Skip:
-    if (length != index && (Word8)name[index] == ':')
+    if (length != index && ((Word8 *)FileName)[index] == ':')
         ++index;
     length -= index;
-    name += index;
+    FileName += index;
 Lookup:
     prefix = PrefixHandles[Temp];
     index = 1;
     if (prefix != 0)
         index = GetAHandleSize(prefix);
-    if ((Word8)name[0] == '.') {
-        ++name;
+    if ((Word8)FileName[0] == '.') {
+        ++FileName;
         --length;
         --index;
-        c = (Word8)name[0];
-        while (c == '.') {
+        while ((Word8)FileName[0] == '.') {
             if (index != 0) {
                 Word8 *work;
 
@@ -215,12 +204,11 @@ Lookup:
                 } while (index != -1 && work[index] != ':');
                 ++index;
             }
-            ++name;
+            ++FileName;
             --length;
-            c = (Word8)name[0];
         }
-        if (c == ':') {
-            ++name;
+        if ((Word8)FileName[0] == ':') {
+            ++FileName;
             --length;
         }
         ++index;
@@ -228,82 +216,90 @@ Lookup:
 Copy:
     --index;
     if (index != 0 && prefix != 0)
-        memcpy(out, *prefix, index);
+        memcpy(BufferPtr, *prefix, index);
     if (length != 0)
-        memcpy(out + index, name, length);
+        memcpy(BufferPtr + index, FileName, length);
     index += length;
-    if (index != 0 && (Word8)out[index - 1] != ':') {
-        out[index] = ':';
+    if (index != 0 && ((Word8 *)BufferPtr)[index - 1] != ':') {
+        BufferPtr[index] = ':';
         ++index;
     }
-    out[index] = 0;
+    BufferPtr[index] = 0;
 }
 
-/* SetAPrefix (BurgerLib FmFileManager): 0, or -1 for a bad number or no memory.
-   STATE: MATCH 100.0%, exe 67 / obj 67, byte-identical yes. OPEN: none */
+/* 0, or -1 for a bad number or no memory */
 // FUNCTION: EVNOVA 0x004f20b0
-unsigned int SetAPrefix(unsigned int num, const char *name)
+unsigned int SetAPrefix(unsigned int PrefixNum, const char *PrefixName)
 {
-    char path[kPathBufferSize];
+    char path[FULLPATHSIZE];
     Handle handle;
 
     if (SetPfxInited == 0) {
         SetPfxInited = 1;
         atexit(ReleasePrefixs);
     }
-    if (num < PREFIXMAX) {
+    if (PrefixNum < PREFIXMAX) {
         handle = 0;
-        if (name != 0 && name[0] != 0) {
-            ExpandAPathToBuffer(path, name);
+        /* no name, or one that expands to an empty one, clears the prefix */
+        if (PrefixName != 0 && PrefixName[0] != 0) {
+            ExpandAPathToBuffer(path, PrefixName);
             if (path[0] != 0) {
                 handle = StrCopyHandle(path);
                 if (handle == 0)
+#if NOVA_VER <= 10006
+                    goto Failed;
+#else
                     return -1;
+#endif
             }
         }
-        DeallocAHandle(PrefixHandles[num]);
-        PrefixHandles[num] = handle;
+        DeallocAHandle(PrefixHandles[PrefixNum]);
+        PrefixHandles[PrefixNum] = handle;
         return 0;
+#if NOVA_VER <= 10006
+Failed:
+        return -1;
+#endif
     }
     NonFatal("Invalid prefix number\n");
     return -1;
 }
 
-/* BurgerLib's GetAPrefix: a copy of prefix num in a new pointer ("" when unset). */
-static char *GetAPrefix(Word num)
+/* a copy in a new pointer, "" when unset */
+static char *GetAPrefix(Word PrefixNum)
 {
     Handle handle;
     Word length;
     char *result;
 
-    if (num < PREFIXMAX) {
-        handle = PrefixHandles[num];
-        if (handle != 0) {
-            length = GetAHandleSize(handle);
-            result = (char *)AllocAPointer(length);
-            if (result != 0)
-                memcpy(result, *handle, length);
-            return result;
-        }
-        return (char *)AllocAPointerClear(1);
+    if (PrefixNum < PREFIXMAX) {
+        handle = PrefixHandles[PrefixNum];
+        if (handle == 0)
+            return (char *)AllocAPointerClear(1);
+        length = GetAHandleSize(handle);
+        result = (char *)AllocAPointer(length);
+        if (result != 0)
+            memcpy(result, *handle, length);
+        return result;
     }
     NonFatal("Invalid prefix number\n");
     return 0;
 }
 
-/* PopAPrefix (BurgerLib FmFileManager): drop the last directory from prefix num.
-   STATE: MATCH 100.0%, exe 73 / obj 73, byte-identical yes. OPEN: none */
+/* drop the last directory from prefix PrefixNum */
 // FUNCTION: EVNOVA 0x004f21b0
-void PopAPrefix(unsigned int num)
+void PopAPrefix(unsigned int PrefixNum)
 {
     char *path;
     char *end;
     Word length;
 
-    path = GetAPrefix(num);
+    path = GetAPrefix(PrefixNum);
     if (path != 0) {
         length = strlen(path);
-        if (length >= 3) {
+        if (length < 3) {
+            path[0] = 0;
+        } else {
             end = path + (length - 2);
             do {
                 if ((Word8)*end == ':')
@@ -311,150 +307,131 @@ void PopAPrefix(unsigned int num)
                 --end;
             } while (end != path);
             *end = 0;
-        } else {
-            path[0] = 0;
         }
-        SetAPrefix(num, path);
+        SetAPrefix(PrefixNum, path);
         DeallocAPointer(path);
     }
 }
 
-/* The exe takes the address of its own PARAMETER SLOT (`lea eax,[esp+0x14]'
-   is arg1, not a local), so this writes the caller's value out. */
-/* fwritelong (BurgerLib's void signature). STATE: MATCH 100.0%, exe 10 / obj 10, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004f22b0
-void fwritelong(int32_t value, evn_FILE *stream)
+void fwritelong(Word32 Val, evn_FILE *fp)
 {
-    fwrite(&value, 1, 4, stream);
+    fwrite(&Val, 1, 4, fp);
 }
 
-/* Writes the string AND its terminator -- the count is strlen + 1. */
-/* fwritestr (BurgerLib's void signature). STATE: MATCH 100.0%, exe 16 / obj 16, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004f22e0
-void fwritestr(const char *s, evn_FILE *stream)
+void fwritestr(const char *ValPtr, evn_FILE *fp)
 {
-    fwrite(s, 1, strlen(s) + 1, stream);
+    fwrite(ValPtr, 1, strlen(ValPtr) + 1, fp);
 }
 
-/* fgetlong (BurgerLib fgetlong). STATE: MATCH 100.0%, exe 12 / obj 12, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004f2310
-int32_t fgetlong(evn_FILE *stream)
+Word32 fgetlong(evn_FILE *fp)
 {
     int32_t value;
 
-    fread(&value, 1, 4, stream);
+    fread(&value, 1, 4, fp);
     return value;
 }
 
-/* Reads to the NUL whatever the buffer holds; 1 on the NUL, 0 on EOF. */
-/* fgetstr. STATE: MATCH 100%, exe 39 / obj 39 instrs, byte-identical yes. OPEN: none */
+/* reads to the NUL even past a full buffer; 1 on the NUL, 0 at the end of the file */
 // FUNCTION: EVNOVA 0x004f2350
-int32_t fgetstr(char *buf, int32_t size, FILE *stream)
+Word fgetstr(char *Input, Word Length, FILE *fp)
 {
     char *end;
     int32_t c;
 
-    end = buf + size;
+    end = Input + Length;
     for (;;) {
-        c = fgetc(stream);
-        if (c == 0 || c == -1)
+        c = fgetc(fp);
+        if (!c || c == -1)
             break;
-        if (buf < end - 1)
-            *buf++ = c;
+        if (Input < end - 1)
+            *Input++ = c;
     }
-    if (size != 0)
-        *buf = 0;
+    if (Length != 0)
+        *Input = 0;
     if (c != 0)
         return 0;
     return 1;
 }
 
-/* SaveAFile. STATE: MATCH 100%, exe 23 / obj 23 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f23d0
-int32_t SaveAFile(const char *path, const void *data, uint32_t length)
+Word SaveAFile(const char *FileName, const void *DataPtr, uint32_t Length)
 {
     FILE *file;
 
-    file = FOpenExpandedPath(path, "wb");
-    if (file == 0) {
-        NonFatal("Can't open the file to save to\n");
-        return 0;
-    }
-    return SaveAFileFP(file, data, length);
+    file = OpenAFile(FileName, "wb");
+    if (file != 0)
+        return SaveAFileFP(file, DataPtr, Length);
+    NonFatal("Can't open the file to save to\n");
+    return 0;
 }
 
-/* SaveAFileFP. STATE: MATCH 100%, exe 39 / obj 39 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f2430
-int32_t SaveAFileFP(evn_FILE *file, const void *data, uint32_t length)
+Word SaveAFileFP(evn_FILE *Filefp, const void *DataPtr, uint32_t Length)
 {
     uint32_t written;
     int closed;
 
-    if (file != 0) {
-        written = fwrite(data, 1, length, file);
-        closed = fclose(file);
-        if (written == length && closed == 0)
+    if (Filefp != 0) {
+        written = fwrite(DataPtr, 1, Length, Filefp);
+        closed = fclose(Filefp);
+        if (written == Length && closed == 0)
             return 1;
     }
     NonFatal("Error in saving file contents\n");
     return 0;
 }
 
-/* SaveATextFile (BurgerLib FmFileManager): SaveAFile in text mode. Not linked. */
-Word SaveATextFile(const char *name, const void *data, uint32_t length)
+Word SaveATextFile(const char *FileName, const void *DataPtr, uint32_t Length)
 {
     FILE *file;
     uint32_t written;
     int closed;
 
-    file = FOpenExpandedPath(name, "w");
+    file = OpenAFile(FileName, "w");
     if (file == 0) {
         NonFatal("Can't open the file to save to\n");
         return 0;
     }
-    written = fwrite(data, 1, length, file);
+    written = fwrite(DataPtr, 1, Length, file);
     closed = fclose(file);
-    if (written == length && closed == 0)
+    if (written == Length && closed == 0)
         return 1;
     NonFatal("Error in saving file contents\n");
     return 0;
 }
 
-/* LoadAFile (BurgerLib FmFileManager). STATE: MATCH 100.0%, exe 33 / obj 33,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f24c0
-void *LoadAFile(const char *name, uint32_t *length)
+void *LoadAFile(const char *FileName, uint32_t *Length)
 {
     FILE *fp;
 
-    fp = FOpenExpandedPath(name, "rb");
+    fp = OpenAFile(FileName, "rb");
     if (fp != 0)
-        return LoadAFileFP(fp, length);
-    NonFatal("File %s was not found\n", name);
-    if (length != 0)
-        *length = 0;
+        return LoadAFileFP(fp, Length);
+    NonFatal("File %s was not found\n", FileName);
+    if (Length != 0)
+        *Length = 0;
     return 0;
 }
 
-/* LoadAFileNative (BurgerLib FmFileManager): LoadAFile for a name already expanded. Not linked. */
-void *LoadAFileNative(const char *name, uint32_t *length)
+/* for a name already expanded */
+void *LoadAFileNative(const char *FileName, uint32_t *Length)
 {
     FILE *fp;
 
-    fp = fopen(name, "rb");
+    fp = fopen(FileName, "rb");
     if (fp != 0)
-        return LoadAFileFP(fp, length);
+        return LoadAFileFP(fp, Length);
     NonFatal("File not found\n");
-    if (length != 0)
-        *length = 0;
+    if (Length != 0)
+        *Length = 0;
     return 0;
 }
 
-/* LoadAFileFP (BurgerLib FmFileManager): the whole of an open file in a new pointer; closes
-   it. STATE: MATCH 100.0%, exe 60 / obj 60, byte-identical yes. OPEN: none */
+/* closes the file */
 // FUNCTION: EVNOVA 0x004f2530
 void *LoadAFileFP(FILE *fp, uint32_t *length)
 {
@@ -465,7 +442,9 @@ void *LoadAFileFP(FILE *fp, uint32_t *length)
     size = 0;
     if (fp != 0) {
         size = fgetfilesize(fp);
-        if (size != 0) {
+        if (size == 0) {
+            NonFatal("Empty file\n");
+        } else {
             data = AllocAPointer(size);
             if (data != 0 && fread(data, 1, size, fp) != size) {
                 DeallocAPointer(data);
@@ -473,8 +452,6 @@ void *LoadAFileFP(FILE *fp, uint32_t *length)
                 size = 0;
                 NonFatal("Error in loading file\n");
             }
-        } else {
-            NonFatal("Empty file\n");
         }
         fclose(fp);
     }
@@ -483,38 +460,35 @@ void *LoadAFileFP(FILE *fp, uint32_t *length)
     return data;
 }
 
-/* LoadAFileHandle. STATE: MATCH 100.0%, exe 25 / obj 25, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f25f0
-void *LoadAFileHandle(const char *path)
+void **LoadAFileHandle(const char *FileName)
 {
     FILE *file;
 
-    file = FOpenExpandedPath(path, "rb");
-    if (file == 0) {
-        NonFatal("File %s was not found\n", path);
-        return 0;
-    }
-    return LoadAFileHandleFP(file);
+    file = OpenAFile(FileName, "rb");
+    if (file != 0)
+        return LoadAFileHandleFP(file);
+    NonFatal("File %s was not found\n", FileName);
+    return 0;
 }
 
-/* Read the whole file into a new handle and close it. */
-/* LoadAFileHandleFP. STATE: MATCH 100.0%, exe 62 / obj 62, byte-identical yes. OPEN: none */
+/* closes the file */
 // FUNCTION: EVNOVA 0x004f2650
-void *LoadAFileHandleFP(evn_FILE *file)
+void **LoadAFileHandleFP(evn_FILE *Filefp)
 {
     ULong size;
     ULong got;
-    void *h;
+    void **h;
 
     h = 0;
-    if (file != 0) {
-        size = fgetfilesize(file);
+    if (Filefp != 0) {
+        size = fgetfilesize(Filefp);
         if (size == 0) {
             NonFatal("Empty file\n");
         } else {
             h = AllocAHandle2(size, 0);
             if (h != 0) {
-                got = fread(LockAHandle((Handle)h), 1, size, file);
+                got = fread(LockAHandle((Handle)h), 1, size, Filefp);
                 UnlockAHandle((Handle)h);
                 if (got != size) {
                     DeallocAHandle(h);
@@ -523,15 +497,14 @@ void *LoadAFileHandleFP(evn_FILE *file)
                 }
             }
         }
-        fclose(file);
+        fclose(Filefp);
     }
     return h;
 }
 
-/* FindAVolumeByName (BurgerLib FmFileManager): the drive number carrying ":name:", or -1.
-   STATE: MATCH 100.0%, exe 54 / obj 54, byte-identical yes. OPEN: none */
+/* the drive number carrying ":name:", or -1 */
 // FUNCTION: EVNOVA 0x004f2720
-Word FindAVolumeByName(const char *name)
+Word FindAVolumeByName(const char *VolumeName)
 {
     Word drive;
     int differ;
@@ -543,7 +516,7 @@ Word FindAVolumeByName(const char *name)
     do {
         volume = GetAVolumeName(drive);
         if (volume != 0) {
-            differ = stricmp(volume, name);
+            differ = stricmp(volume, VolumeName);
             DeallocAPointer(volume);
             if (differ == 0) {
                 SetErrBombFlag(oldFlag);
@@ -552,7 +525,7 @@ Word FindAVolumeByName(const char *name)
         }
     } while (++drive < kDriveCount);
     SetErrBombFlag(oldFlag);
-    return kNoVolume;
+    return -1;
 }
 
 #ifdef __cplusplus

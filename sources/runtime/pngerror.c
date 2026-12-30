@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -g -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libpng 1.2.7's one line, compiler and headers (zlib's compiler, built with debug information on, against the 2.4-era MSL). -g moves jump threading and register choice; the 2.4-era math_x87.h makes fabs an asm inline; build 335 has no -proc generic, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* pngerror.c -- libpng 1.2.7 pngerror.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/png.md */
+// COMPILE-WHY: libpng's line
+/* libpng 1.2.7 pngerror.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas
+   Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments
+   and other builds' #if branches removed (functions that the linker drops stay, marked so) */
 
 #define PNG_INTERNAL
 #include "png.h"
@@ -13,8 +15,6 @@ static void
 png_default_warning PNGARG((png_structp png_ptr,
   png_const_charp warning_message));
 
-/* png_error. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536f3f
 void PNGAPI
 png_error(png_structp png_ptr, png_const_charp error_message)
@@ -55,8 +55,6 @@ png_error(png_structp png_ptr, png_const_charp error_message)
    png_default_error(png_ptr, error_message);
 }
 
-/* png_warning. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536efe
 void PNGAPI
 png_warning(png_structp png_ptr, png_const_charp warning_message)
@@ -83,8 +81,6 @@ static PNG_CONST char png_digit[16] = {
    'A', 'B', 'C', 'D', 'E', 'F'
 };
 
-/* png_format_buffer. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536e56
 static void
 png_format_buffer(png_structp png_ptr, png_charp buffer, png_const_charp
@@ -119,8 +115,6 @@ png_format_buffer(png_structp png_ptr, png_charp buffer, png_const_charp
    }
 }
 
-/* png_chunk_error. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536e2a
 void PNGAPI
 png_chunk_error(png_structp png_ptr, png_const_charp error_message)
@@ -130,8 +124,6 @@ png_chunk_error(png_structp png_ptr, png_const_charp error_message)
    png_error(png_ptr, msg);
 }
 
-/* png_chunk_warning. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536dc6
 void PNGAPI
 png_chunk_warning(png_structp png_ptr, png_const_charp warning_message)
@@ -162,8 +154,6 @@ png_default_warning(png_structp png_ptr, png_const_charp warning_message)
       return;
 }
 
-/* png_set_error_fn. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536dac
 void PNGAPI
 png_set_error_fn(png_structp png_ptr, png_voidp error_ptr,
@@ -174,14 +164,14 @@ png_set_error_fn(png_structp png_ptr, png_voidp error_ptr,
    png_ptr->warning_fn = warning_fn;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_voidp PNGAPI
 png_get_error_ptr(png_structp png_ptr)
 {
    return ((png_voidp)png_ptr->error_ptr);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_strip_error_numbers(png_structp png_ptr, png_uint_32 strip_mode)
 {

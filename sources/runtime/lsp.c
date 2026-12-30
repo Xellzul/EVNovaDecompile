@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; dropping -inline auto loses a MATCH here; inlined: cheby); Research/notes/burgervorbis.md
-/* lsp.c -- libvorbis 1.0rc3 lib/lsp.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. Stock in BurgerLib's copy; altered: comments, the FLOAT_LOOKUP and INT_LOOKUP branches (#undef'd by the file itself) and with them lookup.h removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/lsp.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   Stock in BurgerLib's copy; altered: comments, the FLOAT_LOOKUP and INT_LOOKUP branches (#undef'd by the
+   file itself) and with them lookup.h removed */
 
 #include <math.h>
 #include <string.h>
@@ -13,21 +15,19 @@
 #undef   FLOAT_LOOKUP
 #undef    INT_LOOKUP
 
-/* vorbis_lsp_to_curve. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00567560
 void vorbis_lsp_to_curve(float *curve,int *map,int n,int ln,float *lsp,int m,
 			    float amp,float ampoffset){
   int i;
   float wdel=M_PI/ln;
-  for(i=0;i<m;i++)lsp[i]=2.f*cos(lsp[i]);
+  for(i=0;i<m;i++)lsp[i]=2.f*(float)cos(lsp[i]);
 
   i=0;
   while(i<n){
     int j,k=map[i];
     float p=.5f;
     float q=.5f;
-    float w=2.f*cos(wdel*k);
+    float w=2.f*(float)cos(wdel*k);
     for(j=1;j<m;j+=2){
       q *= w-lsp[j-1];
       p *= w-lsp[j];
@@ -41,7 +41,7 @@ void vorbis_lsp_to_curve(float *curve,int *map,int n,int ln,float *lsp,int m,
       q*=q*(2.f+w);
     }
 
-    q=fromdB(amp/sqrt(p+q)-ampoffset);
+    q=fromdB(amp/(float)sqrt(p+q)-ampoffset);
 
     curve[i]*=q;
     while(map[++i]==k)curve[i]*=q;
@@ -60,8 +60,7 @@ static void cheby(float *g, int ord) {
   }
 }
 
-/* comp (qsort comparator). STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
+/* qsort comparator */
 // FUNCTION: EVNOVA 0x00567870
 static int comp(const void *a,const void *b){
   if(*(float *)a<*(float *)b)
@@ -71,8 +70,7 @@ static int comp(const void *a,const void *b){
 }
 
 #define EPSILON 10e-7
-/* Laguerre_With_Deflation. STATE: BurgerLib's libvorbis 1.0rc3, the convergence test on a
-   float (MATCH, byte-identical). OPEN: none. */
+/* the convergence test on a float */
 // FUNCTION: EVNOVA 0x005678a0
 static int Laguerre_With_Deflation(float *a,int ord,float *r){
   int i,m;
@@ -122,8 +120,6 @@ static int Laguerre_With_Deflation(float *a,int ord,float *r){
   return(0);
 }
 
-/* Newton_Raphson. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00567d90
 static int Newton_Raphson(float *a,int ord,float *r){
   int i, k, count=0;
@@ -158,8 +154,7 @@ static int Newton_Raphson(float *a,int ord,float *r){
   return(0);
 }
 
-/* vorbis_lpc_to_lsp (cheby inlined). STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
+/* cheby inlined */
 // FUNCTION: EVNOVA 0x00568110
 int vorbis_lpc_to_lsp(float *lpc,float *lsp,int m){
   int order2=(m+1)>>1;

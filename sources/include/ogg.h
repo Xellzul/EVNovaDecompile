@@ -2,9 +2,9 @@
  * libogg 1.0rc3, include/ogg/ogg.h. THE OggVorbis SOURCE CODE IS (C) COPYRIGHT 1994-2001 by
  * the XIPHOPHORUS Company http://www.xiph.org/
  *
- * This copy was altered for the EV Nova decompilation: it is BurgerLib's (Research/notes/
- * burgervorbis.md: oggpack_buffer reordered and unsigned, bit counts unsigned), and comments
- * and the #if branches the build does not take were removed.
+ * This copy was altered for the EV Nova decompilation: it is BurgerLib's
+ * (oggpack_buffer reordered and unsigned, bit counts unsigned), comments
+ * and other builds' #if branches were removed.
  * libogg's COPYING follows unaltered.
  *
  * Copyright (c) 2001, Xiphophorus
@@ -44,6 +44,8 @@ extern "C" {
 #endif
 
 #include "os_types.h"
+
+#pragma pack(push, 4)                             /* libogg's own alignment, whatever the library that includes it has */
 
 typedef struct {
   unsigned char *ptr;
@@ -164,6 +166,8 @@ extern int32_t     ogg_page_pageno(ogg_page *og);
 extern int      ogg_page_packets(ogg_page *og);
 
 extern void     ogg_packet_clear(ogg_packet *op);
+
+#pragma pack(pop)
 
 #ifdef __cplusplus
 }

@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdmaster.c -- IJG libjpeg 6b jdmaster.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdmaster.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h;
+   altered: comments and other builds' #if branches removed (functions that the linker drops stay,
+   marked so) */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -20,8 +22,6 @@ typedef struct {
 
 typedef my_decomp_master * my_master_ptr;
 
-/* use_merged_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054f50c
 LOCAL(boolean)
 use_merged_upsample (j_decompress_ptr cinfo)
@@ -51,8 +51,6 @@ use_merged_upsample (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* jpeg_calc_output_dimensions. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054f31c
 GLOBAL(void)
 jpeg_calc_output_dimensions (j_decompress_ptr cinfo)
@@ -143,8 +141,6 @@ jpeg_calc_output_dimensions (j_decompress_ptr cinfo)
     cinfo->rec_outbuf_height = 1;
 }
 
-/* prepare_range_limit_table. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054f289
 LOCAL(void)
 prepare_range_limit_table (j_decompress_ptr cinfo)
@@ -174,8 +170,6 @@ prepare_range_limit_table (j_decompress_ptr cinfo)
 	  cinfo->sample_range_limit, CENTERJSAMPLE * SIZEOF(JSAMPLE));
 }
 
-/* master_selection. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054f083
 LOCAL(void)
 master_selection (j_decompress_ptr cinfo)
@@ -284,8 +278,6 @@ master_selection (j_decompress_ptr cinfo)
   }
 }
 
-/* prepare_for_output_pass. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054ef35
 METHODDEF(void)
 prepare_for_output_pass (j_decompress_ptr cinfo)
@@ -335,8 +327,6 @@ prepare_for_output_pass (j_decompress_ptr cinfo)
   }
 }
 
-/* finish_output_pass. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054ef12
 METHODDEF(void)
 finish_output_pass (j_decompress_ptr cinfo)
@@ -348,7 +338,7 @@ finish_output_pass (j_decompress_ptr cinfo)
   master->pass_number++;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(void)
 jpeg_new_colormap (j_decompress_ptr cinfo)
 {
@@ -368,8 +358,6 @@ jpeg_new_colormap (j_decompress_ptr cinfo)
     ERREXIT(cinfo, JERR_MODE_CHANGE);
 }
 
-/* jinit_master_decompress. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054eedd
 GLOBAL(void)
 jinit_master_decompress (j_decompress_ptr cinfo)

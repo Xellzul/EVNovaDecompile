@@ -1,4 +1,4 @@
-/* atnettcpdatagram.c -- 1.0.10: TCP/IP without Open Transport: UDP on the MacTCP driver. Notes: Research/notes/maclibs.md */
+/* MacTCP: UDP */
 #include <Devices.h>
 #include <MacTCP.h>
 
@@ -7,46 +7,29 @@
 #include "ambrosia.h"
 #include "burgerplat.h"
 #include "atnetmac.h"
+#include "atfilestr.h"
 
 #if !TARGET_API_MAC_CARBON
 
-/* a socket on MacTCP's UDP: the stream's own buffer, one write and one read in flight */
-#define kEventNeedBuffers   14
-#define kUdpBytes           0x1e8
-#define kUdpBuffer          0x4000
-#define kFlagSocket         0
-#define kFlagPosted         2
-#define kFlagUdpBusy        6
-#define kFlagHasBuffer      4
-#define kFlagResetOption    16
-#define kStateClosing       7
-#define kNoMoreStreams      -23017
-#define kPortInUse          -7103
-#define kOptionReportReset  0x6000
-#define kOptionNoAddress    0x6001
-#define kOptionTtl          0x16000
-#define kUnsupported        -7003
-#define kEventSent          10
-#define kEventReceived      12
-#define kNoNode             -7100
-#define kOpenFailed2        -7102
+#define kUdpBuffer          16384
+#define kFlagReportReset    16
 
+/* a socket on MacTCP's UDP: the stream's own buffer, one write and one read in flight */
 typedef struct UDPMacTCP {
     struct UDPMacTCP *next;
     unsigned short kind;
     unsigned short stack;
     unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
+    LockData lock;
     NetProc proc;
-    void *ref;
+    void *refcon;
     ULong flags;
     MutexList *sentList;
     MutexList *freeList;
     MutexList *recvList;
-    MutexList *recvList2;
+    MutexList *expeditedList;
     NetAddress local;
-    int32_t unk13c;
+    int32_t unk13c; /* stand-in: only cleared */
     StreamPtr stream;
     Ptr buffer;
     UDPiopb sendPb;
@@ -61,70 +44,66 @@ typedef struct UDPMacTCP {
 
 void DatagramPostMacTCP(UDPMacTCP *s);
 void DatagramReceiveMacTCP(UDPMacTCP *s);
-static inline void MoveBytes(void *dst, const void *src, ULong n)
-{
-    if (n != 0)
-        BlockMoveData(src, dst, n);
-}
-
 static void DatagramDoneMacTCP(UDPiopb *pb);
-static pascal void DatagramNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData, struct ICMPReport *report);
-static RoutineDescriptor sDatagramDoneDesc = BUILD_ROUTINE_DESCRIPTOR(kCStackBased | STACK_ROUTINE_PARAMETER(1, kFourByteCode), DatagramDoneMacTCP);
+static pascal void DatagramNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData,
+                                        struct ICMPReport *report);
+static RoutineDescriptor sDatagramDoneDesc =
+    BUILD_ROUTINE_DESCRIPTOR(uppUDPIOCompletionProcInfo, DatagramDoneMacTCP);
 static UniversalProcPtr sDatagramDone = &sDatagramDoneDesc;
-static RoutineDescriptor sDatagramNotifyDesc = BUILD_ROUTINE_DESCRIPTOR(kPascalStackBased | STACK_ROUTINE_PARAMETER(1, kFourByteCode) | STACK_ROUTINE_PARAMETER(2, kTwoByteCode) | STACK_ROUTINE_PARAMETER(3, kFourByteCode) | STACK_ROUTINE_PARAMETER(4, kFourByteCode), DatagramNotifyMacTCP);
+static RoutineDescriptor sDatagramNotifyDesc =
+    BUILD_ROUTINE_DESCRIPTOR(uppUDPNotifyProcInfo, DatagramNotifyMacTCP);
 static UniversalProcPtr sDatagramNotify = &sDatagramNotifyDesc;
 
-NetSocket *DatagramCreateMacTCP(NetStackID stack, void *ref, NetProc proc, MutexList *sentList, MutexList *freeList, MutexList *recvList, MutexList *recvList2)
+NetSocket *_DatagramCreateMacTCP(NetStackID stack, void *refcon, NetProc proc, MutexList *sentList,
+                                 MutexList *freeList, MutexList *recvList, MutexList *expeditedList)
 {
     UDPMacTCP *s;
 
-    s = MemoryAllocate(kUdpBytes);
+    s = MemoryAllocate(sizeof(UDPMacTCP));
     if (s == 0)
         goto done;
-    MemoryClear(s, kUdpBytes);
-    s->kind = 2;
-    s->stack = 0;
-    s->state = 0;
+    MemoryClear(s, sizeof(UDPMacTCP));
+    s->kind = kListDatagram;
+    s->stack = kStackInet;
+    s->state = kStateClosed;
     s->proc = proc;
-    s->ref = ref;
+    s->refcon = refcon;
     s->flags = 0;
     s->freeList = freeList;
     s->sentList = sentList;
     s->recvList = recvList;
-    s->recvList2 = recvList2;
+    s->expeditedList = expeditedList;
     s->unk13c = 0;
     if (CriticalCreate(s->lock) != 0)
         goto done;
-    _EndpointRegister((NetSocket *)s, 2);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventCreated);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    _EndpointRegister((NetSocket *)s, kListDatagram);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventCreated);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 done:
     return (NetSocket *)s;
 }
 
-void DatagramTickleMacTCP(NetSocket *ref)
+void _DatagramTickleMacTCP(NetSocket *ref)
 {
     UDPMacTCP *s;
-    int32_t state;
 
     s = (UDPMacTCP *)ref;
-    state = s->state;
-    if (state != 0)
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventConnected);
-    if (!QueueIsEmpty(s->freeList) && AtomicMaskClear(&s->flags, kFlagHasBuffer))
+    if (s->state != kStateClosed)
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventTickle);
+    if (!QueueIsEmpty(s->freeList) && AtomicMaskClear(&s->flags, kFlagNoBuffer))
         DatagramReceiveMacTCP(s);
 }
 
-void DatagramDisposeMacTCP(UDPMacTCP *s)
+void _DatagramDisposeMacTCP(UDPMacTCP *s)
 {
     DatagramClose(s, 0);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventDisposed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventDisposed);
     CriticalDispose(s->lock);
-    _EndpointUnregister((NetSocket *)s, 2);
+    _EndpointUnregister((NetSocket *)s, kListDatagram);
     MemoryDeallocate(s);
 }
 
-int32_t DatagramControlMacTCP(UDPMacTCP *s, void *out, ULong option, ULong value)
+int32_t _DatagramControlMacTCP(UDPMacTCP *s, void *out, ULong option, ULong value)
 {
     int32_t err;
 
@@ -132,27 +111,26 @@ int32_t DatagramControlMacTCP(UDPMacTCP *s, void *out, ULong option, ULong value
     switch (option) {
     case kOptionReportReset:
         if ((value & 1) != 0)
-            AtomicMaskApply(&s->flags, kFlagResetOption);
+            AtomicMaskApply(&s->flags, kFlagReportReset);
         else
-            AtomicMaskClear(&s->flags, kFlagResetOption);
+            AtomicMaskClear(&s->flags, kFlagReportReset);
         break;
-    case kOptionNoAddress:
+    case kOptionNetMask:
         AddressComposeTCPIP(out, 0, s->mask);
         break;
     case kOptionTtl:
-        err = kUnsupported;
-        break;
+        THROW(kATErrUnsupported);
     default:
-        err = kUnsupported;
-        break;
+        THROW(kATErrUnsupported);
     }
+done:
     return err;
 }
 
-int32_t DatagramOpenMacTCP(void *ref, NetAddress *address)
+int32_t _DatagramOpenMacTCP(void *ref, NetAddress *address)
 {
     UDPMacTCP *s;
-    int32_t err, e;
+    int32_t err;
     unsigned short port;
     ULong ip;
     GetAddrParamBlock addr;
@@ -162,19 +140,12 @@ int32_t DatagramOpenMacTCP(void *ref, NetAddress *address)
     ip = 0;
     port = 0;
     s->sendBytes = 0;
-    e = QueueCreate(&s->sendQueue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    AtomicMaskClear(&s->flags, kFlagHasBuffer);
-    AtomicMaskClear(&s->flags, kFlagPosted);
+    THROW_ERR(QueueCreate(&s->sendQueue));
+    AtomicMaskClear(&s->flags, kFlagNoBuffer);
+    AtomicMaskClear(&s->flags, kFlagData);
     if (address != 0)
         AddressDecomposeTCPIP(address, &port, &ip);
-    if ((s->buffer = MemoryAllocate(kUdpBuffer)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
+    THROW_IF((s->buffer = MemoryAllocate(kUdpBuffer)) == 0, kATErrNoMemory);
     pb.ioCompletion = 0;
     pb.ioResult = 0;
     pb.ioCRefNum = gMacTCPRefNum;
@@ -186,14 +157,9 @@ int32_t DatagramOpenMacTCP(void *ref, NetAddress *address)
     pb.csParam.create.localPort = port;
     pb.csParam.create.userDataPtr = (Ptr)s;
     err = PBControlSync((ParmBlkPtr)&pb);
-    if (err == kNoMoreStreams && err != 0) {
-        err = kPortInUse;
-        goto done;
-    }
-    if (err != 0) {
-        err = kOpenFailed2;
-        goto done;
-    }
+    if (err == duplicateSocket)
+        THROW_ERR_AS(err, kNetErrBindFailed);
+    THROW_ERR_AS(err, kNetErrOpenFailed);
     AtomicMaskApply(&s->flags, kFlagSocket);
     s->stream = pb.udpStream;
     s->state = kStateOpen;
@@ -205,15 +171,12 @@ int32_t DatagramOpenMacTCP(void *ref, NetAddress *address)
         addr.csCode = ipctlGetAddr;
         addr.ourAddress = 0;
         addr.ourNetMask = 0;
-        if (PBControlSync((ParmBlkPtr)&addr) != 0) {
-            err = kNoNode;
-            goto done;
-        }
+        THROW_ERR_AS(PBControlSync((ParmBlkPtr)&addr), kNetErrUnexpected);
     } else {
         addr.ourAddress = 0;
     }
     AddressComposeTCPIP(&s->local, pb.csParam.create.localPort, addr.ourAddress);
-    s->mask = addr.ourNetMask;
+    s->mask = addr.ourNetMask; /* BUG: the mask is unset when ip is 0 */
     if (address != 0)
         AddressDuplicate(address, &s->local);
 done:
@@ -222,24 +185,24 @@ done:
     return err;
 }
 
-int32_t DatagramSendMacTCP(void *ref, NetPacket *packet)
+int32_t _DatagramSendMacTCP(void *ref, NetPacket *packet)
 {
     UDPMacTCP *s;
 
     s = ref;
-    AddressToNetworkStack(&packet->from);
+    ASSERT(AddressToNetworkStack(&packet->address) == kStackInet);
     QueueInsert(&s->sendQueue, &packet->link);
     AtomicIncrement(&s->sendBytes, packet->length);
     DatagramPostMacTCP(s);
     return 0;
 }
 
-void DatagramCloseMacTCP(UDPMacTCP *s, int32_t graceful)
+void _DatagramCloseMacTCP(UDPMacTCP *s, unsigned char graceful)
 {
     UDPiopb pb;
 
-    SystemCheckCallback();
-    if ((unsigned char)graceful != 0 && (int32_t)s->state != 0 && s->stream != 0) {
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
+    if (graceful && s->state != kStateClosed && s->stream != 0) {
         s->state = kStateClosing;
         while (s->sending != 0 || !QueueIsEmpty(&s->sendQueue))
             SystemIdle();
@@ -262,37 +225,36 @@ void DatagramCloseMacTCP(UDPMacTCP *s, int32_t graceful)
         s->buffer = 0;
     }
     s->mask = 0;
-    s->state = 0;
-    AtomicMaskClear(&s->flags, kFlagHasBuffer);
-    AtomicMaskClear(&s->flags, kFlagPosted);
+    s->state = kStateClosed;
+    AtomicMaskClear(&s->flags, kFlagNoBuffer);
+    AtomicMaskClear(&s->flags, kFlagData);
     AtomicMaskClear(&s->flags, kFlagSocket);
     QueueTransfer(s->freeList, &s->sendQueue);
     QueueDispose(&s->sendQueue);
     s->sendBytes = 0;
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 }
 
-int32_t DatagramGetAddressMacTCP(void *ref, NetAddress *out)
+int32_t _DatagramGetAddressMacTCP(void *ref, NetAddress *out)
 {
     AddressDuplicate(out, &((UDPMacTCP *)ref)->local);
     return 0;
 }
 
-
 void DatagramPostMacTCP(UDPMacTCP *s)
 {
-    char token[16];
+    LockData token;
     unsigned short port;
     ULong ip;
     unsigned char post;
 
     post = 0;
     AtomicEnterCritical(token);
-    if (s->sending == 0 && (s->sending = (NetPacket *)NetworkQueuePoll(&s->sendQueue)) != 0)
+    if (s->sending == 0 && (s->sending = NetworkQueuePoll(&s->sendQueue)) != 0)
         post = 1;
     AtomicLeaveCritical(token);
     if (post) {
-        AddressDecomposeTCPIP(&s->sending->from, &port, &ip);
+        AddressDecomposeTCPIP(&s->sending->address, &port, &ip);
         s->wds[0].length = s->sending->length;
         s->wds[0].ptr = s->sending->data;
         s->wds[1].length = 0;
@@ -318,18 +280,17 @@ void DatagramReceiveMacTCP(UDPMacTCP *s)
 {
     int32_t err;
     NetPacket *packet;
-    int32_t e;
 
     err = 0;
-    if (AtomicMaskTest(&s->flags, kFlagPosted) && !AtomicMaskApply(&s->flags, kFlagUdpBusy)) {
-        packet = (NetPacket *)NetworkQueuePoll(s->freeList);
-        if (packet == 0 && !AtomicMaskApply(&s->flags, kFlagHasBuffer)) {
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventNeedBuffers);
-            packet = (NetPacket *)NetworkQueuePoll(s->freeList);
+    if (AtomicMaskTest(&s->flags, kFlagData) && !AtomicMaskApply(&s->flags, kFlagBusy)) {
+        packet = NetworkQueuePoll(s->freeList);
+        if (packet == 0 && !AtomicMaskApply(&s->flags, kFlagNoBuffer)) {
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventNeedBuffers);
+            packet = NetworkQueuePoll(s->freeList);
         }
         s->receiving = packet;
         if (packet != 0) {
-            AtomicMaskClear(&s->flags, kFlagPosted);
+            AtomicMaskClear(&s->flags, kFlagData);
             s->recvPb.ioCompletion = sDatagramDone;
             s->recvPb.ioResult = 0;
             s->recvPb.ioCRefNum = gMacTCPRefNum;
@@ -344,13 +305,11 @@ void DatagramReceiveMacTCP(UDPMacTCP *s)
             s->recvPb.csParam.receive.userDataPtr = (Ptr)s;
             s->recvPb.csParam.receive.destHost = 0;
             s->recvPb.csParam.receive.destPort = 0;
-            e = PBControlAsync((ParmBlkPtr)&s->recvPb);
-            if (e != 0)
-                err = e;
+            TRACE_ERR(PBControlAsync((ParmBlkPtr)&s->recvPb));
         }
         if (packet == 0 || err != 0) {
-            AtomicMaskClear(&s->flags, kFlagUdpBusy);
-            DatagramReceiveMacTCP(s);
+            AtomicMaskClear(&s->flags, kFlagBusy);
+            DatagramReceiveMacTCP(s); /* BUG: no end while there is no buffer */
         }
     }
 }
@@ -367,7 +326,7 @@ static void DatagramDoneMacTCP(UDPiopb *pb)
         QueueInsert(s->sentList, &s->sending->link);
         s->sending = 0;
         DatagramPostMacTCP(s);
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventSent);
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventSent);
         SystemLeaveCallback(1);
         break;
     case UDPRead:
@@ -376,12 +335,13 @@ static void DatagramDoneMacTCP(UDPiopb *pb)
         if ((s->receiving->length = s->recvPb.csParam.receive.rcvBuffLen) != 0) {
             if (s->receiving->length > s->receiving->capacity)
                 s->receiving->length = s->receiving->capacity;
-            MoveBytes(s->receiving->data, s->recvPb.csParam.receive.rcvBuff, s->receiving->length);
+            MemoryCopy(s->receiving->data, s->recvPb.csParam.receive.rcvBuff, s->receiving->length);
         }
-        AddressComposeTCPIP(&s->receiving->from, s->recvPb.csParam.receive.remotePort, s->recvPb.csParam.receive.remoteHost);
+        AddressComposeTCPIP(&s->receiving->address, s->recvPb.csParam.receive.remotePort,
+                            s->recvPb.csParam.receive.remoteHost);
         QueueInsert(s->recvList, &s->receiving->link);
         s->receiving = 0;
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventReceived);
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventReceived);
         s->recvPb.csCode = UDPBfrReturn;
         PBControlAsync((ParmBlkPtr)&s->recvPb);
         SystemLeaveCallback(1);
@@ -389,14 +349,15 @@ static void DatagramDoneMacTCP(UDPiopb *pb)
     case UDPBfrReturn:
         s = (UDPMacTCP *)pb->csParam.receive.userDataPtr;
         SystemEnterCallback(1);
-        AtomicMaskClear(&s->flags, kFlagUdpBusy);
+        AtomicMaskClear(&s->flags, kFlagBusy);
         DatagramReceiveMacTCP(s);
         SystemLeaveCallback(1);
         break;
     }
 }
 
-static pascal void DatagramNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData, struct ICMPReport *report)
+static pascal void DatagramNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData,
+                                        struct ICMPReport *report)
 {
     UDPMacTCP *s;
 
@@ -404,12 +365,11 @@ static pascal void DatagramNotifyMacTCP(StreamPtr stream, unsigned short event, 
     SystemEnterCallback(1);
     switch (event) {
     case UDPDataArrival:
-        AtomicMaskApply(&s->flags, kFlagPosted);
+        AtomicMaskApply(&s->flags, kFlagData);
         DatagramReceiveMacTCP(s);
         break;
     }
     SystemLeaveCallback(1);
 }
-
 
 #endif

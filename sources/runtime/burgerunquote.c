@@ -1,11 +1,11 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgerunquote.c -- BurgerLib StStringManager: trimming, extensions, the quoted-value reader, number formatting, string copies. Notes: Research/notes/burgerunquote.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib StStringManager */
 
 #include "burgertypes.h"
 #include "burger.h"
 
-/* The member's one byte of .bss; no live code reads it. */
+#ifdef __cplusplus
 namespace Burger {
 class Str {
 public:
@@ -14,19 +14,24 @@ public:
 }
 
 const char Burger::Str::Empty[1];
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* StripLeadingAndTrailingWhiteSpace (BurgerLib StStringManager): spaces and tabs off both
-   ends, in place. STATE: MATCH 100%, exe 34 / obj 34, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004fbec0
 void StripLeadingAndTrailingWhiteSpace(char *text)
 {
+#if NOVA_VER <= 10006
+    char c;
+    char *out;
+    char *end;
+#else
     char *end;
     Word c;
     char *out;
+#endif
 
     end = text;
     c = (Word8)*text++;
@@ -47,10 +52,29 @@ void StripLeadingAndTrailingWhiteSpace(char *text)
     *end = c;
 }
 
-/* GetFileExtension (BurgerLib StStringManager): past the last '.', or the terminator when
-   there is none. STATE: MATCH 100.0%, exe 17 / obj 17, byte-identical yes. OPEN: none */
+/* past the last '.', or the terminator when there is none */
 // FUNCTION: EVNOVA 0x004fbf20
 char *GetFileExtension(const char *name)
+#if NOVA_VER <= 10006
+{
+    const char *p;
+    char c;
+
+    p = 0;
+    c = *name;
+    if (c != 0) {
+        do {
+            if (c == '.')
+                p = name;
+            ++name;
+            c = *name;
+        } while (c != 0);
+    }
+    if (p == 0)
+        return (char *)name;
+    return (char *)(p + 1);
+}
+#else
 {
     Word c;
     const char *p;
@@ -70,9 +94,9 @@ char *GetFileExtension(const char *name)
     }
     return (char *)name;
 }
+#endif
 
-/* ParseQuotedString. STATE: MATCH 100%, exe 51 / obj 51 instrs, byte-identical yes.
-   OPEN: none */
+#if NOVA_VER > 10006 /* 1.0.6's is in win106/burgernumstr.c */
 // FUNCTION: EVNOVA 0x004fbf50
 char *ParseQuotedString(char *out, int32_t outSize, const char *src)
 {
@@ -85,25 +109,25 @@ char *ParseQuotedString(char *out, int32_t outSize, const char *src)
         if (room != 0)
             --room;
         for (;;) {
-            src = src + 1;
+            ++src;
             c = (unsigned char)*src;
             if (c == '\t') {
                 c = ' ';
             } else if (c == '"') {
-                src = src + 1;
+                ++src;
                 next = (unsigned char)*src;
                 if (next != '"')
                     break;
             } else if (c == 0 || c == '\n') {
                 break;
             } else if (c == '\r') {
-                if (*src == '\n')
-                    src = src + 1;
+                if (*src == '\n') /* BUG: this is the '\r' itself: never true */
+                    ++src;
                 break;
             }
             if (room != 0) {
                 *out = c;
-                out = out + 1;
+                ++out;
                 room = room - 1;
             }
         }
@@ -113,24 +137,16 @@ char *ParseQuotedString(char *out, int32_t outSize, const char *src)
     return (char *)src;
 }
 
-#define kDigitMask     0xff
-#define kSawDigit      0x8000
-#define kMaxDigits     10
-#define kMaxHexDigits  8
-
 static const char NibbleToAsciiUC[16] = {
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
 };
 
-static const ULong kPow10[kMaxDigits] = {
+static const ULong TensTable32[kMaxDigits] = {
     1UL, 10UL, 100UL, 1000UL, 10000UL,
     100000UL, 1000000UL, 10000000UL, 100000000UL, 1000000000UL
 };
-
-/* NumberToAscii (BurgerLib StStringManager). STATE: MATCH 100.0%, exe 46 / obj 46,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004fbfe0
-char *NumberToAscii(char *dst, ULong value, ULong flags)
+char *ToAscii(char *dst, ULong value, ULong flags)
 {
     ULong digits;
     ULong place;
@@ -138,39 +154,37 @@ char *NumberToAscii(char *dst, ULong value, ULong flags)
 
     digits = flags & kDigitMask;
     if (digits != 0 && digits < kMaxDigits)
-        value = value % kPow10[digits];
+        value = value % TensTable32[digits];
     else
         digits = kMaxDigits;
 
     --digits;
     while (digits != 0) {
-        place = kPow10[digits];
+        place = TensTable32[digits];
         digit = '0';
         if (value >= place) {
             flags = flags | kSawDigit;
             do {
                 value = value - place;
-                digit = digit + 1;
+                ++digit;
             } while (value >= place);
         }
         if ((flags & kSawDigit) != 0) {
             *dst = digit;
-            dst = dst + 1;
+            ++dst;
         }
         --digits;
     }
 
     *dst = (value + '0');
-    if ((flags & kNoTerminator) == 0)
+    if ((flags & ASCIINONULL) == 0)
         dst[1] = 0;
     return dst + 1;
 }
 
-/* NumberToAsciiHex (BurgerLib StStringManager; the 2007 archive's Burger::Str::ToAsciiHex):
-   the same flags as NumberToAscii, eight digits at most. STATE: MATCH 100.0%, exe 48 / obj 48,
-   byte-identical yes. OPEN: none */
+/* eight digits at most; the flags are ToAscii's */
 // FUNCTION: EVNOVA 0x004fc080
-char *NumberToAsciiHex(char *dst, ULong value, ULong flags)
+char *ToAsciiHex(char *dst, ULong value, ULong flags)
 {
     ULong digits;
     ULong nibble;
@@ -186,25 +200,25 @@ char *NumberToAsciiHex(char *dst, ULong value, ULong flags)
         if ((flags & kSawDigit) != 0 || nibble != 0) {
             flags = flags | kSawDigit;
             *dst = NibbleToAsciiUC[nibble];
-            dst = dst + 1;
+            ++dst;
         }
         value = value << 4;
     }
 
     *dst = NibbleToAsciiUC[value >> 28];
-    if ((flags & kNoTerminator) == 0)
+    if ((flags & ASCIINONULL) == 0)
         dst[1] = 0;
     return dst + 1;
 }
 
-extern const float XFloat_Inf;
-extern const float XFloat_Nan;
-extern const float XFloat_Min;
-extern const float XFloat_Max;
-extern const double XDouble_Inf;
-extern const double XDouble_Nan;
-extern const double XDouble_Min;
-extern const double XDouble_Max;
+#define Float_Inf  (*(const float *)&XFloat_Inf)
+#define Float_Nan  (*(const float *)&XFloat_Nan)
+#define Float_Min  (*(const float *)&XFloat_Min)
+#define Float_Max  (*(const float *)&XFloat_Max)
+#define Double_Inf (*(const double *)&XDouble_Inf)
+#define Double_Nan (*(const double *)&XDouble_Nan)
+#define Double_Min (*(const double *)&XDouble_Min)
+#define Double_Max (*(const double *)&XDouble_Max)
 
 static const float PowerOf10FltTable[6] = {
     1.0e1f, 1.0e2f, 1.0e4f, 1.0e8f, 1.0e16f, 1.0e32f
@@ -217,7 +231,6 @@ static const double PowerOf10DblTable[9] = {
 #define kFloatDigits   9
 #define kDoubleDigits  18
 
-/* ToFloat and ToDouble (BurgerLib StStringManager's Burger::Str::ToFloat / ToDouble). Not linked. */
 float ToFloat(const char *pInput, const char **pDest)
 {
     float Sign;
@@ -365,13 +378,13 @@ float ToFloat(const char *pInput, const char **pDest)
 
     iExp += uDigits;
     if (iExp > 39)
-        Result = XFloat_Max;
+        Result = Float_Max;
     else if (iExp < -37)
-        Result = XFloat_Min;
+        Result = Float_Min;
     return Result * Sign;
 
 IsNan:
-    Result = XFloat_Nan;
+    Result = Float_Nan;
     if (Sign < 0.0f)
         Result = -Result;
     if (pDest != 0)
@@ -379,7 +392,7 @@ IsNan:
     return Result;
 
 IsInf:
-    Result = XFloat_Inf * Sign;
+    Result = Float_Inf * Sign;
     if (pDest != 0)
         *pDest = pInput + 2;
     return Result;
@@ -416,7 +429,7 @@ double ToDouble(const char *pInput, const char **pDest)
     }
     if (c == 'N' || c == 'n') {
         if ((pInput[0] == 'A' || pInput[0] == 'a') && (pInput[1] == 'N' || pInput[1] == 'n')) {
-            Result = XDouble_Nan;
+            Result = Double_Nan;
             if (Sign < 0.0)
                 Result = -Result;
             if (pDest != 0)
@@ -426,7 +439,7 @@ double ToDouble(const char *pInput, const char **pDest)
     } else if (c == 'I' || c == 'i') {
         /* BUG: "INF" is refused, only the lower-case 'f' is tested */
         if ((pInput[0] == 'N' || pInput[0] == 'n') && pInput[1] == 'f') {
-            Result = XDouble_Inf * Sign;
+            Result = Double_Inf * Sign;
             if (pDest != 0)
                 *pDest = pInput + 2;
             return Result;
@@ -548,33 +561,42 @@ double ToDouble(const char *pInput, const char **pDest)
 
     iExp += uDigits;
     if (iExp > 309)
-        Result = XDouble_Max;
+        Result = Double_Max;
     else if (iExp < -307)
-        Result = XDouble_Min;
+        Result = Double_Min;
     return Result * Sign;
 }
+#endif
 
-#define kPascalMaxLen   0xff
-
-/* StrCopy (BurgerLib StStringManager): a C string copied into a new pointer.
-   STATE: MATCH 100.0%, exe 27 / obj 27, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004fc120
-char *StrCopy(const char *text)
+char *StrCopy(const char *Input)
 {
     Word length;
     char *copy;
 
-    length = strlen(text) + 1;
+#if NOVA_VER <= 10006
+    if (Input != 0) {
+        length = strlen(Input) + 1;
+        copy = (char *)AllocAPointer(length);
+        if (copy != 0) {
+            memcpy(copy, Input, length);
+            return copy;
+        }
+    }
+    return 0;
+#else
+    length = strlen(Input) + 1;
     copy = (char *)AllocAPointer(length);
     if (copy != 0)
-        memcpy(copy, text, length);
+        memcpy(copy, Input, length);
     return copy;
+#endif
 }
 
-/* C string to Pascal string, capped at 255 payload bytes. */
-/* CStr2PStr. STATE: MATCH 100%, exe 27 / obj 27 instrs, byte-identical yes. OPEN: none */
+#if NOVA_VER > 10006 /* 1.0.6's are in win106/clstdlib.c */
+/* cut off at 255 characters */
 // FUNCTION: EVNOVA 0x004fc170
-void CStr2PStr(char *dst, const char *src)
+void CStr2PStr(char *DestPtr, const char *SrcPtr)
 {
     ULong c;
     ULong len;
@@ -582,50 +604,46 @@ void CStr2PStr(char *dst, const char *src)
     char *out;
 
     len = 0;
-    out = dst + 1;
-    c = (unsigned char)*src++;
+    out = DestPtr + 1;
+    c = (unsigned char)*SrcPtr++;
     while (c != 0) {
-        next = (unsigned char)*src++;
+        next = (unsigned char)*SrcPtr++;
         *out++ = c;
         if (++len >= kPascalMaxLen)
             break;
         c = next;
     }
-    dst[0] = len;
+    DestPtr[0] = len;
 }
 
-/* Pascal string to C string: the length byte leads, the terminator is ours. */
-/* PStr2CStr (BurgerLib StStringManager). STATE: MATCH 100.0%, exe 17 / obj 17, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004fc1c0
-void PStr2CStr(char *dst, const unsigned char *src)
+void PStr2CStr(char *DestPtr, const unsigned char *SrcPtr)
 {
     uint32_t len;
 
-    len = *src;
-    src = src + 1;
+    len = *SrcPtr;
+    ++SrcPtr;
     while (len != 0) {
-        *dst = *src;
-        src = src + 1;
-        dst = dst + 1;
+        *DestPtr = *SrcPtr;
+        ++SrcPtr;
+        ++DestPtr;
         --len;
     }
-    *dst = 0;
+    *DestPtr = 0;
 }
+#endif
 
-/* StrCopyHandle (BurgerLib StStringManager): a C string copied into a new handle.
-   STATE: MATCH 100.0%, exe 38 / obj 38, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004fc1f0
-Handle StrCopyHandle(const char *text)
+Handle StrCopyHandle(const char *Input)
 {
     Word length;
     Handle handle;
 
-    if (text != 0) {
-        length = strlen(text) + 1;
+    if (Input != 0) {
+        length = strlen(Input) + 1;
         handle = (Handle)AllocAHandle2(length, 0);
         if (handle != 0) {
-            memcpy(*handle, text, length);
+            memcpy(*handle, Input, length);
             return handle;
         }
     }

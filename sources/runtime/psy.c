@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; dropping -inline auto loses MATCHes here; inlined: min_curve, max_curve, attenuate_curve, interp_curve and couple_point); Research/notes/burgervorbis.md
-/* psy.c -- libvorbis 1.0rc3 lib/psy.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (seed_chase's and _vp_compute_mask's scratch from the heap instead of alloca, FastMemSet); altered: comments and the functions the exe does not link removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/psy.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (seed_chase's and _vp_compute_mask's scratch from the heap,
+   FastMemSet); altered: comments and unlinked functions removed */
 
 #include <stdlib.h>
 #include <math.h>
@@ -18,8 +20,18 @@
 
 #define NEGINF -9999.f
 
-/* _vp_global_free. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
+vorbis_look_psy_global *_vp_global_look(vorbis_info *vi){
+  codec_setup_info *ci=(codec_setup_info *)vi->codec_setup;
+  vorbis_info_psy_global *gi=&ci->psy_g_param;
+  vorbis_look_psy_global *look=(vorbis_look_psy_global *)_ogg_calloc(1,sizeof(*look));
+
+  look->channels=vi->channels;
+
+  look->ampmax=-9999.;
+  look->gi=gi;
+  return(look);
+}
+
 // FUNCTION: EVNOVA 0x005477b0
 void _vp_global_free(vorbis_look_psy_global *look){
   if(look){
@@ -28,8 +40,6 @@ void _vp_global_free(vorbis_look_psy_global *look){
   }
 }
 
-/* _vi_psy_free. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005477f0
 void _vi_psy_free(vorbis_info_psy *i){
   if(i){
@@ -38,8 +48,6 @@ void _vi_psy_free(vorbis_info_psy *i){
   }
 }
 
-/* set_curve. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00547830
 static void set_curve(float *ref,float *c,int n, float crate){
   int i,j=0;
@@ -81,8 +89,6 @@ static void interp_curve(float *c,float *c1,float *c2,float del){
 }
 
 extern int analysis_noisy;
-/* setup_curve. STATE: BurgerLib's libvorbis 1.0rc3, MATCH, byte-identical (1896 B).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00547a10
 static void setup_curve(float **c,
 			int band,
@@ -150,8 +156,6 @@ static void setup_curve(float **c,
   }
 }
 
-/* _vp_psy_init. STATE: BurgerLib's libvorbis 1.0rc3, MATCH, byte-identical (10398 B).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00548180
 void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
 		  vorbis_info_psy_global *gi,int n,int32_t rate){
@@ -442,8 +446,6 @@ void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
   analysis_noisy=1;
 }
 
-/* _vp_psy_clear. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054aa20
 void _vp_psy_clear(vorbis_look_psy *p){
   int i,j;
@@ -466,8 +468,7 @@ void _vp_psy_clear(vorbis_look_psy *p){
   }
 }
 
-/* seed_curve. STATE: BurgerLib's libvorbis 1.0rc3, the choice clamp as two ifs (MATCH,
-   byte-identical). OPEN: none. */
+/* the choice clamp as two ifs */
 // FUNCTION: EVNOVA 0x0054ab20
 static void seed_curve(float *seed,
 		       const float **curves,
@@ -496,8 +497,6 @@ static void seed_curve(float *seed,
   }
 }
 
-/* seed_loop. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054acc0
 static void seed_loop(vorbis_look_psy *p,
 		      const float ***curves,
@@ -532,8 +531,6 @@ static void seed_loop(vorbis_look_psy *p,
   }
 }
 
-/* seed_chase. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054adc0
 static void seed_chase(float *seeds, int linesper, int32_t n){
   int32_t  *posstack=(int32_t *)_ogg_malloc(n*sizeof(*posstack));
@@ -584,8 +581,6 @@ static void seed_chase(float *seeds, int linesper, int32_t n){
   _ogg_free(ampstack);
 }
 
-/* max_seeds. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054af30
 static void max_seeds(vorbis_look_psy *p,
 		      float *seed,
@@ -620,8 +615,6 @@ static void max_seeds(vorbis_look_psy *p,
   }
 }
 
-/* bark_noise_hybridmp. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054b0b0
 static void bark_noise_hybridmp(int n,const int32_t *b,
 				const float *f,
@@ -717,8 +710,6 @@ static void bark_noise_hybridmp(int n,const int32_t *b,
   }
 }
 
-/* _vp_remove_floor. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054b640
 void _vp_remove_floor(vorbis_look_psy *p,
 		      float *mdct,
@@ -733,8 +724,6 @@ void _vp_remove_floor(vorbis_look_psy *p,
       residue[i]=0.f;
 }
 
-/* _vp_compute_mask. STATE: BurgerLib's libvorbis 1.0rc3, MATCH, byte-identical (2014 B).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054b6a0
 void _vp_compute_mask(vorbis_look_psy *p,
 		      float *logfft,
@@ -805,28 +794,39 @@ void _vp_compute_mask(vorbis_look_psy *p,
   _ogg_free(seed);
 }
 
-/* couple_lossless. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
+float _vp_ampmax_decay(float amp,vorbis_dsp_state *vd){
+  vorbis_info *vi=vd->vi;
+  codec_setup_info *ci=(codec_setup_info *)vi->codec_setup;
+  vorbis_info_psy_global *gi=&ci->psy_g_param;
+
+  int n=ci->blocksizes[vd->W]/2;
+  float secs=(float)n/vi->rate;
+
+  amp+=secs*gi->ampmax_att_per_sec;
+  if(amp<-9999)amp=-9999;
+  return(amp);
+}
+
 // FUNCTION: EVNOVA 0x0054be80
 static void couple_lossless(float A, float B,
 			    float granule,float igranule,
 			    float *mag, float *ang,
 			    int flip_p){
 
-  if(fabs(A)>fabs(B)){
-    A=rint(A*igranule)*granule;
-    B=rint(B*igranule)*granule;
+  if((float)fabs(A)>(float)fabs(B)){
+    A=(float)rint(A*igranule)*granule;
+    B=(float)rint(B*igranule)*granule;
 
     *mag=A; *ang=(A>0.f?A-B:B-A);
   }else{
-    A=rint(A*igranule)*granule;
-    B=rint(B*igranule)*granule;
+    A=(float)rint(A*igranule)*granule;
+    B=(float)rint(B*igranule)*granule;
 
     *mag=B; *ang=(B>0.f?A-B:B-A);
   }
 
-  if(flip_p && *ang>fabs(*mag)*1.9999f){
-    *ang= -fabs(*mag)*2.f;
+  if(flip_p && *ang>(float)fabs(*mag)*1.9999f){
+    *ang= -(float)fabs(*mag)*2.f;
     *mag= -*mag;
   }
 }
@@ -839,14 +839,14 @@ static void couple_point(float A, float B, float fA, float fB,
 
   if(fmag!=0.f){
 
-    if(fabs(A)>fabs(B)){
+    if((float)fabs(A)>(float)fabs(B)){
       *mag=A;
     }else{
       *mag=B;
     }
 
     corr=origmag/FAST_HYPOT(fmag*fA,fmag*fB);
-    *mag=rint(*mag*corr*igranule)*granule;
+    *mag=(float)rint(*mag*corr*igranule)*granule;
     *ang=0.f;
 
   }else{
@@ -855,8 +855,7 @@ static void couple_point(float A, float B, float fA, float fB,
   }
 }
 
-/* _vp_quantize_couple (couple_point inlined). STATE: BurgerLib's libvorbis 1.0rc3, MATCH,
-   byte-identical (1184 B). OPEN: none. */
+/* couple_point inlined */
 // FUNCTION: EVNOVA 0x0054c000
 void _vp_quantize_couple(vorbis_look_psy *p,
 			 vorbis_info_mapping0 *vi,
@@ -895,8 +894,8 @@ void _vp_quantize_couple(vorbis_look_psy *p,
 
 	for(;j<part->limit && j<p->n;j++){
 
-	  float ang,mag,fmag=fabs(pcmM[j]);
-	  mag=fabs(pcmA[j]);
+	  float ang,mag,fmag=(float)fabs(pcmM[j]);
+	  mag=(float)fabs(pcmA[j]);
 	  if(fmag<mag)fmag=mag;
 
 	  if(fmag<part->amppost_point){

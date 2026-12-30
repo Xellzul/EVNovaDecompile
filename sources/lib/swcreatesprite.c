@@ -1,12 +1,9 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* swcreatesprite.c -- SWCreateSprite (win 0x004744a0, donor line 56). Notes: Research/notes/swcreatesprite.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 #include "macport.h"
 #include "burger.h"
 #include "spriteworld.h"
 
-
-#ifdef MACBUILD
-/* DebugInteger (mac _DebugInteger, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _DebugInteger i386 0x000a8b30 ppc 0x000b3b20
 void DebugInteger(int32_t n)
 {
@@ -17,35 +14,34 @@ void DebugInteger(int32_t n)
 }
 #endif
 
-/* SWCreateSprite (mac _SWCreateSprite). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004744a0
 // MAC: _SWCreateSprite i386 0x000a8b60 ppc 0x000b3b4c
-short SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrames)
+SW_FUNC OSErr SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrames)
 {
-    short err = 0;
+    OSErr err = noErr;
     SpritePtr tempSpriteP;
     int32_t frameArraySize;
 
-    *newSpriteP = 0;
+    *newSpriteP = NULL;
 
-    tempSpriteP = (spriteStorageP == 0) ? (SpritePtr)AllocAPointer(sizeof(SpriteRec))
+    tempSpriteP = (spriteStorageP == NULL) ? (SpritePtr)AllocAPointer(sizeof(SpriteRec))
                                         : (SpritePtr)spriteStorageP;
 
-    if (tempSpriteP != 0) {
+    if (tempSpriteP != NULL) {
         frameArraySize = (int32_t)maxFrames * sizeof(FramePtr);
 
         tempSpriteP->frameArray = (FramePtr *)AllocAPointerClear(frameArraySize);
 
-        if (tempSpriteP->frameArray != 0) {
-            tempSpriteP->parentSpriteLayerP = 0;
-            tempSpriteP->nextSpriteP = 0;
-            tempSpriteP->prevSpriteP = 0;
+        if (tempSpriteP->frameArray != NULL) {
+            tempSpriteP->parentSpriteLayerP = NULL;
+            tempSpriteP->nextSpriteP = NULL;
+            tempSpriteP->prevSpriteP = NULL;
 
-            tempSpriteP->isVisible = 1;
-            tempSpriteP->needsToBeDrawn = 1;
-            tempSpriteP->needsToBeErased = 0;
-            tempSpriteP->justBecameVisible = 0;
-            tempSpriteP->onTop = 0;
+            tempSpriteP->isVisible = true;
+            tempSpriteP->needsToBeDrawn = true;
+            tempSpriteP->needsToBeErased = false;
+            tempSpriteP->justBecameVisible = false;
+            tempSpriteP->onTop = false;
             tempSpriteP->destFrameRect.left = 0;
             tempSpriteP->destFrameRect.top = 0;
             tempSpriteP->destFrameRect.right = 0;
@@ -65,9 +61,9 @@ short SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrame
             tempSpriteP->destOffscreenRect.top = 0;
             tempSpriteP->destOffscreenRect.right = 0;
             tempSpriteP->destOffscreenRect.bottom = 0;
-            tempSpriteP->oldRectIsVisible = 0;
+            tempSpriteP->oldRectIsVisible = false;
 
-            tempSpriteP->curFrameP = 0;
+            tempSpriteP->curFrameP = NULL;
             tempSpriteP->numFrames = 0;
             tempSpriteP->maxFrames = maxFrames;
             tempSpriteP->frameTimeInterval = -1;
@@ -76,7 +72,7 @@ short SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrame
             tempSpriteP->curFrameIndex = 0;
             tempSpriteP->firstFrameIndex = 0;
             tempSpriteP->lastFrameIndex = 0;
-            tempSpriteP->frameChangeProc = 0;
+            tempSpriteP->frameChangeProc = NULL;
 
             tempSpriteP->moveTimeInterval = 0;
             tempSpriteP->timeOfLastMove = 0;
@@ -87,12 +83,12 @@ short SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrame
             tempSpriteP->moveBoundsRect.right = 0;
             tempSpriteP->moveBoundsRect.bottom = 0;
             tempSpriteP->spriteMoveProc = SWTempSpriteMoveProc;
-            tempSpriteP->realSpriteMoveProc = 0;
+            tempSpriteP->realSpriteMoveProc = NULL;
 
-            tempSpriteP->spriteCollideProc = 0;
+            tempSpriteP->spriteCollideProc = NULL;
 
-            tempSpriteP->sharedPictGWorld = 0;
-            tempSpriteP->sharedMaskGWorld = 0;
+            tempSpriteP->sharedPictGWorld = NULL;
+            tempSpriteP->sharedMaskGWorld = NULL;
             tempSpriteP->spriteRemoval = kSWDontRemoveSprite;
             tempSpriteP->frameAdvanceMode = kSWWrapAroundMode;
 
@@ -104,8 +100,8 @@ short SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrame
             tempSpriteP->colorRGB.blue = 0;
             tempSpriteP->colorValue = 0;
 
-            tempSpriteP->flippedHorizontal = 0;
-            tempSpriteP->flippedVertical = 0;
+            tempSpriteP->flippedHorizontal = false;
+            tempSpriteP->flippedVertical = false;
 
             tempSpriteP->userData = 0;
 
@@ -114,15 +110,15 @@ short SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrame
             tempSpriteP->tintGreen = 0;
             tempSpriteP->tintBlue = 0;
 
-            tempSpriteP->rleDataH = 0;
-            tempSpriteP->collisionsDisabled = 0;
-            tempSpriteP->ownsRLEData = 0;
-            tempSpriteP->isEmptySprite = 0;
-            tempSpriteP->srD3 = 0;
+            tempSpriteP->rleDataH = NULL;
+            tempSpriteP->collisionsDisabled = false;
+            tempSpriteP->ownsRLEData = false;
+            tempSpriteP->isEmptySprite = false;
+            tempSpriteP->splitDeltaRect = false;
 
             *newSpriteP = tempSpriteP;
         } else {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
             err = MemError();
 #else
             err = memFullErr;
@@ -131,7 +127,7 @@ short SWCreateSprite(SpritePtr *newSpriteP, void *spriteStorageP, short maxFrame
             DeallocAPointer(tempSpriteP);
         }
     } else {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         err = MemError();
 #else
         err = memFullErr;

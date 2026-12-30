@@ -1,4 +1,7 @@
-/* BlitPixieMaskTU.c -- the mac 1.1.1 BlitPixieMask.o. Notes: Research/notes/spriteworld-mac.md */
+#if TARGET_CPU_68K
+#include "../spriteworld/blitpixiemask68k.c"
+#else
 #include "../../lib/blitpixiemask.c"
 #include "../../lib/blitpixiepartialmask.c"
+#endif
 #include "../spriteworld/blitpixiemaskcolor.c"

@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgerfilewin.c -- BurgerLib FmWin95Code: directory scans, native paths and volume names. Notes: Research/notes/burgerfilewin.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib FmWin95Code */
 
 #include <stdio.h>
 #include <string.h>
@@ -13,55 +13,92 @@
 extern "C" {
 #endif
 
-/* The Win32 search record BurgerLib keeps as bytes in DirectorySearch_t */
+/* DirectorySearch_t holds the Win32 record as bytes */
 #define FindData(dir) ((WIN32_FIND_DATAA *)(dir)->MyFindT)
 
-#define kFileAttrReadOnly   0x01
-#define kFileAttrHidden     0x02
-#define kFileAttrSystem     0x04
-#define kFileAttrDirectory  0x10
-#define kSearchOpen         1
-#define kSearchStepping     2
-#define kFailCriticalErrors 1
-#define kVolumeNameSize     0x40
-#define kErrorAlreadyExists 183
-#define kVolumeColon        ':'
-#define kPathSeparator      '\\'
-#define kPathBuffer         0x2000
-#define kBackslash          '\\'
-#define kColon              ':'
-#define kLowerA             'a'
-#define kAboveLowerZ        '{'
-#define kUpperMask          0xdf
+#define kSearchOpen               1
+#define kSearchStepping           2
+#define kVolumeNameSize           0x40
+#define kPathBuffer               0x2000
 
-/* DoesFileExistNative (BurgerLib FmWin95Code): 1 for a file, 0 for a directory or nothing.
-   STATE: MATCH 100.0%, exe 10 / obj 10, byte-identical yes. OPEN: none */
-// FUNCTION: EVNOVA 0x004d9150
-Word DoesFileExistNative(const char *name)
+/* 1 and a cleared date when there is no such file */
+Word GetFileModTimeNative(const char *FileName, TimeDate_t *Output)
 {
-    if (GetFileAttributesA(name) & kFileAttrDirectory)
+    FILETIME time;
+    SYSTEMTIME st;
+    HANDLE file;
+
+    file = CreateFileA(FileName, 0, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file != INVALID_HANDLE_VALUE) {
+        GetFileTime(file, 0, 0, &time);
+        CloseHandle(file);
+        FileTimeToLocalFileTime(&time, &time);
+        FileTimeToSystemTime(&time, &st);
+        Output->Milliseconds = st.wMilliseconds;
+        Output->Second = st.wSecond;
+        Output->Minute = st.wMinute;
+        Output->Hour = st.wHour;
+        Output->Day = st.wDay;
+        Output->DayOfWeek = st.wDayOfWeek;
+        Output->Month = st.wMonth;
+        Output->Year = st.wYear;
+        return 0;
+    }
+    FastMemSet(Output, 0, sizeof(TimeDate_t));
+    return 1;
+}
+
+Word GetFileCreateTimeNative(const char *FileName, TimeDate_t *Output)
+{
+    FILETIME time;
+    SYSTEMTIME st;
+    HANDLE file;
+
+    file = CreateFileA(FileName, 0, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file != INVALID_HANDLE_VALUE) {
+        GetFileTime(file, &time, 0, 0);
+        CloseHandle(file);
+        FileTimeToLocalFileTime(&time, &time);
+        FileTimeToSystemTime(&time, &st);
+        Output->Milliseconds = st.wMilliseconds;
+        Output->Second = st.wSecond;
+        Output->Minute = st.wMinute;
+        Output->Hour = st.wHour;
+        Output->Day = st.wDay;
+        Output->DayOfWeek = st.wDayOfWeek;
+        Output->Month = st.wMonth;
+        Output->Year = st.wYear;
+        return 0;
+    }
+    FastMemSet(Output, 0, sizeof(TimeDate_t));
+    return 1;
+}
+
+/* 1 for a file, 0 for a directory or a missing one */
+// FUNCTION: EVNOVA 0x004d9150
+Word DoesFileExistNative(const char *FileName)
+{
+    if (GetFileAttributesA(FileName) & FILE_ATTRIBUTE_DIRECTORY)
         return 0;
     return 1;
 }
 
-/* OpenADirectory (BurgerLib FmWin95Code). STATE: MATCH 100.0%, exe 60 / obj 60,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d9180
-Word OpenADirectory(DirectorySearch_t *dir, const char *name)
+Word OpenADirectory(DirectorySearch_t *Input, const char *Name)
 {
-    char path[kPathBufferSize];
-    char pattern[kPathBufferSize];
+    char path[FULLPATHSIZE];
+    char pattern[FULLPATHSIZE];
     Word length;
 
-    ExpandAPathToBufferNative(path, name);
+    ExpandAPathToBufferNative(path, Name);
     length = strlen(path);
     strcpy(pattern, path);
     if (length != 0 && path[length - 1] != '\\')
         strcat(pattern, "\\");
     strcat(pattern, "*.*");
-    dir->FindHandle = FindFirstFileA(pattern, (WIN32_FIND_DATAA *)dir->MyFindT);
-    if (dir->FindHandle != INVALID_HANDLE_VALUE) {
-        dir->HandleOk = kSearchOpen;
+    Input->FindHandle = FindFirstFileA(pattern, (WIN32_FIND_DATAA *)Input->MyFindT);
+    if (Input->FindHandle != INVALID_HANDLE_VALUE) {
+        Input->HandleOk = kSearchOpen;
         return 0;
     }
     return 1;
@@ -83,69 +120,64 @@ static void ConvertDosDate(TimeDate_t *out, FILETIME *in)
     out->Year = st.wYear;
 }
 
-/* GetADirectoryEntry (BurgerLib FmWin95Code): the next entry, skipping "." and "..";
-   1 at the end. STATE: MATCH 100%, exe 134 / obj 134, byte-identical yes. OPEN: none */
+/* the next entry, skipping "." and ".."; 1 at the end */
 // FUNCTION: EVNOVA 0x004d9280
-Word GetADirectoryEntry(DirectorySearch_t *dir)
+Word GetADirectoryEntry(DirectorySearch_t *Input)
 {
     Word32 flags;
 
     for (;;) {
-        if (dir->HandleOk == kSearchStepping && FindNextFileA(dir->FindHandle, FindData(dir)) == 0)
+        if (Input->HandleOk == kSearchStepping && FindNextFileA(Input->FindHandle, FindData(Input)) == 0)
             return 1;
-        dir->HandleOk = kSearchStepping;
-        strcpy(dir->Name, FindData(dir)->cFileName);
-        flags = FindData(dir)->dwFileAttributes;
-        dir->Dir = 0;
-        dir->Hidden = 0;
-        dir->System = 0;
-        dir->Locked = 0;
-        if (!(flags & kFileAttrDirectory))
+        Input->HandleOk = kSearchStepping;
+        strcpy(Input->Name, FindData(Input)->cFileName);
+        flags = FindData(Input)->dwFileAttributes;
+        Input->Dir = 0;
+        Input->Hidden = 0;
+        Input->System = 0;
+        Input->Locked = 0;
+        if (!(flags & FILE_ATTRIBUTE_DIRECTORY))
             break;
-        dir->Dir = 1;
-        if (strcmp(".", dir->Name) != 0 && strcmp("..", dir->Name) != 0)
+        Input->Dir = 1;
+        if (strcmp(".", Input->Name) != 0 && strcmp("..", Input->Name) != 0)
             break;
     }
-    if (flags & kFileAttrHidden)
-        dir->Hidden = 1;
-    if (flags & kFileAttrSystem)
-        dir->System = 1;
-    if (flags & kFileAttrReadOnly)
-        dir->Locked = 1;
-    ConvertDosDate(&dir->Create, &FindData(dir)->ftCreationTime);
-    ConvertDosDate(&dir->Modify, &FindData(dir)->ftLastWriteTime);
+    if (flags & FILE_ATTRIBUTE_HIDDEN)
+        Input->Hidden = 1;
+    if (flags & FILE_ATTRIBUTE_SYSTEM)
+        Input->System = 1;
+    if (flags & FILE_ATTRIBUTE_READONLY)
+        Input->Locked = 1;
+    ConvertDosDate(&Input->Create, &FindData(Input)->ftCreationTime);
+    ConvertDosDate(&Input->Modify, &FindData(Input)->ftLastWriteTime);
     /* BUG: the size halves are swapped: any file with a non-zero low word reads as 0xffffffff */
-    if (FindData(dir)->nFileSizeLow != 0)
-        dir->FileSize = 0xffffffff;
+    if (FindData(Input)->nFileSizeLow != 0)
+        Input->FileSize = 0xffffffff;
     else
-        dir->FileSize = FindData(dir)->nFileSizeHigh;
+        Input->FileSize = FindData(Input)->nFileSizeHigh;
     return 0;
 }
 
-/* CloseADirectory (BurgerLib FmWin95Code). STATE: MATCH 100.0%, exe 14 / obj 14,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d94b0
-void CloseADirectory(struct DirectorySearch_t *dir)
+void CloseADirectory(struct DirectorySearch_t *Input)
 {
-    if (dir->HandleOk != 0) {
-        FindClose(dir->FindHandle);
-        dir->HandleOk = 0;
-        dir->FindHandle = 0;
+    if (Input->HandleOk != 0) {
+        FindClose(Input->FindHandle);
+        Input->HandleOk = 0;
+        Input->FindHandle = 0;
     }
 }
 
-/* DeleteAFileNative (BurgerLib FmWin95Code): a file, or failing that an empty directory;
-   answers 0 on success. STATE: MATCH 100.0%, exe 20 / obj 20, byte-identical yes. OPEN:
-   none */
+/* an empty directory too; 0 on success */
 // FUNCTION: EVNOVA 0x004d94f0
-Word DeleteAFileNative(const char *name)
+Word DeleteAFileNative(const char *FileName)
 {
-    if (DeleteFileA(name) != 0 || RemoveDirectoryA(name) != 0)
-        return 0;
-    return 1;
+    if (DeleteFileA(FileName) == 0 && RemoveDirectoryA(FileName) == 0)
+        return 1;
+    return 0;
 }
 
-/* BurgerLib's DirCreate, inlined twice below: 0 when the directory is there afterwards. */
+/* 0 when the directory is there afterwards */
 static int32_t DirCreate(const char *path)
 {
     SECURITY_ATTRIBUTES sa;
@@ -153,36 +185,33 @@ static int32_t DirCreate(const char *path)
     sa.nLength = sizeof(sa);
     sa.lpSecurityDescriptor = 0;
     sa.bInheritHandle = 0;
-    if (CreateDirectoryA(path, &sa) != 0 || GetLastError() == kErrorAlreadyExists)
-        return 0;
-    return 1;
+    if (CreateDirectoryA(path, &sa) == 0 && GetLastError() != ERROR_ALREADY_EXISTS)
+        return 1;
+    return 0;
 }
 
-/* Create every directory along a native path; 0 once the last exists. */
-/* CreateDirectoryPathNative (BurgerLib CreateDirectoryPathNative). STATE: MATCH 100%, exe 96 / obj 96
-   instrs, byte-identical yes. OPEN: none */
+/* every directory along the path; 0 once the last exists */
 // FUNCTION: EVNOVA 0x004d9530
-int32_t CreateDirectoryPathNative(char *path)
+Word CreateDirectoryPathNative(char *FileName)
 {
     char *p;
     unsigned char saved;
     int32_t failed;
 
-    if (DirCreate(path) == 0)
+    if (DirCreate(FileName) == 0)
         return 0;
-    if (path[0] != 0) {
-        p = path;
-        if (path[0] != 0 && path[1] == kVolumeColon)
+    if (FileName[0] != 0) {
+        p = FileName;
+        if (FileName[0] != 0 && FileName[1] == ':')
             p = p + 2;
-        if (*p == kPathSeparator)
-            p = p + 1;
+        if (*p == '\\')
+            ++p;
         do {
-            p = (char *)strchr((const char *)p, kPathSeparator);
-            if (p == 0)
-                p = strchr(path, 0);
+            if ((p = strchr(p, '\\')) == 0)
+                p = strchr(FileName, 0);
             saved = *p;
             *p = 0;
-            failed = DirCreate(path);
+            failed = DirCreate(FileName);
             *p = saved;
             ++p;
         } while (saved != 0);
@@ -192,13 +221,11 @@ int32_t CreateDirectoryPathNative(char *path)
     return 1;
 }
 
-/* ExpandAPathToBufferNative (BurgerLib FmWin95Code): ":volume:dir:file" becomes "X:\dir\file"
-   (or "\\volume\dir\file" for a volume no drive carries), ".Dn:" drive n. STATE: MATCH
-   100.0%, exe 116 / obj 116, byte-identical yes. OPEN: none */
+/* ":volume:dir:file" becomes "X:\dir\file", or "\\volume\dir\file" when no drive carries it; ".Dn:" is drive n */
 // FUNCTION: EVNOVA 0x004d9680
-void ExpandAPathToBufferNative(char *out, const char *name)
+void ExpandAPathToBufferNative(char *BufferPtr, const char *FileName)
 {
-    char path[kPathBufferSize];
+    char path[FULLPATHSIZE];
     Word8 c;
     Word8 next;
     Word t;
@@ -206,23 +233,23 @@ void ExpandAPathToBufferNative(char *out, const char *name)
     Word device;
     char *src;
 
-    ExpandAPathToBuffer(path, name);
-    device = kNoVolume;
+    ExpandAPathToBuffer(path, FileName);
+    device = -1;
     src = path;
     if ((Word8)path[0] == ':') {
         index = 0;
         do {
             ++index;
-            c = src[index];
+            c = ((Word8 *)src)[index];
         } while (c != ':' && c != 0);
-        next = src[index + 1];
+        next = ((Word8 *)src)[index + 1];
         src[index] = ':';
         src[index + 1] = 0;
         device = FindAVolumeByName(src);
         src[index] = c;
         src[index + 1] = next;
-        if (device == kNoVolume) {
-            *out++ = '\\';
+        if (device == -1) {
+            *BufferPtr++ = '\\';
         } else {
             src += index;
             if (c != 0)
@@ -236,14 +263,14 @@ void ExpandAPathToBufferNative(char *out, const char *name)
             index = 2;
             device = 0;
             for (;;) {
-                t = (Word8)src[index];
+                t = ((Word8 *)src)[index];
                 if (t == ':') {
                     ++index;
                     break;
                 }
                 if (t < '0' || t >= '9' + 1) {
                     index = 0;
-                    device = kNoVolume;
+                    device = -1;
                     break;
                 }
                 ++index;
@@ -252,30 +279,36 @@ void ExpandAPathToBufferNative(char *out, const char *name)
             src += index;
         }
     }
-    if (device != kNoVolume) {
-        out[0] = (device + 'A');
-        out[1] = ':';
-        out[2] = '\\';
-        out += 3;
+    if (device != -1) {
+        BufferPtr[0] = (device + 'A');
+        BufferPtr[1] = ':';
+        BufferPtr[2] = '\\';
+        BufferPtr += 3;
     }
     if (*src != 0) {
         do {
             c = *src++;
             if (c == ':')
                 c = '\\';
-            *out++ = c;
+            *BufferPtr++ = c;
         } while (c != 0);
-        out -= 2;
-        if ((Word8)*out != '\\')
-            ++out;
+        BufferPtr -= 2;
+        if ((Word8)*BufferPtr != '\\')
+            ++BufferPtr;
     }
-    *out = 0;
+    *BufferPtr = 0;
 }
 
-/* GetAVolumeName (BurgerLib FmWin95Code): ":label:" of drive driveNum in a new pointer, or 0.
-   STATE: MATCH 100.0%, exe 68 / obj 68, byte-identical yes. OPEN: none */
+Word ChangeADirectory(const char *DirName)
+{
+    if (SetCurrentDirectoryA(DirName))
+        return 0;
+    return -1;
+}
+
+/* ":label:" of the drive in a new pointer, or 0 */
 // FUNCTION: EVNOVA 0x004d9820
-char *GetAVolumeName(Word driveNum)
+char *GetAVolumeName(Word DriveNum)
 {
     char label[kVolumeNameSize];
     char root[8];
@@ -283,11 +316,11 @@ char *GetAVolumeName(Word driveNum)
     Word oldMode;
     Word length;
 
-    root[0] = driveNum + 'A';
+    root[0] = DriveNum + 'A';
     root[1] = ':';
     root[2] = '\\';
     root[3] = 0;
-    oldMode = SetErrorMode(kFailCriticalErrors);
+    oldMode = SetErrorMode(SEM_FAILCRITICALERRORS);
     result = 0;
     if (GetVolumeInformationA(root, label, sizeof(label), 0, 0, 0, 0, 0) != 0) {
         length = strlen(label);
@@ -305,8 +338,7 @@ char *GetAVolumeName(Word driveNum)
     return result;
 }
 
-/* The length of an open file, its position left where it was. */
-/* fgetfilesize. STATE: MATCH 100%, exe 29 / obj 29 instrs, byte-identical yes. OPEN: none */
+/* leaves the file position where it was */
 // FUNCTION: EVNOVA 0x004d9920
 ULong fgetfilesize(FILE *fp)
 {
@@ -320,19 +352,14 @@ ULong fgetfilesize(FILE *fp)
     return length;
 }
 
-/* BurgerLib publishes PREFIXBOOT 32, PREFIXPREFS 33 and PREFIXSYSTEM 34, which are
-   this file's 0x20, 0x21 and 0x22. */
+extern char *getenv(const char *name);
 
-extern char *getenv(const char *name);           /* 0x00508e00, MSL */
-
-#define kDirBuffer      0x104
 #define kVolumeNameLen  3
 
-/* SetDefaultPrefixs. STATE: MATCH 100%, exe 97 / obj 97 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d9990
 void SetDefaultPrefixs(void)
 {
-    char dir[kDirBuffer];
+    char dir[MAX_PATH];
     char *path;
     char *env;
 
@@ -349,7 +376,7 @@ void SetDefaultPrefixs(void)
         PopAPrefix(kPrefixApp);
     }
 
-    GetSystemDirectoryA(dir, kDirBuffer);
+    GetSystemDirectoryA(dir, MAX_PATH);
     path = ConvertNativePathToPath(dir);
     if (path != 0) {
         SetAPrefix(PREFIXSYSTEM, path);
@@ -362,7 +389,7 @@ void SetDefaultPrefixs(void)
     if (env != 0) {
         path = ConvertNativePathToPath(env);
     } else {
-        GetWindowsDirectoryA(dir, kDirBuffer);
+        GetWindowsDirectoryA(dir, MAX_PATH);
         path = ConvertNativePathToPath(dir);
     }
     if (path != 0) {
@@ -371,10 +398,8 @@ void SetDefaultPrefixs(void)
     }
 }
 
-/* ConvertNativePathToPath (BurgerLib ConvertNativePathToPath). STATE: MATCH 100%, exe 95 / obj 95
-   instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d9b10
-char *ConvertNativePathToPath(const char *path)
+char *ConvertNativePathToPath(const char *FileName)
 {
     char full[kPathBuffer];
     char out[kPathBuffer];
@@ -387,35 +412,35 @@ char *ConvertNativePathToPath(const char *path)
 
     dst = out;
     src = full;
-    if (*path == 0)
-        path = ".";
-    GetFullPathNameA(path, kPathBuffer, src, &filePart);
-    if (src[0] == kBackslash && src[1] == kBackslash) {
-        *dst++ = kColon;
+    if (*FileName == 0)
+        FileName = ".";
+    GetFullPathNameA(FileName, kPathBuffer, src, &filePart);
+    if (src[0] == '\\' && src[1] == '\\') {
+        *dst++ = ':';
         src += 2;
     } else {
         c = src[0];
-        if (c >= kLowerA && c < kAboveLowerZ)
-            c &= kUpperMask;
+        if (c >= 'a' && c < 'z' + 1)
+            c &= 0xdf;
         src += 3;
         dst[0] = '.';
         dst[1] = 'D';
-        NumberToAscii(dst + 2, c - 'A', 0);
+        ToAscii(dst + 2, c - 'A', 0);
         dst += strlen(dst);
-        *dst++ = kColon;
+        *dst++ = ':';
     }
     c = *src;
     while (c != 0) {
-        if (c == kBackslash)
-            c = kColon;
+        if (c == '\\')
+            c = ':';
         *dst = c;
         ++src;
         c = *src;
         ++dst;
     }
     len = dst - out;
-    if (len != 0 && out[len - 1] != kColon)
-        out[len++] = kColon;
+    if (len != 0 && out[len - 1] != ':')
+        out[len++] = ':';
 
     result = (char *)AllocAPointer(len + 1);
     if (result != 0) {

@@ -1,8 +1,6 @@
-/* EVNova1010.h -- what the prefixes of the two mac 1.0.10 fragments share: the third source state, MACBUILD + MAC1010 without V111, under MWCPPC. Notes: Research/mac-1.0.10-pin.md section 8 */
-#define MACBUILD 1
-#define MAC1010 1
+/* what the prefixes of the Classic and the CarbonLib fragment share */
 
-/* the win C++ TUs' linkage pragma: this build is C throughout, gcc ignores the pragma and MWCPPC obeys it */
+/* C throughout: MWCPPC would obey the Windows files' cplusplus pragma */
 #define cplusplus win_only
 
 #include <ConditionalMacros.h>
@@ -15,8 +13,10 @@
 #include <Events.h>
 #include <Windows.h>
 #include <Dialogs.h>
+#include <DiskInit.h>
 #include <Menus.h>
 #include <Controls.h>
+#include <Devices.h>
 #include <Fonts.h>
 #include <Resources.h>
 #include <Files.h>
@@ -29,6 +29,7 @@
 #include <Gestalt.h>
 #include <Movies.h>
 #include <Lists.h>
+#include <LowMem.h>
 #include <Palettes.h>
 #include <Processes.h>
 #include <Timer.h>
@@ -45,7 +46,7 @@
 #include <CFString.h>
 #include <CFURL.h>
 
-/* names later than these Interfaces: three in game text on Carbon, the rest 1.1.1's Darwin text standing in for RT3 and MoreFiles */
+/* names later than these Interfaces */
 #define kAEShowPreferences 'pref'
 #define kHICommandPreferences 'pref'
 #define kPlainWindowClass 13L
@@ -55,28 +56,30 @@
 #define kFSVolFlagSoftwareLockedMask 0x8000
 #define kFNDirectoryModifiedMessage 1
 #define kFSIterateDelete 2
+#define kHandleIsResourceMask 0x20
+#define kHandleLockedMask 0x80
 extern CFURLRef CFURLCreateFromFSRef(CFAllocatorRef allocator, const FSRef *fsRef);
-extern CFURLRef CFURLCreateCopyAppendingPathComponent(CFAllocatorRef allocator, CFURLRef url, CFStringRef pathComponent, Boolean isDirectory);
+extern CFURLRef CFURLCreateCopyAppendingPathComponent(CFAllocatorRef allocator, CFURLRef url,
+                                                      CFStringRef pathComponent, Boolean isDirectory);
 extern CFStringRef CFURLCopyFileSystemPath(CFURLRef anURL, CFURLPathStyle pathStyle);
 extern pascal OSErr FSFindFolder(short vRefNum, OSType folderType, Boolean createFolder, FSRef *foundRef);
+extern pascal OSErr FSOpenResourceFile(const FSRef *ref, UniCharCount forkNameLength, const UniChar *forkName,
+                                       SInt8 permissions, SInt16 *refNum);
+extern OSStatus FNNotify(const FSRef *ref, UInt32 message, OptionBits flags);
 
 /* the win port's calling-convention keywords */
 #define __stdcall
 #define __cdecl
 #define __declspec(x)
 
-/* win placeholder name of MSL's out-of-line sqrtf, as in EVNovaPrefix.h; MSL's <math.h> makes sqrtf a macro */
-#define FUN_004eed20 sqrtf
-#undef sqrtf
-
-/* the win port reads the tick count through BurgerLib; the mac engine calls the Toolbox */
+/* BurgerLib's on Windows */
 #define ReadTick TickCount
 
 /* gcc's spellings in the shared mac text */
 #define __builtin_abs __abs
 #define __builtin_expect(a, b) (a)
 
-/* the assert sites name the bare file, as mwcc's __FILE__ does */
+/* mwcc's __FILE__ is the bare file name */
 #define kEngineSourceDir ""
 
 /* 1.1.1 chooses its rendering pipeline at run time; 1.0.10 has the one */
@@ -88,4 +91,4 @@ extern pascal OSErr FSFindFolder(short vRefNum, OSType folderType, Boolean creat
 #include <classiccarbon.h>
 
 /* the Picture record is open to both fragments; the accessor is the later SDK's */
-#define QDGetPictureBounds(pic, r) (*(r) = (*(PicHandle)(pic))->picFrame)
+#define QDGetPictureBounds(pic, r) (*(r) = (**(pic)).picFrame)

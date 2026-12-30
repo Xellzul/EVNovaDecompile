@@ -1,13 +1,20 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* centerrect.c -- CenterRect (win 0x0047b710, donor SWGameUtils.c line 82). Notes: Research/notes/centerrect.md */
-/* `/2' on a signed short is the `cmp 0x80000000 / sbb -1 / sar 1' triple, four times
-   over: that is what fixes the widths here, since an unsigned spelling would have given
-   a plain `shr'. */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 #include "macport.h"
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#include "burger.h"
+#include "spriteworld.h"
+#endif
 
 EXTERN_C_BEGIN
 
-/* CenterRect (mac _CenterRect). STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+// WIN106: 0x004c3350
+short GetRandom(short min, short max)
+{
+    return RndGetRandom(&RndMain, max - min) + min;
+}
+#endif
+
 // FUNCTION: EVNOVA 0x0047b710
 // MAC: _CenterRect i386 0x000c93dd ppc 0x000d53ac
 void CenterRect(Rect *rectA, Rect *rectB)

@@ -1,4 +1,4 @@
-/* MoreFilesX.h -- the declarations of MoreFilesX.c. Notes: Research/notes/morefilesx.md */
+/* the declarations of MoreFilesX.c */
 #ifndef __MOREFILESX__
 #define __MOREFILESX__
 

@@ -1,8 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-// COMPILE-WHY: `#pragma opt_repositioncode off' (pragma-only) around CopyBitsScale16Average alone, on
-// after CopyBitsScale8 and reset before CopyBitsScale24. Without it the block mover parks the
-// nearest-neighbour arm; left on past CopyBitsScale16Average it moves LoadPictResource's dispose arm.
-/* blitcopy24.c --tu-map object O27: the 24-bit and scaled blitters, the blit dispatch, and the QuickDraw port, rect, pen, oval, picture and cicn emulation. Notes: Research/notes/blitcopy24.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the port's QuickDraw: the blitters and CopyBits, ports, rects, lines and ovals, pictures and cicns */
 #include <time.h>
 #include <math.h>
 #include <stddef.h>
@@ -22,9 +19,9 @@
 #include "player.h"
 #include "endianswap.h"
 
-#ifndef MACBUILD
-/* CopyBitsCopy24. STATE: MATCH, exe 376 / obj 376 instrs, byte-identical yes (1216 bytes).
-   OPEN: none */
+/* three bytes read as an int32 become a 555 pixel */
+#define Color555(rgb) ((rgb << 7 & kRed555) + (rgb >> 6 & kGreen555) + (rgb >> 19 & kBlue555))
+
 // FUNCTION: EVNOVA 0x004b76d0
 void CopyBitsCopy24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 {
@@ -42,14 +39,10 @@ void CopyBitsCopy24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
-    srcP = (unsigned char *)src->baseAddr
-        + (srcRect->top - src->bounds.top) * src->rowBytes
-        + (srcRect->left - src->bounds.left) * 3;
-    srcRow = src->rowBytes - width * 3;
-    dstP = (unsigned short *)((unsigned char *)dst->baseAddr
-        + (dstRect->top - dst->bounds.top) * dst->rowBytes)
-        + (dstRect->left - dst->bounds.left);
-    dstRow = dst->rowBytes - width * 2;
+    srcP = PixelAddr(src, srcRect, 3);
+    srcRow = src->image.RowBytes - width * 3;
+    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
+    dstRow = dst->image.RowBytes - width * 2;
     if (width != 0 && height != 0) {
         do {
             n = width;
@@ -57,10 +50,8 @@ void CopyBitsCopy24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
                 do {
                     raw = *(uint32_t *)srcP;
                     raw2 = *(uint32_t *)(srcP + 3);
-                    rgb = (raw << 7 & 0x7c00) + (raw >> 6 & 0x3e0) +
-                        (raw >> 0x13 & 0x1f);
-                    rgb2 = (raw2 << 7 & 0x7c00) + (raw2 >> 6 & 0x3e0) +
-                        (raw2 >> 0x13 & 0x1f);
+                    rgb = Color555(raw);
+                    rgb2 = Color555(raw2);
                     *(uint32_t *)dstP = rgb + (rgb2 << 16);
                     srcP += 6;
                     dstP += 2;
@@ -69,23 +60,20 @@ void CopyBitsCopy24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
             }
             if (n != 0) {
                 rgb = *(uint32_t *)srcP;
-                *dstP = ((rgb << 7 & 0x7c00) +
-                    (rgb >> 6 & 0x3e0) + (rgb >> 0x13 & 0x1f));
+                *dstP = Color555(rgb);
                 srcP += 3;
                 dstP++;
             }
             srcP += srcRow;
-            dstP = (unsigned short *)((unsigned char *)dstP + dstRow);
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }
 }
 
-/* CopyBitsScale8. STATE: MATCH, exe 88 / obj 88 instrs, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004b7b90
 void CopyBitsScale8(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
-                    int32_t xStep, int32_t yStep, int32_t xStart, int32_t yStart)
+                    int32_t xStep, int32_t yStep, int32_t xFrac, int32_t yFrac)
 {
     int32_t width;
     int32_t height;
@@ -101,240 +89,151 @@ void CopyBitsScale8(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
 
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
-    srcRowBytes = src->rowBytes;
-    srcBase = (unsigned char *)src->baseAddr
-        + (srcRect->top - src->bounds.top) * srcRowBytes
-        + (srcRect->left - src->bounds.left);
-    table = src->ctab;
-    dstP = (unsigned short *)((unsigned char *)dst->baseAddr
-        + (dstRect->top - dst->bounds.top) * dst->rowBytes
-        + (dstRect->left - dst->bounds.left) * 2);
-    dstRow = dst->rowBytes - width * 2;
+    srcBase = PixelAddr(src, srcRect, 1);
+    srcRowBytes = src->image.RowBytes;
+    table = src->image.PalettePtr;
+    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
+    dstRow = dst->image.RowBytes - width * 2;
     if (width != 0 && height != 0) {
         do {
-            srcP = srcBase + (yStart >> 16) * srcRowBytes;
             n = width;
-            x = xStart;
+            srcP = srcBase + (yFrac >> 16) * srcRowBytes;
+            x = xFrac;
             do {
                 rgb = *(uint32_t *)(table + srcP[x >> 16] * 3);
-                *dstP = ((rgb << 7 & 0x7c00) + (rgb >> 6 & 0x3e0) +
-                                          (rgb >> 0x13 & 0x1f));
+                *dstP = Color555(rgb);
                 dstP++;
                 x += xStep;
                 n--;
             } while (n != 0);
-            yStart += yStep;
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+            yFrac += yStep;
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }
 }
 
-/* CopyBitsScale16: not linked, dead-stripped in the exe. The 16-bit cell of the scale table
-   before CopyBitsScale16Average took it over (1.0.6 still points it at a plain 16-bit scaler); it stays
-   because CopyBitsScale16Average is compiled after it (Research/notes/blitscalearea.md) */
+#if NOVA_VER <= 10006
+// WIN106: 0x004d6720
 void CopyBitsScale16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
-                     int32_t xStep, int32_t yStep, int32_t xStart, int32_t yStart)
+                     int32_t xStep, int32_t yStep, int32_t xFrac, int32_t yFrac)
 {
     int32_t width;
     int32_t height;
-    int32_t srcRowBytes;
-    int32_t dstRow;
     unsigned short *dstP;
-    unsigned char *srcBase;
-    unsigned short *srcP;
-    uint32_t a;
-    uint32_t b;
-    int32_t x;
+    int32_t srcRow;
     int32_t n;
+    unsigned short *srcP;
+    int32_t dstRow;
+    int32_t x;
+    unsigned char *srcBase;
 
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
-    srcRowBytes = src->rowBytes;
-    srcBase = (unsigned char *)src->baseAddr
-        + (srcRect->top - src->bounds.top) * srcRowBytes
-        + (srcRect->left - src->bounds.left) * 2;
-    dstP = (unsigned short *)((unsigned char *)dst->baseAddr
-        + (dstRect->top - dst->bounds.top) * dst->rowBytes
-        + (dstRect->left - dst->bounds.left) * 2);
-    dstRow = dst->rowBytes - width * 2;
+    srcBase = PixelAddr(src, srcRect, 2);
+    srcRow = src->image.RowBytes;
+    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
+    dstRow = dst->image.RowBytes - width * 2;
     if (width != 0 && height != 0) {
         do {
-            srcP = (unsigned short *)(srcBase + (yStart >> 16) * srcRowBytes);
             n = width;
-            x = xStart;
-            if (n > 1) {
-                do {
-                    a = srcP[x >> 16];
-                    x += xStep;
-                    b = srcP[x >> 16];
-                    x += xStep;
-                    *(uint32_t *)dstP = a + (b << 16);
-                    dstP += 2;
-                    n -= 2;
-                } while (n > 1);
-            }
-            if (n != 0) {
+            srcP = (unsigned short *)(srcBase + (yFrac >> 16) * srcRow);
+            x = xFrac;
+            do {
                 *dstP = srcP[x >> 16];
                 dstP++;
-            }
-            yStart += yStep;
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+                x += xStep;
+                n--;
+            } while (n != 0);
+            PixAddBytes(dstP, dstRow);
+            yFrac += yStep;
             height--;
         } while (height != 0);
     }
 }
-
-#pragma opt_repositioncode off
-
-/* CopyBitsScale16Average. STATE: MATCH, exe 350 / obj 350, byte-identical yes. The 16bpp area-averaging
-   scaler, cell [1][1] of the mode-1 table. OPEN: none */
+#else
+/* a shrunk picture's pixel is the average of the ones it covers */
 // FUNCTION: EVNOVA 0x004b7cb0
 void CopyBitsScale16Average(PixMapPtr srcBits, PixMapPtr dstBits, Rect *srcRect,
                   Rect *dstRect, int32_t xStep, int32_t yStep, int32_t xFrac,
                   int32_t yFrac)
 {
+    uint32_t width;
+    uint32_t height;
     int32_t rowBytes;
-    int32_t dstP;
-    int32_t width;
-    int32_t height;
     int32_t srcRow;
     int dstRow;
-    int32_t srcBase;
-    int32_t n;
-    int32_t x;
-    int32_t y;
-    int32_t xEnd;
-    int32_t yEnd;
-    int32_t xStart;
-    int32_t cnt;
-    int32_t yStart;
-    int32_t xStartAligned;
-    int32_t yStartAligned;
-    int32_t xpos;
-    int32_t yEndAligned;
-    int32_t pixel;
-    int32_t srcRow2;
-    int32_t w;
-    int32_t ys;
-    int xs;
-    float red;
-    float green;
-    float blue;
-    float total;
-    float rowRed;
-    float rowGreen;
-    float rowBlue;
-    float colWeight;
-    float rowWeight;
-    float rowTotal;
-    unsigned short *rowP;
-    unsigned short *rowP2;
-    int32_t xEndAligned;
-    int32_t dst;
-    int32_t y2;
+    unsigned char *srcBase;
+    unsigned short *dstP;
 
-    n = dstRect->left;
-    width = dstRect->right - n;
-    y = dstRect->top;
-    height = dstRect->bottom - y;
+    width = dstRect->right - dstRect->left;
+    height = dstRect->bottom - dstRect->top;
 
-    srcRow = srcBits->rowBytes;
-    srcBase = srcRect->left - srcBits->bounds.left;
-    srcBase *= 2;
-    srcBase += (srcRect->top - srcBits->bounds.top) * srcRow
-        + (int32_t)srcBits->baseAddr;
+    srcBase = PixelAddr(srcBits, srcRect, 2);
+    rowBytes = srcBits->image.RowBytes;
+    srcRow = rowBytes;
 
-    srcRow2 = srcRow;
-    rowBytes = dstBits->rowBytes;
-    dstP = n - dstBits->bounds.left;
-    dstP *= 2;
-    y -= dstBits->bounds.top;
-    y *= rowBytes;
-    y += (int32_t)dstBits->baseAddr;
-    dstP += y;
-    dstRow = rowBytes - width * 2;
+    dstP = (unsigned short *)PixelAddr(dstBits, dstRect, 2);
+    dstRow = dstBits->image.RowBytes - width * 2;
 
-    if (width == 0)
-        goto done;
-    if (height == 0)
-        goto done;
+    if (width != 0 && height != 0) {
+        /* BUG: xStep is tested twice, yStep never: a picture shrunk only in height is not averaged */
+        if (xStep > 0x10000 && xStep > 0x10000) {
+            int32_t n;
+            int32_t xStart;
+            int32_t yStart;
+            int32_t xEnd;
+            int32_t yEnd;
+            int32_t xStartAligned;
+            int32_t yStartAligned;
+            int32_t yEndAligned;
+            int32_t x;
+            unsigned short *rowP;
+            int32_t xEndAligned;
+            int32_t y;
+            int32_t pixel;
+            float red;
+            float green;
+            float blue;
+            float total;
+            float rowRed;
+            float rowGreen;
+            float rowBlue;
+            float colWeight;
+            float rowWeight;
+            float rowTotal;
 
-    if (xStep > 0x10000)
-        goto scaled;
-
-nearest:
-        {
             do {
-                rowP = (unsigned short *)((yFrac >> 16) * srcRow + srcBase);
-                cnt = width;
-                xpos = xFrac;
-                dst = dstP;
-                do {
-                    *(unsigned short *)dst = rowP[xpos >> 16];
-                    dst += 2;
-                    xpos += xStep;
-                    cnt--;
-                } while (cnt != 0);
-                dst += dstRow;
-                dstP = dst;
-                yFrac += yStep;
-                height--;
-            } while (height != 0);
-            goto done;
-        }
-
-scaled:
-    if (xStep <= 0x10000)
-        goto nearest;
-
-        {
-            w = width;
-            ys = yStep;
-            xs = xStep;
-            do {
-                dst = dstP;
-                n = w;
-                yEnd = dstRect->bottom - dstRect->top;
-                yEnd -= height;
-                yEnd += 1;
-                yEnd *= ys;
+                n = width;
+                yEnd = (dstRect->bottom - dstRect->top - height + 1) * yStep;
                 yStart = yEnd - yStep;
                 yEndAligned = yEnd & 0xffff0000;
                 yStartAligned = yStart & 0xffff0000;
                 do {
-                    xEnd = width;
-                    xEnd -= n;
-                    xEnd += 1;
-                    xEnd *= xs;
+                    xEnd = (width - n + 1) * xStep;
                     xStart = xEnd - xStep;
                     xEndAligned = xEnd & 0xffff0000;
                     xStartAligned = xStart & 0xffff0000;
                     red = green = blue = total = 0.0f;
-                    rowWeight = 1.0
-                        - (yStart - yStartAligned) / 65536.0f;
-                    for (y2 = yStartAligned; y2 <= yEndAligned; y2 += 0x10000) {
-                        if (y2 == yEndAligned) {
+                    rowWeight = 1.0 - (yStart - yStartAligned) / 65536.0f;
+                    for (y = yStartAligned; y <= yEndAligned; y += 0x10000) {
+                        if (y == yEndAligned) {
                             if (yEnd == yEndAligned)
                                 break;
                             rowWeight = (yEnd - yEndAligned) / 65536.0f;
                         }
-                        rowP2 = (unsigned short *)((y2 >> 16) * srcRow2
-                            + srcBase);
+                        rowP = (unsigned short *)(srcBase + (y >> 16) * srcRow);
                         rowRed = rowGreen = rowBlue = rowTotal = 0.0f;
                         colWeight = 1.0 - (xStart - xStartAligned) / 65536.0f;
-                        for (x = xStartAligned; x <= xEndAligned;
-                                x += 0x10000) {
+                        for (x = xStartAligned; x <= xEndAligned; x += 0x10000) {
                             if (x == xEndAligned) {
                                 if (xEnd == xEndAligned)
                                     break;
                                 colWeight = (xEnd - xEndAligned) / 65536.0f;
                             }
-                            pixel = rowP2[x >> 16];
-                            rowRed += ((pixel >> 10) & 0x1f)
-                                * colWeight;
-                            rowGreen += ((pixel >> 5) & 0x1f)
-                                * colWeight;
+                            pixel = rowP[x >> 16];
+                            rowRed += ((pixel >> 10) & 0x1f) * colWeight;
+                            rowGreen += ((pixel >> 5) & 0x1f) * colWeight;
                             rowBlue += (pixel & 0x1f) * colWeight;
                             rowTotal += colWeight;
                             colWeight = 1.0f;
@@ -348,24 +247,37 @@ scaled:
                     red /= total;
                     green /= total;
                     blue /= total;
-                    *(unsigned short *)dst =
-                        (((int32_t)red << 10) | ((int32_t)green << 5)
-                        | (int32_t)blue);
-                    dst += 2;
+                    *dstP = ((int32_t)red << 10) | ((int32_t)green << 5) | (int32_t)blue;
+                    dstP++;
                     n--;
                 } while (n != 0);
-                dstP = dst + dstRow;
+                PixAddBytes(dstP, dstRow);
+                height--;
+            } while (height != 0);
+        } else {
+            int32_t n;
+            int32_t x;
+            unsigned short *rowP;
+
+            do {
+                n = width;
+                rowP = (unsigned short *)(srcBase + (yFrac >> 16) * rowBytes);
+                x = xFrac;
+                do {
+                    *dstP = rowP[x >> 16];
+                    dstP++;
+                    x += xStep;
+                    n--;
+                } while (n != 0);
+                yFrac += yStep;
+                PixAddBytes(dstP, dstRow);
                 height--;
             } while (height != 0);
         }
-
-done:
-    ;
+    }
 }
+#endif
 
-#pragma opt_repositioncode reset
-
-/* CopyBitsScale24. STATE: MATCH 88/88 (2026-09-25). OPEN: none */
 // FUNCTION: EVNOVA 0x004b81e0
 void CopyBitsScale24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
                    int32_t xStep, int32_t yStep, int32_t xFrac, int32_t yFrac)
@@ -384,15 +296,10 @@ void CopyBitsScale24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
 
-    srcRow = src->rowBytes;
-    srcBase = (unsigned char *)src->baseAddr
-        + (srcRect->top - src->bounds.top) * srcRow
-        + (srcRect->left - src->bounds.left) * 3;
-
-    dstP = (unsigned short *)((unsigned char *)dst->baseAddr
-        + (dstRect->top - dst->bounds.top) * dst->rowBytes
-        + (dstRect->left - dst->bounds.left) * 2);
-    dstRow = dst->rowBytes - width * 2;
+    srcBase = PixelAddr(src, srcRect, 3);
+    srcRow = src->image.RowBytes;
+    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
+    dstRow = dst->image.RowBytes - width * 2;
 
     if (width != 0 && height != 0) {
         do {
@@ -401,14 +308,13 @@ void CopyBitsScale24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
             x = xFrac;
             do {
                 pixel = *(uint32_t *)(rowP + (x >> 16) * 3);
-                *dstP = ((pixel << 7) & kRed555) + ((pixel >> 6) & kGreen555)
-                      + ((pixel >> 0x13) & kBlue555);
+                *dstP = Color555(pixel);
                 dstP++;
                 x += xStep;
                 n--;
             } while (n != 0);
             yFrac += yStep;
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }
@@ -416,7 +322,6 @@ void CopyBitsScale24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect,
 
 #define kRedBlue555 0x7c1f
 
-/* CopyBitsAddOver16. STATE: MATCH, exe 78 / obj 78, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8300
 void CopyBitsAddOver16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 {
@@ -431,15 +336,11 @@ void CopyBitsAddOver16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRec
 
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
-    srcP = (unsigned short *)((unsigned char *)src->baseAddr
-        + (srcRect->top - src->bounds.top) * src->rowBytes
-        + (srcRect->left - src->bounds.left) * 2);
-    srcRow = src->rowBytes;
+    srcP = (unsigned short *)PixelAddr(src, srcRect, 2);
+    srcRow = src->image.RowBytes;
     srcRow -= width * 2;
-    dstP = (unsigned short *)((unsigned char *)dst->baseAddr
-        + (dstRect->top - dst->bounds.top) * dst->rowBytes
-        + (dstRect->left - dst->bounds.left) * 2);
-    dstRow = dst->rowBytes - width * 2;
+    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
+    dstRow = dst->image.RowBytes - width * 2;
     if (width != 0 && height != 0) {
         do {
             n = width;
@@ -451,14 +352,13 @@ void CopyBitsAddOver16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRec
                 dstP++;
                 n--;
             } while (n != 0);
-            srcP = (unsigned short *)((char *)srcP + srcRow);
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+            PixAddBytes(srcP, srcRow);
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }
 }
 
-/* CopyBitsAdMax16. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8400
 void CopyBitsAdMax16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 {
@@ -480,24 +380,20 @@ void CopyBitsAdMax16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
-    srcP = (unsigned short *)((unsigned char *)src->baseAddr
-        + (srcRect->top - src->bounds.top) * src->rowBytes
-        + (srcRect->left - src->bounds.left) * 2);
-    srcRow = src->rowBytes - width * 2;
-    dstP = (unsigned short *)((unsigned char *)dst->baseAddr
-        + (dstRect->top - dst->bounds.top) * dst->rowBytes
-        + (dstRect->left - dst->bounds.left) * 2);
-    dstRow = dst->rowBytes - width * 2;
+    srcP = (unsigned short *)PixelAddr(src, srcRect, 2);
+    srcRow = src->image.RowBytes - width * 2;
+    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
+    dstRow = dst->image.RowBytes - width * 2;
     if (width != 0 && height != 0) {
         do {
             n = width;
             do {
                 d = *dstP;
                 s = *srcP;
-                g = s & kGreen555;
-                dg = d & kGreen555;
                 r = s & kRed555;
+                g = s & kGreen555;
                 dr = d & kRed555;
+                dg = d & kGreen555;
                 b = s & kBlue555;
                 db = d & kBlue555;
                 if (g <= dg)
@@ -511,14 +407,14 @@ void CopyBitsAdMax16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
                 dstP++;
                 n--;
             } while (n != 0);
-            srcP = (unsigned short *)((char *)srcP + srcRow);
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+            PixAddBytes(srcP, srcRow);
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }
 }
 
-/* CopyBitsNone. STATE: MATCH, byte-identical. OPEN: none */
+/* for pairs of depths that the port leaves out */
 // FUNCTION: EVNOVA 0x004b8520
 void CopyBitsNone(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 {
@@ -528,296 +424,334 @@ typedef void (*BlitProc)(PixMapPtr srcBits, PixMapPtr dstBits,
                           Rect *srcRect, Rect *dstRect,
                           int32_t xStep, int32_t yStep, int32_t xFrac, int32_t yFrac);
 
+/* every table holds one type of blitter, whatever parameters its own have */
 #define BP (BlitProc)
 
-BlitProc copyBitsProcs[5][5] = {             /* 0x00575b28 same-size srcCopy */
-    { NULL, NULL,             NULL,                NULL,             NULL             },
-    { NULL, BP CopyBitsNone, BP CopyBitsCopy8,    BP CopyBitsNone, BP CopyBitsNone },
+/* by the source's bytes per pixel, then the destination's */
+NOVA_STATIC BlitProc copyBitsProcs[5][5] = { /* 0x00575b28 same-size srcCopy */
+    { NULL, NULL, NULL, NULL, NULL },
+    { NULL, BP CopyBitsNone, BP CopyBitsCopy8, BP CopyBitsNone, BP CopyBitsNone },
 #ifdef CEFIX /* F10.02-06 */
-    { NULL, BP CopyBitsNone, BP CopyBitsCopy16,     BP CopyBitsNone, BP CE_Blit16    },
-    { NULL, BP CopyBitsNone, BP CE_Blit24,        BP CopyBitsNone, BP CE_Blit24    },
-    { NULL, BP CopyBitsNone, BP CE_Blit32,        BP CopyBitsNone, BP CE_Blit32    }
+    { NULL, BP CopyBitsNone, BP CopyBitsCopy16, BP CopyBitsNone, BP CE_Blit16 },
+    { NULL, BP CopyBitsNone, BP CE_Blit24, BP CopyBitsNone, BP CE_Blit24 },
+    { NULL, BP CopyBitsNone, BP CE_Blit32, BP CopyBitsNone, BP CE_Blit32 }
 #else
-    { NULL, BP CopyBitsNone, BP CopyBitsCopy16,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsCopy24,   BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone }
+    { NULL, BP CopyBitsNone, BP CopyBitsCopy16, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsCopy24, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone }
 #endif
 };
 
-BlitProc scaleBitsCopyProcs[5][5] = {        /* 0x00575b8c scaled srcCopy */
-    { NULL, NULL,             NULL,                NULL,             NULL             },
-    { NULL, BP CopyBitsNone, BP CopyBitsScale8,   BP CopyBitsNone, BP CopyBitsNone },
+NOVA_STATIC BlitProc scaleBitsCopyProcs[5][5] = { /* 0x00575b8c scaled srcCopy */
+    { NULL, NULL, NULL, NULL, NULL },
+    { NULL, BP CopyBitsNone, BP CopyBitsScale8, BP CopyBitsNone, BP CopyBitsNone },
 #ifdef CEFIX /* F10.07-12 */
-    { NULL, BP CopyBitsNone, BP CE_Blit16,        BP CopyBitsNone, BP CE_Blit16    },
-    { NULL, BP CopyBitsNone, BP CE_Blit24,        BP CopyBitsNone, BP CE_Blit24    },
-    { NULL, BP CopyBitsNone, BP CE_Blit32,        BP CopyBitsNone, BP CE_Blit32    }
+    { NULL, BP CopyBitsNone, BP CE_Blit16, BP CopyBitsNone, BP CE_Blit16 },
+    { NULL, BP CopyBitsNone, BP CE_Blit24, BP CopyBitsNone, BP CE_Blit24 },
+    { NULL, BP CopyBitsNone, BP CE_Blit32, BP CopyBitsNone, BP CE_Blit32 }
 #else
-    { NULL, BP CopyBitsNone, BP CopyBitsScale16Average,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsScale24,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone }
+#if NOVA_VER <= 10006
+    { NULL, BP CopyBitsNone, BP CopyBitsScale16, BP CopyBitsNone, BP CopyBitsNone },
+#else
+    { NULL, BP CopyBitsNone, BP CopyBitsScale16Average, BP CopyBitsNone, BP CopyBitsNone },
+#endif
+    { NULL, BP CopyBitsNone, BP CopyBitsScale24, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone }
 #endif
 };
 
-BlitProc copyBitsAddOverProcs[5][5] = {      /* 0x00575bf0 same-size addOver */
-    { NULL, NULL,             NULL,                NULL,             NULL             },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsAddOver16,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone }
+NOVA_STATIC BlitProc copyBitsAddOverProcs[5][5] = { /* 0x00575bf0 same-size addOver */
+    { NULL, NULL, NULL, NULL, NULL },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsAddOver16, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone }
 };
 
-BlitProc copyBitsAdMaxProcs[5][5] = {        /* 0x00575c54 same-size adMax */
-    { NULL, NULL,             NULL,                NULL,             NULL             },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsAdMax16,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone },
-    { NULL, BP CopyBitsNone, BP CopyBitsNone,     BP CopyBitsNone, BP CopyBitsNone }
+NOVA_STATIC BlitProc copyBitsAdMaxProcs[5][5] = { /* 0x00575c54 same-size adMax */
+    { NULL, NULL, NULL, NULL, NULL },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsAdMax16, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone },
+    { NULL, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone, BP CopyBitsNone }
 };
-#define transfer_srcCopy 0
-#define transfer_srcOr   1
-#define transfer_addOver 34
-#define transfer_adMax   37
 
-/* CopyBits (mac _CopyBits). STATE: MATCH 100.0%, exe 400 / obj 400 instrs, byte-identical yes.
-   OPEN: none */
+#define srcOr 1
+
 // FUNCTION: EVNOVA 0x004b8530
 void CopyBits(BitMapPtr srcBits, BitMapPtr dstBits, const Rect *srcRect,
-              const Rect *dstRect, int32_t mode, void *maskRgn)
+              const Rect *dstRect, int32_t mode, RgnHandle maskRgn)
 {
     Rect dst;
     Rect src;
     int32_t srcWidth;
     int32_t xStep;
-    int32_t yStep;
     int32_t xFrac;
     int32_t yFrac;
-    PixMapPtr srcPix;
-    PixMapPtr dstPix;
+    int32_t yStep;
     BlitProc proc;
     int32_t scaled;
+    int32_t dstWidth;
+#if NOVA_VER <= 10006
+    int32_t delta;
+#endif
 
     xStep = 0;
     yStep = 0;
+#if NOVA_VER <= 10006
+    xFrac = 0;
+    yFrac = 0;
+#endif
     if (srcBits == NULL || dstBits == NULL || srcRect == NULL || dstRect == NULL)
         return;
 
-    src.top = srcRect->top;
-    src.left = srcRect->left;
-    src.bottom = srcRect->bottom;
-    src.right = srcRect->right;
-    dst.top = dstRect->top;
-    dst.left = dstRect->left;
-    dst.bottom = dstRect->bottom;
-    dst.right = dstRect->right;
-
-    srcPix = (PixMapPtr)srcBits;
-    dstPix = (PixMapPtr)dstBits;
+    src = *srcRect;
+    dst = *dstRect;
 
     scaled = 1;
     srcWidth = srcRect->right - srcRect->left;
-    if (dstRect->right - dstRect->left - srcWidth == 0
+    dstWidth = dstRect->right - dstRect->left;
+    if (dstWidth == srcWidth
             && dstRect->bottom - dstRect->top == srcRect->bottom - srcRect->top)
         scaled = 0;
     if ((char)scaled) {
         switch (mode) {
-        case transfer_srcCopy:
-            proc = scaleBitsCopyProcs[srcPix->pixelSize / 8][dstPix->pixelSize / 8];
+        case srcCopy:
+            proc = scaleBitsCopyProcs[srcBits->pixelSize / 8][dstBits->pixelSize / 8];
             break;
         }
         xStep = srcWidth;
         xStep <<= 16;
-        xStep /= dstRect->right - dstRect->left;
+        xStep /= dstWidth;
         yStep = srcRect->bottom - srcRect->top;
         yStep <<= 16;
         yStep /= dstRect->bottom - dstRect->top;
     } else {
         switch (mode) {
-        case transfer_srcCopy:
-            proc = copyBitsProcs[srcPix->pixelSize / 8][dstPix->pixelSize / 8];
+        case srcCopy:
+            proc = copyBitsProcs[srcBits->pixelSize / 8][dstBits->pixelSize / 8];
             break;
-        case transfer_srcOr:
+        case srcOr:
             proc = BP CopyBitsOr8;
             break;
-        case transfer_addOver:
-            proc = copyBitsAddOverProcs[srcPix->pixelSize / 8][dstPix->pixelSize / 8];
+        case addOver:
+            proc = copyBitsAddOverProcs[srcBits->pixelSize / 8][dstBits->pixelSize / 8];
             break;
-        case transfer_adMax:
-            proc = copyBitsAdMaxProcs[srcPix->pixelSize / 8][dstPix->pixelSize / 8];
+        case adMax:
+            proc = copyBitsAdMaxProcs[srcBits->pixelSize / 8][dstBits->pixelSize / 8];
             break;
         }
     }
 
-    if (src.top < srcPix->bounds.top) {
-        dst.top += (((dstRect->bottom - dstRect->top) * (srcPix->bounds.top - src.top)) / (srcRect->bottom - srcRect->top));
-        src.top = srcPix->bounds.top;
+#if NOVA_VER <= 10006
+    if (dst.left < dstBits->bounds.left) {
+        delta = dstBits->bounds.left - dst.left;
+        if (!(char)scaled)
+            src.left += delta;
+        dst.left += delta;
+        xFrac = xStep * delta;
     }
-    if (src.left < srcPix->bounds.left) {
-        dst.left += (((dstRect->right - dstRect->left) * (srcPix->bounds.left - src.left)) / (srcRect->right - srcRect->left));
-        src.left = srcPix->bounds.left;
+    if (dst.top < dstBits->bounds.top) {
+        delta = dstBits->bounds.top - dst.top;
+        if (!(char)scaled)
+            src.top += delta;
+        dst.top += delta;
+        yFrac = yStep * delta;
     }
-    if (src.bottom > srcPix->bounds.bottom) {
-        dst.bottom -= (((dstRect->bottom - dstRect->top) * (src.bottom - srcPix->bounds.bottom)) / (srcRect->bottom - srcRect->top));
-        src.bottom = srcPix->bounds.bottom;
+    if (dst.right > dstBits->bounds.right) {
+        delta = dst.right - dstBits->bounds.right;
+        src.right -= delta;
+        dst.right -= delta;
     }
-    if (src.right > srcPix->bounds.right) {
-        dst.right -= (((dstRect->right - dstRect->left) * (src.right - srcPix->bounds.right)) / (srcRect->right - srcRect->left));
-        src.right = srcPix->bounds.right;
+    if (dst.bottom > dstBits->bounds.bottom) {
+        delta = dst.bottom - dstBits->bounds.bottom;
+        src.bottom -= delta;
+        dst.bottom -= delta;
+    }
+#else
+    if (src.top < srcBits->bounds.top) {
+        dst.top += ((dstRect->bottom - dstRect->top) * (srcBits->bounds.top - src.top))
+                   / (srcRect->bottom - srcRect->top);
+        src.top = srcBits->bounds.top;
+    }
+    if (src.left < srcBits->bounds.left) {
+        dst.left += ((dstRect->right - dstRect->left) * (srcBits->bounds.left - src.left))
+                   / (srcRect->right - srcRect->left);
+        src.left = srcBits->bounds.left;
+    }
+    if (src.bottom > srcBits->bounds.bottom) {
+        dst.bottom -= ((dstRect->bottom - dstRect->top) * (src.bottom - srcBits->bounds.bottom))
+                   / (srcRect->bottom - srcRect->top);
+        src.bottom = srcBits->bounds.bottom;
+    }
+    if (src.right > srcBits->bounds.right) {
+        dst.right -= ((dstRect->right - dstRect->left) * (src.right - srcBits->bounds.right))
+                   / (srcRect->right - srcRect->left);
+        src.right = srcBits->bounds.right;
     }
 
-    if (dst.top < dstPix->bounds.top) {
-        src.top += (((srcRect->bottom - srcRect->top) * (dstPix->bounds.top - dst.top)) / (dstRect->bottom - dstRect->top));
-        dst.top = dstPix->bounds.top;
+    if (dst.top < dstBits->bounds.top) {
+        src.top += ((srcRect->bottom - srcRect->top) * (dstBits->bounds.top - dst.top))
+                   / (dstRect->bottom - dstRect->top);
+        dst.top = dstBits->bounds.top;
     }
-    if (dst.left < dstPix->bounds.left) {
-        src.left += (((srcRect->right - srcRect->left) * (dstPix->bounds.left - dst.left)) / (dstRect->right - dstRect->left));
-        dst.left = dstPix->bounds.left;
+    if (dst.left < dstBits->bounds.left) {
+        src.left += ((srcRect->right - srcRect->left) * (dstBits->bounds.left - dst.left))
+                   / (dstRect->right - dstRect->left);
+        dst.left = dstBits->bounds.left;
     }
-    if (dst.bottom > dstPix->bounds.bottom) {
-        src.bottom -= (((srcRect->bottom - srcRect->top) * (dst.bottom - dstPix->bounds.bottom)) / (dstRect->bottom - dstRect->top));
-        dst.bottom = dstPix->bounds.bottom;
+    if (dst.bottom > dstBits->bounds.bottom) {
+        src.bottom -= ((srcRect->bottom - srcRect->top) * (dst.bottom - dstBits->bounds.bottom))
+                   / (dstRect->bottom - dstRect->top);
+        dst.bottom = dstBits->bounds.bottom;
     }
-    if (dst.right > dstPix->bounds.right) {
-        src.right -= (((srcRect->right - srcRect->left) * (dst.right - dstPix->bounds.right)) / (dstRect->right - dstRect->left));
-        dst.right = dstPix->bounds.right;
+    if (dst.right > dstBits->bounds.right) {
+        src.right -= ((srcRect->right - srcRect->left) * (dst.right - dstBits->bounds.right))
+                   / (dstRect->right - dstRect->left);
+        dst.right = dstBits->bounds.right;
     }
 
     xFrac = xStep >> 1;
     yFrac = yStep >> 1;
+#endif
 
     if (dst.left >= dst.right || dst.top >= dst.bottom)
         return;
-    if (src.left < srcPix->bounds.left || src.top < srcPix->bounds.top
-            || src.right > srcPix->bounds.right
-            || src.bottom > srcPix->bounds.bottom)
+    if (src.left < srcBits->bounds.left || src.top < srcBits->bounds.top
+            || src.right > srcBits->bounds.right
+            || src.bottom > srcBits->bounds.bottom)
         return;
 
-    proc(srcPix, dstPix, &src, &dst, xStep, yStep, xFrac, yFrac);
+#if NOVA_VER <= 10006
+    xFrac += xStep >> 1;
+    yFrac += yStep >> 1;
+#endif
+    proc(srcBits, dstBits, &src, &dst, xStep, yStep, xFrac, yFrac);
 }
 
-/* GetPortBitMapForCopyBits (mac _GetPortBitMapForCopyBits). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8a70
 BitMapPtr GetPortBitMapForCopyBits(CGrafPtr port)
 {
+#if NOVA_VER <= 10006
+    return &port->pix;
+#else
     BitMapPtr bits;
 
     if (port == NULL)
         bits = NULL;
     else
-        bits = (BitMapPtr)&port->pix;
+        bits = &port->pix;
     return bits;
+#endif
 }
 
-/* SetPort (mac _SetPort). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8a90
-void SetPort(CGrafPtr port)
+void SetPort(GrafPtr port)
 {
     CurrentGrafPort = port;
 }
 
-/* GetPort (mac _GetPort). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8aa0
-void GetPort(CGrafPtr *port)
+void GetPort(GrafPtr *port)
 {
     *port = CurrentGrafPort;
 }
 
-/* ShowMacWindow (mac _ShowWindow; Win32 owns that name). STATE: MATCH, byte-identical. OPEN: none */
+/* the Mac's ShowWindow: Win32 has that name. Empty: dialogs are drawn into the game's one window */
+#undef ShowMacWindow
 // FUNCTION: EVNOVA 0x004b8ab0
 void ShowMacWindow(void *arg)
 {
 }
 
-/* HideWindow (mac _HideWindow). STATE: MATCH, byte-identical. OPEN: none */
+/* empty, as ShowMacWindow */
 // FUNCTION: EVNOVA 0x004b8ac0
-void HideWindow(CWindowPtr window)
+void HideWindow(WindowRef window)
 {
 }
 
-/* DisposeWindow (mac _DisposeWindow). STATE: MATCH, byte-identical. OPEN: none */
+/* empty, as ShowMacWindow */
 // FUNCTION: EVNOVA 0x004b8ad0
-void DisposeWindow(CWindowPtr window)
+void DisposeWindow(WindowRef window)
 {
 }
 
-/* the blitter object's globals */
-CGrafPort gGamePort;
-RGBColor blackRGB;
-char gParamText0[256];
-char gParamText1[256];
-char gParamText2[256];
-char gParamText3[256];
-unsigned char gGammaRamp[32];
+#if NOVA_VER <= 10006
+// WIN106: 0x004d6ed0
+void (SelectWindow)(CWindowPtr window)
+{
+}
 
-/* OpenGamePort. STATE: MATCH, byte-identical. OPEN: none */
+// WIN106: 0x004d6ee0
+void (BringToFront)(CWindowPtr window)
+{
+}
+#endif
+
+CGrafPort windowPort;
+#if NOVA_VER > 10006
+RGBColor blackRGB;
+#endif
+char paramString0[256];
+char paramString1[256];
+char paramString2[256];
+char paramString3[256];
+unsigned char gammaLUT[32];
+
 // FUNCTION: EVNOVA 0x004b8ae0
 CGrafPtr OpenGamePort(Rect *bounds, const unsigned char *title)
 {
-    memset(&gGamePort, 0, sizeof(gGamePort));
+    memset(&windowPort, 0, sizeof(windowPort));
+#if NOVA_VER > 10006
     if (Win95MainWindow != NULL) {
-        MoveWindow(Win95MainWindow, bounds->left, bounds->top,
+        MoveWindow((HWND)Win95MainWindow, bounds->left, bounds->top,
                    bounds->right - bounds->left, bounds->bottom - bounds->top, 1);
-        UpdateWindow(Win95MainWindow);
-        SetFocus(Win95MainWindow);
+        UpdateWindow((HWND)Win95MainWindow);
+        SetFocus((HWND)Win95MainWindow);
     }
+#endif
     LockVideoPage();
-    gGamePort.pnSize.v = 1;
-    gGamePort.pnSize.h = gGamePort.pnSize.v;
-    gGamePort.pix.pixelSize = (VideoColorDepth + 7) & ~7;
-    gGamePort.pix.bounds.top = bounds->top;
-    gGamePort.pix.bounds.left = bounds->left;
-    gGamePort.pix.bounds.bottom = bounds->bottom;
-    gGamePort.pix.bounds.right = bounds->right;
-    gGamePort.pix.baseAddr = videoBase;
-    gGamePort.pix.width = gVideoWidth;
-    gGamePort.pix.height = gVideoHeight;
-    gGamePort.pix.rowBytes = VideoWidth;
-    gGamePort.depth = VideoColorDepth;
-    gGamePort.hdc = (Win95MainWindow != NULL) ? GetDC(Win95MainWindow) : 0;
-    CurrentGrafPort = &gGamePort;
-    return &gGamePort;
+    windowPort.pnSize.h = windowPort.pnSize.v = 1;
+    windowPort.pix.pixelSize = PixelSizeOf(VideoColorDepth);
+    windowPort.pix.bounds = *bounds;
+    windowPort.pix.image.ImagePtr = VideoPointer;
+    windowPort.pix.image.Width = ScreenWidth;
+    windowPort.pix.image.Height = ScreenHeight;
+    windowPort.pix.image.RowBytes = VideoWidth;
+    windowPort.pix.image.DataType = VideoColorDepth;
+    windowPort.pix.hdc = (Win95MainWindow != NULL) ? GetDC((HWND)Win95MainWindow) : 0;
+    CurrentGrafPort = &windowPort;
+    return &windowPort;
 }
 
-/*
- * Taken when the video mode is (re)established and given back when it is torn
- * down. The mode change also re-caches the video layer's page pointers, and
- * tells SpriteWorld where the back buffer went if a world already exists.
- */
-
-/* ReleaseScreenDC. STATE: MATCH, byte-identical. OPEN: none */
+/* the window's DC, given back while the video mode changes and taken again after it */
 // FUNCTION: EVNOVA 0x004b8c20
 void ReleaseScreenDC(void)
 {
-    void *dc;
+    HDC dc;
 
-    dc = gGamePort.hdc;
+    dc = windowPort.pix.hdc;
     if (dc != NULL)
-        ReleaseDC(Win95MainWindow, dc);
+        ReleaseDC((HWND)Win95MainWindow, dc);
 }
 
-/* AcquireScreenDC. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8c40
 void AcquireScreenDC(void)
 {
-    void *dc;
+    HDC dc;
 
     LockVideoPage();
-    gGamePort.pix.baseAddr = videoBase;
-    gGamePort.pix.rowBytes = VideoWidth;
+    windowPort.pix.image.ImagePtr = VideoPointer;
+    windowPort.pix.image.RowBytes = VideoWidth;
     if (Win95MainWindow != NULL)
-        dc = GetDC(Win95MainWindow);
+        dc = GetDC((HWND)Win95MainWindow);
     else
         dc = NULL;
-    gGamePort.hdc = dc;
+    windowPort.pix.hdc = dc;
     if (gSpriteWorld != NULL)
         SWWindowMoved(gSpriteWorld);
 }
 
-/* Two sources in order: an EVNova.ini override keyed by list and index, then the STR#
-   resource. `entry' is seeded from `base' before the count is read (`entry = base + 2'
-   coalesces the pair). */
-
-
-/* GetIndString (mac _GetIndString). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8ca0
 void GetIndString(unsigned char *str, int strListID, int index)
 {
@@ -827,11 +761,15 @@ void GetIndString(unsigned char *str, int strListID, int index)
     unsigned char *base;
 
     str[0] = 0;
-    GetIniIndString((char *)str, strListID, index);
+#if NOVA_VER > 10006
+#ifndef CEFIX /* F32.01 */
+    GetIniIndString((char *)str, strListID, index); /* the ini file's string goes first */
     if (str[0] != 0) {
         CtoPstr((char *)str);
         return;
     }
+#endif
+#endif
     h = GetResource(kStringListType, strListID);
     if (h == NULL)
         return;
@@ -840,7 +778,11 @@ void GetIndString(unsigned char *str, int strListID, int index)
     entry = base;
     count = SwapEndianShort(&((StringListRec *)base)->count);
     entry += 2;
+#if NOVA_VER <= 10006
+    if (index <= count) {
+#else
     if (index != 0 && index <= count) {
+#endif
         while (--index != 0)
             entry += *entry + 1;
         memcpy(str, entry, *entry + 1);
@@ -849,7 +791,6 @@ void GetIndString(unsigned char *str, int strListID, int index)
     ReleaseResource(h);
 }
 
-/* OffsetRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8d50
 void OffsetRect(Rect *r, int dh, int dv)
 {
@@ -861,11 +802,10 @@ void OffsetRect(Rect *r, int dh, int dv)
     r->bottom += dv;
 }
 
-/* SetRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8d80
 void SetRect(Rect *r, int left, int top, int right, int bottom)
 {
-    if (r == NULL)
+    if (!r)
         return;
     r->left = left;
     r->top = top;
@@ -873,7 +813,6 @@ void SetRect(Rect *r, int left, int top, int right, int bottom)
     r->bottom = bottom;
 }
 
-/* InsetRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8dc0
 void InsetRect(Rect *r, int dh, int dv)
 {
@@ -885,7 +824,6 @@ void InsetRect(Rect *r, int dh, int dv)
     r->bottom -= dv;
 }
 
-/* SectRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8df0
 int SectRect(const Rect *a, const Rect *b, Rect *dst)
 {
@@ -932,9 +870,8 @@ int SectRect(const Rect *a, const Rect *b, Rect *dst)
     return meet;
 }
 
-/* PtInRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b8e90
-int PtInRect(int h, int v, Rect *r)
+int PtInRect(int h, int v, const Rect *r)
 {
     int inside;
 
@@ -944,8 +881,6 @@ int PtInRect(int h, int v, Rect *r)
     return inside;
 }
 
-/* LoadPictResource. STATE: MATCH 100.0%, exe 137 / obj 137, byte-identical.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004b8ed0
 PicHandle LoadPictResource(int picID, char gamma)
 {
@@ -971,13 +906,13 @@ PicHandle LoadPictResource(int picID, char gamma)
             return NULL;
         }
         if (gamma != 0 && img->Width != 0 && img->Height != 0) {
-            switch ((img->DataType + 7) & 0xfffffff8) {
+            switch (PixelSizeOf(img->DataType)) {
             case 8:
                 p = img->PalettePtr;
                 if (p != NULL) {
                     bytes = 256 * 3;
                     do {
-                        *p = (gGammaRamp[(*p >> 3) & 0x1f] << 3);
+                        *p = gammaLUT[(*p >> 3) & 0x1f] << 3;
                         p++;
                     } while (--bytes != 0);
                 }
@@ -990,9 +925,9 @@ PicHandle LoadPictResource(int picID, char gamma)
                     pixels = img->Width;
                     do {
                         pix = *(unsigned short *)p;
-                        pix = ((gGammaRamp[(pix >> 10) & 0x1f] << 10) +
-                                               (gGammaRamp[(pix >> 5) & 0x1f] << 5) +
-                                               gGammaRamp[pix & 0x1f]);
+                        pix = (gammaLUT[(pix >> 10) & 0x1f] << 10)
+                              + (gammaLUT[(pix >> 5) & 0x1f] << 5)
+                              + gammaLUT[pix & 0x1f];
                         *(unsigned short *)p = pix;
                         p += 2;
                     } while (--pixels != 0);
@@ -1006,7 +941,7 @@ PicHandle LoadPictResource(int picID, char gamma)
                 do {
                     bytes = img->Width * 3;
                     do {
-                        *p = (gGammaRamp[(*p >> 3) & 0x1f] << 3);
+                        *p = gammaLUT[(*p >> 3) & 0x1f] << 3;
                         p++;
                     } while (--bytes != 0);
                     p += advance;
@@ -1019,8 +954,6 @@ PicHandle LoadPictResource(int picID, char gamma)
     return NULL;
 }
 
-
-/* GetPicture. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9050
 PicHandle GetPicture(int picID)
 {
@@ -1031,28 +964,16 @@ PicHandle GetPicture(int picID)
 #endif
 }
 
-/*
- * The same one-line wrapper at the next address, passing 0 where GetPicture
- * passes 1. Ghidra's decompilation prints both immediates as 0; the exe bytes
- * say otherwise, which is why this pair is worth the note.
- */
-/* GetPictureNoGamma. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9060
 PicHandle GetPictureNoGamma(int picID)
 {
     return LoadPictResource(picID, 0);
 }
 
-/*
- * Blits a decoded picture straight into the current port. Name invented - the
- * mac has no twin, since on that side the caller would have had a real PixMap
- * already.
- */
-/* DrawPicHandle. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9070
-void DrawPicHandle(PicHandle pic, Rect *dstRect)
+void DrawPicHandle(PicHandle pic, const Rect *dstRect)
 {
-    SrcBitMap src;
+    PixMap src;
 
     if (pic == NULL || dstRect == NULL)
         return;
@@ -1060,109 +981,93 @@ void DrawPicHandle(PicHandle pic, Rect *dstRect)
         return;
 
     SetRect(&src.bounds, 0, 0, pic->Width, pic->Height);
-    src.rowBytes = (pic->DataType + 7) & ~7;
-    src.image.ImagePtr = pic->ImagePtr;
-    src.image.PalettePtr = pic->PalettePtr;
-    src.image.AlphaPtr = pic->AlphaPtr;
-    src.image.Width = pic->Width;
-    src.image.Height = pic->Height;
-    src.image.RowBytes = pic->RowBytes;
-    src.image.DataType = pic->DataType;
-    CopyBits((BitMapPtr)&src, GetPortBitMapForCopyBits(CurrentGrafPort),
-             &src.bounds, dstRect, 0, NULL);
+    src.pixelSize = PixelSizeOf(pic->DataType);
+    src.image = *pic;
+    CopyBits(&src, GetPortBitMapForCopyBits(CurrentGrafPort),
+             &src.bounds, dstRect, srcCopy, NULL);
 }
 
-/*
- * Named apart from the resource manager's ReleaseResource at 0x004ce370,
- * which is a different function; the other TUs still declare this one under
- * the shared name and want reconciling.
- */
-/* QDReleaseResource. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9130
 void QDReleaseResource(PicHandle pic)
 {
     ImageDelete(pic);
 }
 
-/* QDGetPictureBounds. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9140
 void QDGetPictureBounds(PicHandle pic, Rect *r)
 {
     SetRect(r, 0, 0, pic->Width, pic->Height);
 }
 
-#endif
-
-/* two more of the port's compiled-away QuickDraw calls */
-/* GetPortVisRgn. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9160
-void *GetPortVisRgn(void *port)
+RgnHandle GetPortVisRgn(CGrafPtr port)
 {
-#ifdef MACBUILD
-    return GetPortVisibleRegion(port, gVisRgn);
-#else
     return NULL;
-#endif
 }
 
-/* GetCWindowVisRgn (mac _GetCWindowVisRgn). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9170
-void *GetCWindowVisRgn(void *window)
+RgnHandle GetCWindowVisRgn(CWindowPtr window)
 {
-#ifdef MACBUILD
-    return GetPortVisibleRegion(GetWindowPort(window), gVisRgn);
-#else
     return 0;
-#endif
 }
 
-#ifndef MACBUILD
-/* Classic Toolbox parameter order (srcBits, maskBits, dstBits, srcRect, maskRect,
-   dstRect) with a 16.16 scale accumulator appended; reached only from the
-   mode-indexed table at 0x00575d20, so there is no mac twin. */
-
-/* CopyMaskScale16. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9180
 void CopyMaskScale16(PixMapPtr srcBits, PixMapPtr maskBits, PixMapPtr dstBits,
                    Rect *srcRect, Rect *maskRect, Rect *dstRect,
                    int32_t xStep, int32_t yStep, int32_t xFrac, int32_t yFrac)
 {
-    int32_t width;
-    int32_t height;
-    int32_t srcRow;
-    int32_t maskRow;
-    int32_t dstRow;
-    unsigned char *srcBase;
-    unsigned char *maskBase;
-    int32_t n;
+    int width;
+    int height;
+    unsigned short *dstP;
+    int srcRow;
+    int n;
     unsigned short *srcRowP;
     unsigned short *maskRowP;
-    unsigned short *dstP;
+    int dstRow;
+    int maskRow;
     int32_t x;
+    unsigned char *srcBase;
+    unsigned char *maskBase;
 
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
 
-    srcRow = srcBits->rowBytes;
-    srcBase = (unsigned char *)srcBits->baseAddr
+    srcRow = srcBits->image.RowBytes;
+#if NOVA_VER <= 10006
+    srcBase = srcBits->image.ImagePtr
+        + srcRect->top * srcRow
+        + srcRect->left * 2;
+#else
+    srcBase = srcBits->image.ImagePtr
         + (srcRect->top - srcBits->bounds.top) * srcRow
         + (srcRect->left - srcBits->bounds.left) * 2;
+#endif
 
-    maskRow = maskBits->rowBytes;
-    maskBase = (unsigned char *)maskBits->baseAddr
+    maskRow = maskBits->image.RowBytes;
+#if NOVA_VER <= 10006
+    maskBase = maskBits->image.ImagePtr
+        + maskRect->top * maskRow
+        + maskRect->left * 2;
+
+    dstP = (unsigned short *)(dstBits->image.ImagePtr
+        + dstRect->top * dstBits->image.RowBytes
+        + dstRect->left * 2);
+#else
+    maskBase = maskBits->image.ImagePtr
         + (maskRect->top - maskBits->bounds.top) * maskRow
         + (maskRect->left - maskBits->bounds.left) * 2;
 
-    dstP = (unsigned short *)((unsigned char *)dstBits->baseAddr
-        + (dstRect->top - dstBits->bounds.top) * dstBits->rowBytes
+    dstP = (unsigned short *)(dstBits->image.ImagePtr
+        + (dstRect->top - dstBits->bounds.top) * dstBits->image.RowBytes
         + (dstRect->left - dstBits->bounds.left) * 2);
-    dstRow = dstBits->rowBytes - width * 2;
+#endif
+    dstRow = dstBits->image.RowBytes - width * 2;
 
     if (width != 0 && height != 0) {
         do {
+            n = width;
             srcRowP = (unsigned short *)(srcBase + (yFrac >> 16) * srcRow);
             maskRowP = (unsigned short *)(maskBase + (yFrac >> 16) * maskRow);
-            n = width;
             x = xFrac;
             do {
                 if (maskRowP[x >> 16] == 0)
@@ -1172,22 +1077,17 @@ void CopyMaskScale16(PixMapPtr srcBits, PixMapPtr maskBits, PixMapPtr dstBits,
                 n--;
             } while (n != 0);
             yFrac += yStep;
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }
 }
 
-
-/* CopyMask16. STATE: MATCH, exe 95 / obj 95 instrs, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004b92d0
 void CopyMask16(PixMapPtr srcBits, PixMapPtr maskBits, PixMapPtr dstBits,
                 Rect *srcRect, Rect *maskRect, Rect *dstRect)
 {
     int32_t srcRow;
-    int32_t dstLeft;
-    int32_t dstTop;
     int32_t width;
     int32_t height;
     int32_t maskRow;
@@ -1197,25 +1097,17 @@ void CopyMask16(PixMapPtr srcBits, PixMapPtr maskBits, PixMapPtr dstBits,
     unsigned short *dstP;
     int32_t n;
 
-    dstLeft = dstRect->left;
-    width = dstRect->right - dstLeft;
-    dstTop = dstRect->top;
-    height = dstRect->bottom - dstTop;
+    width = dstRect->right - dstRect->left;
+    height = dstRect->bottom - dstRect->top;
 
-    srcP = (unsigned short *)((unsigned char *)srcBits->baseAddr
-        + (srcRect->top - srcBits->bounds.top) * srcBits->rowBytes
-        + (srcRect->left - srcBits->bounds.left) * 2);
-    srcRow = srcBits->rowBytes - width * 2;
+    srcP = (unsigned short *)PixelAddr(srcBits, srcRect, 2);
+    srcRow = srcBits->image.RowBytes - width * 2;
 
-    maskP = (unsigned short *)((unsigned char *)maskBits->baseAddr
-        + (maskRect->top - maskBits->bounds.top) * maskBits->rowBytes
-        + (maskRect->left - maskBits->bounds.left) * 2);
-    maskRow = maskBits->rowBytes - width * 2;
+    maskP = (unsigned short *)PixelAddr(maskBits, maskRect, 2);
+    maskRow = maskBits->image.RowBytes - width * 2;
 
-    dstP = (unsigned short *)((unsigned char *)dstBits->baseAddr
-        + (dstTop - dstBits->bounds.top) * dstBits->rowBytes
-        + (dstLeft - dstBits->bounds.left) * 2);
-    dstRow = dstBits->rowBytes - width * 2;
+    dstP = (unsigned short *)PixelAddr(dstBits, dstRect, 2);
+    dstRow = dstBits->image.RowBytes - width * 2;
 
     if (width != 0 && height != 0) {
         do {
@@ -1227,15 +1119,15 @@ void CopyMask16(PixMapPtr srcBits, PixMapPtr maskBits, PixMapPtr dstBits,
                 maskP++;
                 dstP++;
             } while (--n != 0);
-            srcP = (unsigned short *)((char *)srcP + srcRow);
-            maskP = (unsigned short *)((char *)maskP + maskRow);
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+            PixAddBytes(srcP, srcRow);
+            PixAddBytes(maskP, maskRow);
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }
 }
 
-/* CopyMaskNone. STATE: MATCH, byte-identical. OPEN: none */
+/* for pairs of depths that the port leaves out */
 // FUNCTION: EVNOVA 0x004b9400
 void CopyMaskNone(PixMapPtr src, PixMapPtr mask, PixMapPtr dst,
                   Rect *srcRect, Rect *maskRect, Rect *dstRect)
@@ -1247,46 +1139,48 @@ typedef void (*BlitMaskProc)(PixMapPtr srcBits, PixMapPtr maskBits,
                              Rect *dstRect, int32_t xStep, int32_t yStep,
                              int32_t xFrac, int32_t yFrac);
 
-BlitMaskProc copyMaskProcs[5][5] = {    /* 0x00575cb8 */
-    { NULL, NULL,                      NULL,                      NULL,                      NULL                      },
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone },
+#define MP (BlitMaskProc)
+
+/* the same two indexes; the mask's depth is ignored */
+NOVA_STATIC BlitMaskProc copyMaskProcs[5][5] = { /* 0x00575cb8 */
+    { NULL, NULL, NULL, NULL, NULL },
+    { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
 #ifdef CEFIX /* F10.13 */
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMask16,   (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CE_Blit16Mask },
+    { NULL, MP CopyMaskNone, MP CopyMask16, MP CopyMaskNone, MP CE_Blit16Mask },
 #else
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMask16,   (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone },
+    { NULL, MP CopyMaskNone, MP CopyMask16, MP CopyMaskNone, MP CopyMaskNone },
 #endif
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone },
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone }
+    { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
+    { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone }
 };
 
-BlitMaskProc scaleMaskProcs[5][5] = {   /* 0x00575d1c */
-    { NULL, NULL,                      NULL,                      NULL,                      NULL                      },
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone },
+NOVA_STATIC BlitMaskProc scaleMaskProcs[5][5] = { /* 0x00575d1c */
+    { NULL, NULL, NULL, NULL, NULL },
+    { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
 #ifdef CEFIX /* F10.14-15 */
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CE_Blit16Mask, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CE_Blit16Mask },
+    { NULL, MP CopyMaskNone, MP CE_Blit16Mask, MP CopyMaskNone, MP CE_Blit16Mask },
 #else
-    { NULL, (BlitMaskProc)CopyMaskNone, CopyMaskScale16, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone },
+    { NULL, MP CopyMaskNone, CopyMaskScale16, MP CopyMaskNone, MP CopyMaskNone },
 #endif
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone },
-    { NULL, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone, (BlitMaskProc)CopyMaskNone }
+    { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone },
+    { NULL, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone, MP CopyMaskNone }
 };
 
-/* CopyMask. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9410
 void CopyMask(BitMapPtr srcBits, BitMapPtr maskBits, BitMapPtr dstBits,
-              Rect *srcRect, Rect *maskRect, Rect *dstRect)
+              const Rect *srcRect, const Rect *maskRect, const Rect *dstRect)
 {
     Rect mask;
     Rect src;
     Rect dst;
+    BlitMaskProc proc;
     int32_t srcWidth;
     int32_t dstWidth;
-    int32_t xStep;
-    int32_t yStep;
     int32_t yFrac;
     int32_t xFrac;
+    int32_t yStep;
+    int32_t xStep;
     int32_t delta;
-    BlitMaskProc proc;
 
     xStep = 0;
     yStep = 0;
@@ -1296,117 +1190,125 @@ void CopyMask(BitMapPtr srcBits, BitMapPtr maskBits, BitMapPtr dstBits,
             || srcRect == NULL || maskRect == NULL || dstRect == NULL)
         return;
 
-    src.top = srcRect->top;
-    src.left = srcRect->left;
-    src.bottom = srcRect->bottom;
-    src.right = srcRect->right;
-    mask.top = maskRect->top;
-    mask.left = maskRect->left;
-    mask.bottom = maskRect->bottom;
-    mask.right = maskRect->right;
-    dst.top = dstRect->top;
-    dst.left = dstRect->left;
-    dst.bottom = dstRect->bottom;
-    dst.right = dstRect->right;
+    src = *srcRect;
+    mask = *maskRect;
+    dst = *dstRect;
 
     srcWidth = srcRect->right - srcRect->left;
     dstWidth = dstRect->right - dstRect->left;
-    if (dstWidth == srcWidth
-            && dstRect->bottom - dstRect->top
-                   == srcRect->bottom - srcRect->top) {
-        proc = copyMaskProcs[((PixMapPtr)srcBits)->pixelSize / 8][((PixMapPtr)dstBits)->pixelSize / 8];
-    } else {
-        proc = scaleMaskProcs[((PixMapPtr)srcBits)->pixelSize / 8][((PixMapPtr)dstBits)->pixelSize / 8];
+    if (dstWidth != srcWidth
+            || dstRect->bottom - dstRect->top
+                   != srcRect->bottom - srcRect->top) {
+        proc = scaleMaskProcs[srcBits->pixelSize / 8][dstBits->pixelSize / 8];
         xStep = srcWidth;
         xStep <<= 16;
         xStep /= dstWidth;
         yStep = srcRect->bottom - srcRect->top;
         yStep <<= 16;
         yStep /= dstRect->bottom - dstRect->top;
+    } else {
+        proc = copyMaskProcs[srcBits->pixelSize / 8][dstBits->pixelSize / 8];
     }
 
-    if (dst.left < ((PixMapPtr)dstBits)->bounds.left) {
-        delta = ((PixMapPtr)dstBits)->bounds.left - dst.left;
+    if (dst.left < dstBits->bounds.left) {
+        delta = dstBits->bounds.left - dst.left;
         src.left += delta;
         mask.left += delta;
         dst.left += delta;
         xFrac = xStep * delta;
     }
-    if (dst.top < ((PixMapPtr)dstBits)->bounds.top) {
-        delta = ((PixMapPtr)dstBits)->bounds.top - dst.top;
+    if (dst.top < dstBits->bounds.top) {
+        delta = dstBits->bounds.top - dst.top;
         src.top += delta;
         mask.top += delta;
         dst.top += delta;
         /* BUG: the top clip scales by xStep, not yStep */
         yFrac = xStep * delta;
     }
-    if (dst.right > ((PixMapPtr)dstBits)->bounds.right)
-        dst.right -= dst.right - ((PixMapPtr)dstBits)->bounds.right;
-    if (dst.bottom > ((PixMapPtr)dstBits)->bounds.bottom)
-        dst.bottom -= dst.bottom - ((PixMapPtr)dstBits)->bounds.bottom;
+    if (dst.right > dstBits->bounds.right) {
+        delta = dst.right - dstBits->bounds.right;
+        dst.right -= delta;
+    }
+    if (dst.bottom > dstBits->bounds.bottom) {
+        delta = dst.bottom - dstBits->bounds.bottom;
+        dst.bottom -= delta;
+    }
 
     if (dst.left >= dst.right || dst.top >= dst.bottom)
         return;
-    if (src.left < ((PixMapPtr)srcBits)->bounds.left || src.top < ((PixMapPtr)srcBits)->bounds.top
-            || src.right > ((PixMapPtr)srcBits)->bounds.right
-            || src.bottom > ((PixMapPtr)srcBits)->bounds.bottom)
+    if (src.left < srcBits->bounds.left || src.top < srcBits->bounds.top
+            || src.right > srcBits->bounds.right
+            || src.bottom > srcBits->bounds.bottom)
         return;
-    if (mask.left < ((PixMapPtr)maskBits)->bounds.left || mask.top < ((PixMapPtr)maskBits)->bounds.top
-            || mask.right > ((PixMapPtr)maskBits)->bounds.right
-            || mask.bottom > ((PixMapPtr)maskBits)->bounds.bottom)
+    if (mask.left < maskBits->bounds.left || mask.top < maskBits->bounds.top
+            || mask.right > maskBits->bounds.right
+            || mask.bottom > maskBits->bounds.bottom)
         return;
 
-    proc((PixMapPtr)srcBits, (PixMapPtr)maskBits, (PixMapPtr)dstBits, &src, &mask, &dst,
+    proc(srcBits, maskBits, dstBits, &src, &mask, &dst,
          xStep, yStep, xFrac, yFrac);
 }
 
-/* The pen position and size live in the current port, so these are field stores with
-   the Toolbox's null guard; the relative Line is spelled in terms of the absolute
-   LineTo exactly as the Toolbox defines it. */
-
-/* Line. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b9790
 void Line(short dh, short dv)
 {
     if (CurrentGrafPort == NULL)
         return;
-    LineTo((CurrentGrafPort->pnLoc.h + dh), (CurrentGrafPort->pnLoc.v + dv));
+    LineTo(CurrentGrafPort->pnLoc.h + dh, CurrentGrafPort->pnLoc.v + dv);
 }
 
+/* counts the rows in y0, which nobody needs once p is known */
+#define PlotPen(p) \
+    { \
+        q = p; \
+        y0 = penH; \
+        do { \
+            n = penW; \
+            if (n > 1) { \
+                do { \
+                    *(uint32_t *)q = color32; \
+                    q += 2; \
+                    n -= 2; \
+                } while (n > 1); \
+            } \
+            if (n != 0) { \
+                *q = color32; \
+                q++; \
+            } \
+            PixAddBytes(q, rowAdvance); \
+            y0--; \
+        } while (y0 != 0); \
+    }
 
-/* LineTo. STATE: MATCH, exe 811 / obj 811, byte-identical yes (2822 bytes); `long clipTop'
-   and the one walk counter `count' are the frame's two facts, notes/qdpen.md. The swaps save
-   x0/y0 in `i'.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x004b97e0
 void LineTo(short h, short v)
 {
-    char *q;
     int x0;
-    char wide;
-    int x1;
-    int32_t clipTop;
-    int clipBottom;
-    int y1;
-    unsigned int n;
-    short boundsTop;
-    int32_t color32;
-    int yStep;
-    int rowAdvance;
-    int penH;
-    unsigned int penW;
     int y0;
-    int xStep;
+    int x1;
+    unsigned int color32;
+    unsigned int penW;
+    int penH;
+    char wide;
+    short boundsTop;
+    int clipTop;
+    int clipLeft;
+    int clipBottom;
+    int clipRight;
+    int y1;
     unsigned int dx;
-    int rows;
+    unsigned int dy;
+    int xStep;
+    int yStep;
+    unsigned short *p;
+    int rowAdvance;
+    unsigned short *q;
+    unsigned int n;
     unsigned int err;
     unsigned int count;
     int skipped;
-    int clipRight;
-    int clipLeft;
-    unsigned int nRows;
-    char *p;
-    unsigned int dy;
+    int nRows;
+    int j;
     int i;
 
     x1 = h;
@@ -1416,25 +1318,25 @@ void LineTo(short h, short v)
     x0 = CurrentGrafPort->pnLoc.h;
     y0 = CurrentGrafPort->pnLoc.v;
     if (x0 > x1)
-        x0--;
+        x0 -= 1;
     else if (x0 != x1)
-        x1--;
+        x1 -= 1;
     if (y0 > y1)
-        y0--;
+        y0 -= 1;
     else if (y0 != y1)
-        y1--;
+        y1 -= 1;
 
-    color32 = gGammaRamp[CurrentGrafPort->foreColor.blue >> 11] |
-              (gGammaRamp[CurrentGrafPort->foreColor.red >> 11] << 10 |
-               gGammaRamp[CurrentGrafPort->foreColor.green >> 11] << 5);
+    color32 = (gammaLUT[CurrentGrafPort->foreColor.red >> 11] << 10) |
+              (gammaLUT[CurrentGrafPort->foreColor.green >> 11] << 5) |
+              gammaLUT[CurrentGrafPort->foreColor.blue >> 11];
     color32 |= color32 << 16;
 
     penW = CurrentGrafPort->pnSize.h;
     penH = CurrentGrafPort->pnSize.v;
     if (y0 > y1) {
-        i = x0;
+        j = x0;
         x0 = x1;
-        x1 = i;
+        x1 = j;
         i = y0;
         y0 = y1;
         y1 = i;
@@ -1451,8 +1353,7 @@ void LineTo(short h, short v)
         clipLeft += penW - 1;
         clipRight -= penW - 1;
     }
-    /* BUG: the clip rejections return without moving the pen to (h, v) (exe 0x004b9e56,
-       0x004b9e88, 0x004b9e90) */
+    /* BUG: the clip rejections return without moving the pen to (h, v) */
     if (y1 < clipTop || y0 >= clipBottom)
         return;
 
@@ -1467,266 +1368,209 @@ void LineTo(short h, short v)
             return;
         xStep = 2;
     }
-    yStep = CurrentGrafPort->pix.rowBytes;
+    yStep = CurrentGrafPort->pix.image.RowBytes;
     dy = y1 - y0;
-    p = (char *)CurrentGrafPort->pix.baseAddr +
-        (y0 - boundsTop) * CurrentGrafPort->pix.rowBytes +
-        (x0 - CurrentGrafPort->pix.bounds.left) * 2;
+#if NOVA_VER <= 10006
+    p = (unsigned short *)(CurrentGrafPort->pix.image.ImagePtr
+                           + CurrentGrafPort->pix.image.RowBytes * y0
+                           + x0 * 2);
+#else
+    p = (unsigned short *)(CurrentGrafPort->pix.image.ImagePtr +
+        (y0 - boundsTop) * CurrentGrafPort->pix.image.RowBytes +
+        (x0 - CurrentGrafPort->pix.bounds.left) * 2);
+#endif
     if (wide)
-        rowAdvance = CurrentGrafPort->pix.rowBytes - penW * 2;
+        rowAdvance = CurrentGrafPort->pix.image.RowBytes - penW * 2;
 
     if (dx >= dy) {
         if (dx == 0) {
             if (wide) {
-                rows = penH;
-                do {
-                    n = penW;
-                    if (n > 1) {
-                        do {
-                            *(uint32_t *)p = color32;
-                            p += 4;
-                            n -= 2;
-                        } while (n > 1);
-                    }
-                    if (n != 0) {
-                        *(unsigned short *)p = color32;
-                        p += 2;
-                    }
-                    p += rowAdvance;
-                    rows--;
-                } while (rows != 0);
+                PlotPen(p);
             } else {
-                *(unsigned short *)p = color32;
+                *p = color32;
             }
             return;
         }
         err = dx >> 1;
         count = dx;
         skipped = 0;
-        if (xStep <= 0) {
-            if (x0 >= clipRight) {
-                i = (x0 - clipRight) + 1;
-                err += i * dy;
-                p -= i * 2;
-                count -= i;
-                nRows = err / dx;
-                err = err % dx;
-                p = (char *)((int32_t)p + yStep * nRows);
-                y0 += nRows;
-            }
-            if (x1 < clipLeft) {
-                skipped = clipLeft - x1;
-                count -= skipped;
-            }
-        } else {
+        if (xStep > 0) {
             if (x0 < clipLeft) {
                 i = clipLeft - x0;
                 err += i * dy;
-                p += i * 2;
+                p += i;
                 count -= i;
-                nRows = err / dx;
+                j = err / dx;
                 err = err % dx;
-                p = (char *)((int32_t)p + yStep * nRows);
-                y0 += nRows;
+                PixAddBytes(p, yStep * j);
+                y0 += j;
             }
             if (x1 >= clipRight) {
                 skipped = (x1 - clipRight) + 1;
                 count -= skipped;
             }
+        } else {
+            if (x0 >= clipRight) {
+                i = (x0 - clipRight) + 1;
+                err += i * dy;
+                p -= i;
+                count -= i;
+                j = err / dx;
+                err = err % dx;
+                PixAddBytes(p, yStep * j);
+                y0 += j;
+            }
+            if (x1 < clipLeft) {
+                skipped = clipLeft - x1;
+                count -= skipped;
+            }
         }
         if (y0 < clipTop) {
             i = clipTop - y0;
-            i = (i * dx - err) / dy + 1;
-            err += i * dy;
-            p = (char *)((int32_t)p + i * xStep);
-            count -= i;
+            i *= dx;
+            i -= err;
+            nRows = i / dy + 1;
+            err += nRows * dy;
+            PixAddBytes(p, nRows * xStep);
+            count -= nRows;
             nRows = err / dx;
             err = err % dx;
-            p = (char *)((int32_t)p + yStep * nRows);
+            PixAddBytes(p, yStep * nRows);
         }
         if (y1 >= clipBottom) {
-            i = (y1 - clipBottom) + 1;
-            i = (i * dx - err) / dy + 1;
-            if (i > skipped)
-                count -= i - skipped;
+            int nRows;
+
+            i = y1 - clipBottom + 1;
+            i *= dx;
+            i -= err;
+            nRows = i / dy + 1;
+            if (nRows > skipped)
+                count -= nRows - skipped;
         }
         if ((int)count >= 0) {
             if (wide) {
-                q = p;
-                rows = penH;
-                do {
-                    n = penW;
-                    if (n > 1) {
-                        do {
-                            *(uint32_t *)q = color32;
-                            q += 4;
-                            n -= 2;
-                        } while (n > 1);
-                    }
-                    if (n != 0) {
-                        *(unsigned short *)q = color32;
-                        q += 2;
-                    }
-                    q = (char *)((int32_t)q + rowAdvance);
-                    rows--;
-                } while (rows != 0);
+                PlotPen(p);
                 if (count != 0) {
                     do {
                         err += dy;
                         if (err >= dx) {
                             err -= dx;
-                            p = (char *)((int32_t)p + yStep);
+                            PixAddBytes(p, yStep);
                         }
-                        p = (char *)((int32_t)p + xStep);
-                        q = p;
-                        rows = penH;
-                        do {
-                            n = penW;
-                            if (n > 1) {
-                                do {
-                                    *(uint32_t *)q = color32;
-                                    q += 4;
-                                    n -= 2;
-                                } while (n > 1);
-                            }
-                            if (n != 0) {
-                                *(unsigned short *)q = color32;
-                                q += 2;
-                            }
-                            q += rowAdvance;
-                            rows--;
-                        } while (rows != 0);
+                        PixAddBytes(p, xStep);
+                        PlotPen(p);
                     } while (--count != 0);
                 }
             } else {
-                *(unsigned short *)p = color32;
+                *p = color32;
                 if (count != 0) {
                     do {
                         err += dy;
                         if (err >= dx) {
                             err -= dx;
-                            p = (char *)((int32_t)p + yStep);
+                            PixAddBytes(p, yStep);
                         }
-                        p = (char *)((int32_t)p + xStep);
-                        *(unsigned short *)p = color32;
+                        PixAddBytes(p, xStep);
+                        *p = color32;
                     } while (--count != 0);
                 }
             }
         }
-        /* BUG: the x-major walk returns without moving the pen to (h, v) (exe 0x004ba0f1 and
-           0x004b9ec6 for dx == 0; the one pnLoc store is 0x004ba2c0) */
+        /* BUG: the x-major walk returns without moving the pen to (h, v) */
         return;
     }
 
     err = dy >> 1;
     count = dy;
-    if (xStep <= 0) {
-        if (x0 >= clipRight) {
-            rows = (x0 - clipRight) + 1;
-            rows = (rows * dy - err) / dx + 1;
-            y0 += rows;
-            err += rows * dx;
-            p = (char *)((int32_t)p + rows * yStep);
-            count -= rows;
-            i = err / dy;
-            err = err % dy;
-            p = (char *)((int32_t)p + xStep * i);
-        }
-        if (x1 < clipLeft) {
-            i = clipLeft - x1;
-            i = (i * dy - err) / dx + 1;
-            count -= i;
-            y1 -= i;
-        }
-    } else {
+    if (xStep > 0) {
         if (x0 < clipLeft) {
+            int nRows;
+
             i = clipLeft - x0;
-            i = (i * dy - err) / dx + 1;
-            y0 += i;
-            err += i * dx;
-            p = (char *)((int32_t)p + i * yStep);
-            count -= i;
-            nRows = err / dy;
+            i *= dy;
+            i -= err;
+            nRows = i / dx + 1;
+            y0 += nRows;
+            err += nRows * dx;
+            PixAddBytes(p, nRows * yStep);
+            count -= nRows;
+            j = err / dy;
             err = err % dy;
-            p = (char *)((int32_t)p + xStep * nRows);
+            PixAddBytes(p, xStep * j);
         }
         if (x1 >= clipRight) {
-            i = (x1 - clipRight) + 1;
-            i = (i * dy - err) / dx + 1;
-            count -= i;
-            y1 -= i;
+            int nRows;
+
+            i = x1 - clipRight + 1;
+            i *= dy;
+            i -= err;
+            nRows = i / dx + 1;
+            count -= nRows;
+            y1 -= nRows;
+        }
+    } else {
+        if (x0 >= clipRight) {
+            int nRows;
+
+            i = x0 - clipRight + 1;
+            i *= dy;
+            i -= err;
+            nRows = i / dx + 1;
+            y0 += nRows;
+            err += nRows * dx;
+            PixAddBytes(p, nRows * yStep);
+            count -= nRows;
+            j = err / dy;
+            err = err % dy;
+            PixAddBytes(p, xStep * j);
+        }
+        if (x1 < clipLeft) {
+            int nRows;
+
+            i = clipLeft - x1;
+            i *= dy;
+            i -= err;
+            nRows = i / dx + 1;
+            count -= nRows;
+            y1 -= nRows;
         }
     }
     if (y0 < clipTop) {
-        skipped = clipTop - y0;
-        err += skipped * dx;
-        p = (char *)((int32_t)p + skipped * yStep);
-        count -= skipped;
-        i = err / dy;
+        nRows = clipTop - y0;
+        err += nRows * dx;
+        PixAddBytes(p, nRows * yStep);
+        count -= nRows;
+        j = err / dy;
         err = err % dy;
-        p = (char *)((int32_t)p + xStep * i);
+        PixAddBytes(p, xStep * j);
     }
     if (y1 >= clipBottom)
         count -= (y1 - clipBottom) + 1;
     if ((int)count >= 0) {
         if (wide) {
-            q = p;
-            rows = penH;
-            do {
-                n = penW;
-                if (n > 1) {
-                    do {
-                        *(uint32_t *)q = color32;
-                        q += 4;
-                        n -= 2;
-                    } while (n > 1);
-                }
-                if (n != 0) {
-                    *(unsigned short *)q = color32;
-                    q += 2;
-                }
-                q = (char *)((int32_t)q + rowAdvance);
-                rows--;
-            } while (rows != 0);
+            PlotPen(p);
             if (count != 0) {
                 do {
                     err += dx;
                     if (err >= dy) {
                         err -= dy;
-                        p = (char *)((int32_t)p + xStep);
+                        PixAddBytes(p, xStep);
                     }
-                    p = (char *)((int32_t)p + yStep);
-                    q = p;
-                    rows = penH;
-                    do {
-                        n = penW;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = color32;
-                                q += 4;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0) {
-                            *(unsigned short *)q = color32;
-                            q += 2;
-                        }
-                        q = (char *)((int32_t)q + rowAdvance);
-                        rows--;
-                    } while (rows != 0);
+                    PixAddBytes(p, yStep);
+                    PlotPen(p);
                 } while (--count != 0);
             }
         } else {
-            *(unsigned short *)p = color32;
+            *p = color32;
             if (count != 0) {
                 do {
                     err += dx;
                     if (err >= dy) {
                         err -= dy;
-                        p = (char *)((int32_t)p + xStep);
+                        PixAddBytes(p, xStep);
                     }
-                    p = (char *)((int32_t)p + yStep);
-                    *(unsigned short *)p = color32;
+                    PixAddBytes(p, yStep);
+                    *p = color32;
                 } while (--count != 0);
             }
         }
@@ -1735,7 +1579,6 @@ void LineTo(short h, short v)
     CurrentGrafPort->pnLoc.v = v;
 }
 
-/* MoveTo. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ba2f0
 void MoveTo(short h, short v)
 {
@@ -1749,7 +1592,6 @@ void MoveTo(short h, short v)
 #endif
 }
 
-/* PenSize. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ba320
 void PenSize(short width, short height)
 {
@@ -1759,47 +1601,71 @@ void PenSize(short width, short height)
     CurrentGrafPort->pnSize.v = height;
 }
 
-/* FrameOval (mac _FrameOval). STATE: MATCH, exe 1117 / obj 1117, byte-identical yes.
-   OPEN: none. */
+#define PlotOvalPoint(h, v) \
+    { \
+        px = h; \
+        py = v; \
+        if (px >= left && px < right && py >= top && py < bottom) \
+            *(unsigned short *)(base + rowBytes * py + px * 2) = colour; \
+    }
+
+/* BUG: q moves one pixel for a store of two, so about half of fw is painted; an odd last pixel is a byte
+   store, half a pixel; and q starts from py in every pass, so one row is painted again and again */
+#define PlotOvalPen(h, v) \
+    { \
+        fh = penH; \
+        fw = penW; \
+        px = h; \
+        py = v; \
+        if (py < top) { \
+            fh -= top - py; \
+            py = top; \
+        } \
+        if (py + fh >= bottom) \
+            fh = bottom - py; \
+        if (px < left) { \
+            fw -= left - px; \
+            px = left; \
+        } \
+        if (px + fw >= right) \
+            fw = right - px; \
+        if (fh > 0 && fw > 0) { \
+            do { \
+                q = (unsigned short *)(base + rowBytes * py) + px; \
+                n = fw; \
+                if (n > 1) { \
+                    do { \
+                        *(uint32_t *)q = colour; \
+                        q++; \
+                        n -= 2; \
+                    } while (n > 1); \
+                } \
+                if (n != 0) \
+                    *(unsigned char *)q = colour; \
+                fh--; \
+            } while (fh != 0); \
+        } \
+    }
+
 // FUNCTION: EVNOVA 0x004ba350
-void FrameOval(Rect *r)
+void FrameOval(const Rect *r)
 {
-    int left;
     int top;
-    int bottom;
-    int right;
-    int penW;
-    int penH;
     char thick;
-    int y;
-    int d;
-    int k;
-    int x;
-    int cx;
     int rowBytes;
-    uint32_t colour;
-    int radius;
-    int cy;
+    int penW;
     unsigned char *base;
-    int px;
-    int py;
-    int bx;
-    int by;
-    int fw;
-    int fh;
-    /* the thick pen's eight blocks: the later ones keep their own row pointer and height */
-    int fh8;
-    int fh6;
-    int fh7;
-    int n;
-    unsigned short *p7;
-    unsigned short *p8;
-    unsigned short *p3;
-    unsigned short *p4;
-    unsigned short *p5;
-    unsigned short *p6;
-    unsigned short *p;
-    unsigned short *q;
+    int bottom;
+    int penH;
+    int right;
+    int cx;
+    int cy;
+    uint32_t colour;
+    int left;
+    int x;
+    int d;
+    int y;
+    int radius;
 
     if (CurrentGrafPort == NULL)
         return;
@@ -1815,538 +1681,162 @@ void FrameOval(Rect *r)
     penH = CurrentGrafPort->pnSize.v;
     thick = (penW != 1 || penH != 1);
 
-    x = 0;
     radius = (r->bottom - r->top) / 2;
+    x = 0;
     y = radius;
     d = 1 - radius;
     cx = (r->right + r->left) / 2;
     cy = (r->top + r->bottom) / 2;
-    rowBytes = CurrentGrafPort->pix.rowBytes;
-    base = (unsigned char *)CurrentGrafPort->pix.baseAddr;
-    colour = (gGammaRamp[CurrentGrafPort->foreColor.red >> 11] << 10) |
-             (gGammaRamp[CurrentGrafPort->foreColor.green >> 11] << 5) |
-             gGammaRamp[CurrentGrafPort->foreColor.blue >> 11];
+    rowBytes = CurrentGrafPort->pix.image.RowBytes;
+    base = CurrentGrafPort->pix.image.ImagePtr;
+    colour = (gammaLUT[CurrentGrafPort->foreColor.red >> 11] << 10) |
+             (gammaLUT[CurrentGrafPort->foreColor.green >> 11] << 5) |
+             gammaLUT[CurrentGrafPort->foreColor.blue >> 11];
     colour |= colour << 16;
 
-    if (y >= x) {
-        k = 3;
-        do {
-            if (!thick) {
-                px = cx + x;
-                py = cy + y;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-                px = cx + x;
-                py = cy - y;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-                px = cx - x;
-                py = cy + y;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-                px = cx - x;
-                py = cy - y;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-                px = cx + y;
-                py = cy + x;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-                px = cx + y;
-                py = cy - x;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-                px = cx - y;
-                py = cy + x;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-                px = cx - y;
-                py = cy - x;
-                if (px >= left && px < right && py >= top && py < bottom)
-                    *(unsigned short *)(base + rowBytes * py + px * 2) =
-                        colour;
-            } else {
-                fh = penH;
-                fw = penW;
-                bx = cx + x;
-                by = cy + y;
-                if (by < top) {
-                    fh -= top - by;
-                    by = top;
-                }
-                if (by + fh >= bottom)
-                    fh = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh > 0 && fw > 0) {
-                    p = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;    /* BUG: one pixel per two-pixel store, so about half of fw is painted (all eight blocks) */
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;    /* BUG: a byte store, half of the last pixel (all eight blocks) */
-                        fh--;
-                    } while (fh != 0);    /* BUG: p never advances by rowBytes, so every pass repaints one row (all eight blocks) */
-                }
+    while (y >= x) {
+        unsigned short *q;
+        int px;
+        int py;
+        int n;
+        int fw;
+        int fh;
 
-                fh = penH;
-                fw = penW;
-                bx = cx + x;
-                by = cy - y;
-                if (by < top) {
-                    fh -= top - by;
-                    by = top;
-                }
-                if (by + fh >= bottom)
-                    fh = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh > 0 && fw > 0) {
-                    p = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;
-                        fh--;
-                    } while (fh != 0);
-                }
+        if (!thick) {
+            PlotOvalPoint(cx + x, cy + y);
+            PlotOvalPoint(cx + x, cy - y);
+            PlotOvalPoint(cx - x, cy + y);
+            PlotOvalPoint(cx - x, cy - y);
+            PlotOvalPoint(cx + y, cy + x);
+            PlotOvalPoint(cx + y, cy - x);
+            PlotOvalPoint(cx - y, cy + x);
+            PlotOvalPoint(cx - y, cy - x);
+        } else {
+            PlotOvalPen(cx + x, cy + y);
+            PlotOvalPen(cx + x, cy - y);
+            PlotOvalPen(cx - x, cy + y);
+            PlotOvalPen(cx - x, cy - y);
+            PlotOvalPen(cx + y, cy + x);
+            PlotOvalPen(cx + y, cy - x);
+            PlotOvalPen(cx - y, cy + x);
+            PlotOvalPen(cx - y, cy - x);
+        }
 
-                fh = penH;
-                fw = penW;
-                bx = cx - x;
-                by = cy + y;
-                if (by < top) {
-                    fh -= top - by;
-                    by = top;
-                }
-                if (by + fh >= bottom)
-                    fh = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh > 0 && fw > 0) {
-                    p3 = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p3;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;
-                        fh--;
-                    } while (fh != 0);
-                }
-
-                fh = penH;
-                fw = penW;
-                bx = cx - x;
-                by = cy - y;
-                if (by < top) {
-                    fh -= top - by;
-                    by = top;
-                }
-                if (by + fh >= bottom)
-                    fh = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh > 0 && fw > 0) {
-                    p4 = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p4;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;
-                        fh--;
-                    } while (fh != 0);
-                }
-
-                fh = penH;
-                fw = penW;
-                bx = cx + y;
-                by = cy + x;
-                if (by < top) {
-                    fh -= top - by;
-                    by = top;
-                }
-                if (by + fh >= bottom)
-                    fh = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh > 0 && fw > 0) {
-                    p5 = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p5;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;
-                        fh--;
-                    } while (fh != 0);
-                }
-
-                fh6 = penH;
-                fw = penW;
-                bx = cx + y;
-                by = cy - x;
-                if (by < top) {
-                    fh6 -= top - by;
-                    by = top;
-                }
-                if (by + fh6 >= bottom)
-                    fh6 = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh6 > 0 && fw > 0) {
-                    p6 = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p6;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;
-                        fh6--;
-                    } while (fh6 != 0);
-                }
-
-                fh7 = penH;
-                fw = penW;
-                bx = cx - y;
-                by = cy + x;
-                if (by < top) {
-                    fh7 -= top - by;
-                    by = top;
-                }
-                if (by + fh7 >= bottom)
-                    fh7 = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh7 > 0 && fw > 0) {
-                    p7 = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p7;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;
-                        fh7--;
-                    } while (fh7 != 0);
-                }
-
-                fh8 = penH;
-                fw = penW;
-                bx = cx - y;
-                by = cy - x;
-                if (by < top) {
-                    fh8 -= top - by;
-                    by = top;
-                }
-                if (by + fh8 >= bottom)
-                    fh8 = bottom - by;
-                if (bx < left) {
-                    fw -= left - bx;
-                    bx = left;
-                }
-                if (bx + fw >= right)
-                    fw = right - bx;
-                if (fh8 > 0 && fw > 0) {
-                    p8 = (unsigned short *)(base + rowBytes * by + bx * 2);
-                    do {
-                        q = p8;
-                        n = fw;
-                        if (n > 1) {
-                            do {
-                                *(uint32_t *)q = colour;
-                                q++;
-                                n -= 2;
-                            } while (n > 1);
-                        }
-                        if (n != 0)
-                            *(unsigned char *)q = colour;
-                        fh8--;
-                    } while (fh8 != 0);
-                }
-            }
-
-            if (d < 0)
-                d += k;
-            else {
-                d += 2 * (x - y) + 5;
-                y--;
-            }
-            k += 2;
-            x++;
-        } while (y >= x);
+        if (d < 0)
+            d += 2 * x + 3;
+        else {
+            d += 2 * (x - y) + 5;
+            y--;
+        }
+        x++;
     }
 }
 
-/* PaintOval (mac _PaintOval). STATE: MATCH, exe 447 / obj 447, byte-identical yes.
-   OPEN: none. */
+/* BUG: clips to column 0, not to left; the span is [px0, px1), so the clip on the right drops a column */
+#define FillOvalSpan(h0, h1, v) \
+    { \
+        py = v; \
+        px0 = h0; \
+        px1 = h1; \
+        if (py >= top && py < bottom && px0 < right && px1 >= left) { \
+            if (px0 < left) \
+                px0 = 0; \
+            if (px1 >= right) \
+                px1 = right - 1; \
+            if (px0 != px1) { \
+                int w; \
+                unsigned short *q; \
+ \
+                w = px1 - px0; \
+                q = (unsigned short *)(base + rowBytes * py + px0 * 2); \
+                if (w > 1) { \
+                    do { \
+                        *(uint32_t *)q = colour; \
+                        q += 2; \
+                        w -= 2; \
+                    } while (w > 1); \
+                } \
+                if (w != 0) \
+                    *q = colour; \
+            } \
+        } \
+    }
+
 // FUNCTION: EVNOVA 0x004bb260
-void PaintOval(Rect *r)
+void PaintOval(const Rect *r)
 {
-    int32_t left;
-    int32_t top;
-    int32_t k;
-    int32_t d;
-    int32_t right;
-    uint32_t colour;
-    int32_t x;
-    int32_t y;
-    int32_t bottom;
+    int left;
+    int top;
+    int right;
+    int bottom;
+    int rowBytes;
     unsigned char *base;
-    int32_t cy;
-    int32_t bot;
-    int32_t rowBytes;
-    int32_t cx;
-    int32_t radius;
-    int32_t px0;
-    int32_t px1;
-    int32_t qx2;
-    int32_t ybot;
-    int32_t qx3;
-    int32_t w2;
-    int32_t qx0;
-    int32_t qx1;
-    int32_t x1;
-    int32_t w4;
-    int32_t x0;
-    int32_t ytop;
-    int32_t w1;
-    int32_t w3;
-    unsigned short *q;
-    unsigned short *q2;
+    uint32_t colour;
+    int x;
+    int y;
+    int d;
+    int radius;
+    int cx;
+    int cy;
 
     if (CurrentGrafPort == NULL)
         return;
-    cy = r->top;
-    bot = r->bottom;
-    radius = (bot - cy) / 2;
+    radius = (r->bottom - r->top) / 2;
     x = 0;
     y = radius;
     d = 1 - radius;
     cx = (r->right + r->left) / 2;
-    cy = (cy + bot) / 2;
+    cy = (r->top + r->bottom) / 2;
     left = CurrentGrafPort->pix.bounds.left;
     top = CurrentGrafPort->pix.bounds.top;
     bottom = CurrentGrafPort->pix.bounds.bottom;
     right = CurrentGrafPort->pix.bounds.right;
-    rowBytes = CurrentGrafPort->pix.rowBytes;
-    base = (unsigned char *)CurrentGrafPort->pix.baseAddr;
-    colour = (gGammaRamp[CurrentGrafPort->foreColor.red >> 11] << 10) |
-             (gGammaRamp[CurrentGrafPort->foreColor.green >> 11] << 5) |
-             gGammaRamp[CurrentGrafPort->foreColor.blue >> 11];
+    rowBytes = CurrentGrafPort->pix.image.RowBytes;
+    base = CurrentGrafPort->pix.image.ImagePtr;
+    colour = (gammaLUT[CurrentGrafPort->foreColor.red >> 11] << 10) |
+             (gammaLUT[CurrentGrafPort->foreColor.green >> 11] << 5) |
+             gammaLUT[CurrentGrafPort->foreColor.blue >> 11];
     colour |= colour << 16;
 
-    if (y >= x) {
-        k = 3;
-        do {
-            ybot = cy + y;
-            x0 = cx - x;
-            x1 = cx + x;
-            px0 = x0;
-            px1 = x1;
-            if (ybot >= top && ybot < bottom && x0 < right && x1 >= left) {
-                if (x0 < left)
-                    px0 = 0;    /* BUG: clips to column 0, not to left (all four spans) */
-                if (x1 >= right)
-                    px1 = right - 1;    /* BUG: the span is [px0, px1), so this drops column right - 1 (all four spans) */
-                if (px0 != px1) {
-                    w1 = px1 - px0;
-                    q = (unsigned short *)(base + rowBytes * ybot + px0 * 2);
-                    if (w1 > 1) {
-                        do {
-                            *(uint32_t *)q = colour;
-                            w1 -= 2;
-                            q += 2;
-                        } while (w1 > 1);
-                    }
-                    if (w1 != 0)
-                        *q = colour;
-                }
-            }
+    while (y >= x) {
+        int px0;
+        int px1;
+        int py;
 
-            ytop = cy - y;
-            qx0 = x0;
-            qx1 = x1;
-            if (ytop >= top && ytop < bottom && x0 < right && x1 >= left) {
-                if (x0 < left)
-                    qx0 = 0;
-                if (x1 >= right)
-                    qx1 = right - 1;
-                if (qx0 != qx1) {
-                    w2 = qx1 - qx0;
-                    q = (unsigned short *)(base + rowBytes * ytop + qx0 * 2);
-                    if (w2 > 1) {
-                        do {
-                            *(uint32_t *)q = colour;
-                            w2 -= 2;
-                            q += 2;
-                        } while (w2 > 1);
-                    }
-                    if (w2 != 0)
-                        *q = colour;
-                }
-            }
+        FillOvalSpan(cx - x, cx + x, cy + y);
+        FillOvalSpan(cx - x, cx + x, cy - y);
+        FillOvalSpan(cx - y, cx + y, cy + x);
+        FillOvalSpan(cx - y, cx + y, cy - x);
 
-            ybot = cy + x;
-            x0 = cx - y;
-            x1 = cx + y;
-            px0 = x0;
-            px1 = x1;
-            if (ybot >= top && ybot < bottom && x0 < right && x1 >= left) {
-                if (x0 < left)
-                    px0 = 0;
-                if (x1 >= right)
-                    px1 = right - 1;
-                if (px0 != px1) {
-                    w3 = px1 - px0;
-                    q2 = (unsigned short *)(base + rowBytes * ybot + px0 * 2);
-                    if (w3 > 1) {
-                        do {
-                            *(uint32_t *)q2 = colour;
-                            w3 -= 2;
-                            q2 += 2;
-                        } while (w3 > 1);
-                    }
-                    if (w3 != 0)
-                        *q2 = colour;
-                }
-            }
-
-            ytop = cy - x;
-            qx2 = x0;
-            qx3 = x1;
-            if (ytop >= top && ytop < bottom && x0 < right && x1 >= left) {
-                if (x0 < left)
-                    qx2 = 0;
-                if (x1 >= right)
-                    qx3 = right - 1;
-                if (qx2 != qx3) {
-                    w4 = qx3 - qx2;
-                    q2 = (unsigned short *)(base + rowBytes * ytop + qx2 * 2);
-                    if (w4 > 1) {
-                        do {
-                            *(uint32_t *)q2 = colour;
-                            w4 -= 2;
-                            q2 += 2;
-                        } while (w4 > 1);
-                    }
-                    if (w4 != 0)
-                        *q2 = colour;
-                }
-            }
-
-            if (d < 0)
-                d += k;
-            else {
-                d += 2 * (x - y) + 5;
-                y--;
-            }
-            k += 2;
-            x++;
-        } while (y >= x);
+        if (d < 0)
+            d += 2 * x + 3;
+        else {
+            d += 2 * (x - y) + 5;
+            y--;
+        }
+        x++;
     }
 }
 
-/* RectInRgn. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bb860
-char RectInRgn(Rect *r, void *rgn)
+#if NOVA_VER > 10006
+char RectInRgn(const Rect *r, RgnHandle rgn)
 {
     return 1;
 }
+#endif
 
-/* The DIB is created top-down (negative biHeight) so row 0 is the top, and its rowBytes
-   is the width rounded up to a multiple of eight. 16 maps to 15 because the port's DIBs
-   are 555. */
-
-/* NewGWorld (mac _NewGWorld). STATE: MATCH, byte-identical. OPEN: none */
+/* the bitmap's row 0 is the top one; 16 bits are 555, so that port's depth is 15 */
 // FUNCTION: EVNOVA 0x004bb870
-short NewGWorld(CGrafPtr *out, int depth, const Rect *bounds, void *theGDH)
+OSErr NewGWorld(GWorldPtr *out, int depth, const Rect *bounds, GDHandle theGDH)
 {
     int bitCount;
     CGrafPtr gw;
-    void *screenDC;
+    HDC screenDC;
 
+#if NOVA_VER > 10006
     /* BUG: no default, so any other depth stores an uninitialised bitCount */
+#endif
     switch (depth) {
     case 8:
         bitCount = 8;
@@ -2357,164 +1847,130 @@ short NewGWorld(CGrafPtr *out, int depth, const Rect *bounds, void *theGDH)
     case 32:
         bitCount = 32;
         break;
+#if NOVA_VER <= 10006
+    default:
+        return -1;
+#endif
     }
-    gw = (CGrafPtr)AllocAPointer(0x50);
-    gw->pix.bounds.top = bounds->top;
-    gw->pix.bounds.left = bounds->left;
-    gw->pix.bounds.bottom = bounds->bottom;
-    gw->pix.bounds.right = bounds->right;
+    gw = (CGrafPtr)AllocAPointer(sizeof(CGrafPort));
+    gw->pix.bounds = *bounds;
     gw->pix.pixelSize = depth;
-    gw->backColor.green = -1;
-    gw->backColor.blue = gw->backColor.green;
-    gw->backColor.red = gw->backColor.blue;
-    gw->foreColor.green = 0;
-    gw->foreColor.blue = gw->foreColor.green;
-    gw->foreColor.red = gw->foreColor.blue;
-    gw->pnSize.v = 1;
-    gw->pnSize.h = gw->pnSize.v;
+    gw->backColor.red = gw->backColor.blue = gw->backColor.green = -1;
+    gw->foreColor.red = gw->foreColor.blue = gw->foreColor.green = 0;
+    gw->pnSize.h = gw->pnSize.v = 1;
     gw->txFont = 0;
     gw->txFace = 0;
     gw->txSize = 9;
     gw->offscreen = 1;
-    screenDC = GetDC(Win95MainWindow);
-    gw->hdc = CreateCompatibleDC(screenDC);
-    ReleaseDC(Win95MainWindow, screenDC);
-    gw->pix.ctab = NULL;
-    gw->pix.originV = 0;
-    gw->pix.width = bounds->right - bounds->left;
-    gw->pix.height = bounds->bottom - bounds->top;
-    gw->depth = bitCount;
+    screenDC = GetDC((HWND)Win95MainWindow);
+    gw->pix.hdc = CreateCompatibleDC(screenDC);
+    ReleaseDC((HWND)Win95MainWindow, screenDC);
+    gw->pix.image.PalettePtr = NULL;
+    gw->pix.image.AlphaPtr = NULL;
+    gw->pix.image.Width = bounds->right - bounds->left;
+    gw->pix.image.Height = bounds->bottom - bounds->top;
+    gw->pix.image.DataType = bitCount;
     {
-        BitmapInfo bmi = {0};
+        BITMAPINFO bmi = {0};
 
-        bmi.bmiHeader.biSize = kDIBHeaderSize;
-        bmi.bmiHeader.biWidth = gw->pix.width;
-        bmi.bmiHeader.biHeight = -(gw->pix.height + 1);
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = gw->pix.image.Width;
+        bmi.bmiHeader.biHeight = -(gw->pix.image.Height + 1);
         bmi.bmiHeader.biPlanes = 1;
         bmi.bmiHeader.biBitCount = depth;
         bmi.bmiHeader.biCompression = 0;
         bmi.bmiHeader.biSizeImage = 0;
-        gw->bitmap = CreateDIBSection(gw->hdc, &bmi, 0, &gw->pix.baseAddr, NULL, 0);
+        gw->pix.bitmap = CreateDIBSection(gw->pix.hdc, &bmi, 0,
+                                          (void **)&gw->pix.image.ImagePtr, NULL, 0);
     }
-    gw->pix.rowBytes = depth / 8 * gw->pix.width;
+    /* BUG: GDI rounds a row up to 4 bytes: what it draws into a port of odd width is skewed */
+    gw->pix.image.RowBytes = depth / 8 * gw->pix.image.Width;
     *out = gw;
     return 0;
 }
 
-/* DisposeGWorld (mac _DisposeGWorld). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bba00
-void DisposeGWorld(CGrafPtr port)
+void DisposeGWorld(GWorldPtr port)
 {
     if (port == NULL)
         return;
     if (port->offscreen != 0) {
-        DeleteObject(port->bitmap);
-        DeleteDC(port->hdc);
+        DeleteObject(port->pix.bitmap);
+        DeleteDC(port->pix.hdc);
     }
     DeallocAPointer(port);
 }
 
-/* GetPixBaseAddr. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bba40
-char *GetPixBaseAddr(PixMapPtr pm)
+Ptr GetPixBaseAddr(PixMapHandle pm)
 {
-    return (char *)pm->baseAddr;
+    return (char *)pm->image.ImagePtr;
 }
 
-/* GetPixRowBytes. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bba50
-short GetPixRowBytes(PixMapPtr pm)
+short GetPixRowBytes(PixMapHandle pm)
 {
-    return pm->rowBytes;
+    return pm->image.RowBytes;
 }
 
-/* GetPixDepth. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bba60
-short GetPixDepth(PixMapPtr pm)
+short GetPixDepth(PixMapHandle pm)
 {
     return pm->pixelSize;
 }
 
-/* GetGWorldPixMap. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bba70
-PixMapPtr GetGWorldPixMap(CGrafPtr world)
+Rect *GetPixBounds(PixMapHandle pm)
 {
-    return (PixMapPtr)world;
+    return &pm->bounds;
 }
 
-#endif
-
-/* GetWindowPortRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bba80
 Rect *GetWindowPortRect(CWindowPtr window)
 {
-#ifdef MACBUILD
-    GetWindowBounds(window, kWindowContentRgn, &gPortRect);
-    OffsetRect(&gPortRect, -gPortRect.left, -gPortRect.top);
-    return &gPortRect;
-#else
     return &window->pix.bounds;
-#endif
 }
 
-/* GetCWindowPortRect (mac _GetCWindowPortRect). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bba90
 Rect *GetCWindowPortRect(CWindowPtr window)
 {
     return GetWindowPortRect(window);
 }
 
-/* GetCWindowGrafPort. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbaa0
 CGrafPtr GetCWindowGrafPort(CWindowPtr window)
 {
-#ifdef MACBUILD
-    return GetWindowPort(window);
-#else
     return window;
-#endif
 }
 
-#ifndef MACBUILD
-/* SetPortWindowPort. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbab0
-void SetPortWindowPort(CWindowPtr window)
+#if NOVA_VER > 10006
+void SetPortWindowPort(WindowRef window)
 {
     SetPort(GetCWindowGrafPort(window));
 }
+#endif
 
-/* GetGWorldDevice (mac _GetGWorldDevice). STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x004bbad0
-void *GetGWorldDevice(CGrafPtr port)
+GDHandle GetGWorldDevice(GWorldPtr port)
 {
     return NULL;
 }
 #endif
 
-/* GetCWindowPixMap (mac _GetCWindowPixMap). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbae0
 PixMapPtr GetCWindowPixMap(CWindowPtr window)
 {
-#ifdef MACBUILD
-    return GetPortPixMap(GetWindowPort(window));
-#else
     return &window->pix;
-#endif
 }
 
-/* GetWindowPixMap (mac _GetWindowPixMap). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbaf0
 PixMapPtr GetWindowPixMap(CWindowPtr window)
 {
-#ifdef MACBUILD
-    return GetPortPixMap(GetWindowPort(window));
-#else
     return GetCWindowPixMap(GetCWindowGrafPort(window));
-#endif
 }
 
-#ifndef MACBUILD
-/* GetTime (mac (Toolbox GetTime shim)). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbb10
 void GetTime(DateTimeRec *dtr)
 {
@@ -2532,15 +1988,22 @@ void GetTime(DateTimeRec *dtr)
     dtr->dayOfWeek = t->tm_wday + 1;
 }
 
-/* GetCIcon. STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER <= 10006 /* later the QuickTime library's own */
+// WIN106: 0x004d93a0
+void GetDateTime(uint32_t *seed)
+{
+    *seed = time(NULL);
+}
+#endif
+
 // FUNCTION: EVNOVA 0x004bbb80
-Image_t *GetCIcon(short id)
+CIconHandle GetCIcon(short iconID)
 {
     char **h;
     Image_t *icon;
     int err;
 
-    h = GetResource('cicn', id);
+    h = GetResource(kCicnType, iconID);
     if (h != NULL) {
         icon = (Image_t *)AllocAPointer(sizeof(Image_t));
         LockAHandle(h);
@@ -2556,11 +2019,10 @@ Image_t *GetCIcon(short id)
     return NULL;
 }
 
-/* nv_BlitImageOr. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbbf0
-void nv_BlitImageOr(Rect *dstRect, Image_t *icon)
+void PlotCIcon(const Rect *dstRect, CIconHandle icon)
 {
-    SrcBitMap src;
+    PixMap src;
 
     if (icon == NULL || dstRect == NULL)
         return;
@@ -2568,33 +2030,24 @@ void nv_BlitImageOr(Rect *dstRect, Image_t *icon)
         return;
 
     SetRect(&src.bounds, 0, 0, icon->Width, icon->Height);
-    src.rowBytes = (icon->DataType + 7) & ~7;
-    src.image.ImagePtr = icon->ImagePtr;
-    src.image.PalettePtr = icon->PalettePtr;
-    src.image.AlphaPtr = icon->AlphaPtr;
-    src.image.Width = icon->Width;
-    src.image.Height = icon->Height;
-    src.image.RowBytes = icon->RowBytes;
-    src.image.DataType = icon->DataType;
-    CopyBits((BitMapPtr)&src, GetPortBitMapForCopyBits(CurrentGrafPort),
-             &src.bounds, dstRect, 1, NULL);
+    src.pixelSize = PixelSizeOf(icon->DataType);
+    src.image = *icon;
+    CopyBits(&src, GetPortBitMapForCopyBits(CurrentGrafPort),
+             &src.bounds, dstRect, srcOr, NULL);
 }
 
-/* DisposeCIcon. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbcb0
-void DisposeCIcon(Image_t *icon)
+void DisposeCIcon(CIconHandle icon)
 {
     ImageDelete(icon);
 }
 
-/* QDGetCIconBounds. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbcc0
-void QDGetCIconBounds(Image_t *icon, Rect *r)
+void QDGetCIconBounds(CIconHandle icon, Rect *r)
 {
     SetRect(r, 0, 0, icon->Width, icon->Height);
 }
 
-/* NumToString. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbce0
 void NumToString(int32_t value, unsigned char *str)
 {
@@ -2603,41 +2056,48 @@ void NumToString(int32_t value, unsigned char *str)
 #ifdef CEFIX /* F21.16 */
     CE_NumberToAscii(text, value, 0);
 #else
-    NumberToAscii(text, value, 0);
+    ToAscii(text, value, 0);
 #endif
     CStr2PStr((char *)str, text);
 }
 
-/* GetGDevice (mac _GetGDevice). STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER <= 10006
+// WIN106: 0x004d95f0
+void StringToNum(const unsigned char *str, int32_t *value)
+{
+    char text[256];
+
+    PStr2CStr(text, str);
+    *value = AsciiToLongWord2(text, NULL);
+}
+#endif
+
 // FUNCTION: EVNOVA 0x004bbd20
-void *GetGDevice(void)
+GDHandle GetGDevice(void)
 {
     return NULL;
 }
 
-/* ExitToShell. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbd30
 void ExitToShell(void)
 {
     exit(0);
 }
 
-/* DisposePixPat (mac _DisposePixPat). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbd40
-void DisposePixPat(Image_t *pat)
+void DisposePixPat(PixPatHandle pat)
 {
     ImageDelete(pat);
 }
 
-/* GetPixPat. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbd50
-Image_t *GetPixPat(short id)
+PixPatHandle GetPixPat(short id)
 {
     char **h;
     Image_t *pat;
     int err;
 
-    h = GetResource('ppat', id);
+    h = GetResource(kPpatType, id);
     if (h != NULL) {
         pat = (Image_t *)AllocAPointer(sizeof(Image_t));
         LockAHandle(h);
@@ -2657,14 +2117,13 @@ Image_t *GetPixPat(short id)
     return NULL;
 }
 
-/* FillCRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbdc0
-void FillCRect(Rect *dstRect, Image_t *pat)
+void FillCRect(const Rect *dstRect, PixPatHandle pat)
 {
     Rect srcR;
     Rect dstR;
     int x;
-    SrcBitMap src;
+    PixMap src;
     unsigned int cols;
     unsigned int rows;
     unsigned int tileW;
@@ -2675,27 +2134,15 @@ void FillCRect(Rect *dstRect, Image_t *pat)
     if (CurrentGrafPort == NULL)
         return;
     tileW = pat->Width;
-    cols = dstRect->right - dstRect->left;
-    cols = cols + tileW;
-    cols = cols - 1;
-    cols = cols / tileW;
+    cols = (dstRect->right - dstRect->left + tileW - 1) / tileW;
     tileH = pat->Height;
-    rows = dstRect->bottom - dstRect->top;
-    rows = rows + tileH;
-    rows = rows - 1;
-    rows = rows / tileH;
+    rows = (dstRect->bottom - dstRect->top + tileH - 1) / tileH;
     if (cols == 0 || rows == 0)
         return;
 
     SetRect(&src.bounds, 0, 0, tileW, tileH);
-    src.rowBytes = (pat->DataType + 7) & ~7;
-    src.image.ImagePtr = pat->ImagePtr;
-    src.image.PalettePtr = pat->PalettePtr;
-    src.image.AlphaPtr = pat->AlphaPtr;
-    src.image.Width = pat->Width;
-    src.image.Height = pat->Height;
-    src.image.RowBytes = pat->RowBytes;
-    src.image.DataType = pat->DataType;
+    src.pixelSize = PixelSizeOf(pat->DataType);
+    src.image = *pat;
     y = 0;
     do {
         col = cols;
@@ -2712,76 +2159,74 @@ void FillCRect(Rect *dstRect, Image_t *pat)
             srcR.left = srcR.top = 0;
             srcR.right = dstR.right - dstR.left;
             srcR.bottom = dstR.bottom - dstR.top;
-            CopyBits((BitMapPtr)&src, GetPortBitMapForCopyBits(CurrentGrafPort),
-                     &srcR, &dstR, 0, NULL);
-            x = x + pat->Width;
-            col -= 1;
+            CopyBits(&src, GetPortBitMapForCopyBits(CurrentGrafPort),
+                     &srcR, &dstR, srcCopy, NULL);
+            x += pat->Width;
+            col--;
         } while (col != 0);
         y += pat->Height;
-        rows -= 1;
+        rows--;
     } while (rows != 0);
 }
 
-#define kResourceErrorCode 0x83
+#define kResourceErrorAlert 131
 
-/* ParamText. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bbf90
 void ParamText(const unsigned char *p0, const unsigned char *p1,
                const unsigned char *p2, const unsigned char *p3)
 {
-    gParamText0[0] = 0;
-    gParamText1[0] = 0;
-    gParamText2[0] = 0;
-    gParamText3[0] = 0;
+    paramString0[0] = 0;
+    paramString1[0] = 0;
+    paramString2[0] = 0;
+    paramString3[0] = 0;
     if (p0 != NULL && p0[0] != 0) {
-        memcpy(gParamText0, p0 + 1, p0[0]);
-        gParamText0[p0[0]] = 0;
+        memcpy(paramString0, p0 + 1, p0[0]);
+        paramString0[p0[0]] = 0;
     }
     if (p1 != NULL && p1[0] != 0) {
-        memcpy(gParamText1, p1 + 1, p1[0]);
-        gParamText1[p1[0]] = 0;
+        memcpy(paramString1, p1 + 1, p1[0]);
+        paramString1[p1[0]] = 0;
     }
     if (p2 != NULL && p2[0] != 0) {
-        memcpy(gParamText2, p2 + 1, p2[0]);
-        gParamText2[p2[0]] = 0;
+        memcpy(paramString2, p2 + 1, p2[0]);
+        paramString2[p2[0]] = 0;
     }
     if (p3 != NULL && p3[0] != 0) {
-        memcpy(gParamText3, p3 + 1, p3[0]);
-        gParamText3[p3[0]] = 0;
+        memcpy(paramString3, p3 + 1, p3[0]);
+        paramString3[p3[0]] = 0;
     }
 }
 
-/* Alert. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc070
-short Alert(short code, void *filterProc)
+short Alert(short alertID, void *filterProc)
 {
     char message[1024];
 
-    if (code == kResourceErrorCode)
+    if (alertID == kResourceErrorAlert)
         sprintf(message, "Resource ID:  %s\nCode: %s\n%s",
-                gParamText0, gParamText1, gParamText2);
+                paramString0, paramString1, paramString2);
     else
-        sprintf(message, "%s %s %s", gParamText0, gParamText1, gParamText2);
-    ShowAlert("", message);
+        sprintf(message, "%s %s %s", paramString0, paramString1, paramString2);
+    OkAlertMessage("", message);
+#if NOVA_VER > 10006
     return 1;
+#endif
 }
 
-/* Delay. STATE: MATCH, byte-identical. OPEN: none */
+/* finalTicks is ignored */
 // FUNCTION: EVNOVA 0x004bc0e0
-void Delay(uint32_t ticks, uint32_t *finalTicks)
+void Delay(uint32_t numTicks, uint32_t *finalTicks)
 {
     LastTick = ReadTick();
-    WaitTicks(ticks);
+    WaitTicks(numTicks);
 }
 
-/* ReplaceInHandle. STATE: MATCH. OPEN: none. see notes */
 // FUNCTION: EVNOVA 0x004bc100
 int32_t ReplaceInHandle(char **h, int32_t offset, const char *find, int32_t findLen,
                       const char *repl, int32_t replLen)
 {
     char *start;
     int32_t count;
-    char c;
     char *p;
     int32_t oldSize;
     int32_t newSize;
@@ -2795,13 +2240,12 @@ int32_t ReplaceInHandle(char **h, int32_t offset, const char *find, int32_t find
         UnlockAHandle(h);
         return -1;
     }
-    c = find[0];
-    p = (char *)memchr(start, c, count);
+    p = (char *)memchr(start, find[0], count);
     while (p != NULL) {
         if (memcmp(p, find, findLen) == 0) {
             oldSize = GetAHandleSize(h);
             handleSize = oldSize;
-            newSize = oldSize + replLen - findLen;
+            newSize = handleSize + replLen - findLen;
             offset += p - start;
             if (newSize > oldSize) {
                 ResizeAHandle(h, newSize);
@@ -2823,25 +2267,24 @@ int32_t ReplaceInHandle(char **h, int32_t offset, const char *find, int32_t find
         count -= p - start;
         offset += p - start;
         start = p;
-        p = (char *)memchr(start, c, count);
+        p = (char *)memchr(start, find[0], count);
     }
     UnlockAHandle(h);
     return -1;
 }
 
-/* ST_LoadSndResource. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc2a0
-void *ST_LoadSndResource(short id)
+AT_FUNC SoundRef ST_LoadSndResource(short id)
 {
     char **h;
     void **copy;
-    void *sound;
+    SoundRef sound;
 
     sound = NULL;
     h = GetResource(kSoundType, id);
     if (h != NULL) {
         LockAHandle(h);
-        copy = (void **)IndirectInitialize(*h, GetAHandleSize(h));
+        copy = IndirectInitialize(*h, GetAHandleSize(h));
         ReleaseResource(h);
         if (copy != NULL) {
             sound = ST_LoadSndResourceIndirect(copy, 0);
@@ -2851,27 +2294,24 @@ void *ST_LoadSndResource(short id)
     return sound;
 }
 
-/* SysBeep. STATE: MATCH, byte-identical. OPEN: none */
+/* empty */
 // FUNCTION: EVNOVA 0x004bc300
-void SysBeep(short duration)
+void SysBeep(int duration)
 {
 }
 
-#define kGammaSteps  32
+#define kGammaSteps   32
 #define kGammaRampMax 31
 
-/* BuildGammaRamp. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc310
-void BuildGammaRamp(register float gamma)
+void BuildGammaRamp(float gamma)
 {
     int i;
-    double e;
 
-    e = 1.0 / (gamma / 100.0f);
+    gamma /= 100.0f;
     for (i = 0; i < kGammaSteps; i++) {
-        gGammaRamp[i] = (pow(i / 31.0, e) * 31.0 + 0.5);
-        if (gGammaRamp[i] > kGammaRampMax)
-            gGammaRamp[i] = kGammaRampMax;
+        gammaLUT[i] = pow(i / (double)kGammaRampMax, 1.0 / gamma) * kGammaRampMax + 0.5;
+        if (gammaLUT[i] > kGammaRampMax)
+            gammaLUT[i] = kGammaRampMax;
     }
 }
-#endif

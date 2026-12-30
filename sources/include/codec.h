@@ -3,8 +3,8 @@
  * OggVorbis SOURCE CODE IS (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company
  * http://www.xiph.org/
  *
- * This copy was altered for the EV Nova decompilation: it is BurgerLib's (Research/notes/
- * burgervorbis.md), and comments were removed. libvorbis's COPYING follows unaltered.
+ * This copy was altered for the EV Nova decompilation: it is BurgerLib's,
+ * and comments were removed. libvorbis's COPYING follows unaltered.
  *
  * Copyright (c) 2001, Xiphophorus
  *

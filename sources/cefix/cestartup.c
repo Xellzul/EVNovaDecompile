@@ -1,6 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* cestartup.c -- EV Nova CE: startup, ddraw.ini, video mode, cnc-ddraw windowing, x2 key,
-   window procedure (CEFIX only). Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* startup, ddraw.ini, video mode, cnc-ddraw windowing, x2 key, window procedure */
 #ifdef CEFIX
 
 #include <stdlib.h>
@@ -12,40 +11,30 @@
 #include "player.h"
 #include "cefix.h"
 
-#define kIniFileName        "ddraw.ini"
-#define kDefaultX2Hotkey    "0x14"              /* VK_CAPITAL */
-#define kVideoDepth         15
-#define kVideoFullScreen    0x01                /* cnc-ddraw decides the real mode */
-#define kVideoAlways        0x02
-#define kSMCXScreen         0
-#define kSMCYScreen         1
-#define kWMSetCursor        0x0020
-#define kWMToggleFullscreen (0x8000 + 117)      /* WM_APP + 117, cnc-ddraw */
-#define kCncSetFullscreen   1
-#define kCncSetWindowed     2
-#define kHTClient           1
-#define kIDCArrow           ((const char *)32512)
+#define kIniFileName          "ddraw.ini"
+#define kDefaultX2Hotkey      "0x14"             /* VK_CAPITAL */
+#define kVideoDepth           15
+#define kWMToggleFullscreen   (0x8000 + 117)     /* WM_APP + 117, cnc-ddraw */
+#define kCncSetFullscreen     1
+#define kCncSetWindowed       2
+#define kHTClient             1
 #define kRegOptionNonVolatile 0
-#define kKeyWrite           0x20006
-#define kRegSZ              1
-#define kSHCNEAssocChanged  0x08000000
-#define kSHCNFIDList        0
-#define kWineOverride       "native, builtin"
-#define kGameIconGroup      202
-#define kNplayIconGroup     203                 /* CE's .nplay icon, linked by -CeRsrcExe */
-#define kRTGroupIcon        ((const char *)14)  /* RT_GROUP_ICON */
+#define kKeyWrite             0x20006
+#define kRegSZ                1
+#define kSHCNEAssocChanged    0x08000000
+#define kSHCNFIDList          0
+#define kWineOverride         "native, builtin"
+#define kGameIconGroup        202
+#define kNplayIconGroup       203                /* CE's .nplay icon, linked by -CeRsrcExe */
+#define kRTGroupIcon          ((const char *)14) /* RT_GROUP_ICON */
 
-__declspec(dllimport) unsigned int __stdcall GetPrivateProfileIntA(const char *app,
-    const char *key, int def, const char *file);
-__declspec(dllimport) uint32_t __stdcall GetPrivateProfileStringA(const char *app,
-    const char *key, const char *def, char *out, uint32_t size, const char *file);
-__declspec(dllimport) int __stdcall PostMessageA(void *hwnd, unsigned int msg,
-    unsigned int wParam, int32_t lParam);
-__declspec(dllimport) void __stdcall SHChangeNotify(int32_t eventId, unsigned int flags,
+__declspec(dllimport) UINT __stdcall GetPrivateProfileIntA(LPCSTR app, LPCSTR key, int def, LPCSTR file);
+__declspec(dllimport) DWORD __stdcall GetPrivateProfileStringA(LPCSTR app, LPCSTR key, LPCSTR def,
+    LPSTR out, DWORD size, LPCSTR file);
+__declspec(dllimport) void __stdcall SHChangeNotify(LONG eventId, UINT flags,
     const void *item1, const void *item2);
 
 extern int __argc;                              /* MSL runtime */
-extern void *gCustomCursorH;                      /* the game cursor, atcursor.c */
 
 char ceIniPath[kCEMaxPath];
 int ceX2Hotkey;
@@ -53,7 +42,7 @@ unsigned char ceRunInAWindow;
 
 static void SetRegValue(const char *key, const char *value)
 {
-    void *hkey;
+    HKEY hkey;
 
     if (RegCreateKeyExA(HKEY_CURRENT_USER, key, 0, NULL, kRegOptionNonVolatile, kKeyWrite,
                         NULL, &hkey, NULL) != 0)
@@ -62,13 +51,13 @@ static void SetRegValue(const char *key, const char *value)
     RegCloseKey(hkey);
 }
 
-/* Under Wine, ddraw.dll next to the exe is used only once a dll override names it;
-   a newly added override needs a restart. */
+/* F06: Wine loads the ddraw.dll beside the exe once this entry stands in its registry,
+   from the next start on; returns whether the entry is new */
 static int AddWineDllOverride(const char *exePath)
 {
     char key[kCEMaxPath + 64];
     const char *exeName;
-    void *hkey;
+    HKEY hkey;
     int added;
 
     if (GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") == NULL)
@@ -89,22 +78,21 @@ static int AddWineDllOverride(const char *exePath)
     return added;
 }
 
-/* CE's entry wrapper and its MSL-entry hook, run as WinMain's first statement: the
-   ddraw.ini path, the App Paths key and the .nplay association, then the first argument
-   becomes the current directory. Returns nonzero when the game must quit because a
-   restarted copy was launched instead. */
+/* F06, F07: the first thing WinMain does. It finds ddraw.ini, registers the game's place and the .nplay files, and
+   makes the folder in the first argument the current one. Nonzero: a second copy of the game has been
+   started, and this one ends. */
 int CE_Startup(char *cmdLine, int cmdShow)
 {
     char exePath[kCEMaxPath];
     char command[kCEMaxPath + 16];
     char *slash;
+    char *filePart;
     int icon;
 
-    /* CE imports ddraw.dll: cnc-ddraw's DllMain sets DPI awareness before the window exists,
-       and this reference keeps it loaded through ReleaseVideo's FreeLibrary. */
+    /* loaded here, cnc-ddraw sets the DPI awareness before the window exists, and it stays loaded when the
+       game lets go of ddraw.dll */
     LoadLibraryA("ddraw.dll");
-    /* CE bug: CE's mingw startup runs fninit, so the game runs at 64-bit x87 precision, not
-       Windows' 53, and some results round differently (r4 shows a speed-300 ship as 199). */
+    /* CE bug: the game calculates with 64 bits of precision, 1.0.10 with 53: some results round differently */
     _controlfp(_PC_64, _MCW_PC);
     GetModuleFileNameA(NULL, exePath, sizeof(exePath));
     if (AddWineDllOverride(exePath)) {
@@ -128,12 +116,18 @@ int CE_Startup(char *cmdLine, int cmdShow)
     SetRegValue("Software\\Classes\\EVNova.Play.1\\DefaultIcon", command);
     SHChangeNotify(kSHCNEAssocChanged, kSHCNFIDList, NULL, NULL);
 
-    /* like CE: a .nplay FILE as the argument fails here and changes nothing */
-    if (__argc > 1)
-        SetCurrentDirectoryA(__argv[1]);
+    /* a folder, or a .nplay file: then the folder it is in */
+    if (__argc > 1 && SetCurrentDirectoryA(__argv[1]) == 0
+        && (int32_t)GetFullPathNameA(__argv[1], kCEMaxPath, command, &filePart) > 0) {
+        /* CE bug: filePart is NULL when the path ends in a backslash (a folder that does not
+           exist) and not set when the path is too long */
+        *filePart = '\0';
+        SetCurrentDirectoryA(command);
+    }
     return 0;
 }
 
+/* F20: the key for double speed, key_x2mode in ddraw.ini */
 void CE_ReadX2Hotkey(void)
 {
     char buf[8];
@@ -151,7 +145,7 @@ double CE_IniDouble(const char *key, const char *def)
     return atof(buf);
 }
 
-/* Replaces the monitor setup: ddraw.ini's game_width and game_height, else the desktop. */
+/* F03: the screen has the size of game_width and game_height in ddraw.ini, else the desktop's */
 void CE_InitializeMonitor(void)
 {
     int32_t width;
@@ -160,17 +154,18 @@ void CE_InitializeMonitor(void)
     width = GetPrivateProfileIntA(kCEIniSection, "game_width", 0, ceIniPath);
     height = GetPrivateProfileIntA(kCEIniSection, "game_height", 0, ceIniPath);
     if (width == 0)
-        width = GetSystemMetrics(kSMCXScreen);
+        width = GetSystemMetrics(SM_CXSCREEN);
     if (height == 0)
-        height = GetSystemMetrics(kSMCYScreen);
-    SetDisplayToSize(width, height, kVideoDepth, kVideoFullScreen | kVideoAlways);
+        height = GetSystemMetrics(SM_CYSCREEN);
+    /* cnc-ddraw decides the real mode */
+    SetDisplayToSize(width, height, kVideoDepth, SETDISPLAYFULLSCREEN | SETDISPLAYOFFSCREEN);
 }
 
-/* The windowed checkbox shows cnc-ddraw's state. Without cnc-ddraw the system ddraw.dll
-   has no DDIsWindowed, and the checkbox falls back to the game's own pref. */
+/* F04: "Run in a window" shows cnc-ddraw's state, asked by DDIsWindowed; under any
+   other ddraw.dll the game's own setting */
 unsigned char CE_IsWindowed(void)
 {
-    void *ddraw;
+    HMODULE ddraw;
     int32_t (__stdcall *isWindowed)(void);
 
     isWindowed = NULL;
@@ -182,18 +177,19 @@ unsigned char CE_IsWindowed(void)
     return isWindowed() != 0;
 }
 
+/* F04: tells cnc-ddraw to change over */
 void CE_ToggleFullscreen(void)
 {
-    PostMessageA(Win95MainWindow, kWMToggleFullscreen,
+    PostMessageA((HWND)Win95MainWindow, kWMToggleFullscreen,
                  ceRunInAWindow ? kCncSetWindowed : kCncSetFullscreen, 0);
 }
 
-/* After a resize over the client area the cursor is the game's again, not an hourglass. */
-int32_t __stdcall CE_WndProc(void *hwnd, uint32_t msg, uint32_t wParam, int32_t lParam)
+/* F05: over the game's window the mouse pointer is the game's again, after a resize too */
+LRESULT __stdcall CE_WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    if (msg == kWMSetCursor && (lParam & 0xffff) == kHTClient)
-        SetCursor(gCustomCursorH != NULL ? gCustomCursorH : LoadCursorA(NULL, kIDCArrow));
+    if (msg == WM_SETCURSOR && (lParam & 0xffff) == kHTClient)
+        SetCursor(gIT_HandCursor != NULL ? gIT_HandCursor : LoadCursorA(NULL, MAKEINTRESOURCEA(IDC_ARROW)));
     return WinGameWndProc(hwnd, msg, wParam, lParam);
 }
 
-#endif /* CEFIX */
+#endif

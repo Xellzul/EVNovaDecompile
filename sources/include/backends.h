@@ -1,4 +1,6 @@
-/* backends.h -- libvorbis 1.0rc3 lib/backends.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (time0, floor0, residue0 and mapping0 info structs carry the generic tags, vorbis_info_time .. vorbis_info_mapping); altered: comments removed. Notes: Research/notes/burgervorbis.md */
+/* libvorbis 1.0rc3 lib/backends.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (time0, floor0, residue0 and mapping0 info structs carry the generic tags,
+   vorbis_info_time .. vorbis_info_mapping); altered: comments removed */
 #ifndef _vorbis_backend_h_
 #define _vorbis_backend_h_
 

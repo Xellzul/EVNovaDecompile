@@ -1,81 +1,49 @@
 #!/bin/bash
-# build_applegcc.sh -- Apple gcc_40-5494 (gcc 4.0.1, Apple Inc. build 5494) as a Linux-hosted
-# cross compiler for i686-apple-darwin10 and powerpc-apple-darwin10 (driver xgcc + cc1, enough
-# for -S), plus the cctools-port assembler (i386 and ppc) for objects. Run by the Dockerfile (Ubuntu 20.04);
-# each step is idempotent. About 3 min per gcc target and 1 min for cctools.
-#   usage: build_applegcc.sh <gcc_40-5494.tar.gz> [i686|powerpc|cctools|all]
-# Results: /opt/applegcc/<i686|powerpc>/bin/{xgcc,cc1,specs}: run xgcc -B<that dir>/ -S ...
-#          /opt/applegcc/<i686|powerpc>/include: gcc's own headers (-isystem)
-#          /opt/applegcc/cctools/libexec/as/<i386|ppc>/as -arch <i386|ppc> x.s -o x.o
-#          /opt/applegcc/cctools/bin/{libtool,lipo,install_name_tool}: the link's archive and fat steps
-# The gcc tarball: distfiles.macports.org/apple-gcc40/gcc_40-5494.tar.gz, SHA-256 as in the
-# MacPorts apple-gcc40 Portfile.
+# build_applegcc.sh SOURCES -- into /opt/applegcc, from the archives in SOURCES (about three minutes for each compiler):
+#   <i686|powerpc>/bin/{xgcc,cc1,cc1obj,specs}   Apple's gcc 4.0.1, build 5494, as a Linux program that compiles C and Objective-C to assembly
+#   cctools/libexec/as/<i386|ppc>/as, cctools/bin/{libtool,lipo,install_name_tool}   Apple's assembler and archive tools
+#   lib/darwin_qsort.so   the Mac's qsort, preloaded into the compiler
 set -e
-TARBALL=${1:?tarball}
-WHICH=${2:-all}
-ROOT=/root/build
+SOURCES=${1:?folder with the archives}
+HERE=$(cd "$(dirname "$0")" && pwd)
+CCTOOLS=cctools-port-f01442232f185291c671578a81d74fe60eb189a2
 PREFIX=/opt/applegcc
-export DEBIAN_FRONTEND=noninteractive
+ROOT=$(mktemp -d)
+cd "$ROOT"
+tar xzf "$SOURCES/gcc_40-5494.tar.gz"
+tar xzf "$SOURCES/$CCTOOLS.tar.gz"
 
-# (the host packages, gcc-7 among them, are the Dockerfile's)
+# bison 3 no longer defines YYLEX, which the parser calls: the only change of the source
+sed -i '36a #define YYLEX yylex ()' gcc_40-5494/gcc/c-parse.in
 
-# 1. source
-mkdir -p $ROOT; cd $ROOT
-if [ ! -d gcc_40-5494 ]; then tar xzf "$TARBALL"; fi
-SRC=$ROOT/gcc_40-5494
+# gnu89 inline semantics, common symbols, no fortify, no warnings
+CFLAGS="-O1 -g0 -std=gnu89 -fgnu89-inline -fcommon -D_FORTIFY_SOURCE=0 -w"
 
-# patch 1 (the only source patch): bison 3 no longer defines YYLEX, which Apple's c-parse.in
-# calls directly (its CW-asm code). The parser is front end only; codegen is untouched.
-if ! grep -q "M2 PATCH YYLEX" $SRC/gcc/c-parse.in; then
-  sed -i '36a /* M2 PATCH YYLEX */\n#ifndef YYLEX\n#define YYLEX yylex ()\n#endif' $SRC/gcc/c-parse.in
-fi
-
-# 3. host compiler flags: gnu89 inline semantics, common symbols, no fortify, no warnings
-HOSTCC="gcc-7"
-HOSTCFLAGS="-O1 -g0 -std=gnu89 -fgnu89-inline -fcommon -D_FORTIFY_SOURCE=0 -w"
-
-build_one() {
-  local t=$1 extra=$2
-  local obj=$ROOT/obj-$t
-  mkdir -p $obj; cd $obj
-  if [ ! -f Makefile ]; then
-    CC="$HOSTCC" CFLAGS="$HOSTCFLAGS" \
-    $SRC/configure --disable-checking --disable-nls --disable-werror \
-      --enable-languages=c --prefix=$PREFIX/$t \
-      --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=$t-apple-darwin10 $extra
-  fi
-  # Stop at the driver and cc1: libgcc would need the darwin assembler and linker.
-  make -j16 all-build-libiberty all-libiberty all-libcpp CFLAGS="$HOSTCFLAGS"
-  make configure-gcc CFLAGS="$HOSTCFLAGS"
-  make -C gcc -j16 CFLAGS="$HOSTCFLAGS" xgcc cc1 specs
-  mkdir -p $PREFIX/$t/bin
-  cp gcc/xgcc gcc/cc1 gcc/specs $PREFIX/$t/bin/
-  # gcc's own headers (stddef.h, stdarg.h, float.h ...), as the installed compiler has them
-  mkdir -p $PREFIX/$t/include
-  cp $SRC/gcc/ginclude/*.h $PREFIX/$t/include/
+build_gcc() {       # TARGET [configure option]..
+    local t=$1
+    shift
+    mkdir "$ROOT/obj-$t"; cd "$ROOT/obj-$t"
+    CC=gcc-7 CFLAGS="$CFLAGS" "$ROOT/gcc_40-5494/configure" --disable-checking --disable-nls --disable-werror --enable-languages=c,objc \
+        --prefix=$PREFIX/$t --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=$t-apple-darwin10 "$@"
+    # the driver and the compilers alone: libgcc would need the Mac's assembler and linker
+    make -j"$(nproc)" all-build-libiberty all-libiberty all-libcpp CFLAGS="$CFLAGS"
+    make configure-gcc CFLAGS="$CFLAGS"
+    make -C gcc CFLAGS="$CFLAGS" gengtype-yacc.c gengtype-yacc.h      # alone first: one bison run makes both, two at once spoil them
+    make -C gcc -j"$(nproc)" CFLAGS="$CFLAGS" xgcc cc1 cc1obj specs
+    mkdir -p $PREFIX/$t/bin
+    cp gcc/xgcc gcc/cc1 gcc/cc1obj gcc/specs $PREFIX/$t/bin/
 }
+build_gcc i686 --with-arch=apple --with-tune=generic      # as Apple's own script configures it
+build_gcc powerpc
 
-build_cctools() {
-  # Branch 877.8-ld64-253.9-ppc keeps the ppc assembler and needs no libdispatch.
-  cd $ROOT
-  [ -d cctools-port ] || { echo "no $ROOT/cctools-port (the Dockerfile unpacks it from input-files/mac111-source)"; exit 2; }
-  cd cctools-port/cctools
-  [ -f configure ] || ./autogen.sh
-  [ -f Makefile ] || CC=clang CXX=clang++ ./configure --prefix=$PREFIX/cctools --target=i686-apple-darwin10
-  make -j16 -C libstuff
-  make -j16 -C as
-  make -C as install
-  # the mac 1.1.1 link's archive, fat and install-name steps (buildlib/mac111.py)
-  make -j2 -C misc libtool lipo install_name_tool
-  mkdir -p $PREFIX/cctools/bin
-  cp misc/libtool misc/lipo misc/install_name_tool $PREFIX/cctools/bin/
-}
-
-# Apple's build_gcc configures the i686 compilers --with-arch=apple --with-tune=generic.
-case $WHICH in
-  i686)    build_one i686 "--with-arch=apple --with-tune=generic" ;;
-  powerpc) build_one powerpc "" ;;
-  cctools) build_cctools ;;
-  all)     build_one i686 "--with-arch=apple --with-tune=generic"; build_one powerpc ""; build_cctools ;;
-esac
-echo BUILD_OK
+cd "$ROOT/$CCTOOLS/cctools"
+[ -f configure ] || ./autogen.sh
+CC=clang CXX=clang++ ./configure --prefix=$PREFIX/cctools --target=i686-apple-darwin10
+make -j"$(nproc)" -C libstuff
+make -j"$(nproc)" -C as
+make -C as install
+make -C misc libtool lipo install_name_tool
+mkdir -p $PREFIX/cctools/bin $PREFIX/lib
+cp misc/libtool misc/lipo misc/install_name_tool $PREFIX/cctools/bin/
+gcc -O2 -shared -fPIC -o $PREFIX/lib/darwin_qsort.so "$HERE/darwin_qsort.c"
+rm -rf "$ROOT"

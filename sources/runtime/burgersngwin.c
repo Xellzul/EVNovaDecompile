@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgersngwin.c -- BurgerLib's streamed music player (SnSngWin32): a polled task decodes the song into a ring the DirectSound buffer plays. Notes: Research/notes/burgersngwin.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib SnSngWin32: a polled task decodes the song into a ring the DirectSound buffer plays */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -21,51 +21,34 @@ extern "C" {
 #define kHeaderSize         4096
 #define kDecodesPerPoll     16
 
-#define kMusicActive        2                    /* SystemState */
-#define kStereoFlag         0x8000               /* AudioDesc.format */
-#define kFormat16Bit        2                    /* DigitalMusicReadStateInit's results */
-#define kFormat16BitBig     3
-
 #define kMusicStateIdle     0                    /* DigitalMusic_t.State */
 #define kMusicStateHeader   1
 #define kMusicStatePlaying  2
-#define kStateFailed        3
-
-#define WAVE_FORMAT_PCM             1
-#define DSBCAPS_STATIC              0x00000002
-#define DSBCAPS_LOCSOFTWARE         0x00000008
-#define DSBCAPS_CTRLFREQUENCY       0x00000020
-#define DSBCAPS_CTRLPAN             0x00000040
-#define DSBCAPS_CTRLVOLUME          0x00000080
-#define DSBCAPS_GETCURRENTPOSITION2 0x00010000
-#define DSBPLAY_LOOPING             0x00000001
+#define kMusicStateFailed        3
 
 typedef struct DigitalMusic_t {
-    DigitalMusicReadState_t ReadState;           /* +0x00 */
-    DSoundBuffer *SongSampleHandle;              /* +0x20 */
-    Word32 CurrentIndex;                         /* +0x24 the next chunk to hand DirectSound */
-    Word32 EndIndex;                             /* +0x28 the chunk being decoded into */
-    struct ReadFileStream_t *FileStreamPtr;      /* +0x2c */
-    Word8 *FileBuffer;                           /* +0x30 the decoded ring */
-    Word32 WorkOffset;                           /* +0x34 within EndIndex */
-    Word32 State;                                /* +0x38 */
-    Word32 FirstTime;                            /* +0x3c */
+    DigitalMusicReadState_t ReadState;
+    IDirectSoundBuffer *SongSampleHandle;
+    Word32 CurrentIndex;                         /* the next chunk to hand DirectSound */
+    Word32 EndIndex;                             /* the chunk being decoded into */
+    struct ReadFileStream_t *FileStreamPtr;
+    Word8 *FileBuffer;                           /* the decoded ring */
+    Word32 WorkOffset;                           /* within EndIndex */
+    Word32 State;
+    Word32 FirstTime;
 } DigitalMusic_t;
 
-extern char *(*DigitalMusicNameCallback)(Word SongNum);   /* burgerdigsong.c */
 static DigitalMusic_t MyState;                   /* 0x0086d230 */
 Word BurgerLastSong;                             /* 0x00870db8 */
 Word SoundLoopFlag;                              /* 0x00870934 */
 Word BurgerSongLoops;                            /* 0x008700d8 */
 Word32 BurgerSongFreq;                           /* 0x00870974 */
 
-/* DigitalMusicSoundProc (BurgerLib SnSngWin32, static there): copies decoded chunks into
-   the playing buffer. STATE: MATCH 100.0%, exe 191 / obj 191, byte-identical.
-   OPEN: none */
+/* copies decoded chunks into the playing buffer */
 // FUNCTION: EVNOVA 0x00533c30
 static void DigitalMusicSoundProc(DigitalMusic_t *Input)
 {
-    DSoundBuffer *Buffer;
+    IDirectSoundBuffer *Buffer;
     Word32 Chunk;
     Word32 Offset;
     Word32 PlayCursor;
@@ -83,34 +66,34 @@ static void DigitalMusicSoundProc(DigitalMusic_t *Input)
         if (Input->FirstTime) {
             if (Input->EndIndex < kPrimeChunks)
                 return;
-            if (Buffer->Lock(0, kPrimeChunks * kChunkSize, &Ptr1, &Len1,
+            if (IDirectSoundBuffer_Lock(Buffer, 0, kPrimeChunks * kChunkSize, &Ptr1, &Len1,
                     &Ptr2, &Len2, 0) == 0) {
                 Src = Input->FileBuffer;
                 memcpy(Ptr1, Src, Len1);
                 if (Ptr2 && Len2)
                     memcpy(Ptr2, Src + Len1, Len2);
-                Buffer->Unlock(Ptr1, Len1, Ptr2, Len2);
+                IDirectSoundBuffer_Unlock(Buffer, Ptr1, Len1, Ptr2, Len2);
             }
             Input->CurrentIndex = kPrimeChunks;
-            Buffer->SetVolume(Win95DirectSoundVolumes[MusicVolume]);
-            Buffer->SetFrequency(BurgerSongFreq);
-            Buffer->Play(0, 0, DSBPLAY_LOOPING);
+            IDirectSoundBuffer_SetVolume(Buffer, Win95DirectSoundVolumes[MusicVolume]);
+            IDirectSoundBuffer_SetFrequency(Buffer, BurgerSongFreq);
+            IDirectSoundBuffer_Play(Buffer, 0, 0, DSBPLAY_LOOPING);
             Input->FirstTime = 0;
         }
         Chunk = Input->CurrentIndex;
         if (Chunk != Input->EndIndex &&
-            Buffer->GetCurrentPosition(&PlayCursor, &WriteCursor) == 0) {
+            IDirectSoundBuffer_GetCurrentPosition(Buffer, &PlayCursor, &WriteCursor) == 0) {
             PlayingChunk = PlayCursor >> kChunkShift;
             if (PlayingChunk != Chunk) {
                 do {
                     Offset = Chunk << kChunkShift;
                     Src = Input->FileBuffer + Offset;
-                    if (Buffer->Lock(Offset, kChunkSize, &Ptr1, &Len1,
+                    if (IDirectSoundBuffer_Lock(Buffer, Offset, kChunkSize, &Ptr1, &Len1,
                             &Ptr2, &Len2, 0) == 0) {
                         memcpy(Ptr1, Src, Len1);
                         if (Ptr2 && Len2)
                             memcpy(Ptr2, Src + Len1, Len2);
-                        Buffer->Unlock(Ptr1, Len1, Ptr2, Len2);
+                        IDirectSoundBuffer_Unlock(Buffer, Ptr1, Len1, Ptr2, Len2);
                     }
                     Chunk = (Chunk + 1) & kChunkMask;
                 } while (Chunk != PlayingChunk && Chunk != Input->EndIndex);
@@ -120,8 +103,6 @@ static void DigitalMusicSoundProc(DigitalMusic_t *Input)
     }
 }
 
-/* DigitalMusicReadProc (BurgerLib SnSngWin32, static there): the decoder's byte source.
-   STATE: MATCH 100.0%, exe 74 / obj 74, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00533f10
 static Word32 DigitalMusicReadProc(void *Data, Word8 *Buffer, Word32 Length)
 {
@@ -145,9 +126,7 @@ static Word32 DigitalMusicReadProc(void *Data, Word8 *Buffer, Word32 Length)
     return -1;
 }
 
-/* DigitalMusicForegroundTask (BurgerLib SnSngWin32, static there): polled from the keyboard
-   routine list while a song plays. STATE: MATCH 100.0%, exe 210 / obj 210, byte-identical
-   yes. OPEN: none */
+/* polled from the keyboard routine list while a song plays */
 // FUNCTION: EVNOVA 0x00534010
 static void DigitalMusicForegroundTask(void *Data)
 {
@@ -160,54 +139,56 @@ static void DigitalMusicForegroundTask(void *Data)
     Word32 Offset;
     Word Count;
     Word Temp;
-    AudioDesc Desc;
-    DSBufferDesc BufferDesc;
-    WaveFormat Format;
+    RawSound_t Desc;
+    DSBUFFERDESC BufferDesc;
+    WAVEFORMATEX Format;
 
     Input = (DigitalMusic_t *)Data;
     if (Input->State == kMusicStateHeader) {
         Header = ReadFileStreamGetData(Input->FileStreamPtr, &Got, kHeaderSize);
         if (Header && Got == kHeaderSize &&
             ParseSoundFileImage(&Desc, Header, kHeaderSize) == 0) {
-            FastMemSet(&Format, 0, sizeof(WaveFormat));
-            Format.formatTag = WAVE_FORMAT_PCM;
+            FastMemSet(&Format, 0, sizeof(WAVEFORMATEX));
+            Format.wFormatTag = WAVE_FORMAT_PCM;
             Temp = 1;
-            if (Desc.DataType & kStereoFlag)
+            if (Desc.DataType & SOUNDTYPESTEREO)
                 Temp++;
-            Format.channels = Temp;
-            Format.samplesPerSec = Desc.SampleRate;
+            Format.nChannels = Temp;
+            Format.nSamplesPerSec = Desc.SampleRate;
             BurgerSongFreq = Desc.SampleRate;
-            switch (DigitalMusicReadStateInit(&Input->ReadState, &Desc, Header, kRingSize,
-                    DigitalMusicReadProc, Input)) {
+            Result = DigitalMusicReadStateInit(&Input->ReadState, &Desc, Header, kRingSize,
+                DigitalMusicReadProc, Input);
+            switch (Result) {
             default:
-                Format.bitsPerSample = 8;
+                Format.wBitsPerSample = 8;
                 break;
-            case kFormat16Bit:
-            case kFormat16BitBig:
-                Format.bitsPerSample = 16;
+            case SOUNDTYPELSHORT:
+            case SOUNDTYPEBSHORT:
+                Format.wBitsPerSample = 16;
                 break;
             }
-            Format.blockAlign = (Format.bitsPerSample / 8) * Format.channels;
+            Format.nBlockAlign = (Format.wBitsPerSample / 8) * Format.nChannels;
             Format.cbSize = 0;
-            Format.avgBytesPerSec = Format.blockAlign * Format.samplesPerSec;
+            Format.nAvgBytesPerSec = Format.nBlockAlign * Format.nSamplesPerSec;
             ReadFileStreamStop(Input->FileStreamPtr);
             ReadFileStreamStart(Input->FileStreamPtr, Input->ReadState.FileOffset);
-            FastMemSet(&BufferDesc, 0, sizeof(DSBufferDesc));
-            BufferDesc.size = sizeof(DSBufferDesc);
-            BufferDesc.flags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLVOLUME |
+            FastMemSet(&BufferDesc, 0, sizeof(DSBUFFERDESC));
+            BufferDesc.dwSize = sizeof(DSBUFFERDESC);
+            BufferDesc.dwFlags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLVOLUME |
                 DSBCAPS_CTRLPAN | DSBCAPS_CTRLFREQUENCY | DSBCAPS_LOCSOFTWARE | DSBCAPS_STATIC;
-            BufferDesc.bufferBytes = kRingSize;
-            BufferDesc.format = &Format;
+            BufferDesc.dwBufferBytes = kRingSize;
+            BufferDesc.lpwfxFormat = &Format;
             if (MyDirectSoundDevice == 0 ||
-                MyDirectSoundDevice->CreateSoundBuffer(&BufferDesc,
+                IDirectSound_CreateSoundBuffer(MyDirectSoundDevice, &BufferDesc,
                     &Input->SongSampleHandle, 0) != 0) {
-                Input->State = kStateFailed;
+                Input->State = kMusicStateFailed;
                 return;
             }
             Input->FirstTime = 1;
             DigitalMusicReset(&Input->ReadState);
             Input->State = kMusicStatePlaying;
-            Input->SongSampleHandle->SetVolume(Win95DirectSoundVolumes[MusicVolume]);
+            IDirectSoundBuffer_SetVolume(Input->SongSampleHandle,
+                Win95DirectSoundVolumes[MusicVolume]);
             Input->WorkOffset = 0;
             Input->CurrentIndex = 0;
             Input->EndIndex = 0;
@@ -236,19 +217,17 @@ static void DigitalMusicForegroundTask(void *Data)
                     Input->State = kMusicStateIdle;
                     break;
                 }
-            } else if (Result == Room) {
+            } else if (Result != Room) {
+                Input->WorkOffset += Result;
+            } else {
                 Input->EndIndex = Temp;
                 Input->WorkOffset = 0;
-            } else {
-                Input->WorkOffset += Result;
             }
         } while (--Count);
     }
     DigitalMusicSoundProc(Input);
 }
 
-/* DigitalMusicStop (BurgerLib SnSngWin32, static there): inline in DigitalMusicPlay, whose
-   next store makes its last one dead. */
 static void DigitalMusicStop(void)
 {
     DigitalMusic_t *Input;
@@ -256,8 +235,8 @@ static void DigitalMusicStop(void)
     Input = &MyState;
     KeyboardRemoveRoutine(DigitalMusicForegroundTask, &MyState);
     if (MyState.SongSampleHandle) {
-        Input->SongSampleHandle->Stop();
-        Input->SongSampleHandle->Release();
+        IDirectSoundBuffer_Stop(Input->SongSampleHandle);
+        IDirectSoundBuffer_Release(Input->SongSampleHandle);
         Input->SongSampleHandle = 0;
     }
     ReadFileStreamDelete(Input->FileStreamPtr);
@@ -270,8 +249,6 @@ static void DigitalMusicStop(void)
     BurgerLastSong = 0;
 }
 
-/* DigitalMusicPlay (BurgerLib SnSngWin32). STATE: MATCH, exe 108 / obj 108 (with
-   0x00534550 marked), byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00534380
 void DigitalMusicPlay(Word SongNum)
 {
@@ -281,7 +258,7 @@ void DigitalMusicPlay(Word SongNum)
     if (SongNum != BurgerLastSong) {
         Input = &MyState;
         DigitalMusicStop();
-        if (MyDirectSoundDevice == 0 || (SystemState & kMusicActive) == 0)
+        if (MyDirectSoundDevice == 0 || (SystemState & MusicActive) == 0)
             SongNum = 0;
         BurgerLastSong = SongNum;
         if (SongNum) {
@@ -290,10 +267,7 @@ void DigitalMusicPlay(Word SongNum)
             if (Input->FileStreamPtr) {
                 ReadFileStreamStart(Input->FileStreamPtr, 0);
                 Samples = (Word8 *)AllocAPointerClear(kRingSize);
-                if (Samples == 0) {
-                    ReadFileStreamDelete(Input->FileStreamPtr);
-                    Input->FileStreamPtr = 0;
-                } else {
+                if (Samples) {
                     Input->FileBuffer = Samples;
                     BurgerSongLoops = SoundLoopFlag;
                     KeyboardAddRoutine(DigitalMusicForegroundTask, Input);
@@ -301,6 +275,8 @@ void DigitalMusicPlay(Word SongNum)
                     SoundLoopFlag = 0;
                     return;
                 }
+                ReadFileStreamDelete(Input->FileStreamPtr);
+                Input->FileStreamPtr = 0;
             }
         }
     }

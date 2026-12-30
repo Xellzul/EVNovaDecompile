@@ -1,5 +1,6 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* tradedlg.c -- tu-map object O24: the trade, outfit, shipyard, port, player-info and description dialogs, then the escort menu, quantity dialog and map world, ending at the .CRT hook. Notes: Research/notes/tradedlg.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* tradedlg.c -- the trade, outfit, port, shipyard, description, text and player-info dialogs, the alerts,
+   the movies, the escort menu and the quantity dialog */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,11 +11,11 @@
 #include "shipobj.h"
 #include "resources.h"
 #include "gameconst.h"
+#include "piratedcodes.h"
 #include "dialogs.h"
 #include "game.h"
 #include "stellar.h"
 #include "crashlog.h"
-#include "prototypes.h"
 #include "gameutil.h"
 #include "missions.h"
 #include "player.h"
@@ -25,30 +26,50 @@
 #include "cefix.h"
 #include "ai.h"
 #include "space.h"
+#include "../mac/include/rt3_ev_nova.h"
+#include "qterrors.h"
 
-#define kFirstRowItem  4
-#define kLastRowItem   11
-#define kLastRow       7
-#define kBuyItem       13
-#define kSellItem      14
-#define kPictCacheSlots 128
+#define kMenuIconSize       32
+#define kDoubleClickTicks   15
+#define kMissionOfferSpread 30
+#define kQuitQuestion       10      /* of STR# 140 */
+#define kMaxIconLoads       3       /* an update; another one follows */
+
+/* priceFluxMult[]: outfits and the ship traded in, ships bought or hired */
+#define kOutfitPrices  0
+#define kShipPrices    1
+#define kLastPriceMult 1
 
 PictCacheSlot iconCache[kPictCacheSlots];
 DialogPtr alertDialog;
 DialogPtr depthDialog;
+#if TARGET_OS_MAC || NOVA_VER > 10006
 DialogPtr loadingDialog;
+#endif
 DialogPtr tradeDialog;
 DialogPtr portDialog;
-DialogPtr qtyDialog;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static SoundRef planetSnd;
+#endif
+NOVA_STATIC DialogPtr qtyDialog;
 DialogPtr textDialog;
 DialogPtr outfitDialog;
+#if TARGET_OS_MAC || NOVA_VER > 10006
 DialogPtr outfitDescDialog;
+#endif
 DialogPtr shipyardDialog;
-DialogPtr shipDescDialog;
+NOVA_STATIC DialogPtr shipDescDialog;
 DialogPtr infoDialog;
 DialogPtr captureDialog;
-char dialogDescTextPtr[8192];
-short planetPicId;
+NOVA_STATIC char dialogDescTextPtr[8192];
+NOVA_STATIC short planetPicId;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static short previewPicID;
+static char playerInfoText[kInfoTexts][4096];
+static float priceFluxMult[2];
+static uint32_t lastClickTime;
+static uint32_t ambientNoiseDelay;
+#endif
 short selOutfitItem;
 short selShipyardItem;
 short selOutfitListItem;
@@ -58,30 +79,31 @@ short lastClickItem;
 short outfitScroll;
 short shipyardScroll;
 short shipBuyMode;
-short loopingMovieResRefNum;
+NOVA_STATIC short loopingMovieResRefNum;
 short junkType[2];
-uint32_t lastClickTime;
-float priceFluxMult[2];
-PicHandle portBackgroundPic;
-PicHandle bigShipPic;
-PicHandle shipyardBackgroundPic;
-PicHandle outfitBackgroundPic;
-PicHandle shipDescBackgroundPic;
-PicHandle captureBackgroundPic;
-PicHandle tradeBackgroundPic;
-PicHandle playerInfoBackgroundPic[3];
-PicHandle textDialogBackgroundPic[3];
-PicHandle previewPic;
-void *planetSnd;
+NOVA_STATIC uint32_t lastClickTime;
+NOVA_STATIC float priceFluxMult[2];
+NOVA_STATIC PicHandle portBackgroundPic;
+NOVA_STATIC PicHandle bigShipPic;
+NOVA_STATIC PicHandle shipyardBackgroundPic;
+NOVA_STATIC PicHandle outfitBackgroundPic;
+NOVA_STATIC PicHandle shipDescBackgroundPic;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static PicHandle previewPic;
+#endif
+NOVA_STATIC PicHandle captureBackgroundPic;
+NOVA_STATIC PicHandle tradeBackgroundPic;
+NOVA_STATIC PicHandle playerInfoBackgroundPic[kBackdropPicts];
+NOVA_STATIC PicHandle textDialogBackgroundPic[kBackdropPicts];
+NOVA_STATIC PicHandle previewPic;
+NOVA_STATIC SoundRef planetSnd;
 Boolean canBuy;
 Boolean canSell;
 Boolean canDoMissions;
 Boolean shipyardEgg;
 Boolean didOutfit;
 Boolean didBuyShip;
-#ifndef MACBUILD
-unsigned char DAT_007d4c06[2];
-#endif
+Boolean modKeyDown[2];
 Boolean boughtMap;
 Boolean boughtID;
 Boolean onPlanet = 0;
@@ -92,14 +114,14 @@ unsigned char textInputString[256];
 Rect listPicOffRect[kPictCacheSlots];
 Rect listScreenRect[kGridCells];
 Rect listPicScreenRect[kGridCells];
-void *loopingMovie = NULL;
+NOVA_STATIC Movie loopingMovie = NULL;
 TEHandle textDialogTextHandle;
 uint32_t lastTextScrollTime;
-uint32_t ambientNoiseDelay;
+NOVA_STATIC uint32_t ambientNoiseDelay;
 GWorldContainer iconsPort;
 GWorldContainer planetPicContainer;
-char playerInfoText[3][4096];
-#ifdef MACBUILD
+NOVA_STATIC char playerInfoText[kInfoTexts][4096];
+#if TARGET_OS_MAC
 AEEventHandlerUPP OAPPHandlerUPP;
 AEEventHandlerUPP ODOCHandlerUPP;
 AEEventHandlerUPP PDOCHandlerUPP;
@@ -107,63 +129,62 @@ AEEventHandlerUPP QUITHandlerUPP;
 AEEventHandlerUPP PREFHandlerUPP;
 #endif
 short nagCount;
-short previewPicID;
+NOVA_STATIC short previewPicID;
 RGBColor shopGridColor[2];
-#ifndef MACBUILD
-void *gIntroMovieData;
+#if !TARGET_OS_MAC
+QTGWorldPtr gMovieBoxGWorld;
+#if NOVA_VER > 10006
 Rect gMovieBox;
 #endif
-#ifdef MACBUILD
-extern int32_t gSystemVersion;
-extern Boolean introMusicPaused;
-extern void SetRetainedWindow(WindowRef window, Boolean retained);
-extern void KeepMenuBarHidden(GrafPtr port);
-extern void AdjustMenus(void);
-extern void DoMenuClick(int32_t menuResult);
-extern void KeyDialogUpdate(void);
-void GetWindowDragBounds(Rect *bounds, Point where);
-void ForceWindowOnscreen(void);
 #endif
+#if TARGET_OS_MAC
+#include "../mac/include/macengine.h"
+#endif
+
 /* the menu icon cache draws into a port on mac, into the port's container on win */
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 #define MenuIconPort(gwc) ((gwc)->world)
+#define MenuIconBits(port) GetPortBitMapForCopyBits(port)
 #else
 #define MenuIconPort(gwc) (gwc)
+#define MenuIconBits(port) GetGWCPixMap(port)
 #endif
 
 EXTERN_C_BEGIN
 
-#define kTradeDlogID   0x3e9
-#define kTradePictID   0x213e
-#define kTradeVenue    4
-#define kMaxTradeQty   0x7d00
+#define kTradeDlogID   1001
+#define kTradePictID   8510
+#define kMaxTradeQty   32000
+#define kTradeLot      10       /* tons a click, the option key asks */
+#define kMinTradePrice 5
 
-#define kHoldsItem     3
-#define kCargoItem     0xc
-#define kNewsItem      0xf
+#define kTradeMapItem         2
+#define kTradeHoldsItem       3
+#define kTradeFirstRowItem    4
+#define kTradeLastRowItem     11
+#define kTradeCargoItem       12
+#define kTradeNewsItem        15    /* the disasters' prices; hit when a mission offer falls due */
+#define kTradePlayerInfoItem  16
+#define kTradeMissionInfoItem 17
 
-/* port price-status codes read off portDemand[]; the STR# 2002 index each
-   selects (0xc9/0xca/0xcb) is read straight from the exe, name TBC */
-#define kPortShortage 1
-#define kPortSurplus  2
-#define kPortEmbargo  4
+/* the six commodities, then the junk sold here and the junk bought here */
+#define kTradeRows    8
+#define kLastTradeRow 7
 
-#define kOutfModRaiseMax 0x1b   /* outfit ModType 27: raises another outfit's maximum */
-/* the mac engine invalidates a dialog item through the caller's own GetDialogItem locals */
-#ifdef MACBUILD
-#define InvalDialogItem(dlg, n)     (GetDialogItem(dlg, n, &itemType, &item, &box), InvalWindowRect(GetDialogWindow(dlg), &box))
-#endif
-/* DoTradeDialog (mac _DoTradeDialog). STATE: MATCH, 628/628, byte-identical yes.
-   OPEN: none */
+/* the low price is the base divided by it, the high one multiplied */
+#define kPriceSpread          1.25
+#define kPriceSpreadUnliked   1.1
+#define kPriceSpreadDominated 1.5
+
 // FUNCTION: EVNOVA 0x0048c730
 // MAC: _DoTradeDialog i386 0x0005dbe1 ppc 0x000657f4
 void DoTradeDialog(void)
 {
     short i;
     short savedStellar;
-    short savedRoute;
+    short savedTargetKind;
     short itemHit;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     short itemType;
     Handle item;
     Rect box;
@@ -179,27 +200,27 @@ void DoTradeDialog(void)
 
     done = 0;
     savedStellar = shipData->targetStellar;
-    savedRoute = shipData->navTargetKind;
-    mult = 1.25;
+    savedTargetKind = shipData->navTargetKind;
+    mult = kPriceSpread;
     if (dockedPort->govt != -1
         && playerRecord[dockedPort->system] < 0) {
-        mult = 1.1;
+        mult = kPriceSpreadUnliked;
     }
     if (dockedPort->dominated != 0) {
-        mult = 1.5;
+        mult = kPriceSpreadDominated;
     }
     for (i = 0; i <= kLastCommodity; i++) {
         portDemand[i] = CalcPortDemand(i, dockedPort->flags);
         tradePrice[i] = 0;
         if (portDemand[i] > 0) {
-            if (portDemand[i] == kPortShortage)
+            if (portDemand[i] == kDemandLow)
                 tradePrice[i] = basePrice[i] / mult;
-            else if (portDemand[i] == kPortSurplus)
+            else if (portDemand[i] == kDemandMedium)
                 tradePrice[i] = basePrice[i];
-            else if (portDemand[i] == kPortEmbargo)
+            else if (portDemand[i] == kDemandHigh)
                 tradePrice[i] = basePrice[i] * mult;
-            if (tradePrice[i] < 5)
-                tradePrice[i] = 5;
+            if (tradePrice[i] < kMinTradePrice)
+                tradePrice[i] = kMinTradePrice;
         }
     }
     for (i = 0; i < kMaxDisasters; i++) {
@@ -208,30 +229,30 @@ void DoTradeDialog(void)
             tradePrice[disasterData[i].commodity] =
                 basePrice[disasterData[i].commodity];
             tradePrice[disasterData[i].commodity] += disasterData[i].amount;
-            if (tradePrice[disasterData[i].commodity] < 5)
-                tradePrice[disasterData[i].commodity] = 5;
+            if (tradePrice[disasterData[i].commodity] < kMinTradePrice)
+                tradePrice[disasterData[i].commodity] = kMinTradePrice;
         }
     }
     junkType[0] = -1;
     junkType[1] = -1;
-    tradePrice[6] = tradePrice[7] = 0;
+    tradePrice[kFirstJunkItem] = tradePrice[kLastTradeRow] = 0;
     for (i = 0; i < kMaxJunks; i++) {
-        for (j = 0; j < 8; j++) {
+        for (j = 0; j < kJunkPorts; j++) {
             if (junkData[i].boughtAt[j] == shipData->targetStellar) {
-                if (EvalMissionBitTestString(junkData[i].buyOn) != 0) {
+                if (EvalMissionBitTestString(junkData[i].buyOn)) {
                     junkType[0] = i;
-                    tradePrice[6] = junkData[i].basePrice * mult;
+                    tradePrice[kFirstJunkItem] = junkData[i].basePrice * mult;
                     break;
                 }
             }
         }
     }
     for (i = 0; i < kMaxJunks; i++) {
-        for (j = 0; j < 8; j++) {
+        for (j = 0; j < kJunkPorts; j++) {
             if (junkData[i].soldAt[j] == shipData->targetStellar) {
-                if (EvalMissionBitTestString(junkData[i].sellOn) != 0) {
+                if (EvalMissionBitTestString(junkData[i].sellOn)) {
                     junkType[1] = i;
-                    tradePrice[7] = junkData[i].basePrice / mult;
+                    tradePrice[kLastTradeRow] = junkData[i].basePrice / mult;
                     break;
                 }
             }
@@ -239,15 +260,14 @@ void DoTradeDialog(void)
     }
     missionsOutside = kTradeVenue;
     offeringFromShip = 0;
-    missionOfferTime = ReadTick() + Rand(0x1e) + 0x1e;
+    missionOfferTime = ReadTick() + Rand(kMissionOfferSpread) + kMissionOfferSpread;
     tradeDialog = NULL;
-    tradeDialog = GetNewDialog(kTradeDlogID, TradeDialogUpdate,
-                               TradeFilter);
+    tradeDialog = GetNewDialog(kTradeDlogID, TradeDialogUpdate, TradeFilter);
     if (tradeDialog == NULL)
         return;
     tradeBackgroundPic = GetPicture(kTradePictID);
     CenterWindow(FrontWindow(tradeDialog), FrontWindow(portDialog));
-    selTradeItem = 7;
+    selTradeItem = kLastTradeRow;
     TradeDialogTabKey(0);
     ShowWindowNoFlash(FrontWindow(tradeDialog));
     SetDialogGWorld(tradeDialog);
@@ -259,37 +279,39 @@ void DoTradeDialog(void)
     do {
         if (gQuit)
             done = 1;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        ModalDialog(NULL, &itemHit);
+        mods = GetKeyModifiers();
+#else
         MyModalDialog(tradeDialog, TradeFilter, &itemHit, &mods);
-        if (itemHit == 1)
+#endif
+        if (itemHit == kTradeDoneItem)
             done = 1;
-        if (itemHit == 2) {
+        if (itemHit == kTradeMapItem) {
             hypergateMapMode = 0;
             DoSystemMap();
             shipData->targetStellar = savedStellar;
-            shipData->navTargetKind = savedRoute;
+            shipData->navTargetKind = savedTargetKind;
             UpdateAllPortDialogs();
             SetDialogGWorld(tradeDialog);
             RedrawDialog(tradeDialog);
         }
-        if (itemHit == 0x10) {
+        if (itemHit == kTradePlayerInfoItem) {
             DoPlayerInfoDialog();
             UpdateAllPortDialogs();
             SetDialogGWorld(tradeDialog);
             RedrawDialog(tradeDialog);
         }
-        if (itemHit == 0x11) {
-            qty = 0;
-            for (i = 0; i < kMaxActiveMissions; i++) {
-                if (currentMissionObjectives[i].active != 0
-                    && (currentMissionObjectives[i].flags & kMissionHidden) == 0)
-                    qty++;
-            }
+        if (itemHit == kTradeMissionInfoItem) {
+            CountListedMissions(qty, i);
             if (qty > 0) {
                 DoMissionInfoDialog();
                 SetDialogGWorld(portDialog);
-#ifdef MACBUILD
+#if TARGET_OS_MAC
                 /* BUG: invalidates the trade window by the port dialog's bounds */
                 InvalWindowRect(GetDialogWindow(tradeDialog), GetDialogPortRect(portDialog));
+#elif NOVA_VER <= 10006
+                RedrawDialog(portDialog);
 #else
                 RedrawDialog(tradeDialog);
 #endif
@@ -298,10 +320,10 @@ void DoTradeDialog(void)
                 RedrawDialog(tradeDialog);
             }
         }
-        if (itemHit == kBuyItem) {
-#ifdef MACBUILD
-            InvalDialogItem(tradeDialog, kBuyItem);
-            InvalDialogItem(tradeDialog, kSellItem);
+        if (itemHit == kTradeBuyItem) {
+#if TARGET_OS_MAC
+            InvalDialogItem(tradeDialog, kTradeBuyItem);
+            InvalDialogItem(tradeDialog, kTradeSellItem);
 #else
             RedrawDialog(tradeDialog);
 #endif
@@ -315,11 +337,11 @@ void DoTradeDialog(void)
                         qty = afford;
                     if (qty > kMaxTradeQty)
                         qty = kMaxTradeQty;
-                    qty = DoQuantityDialog(qty, 0);
+                    qty = DoQuantityDialog(qty, kQtyBuy);
                     TradeDialogUpdate();
                 } else {
-                    qty = 10;
-                    if (afford < 10)
+                    qty = kTradeLot;
+                    if (qty > afford)
                         qty = afford;
                     if (qty > space)
                         qty = space;
@@ -328,12 +350,11 @@ void DoTradeDialog(void)
                     if (selTradeItem <= kLastCommodity)
                         shipData->cargo[selTradeItem] += qty;
                     else if (junkType[selTradeItem - kFirstJunkItem] != -1)
-                        junkData[junkType[selTradeItem - kFirstJunkItem]]
-                            .held += qty;
+                        junkData[junkType[selTradeItem - kFirstJunkItem]].held += qty;
                     shipData->credits -= tradePrice[selTradeItem] * qty;
                 }
-#ifdef MACBUILD
-                InvalDialogItem(tradeDialog, selTradeItem + kFirstRowItem);
+#if TARGET_OS_MAC
+                InvalDialogItem(tradeDialog, selTradeItem + kTradeFirstRowItem);
 #else
                 RedrawDialog(tradeDialog);
 #endif
@@ -343,10 +364,10 @@ void DoTradeDialog(void)
             }
             RedrawDialog(tradeDialog);
         }
-        if (itemHit == kSellItem) {
-#ifdef MACBUILD
-            InvalDialogItem(tradeDialog, kBuyItem);
-            InvalDialogItem(tradeDialog, kSellItem);
+        if (itemHit == kTradeSellItem) {
+#if TARGET_OS_MAC
+            InvalDialogItem(tradeDialog, kTradeBuyItem);
+            InvalDialogItem(tradeDialog, kTradeSellItem);
 #else
             RedrawDialog(tradeDialog);
 #endif
@@ -362,30 +383,27 @@ void DoTradeDialog(void)
             qty = 0;
             if (maxSell > 0) {
                 if ((mods & optionKey) != 0) {
-                    qty = DoQuantityDialog(maxSell, 1);
+                    qty = DoQuantityDialog(maxSell, kQtySell);
                     TradeDialogUpdate();
                 } else {
-                    qty = 10;
+                    qty = kTradeLot;
                     if (selTradeItem <= kLastCommodity) {
-                        if (shipData->cargo[selTradeItem] < qty)
+                        if (qty > shipData->cargo[selTradeItem])
                             qty = shipData->cargo[selTradeItem];
                     } else if (junkType[selTradeItem - kFirstJunkItem] != -1) {
-                        if (junkData[junkType[selTradeItem - kFirstJunkItem]]
-                                .held < qty)
-                            qty = junkData[junkType[selTradeItem
-                                                    - kFirstJunkItem]].held;
+                        if (qty > junkData[junkType[selTradeItem - kFirstJunkItem]].held)
+                            qty = junkData[junkType[selTradeItem - kFirstJunkItem]].held;
                     }
                 }
                 if (qty > 0) {
                     if (selTradeItem <= kLastCommodity)
                         shipData->cargo[selTradeItem] -= qty;
                     else if (junkType[selTradeItem - kFirstJunkItem] != -1)
-                        junkData[junkType[selTradeItem - kFirstJunkItem]]
-                            .held -= qty;
+                        junkData[junkType[selTradeItem - kFirstJunkItem]].held -= qty;
                     shipData->credits += tradePrice[selTradeItem] * qty;
                 }
-#ifdef MACBUILD
-                InvalDialogItem(tradeDialog, selTradeItem + kFirstRowItem);
+#if TARGET_OS_MAC
+                InvalDialogItem(tradeDialog, selTradeItem + kTradeFirstRowItem);
 #else
                 RedrawDialog(tradeDialog);
 #endif
@@ -395,32 +413,31 @@ void DoTradeDialog(void)
             }
             RedrawDialog(tradeDialog);
         }
-        if (itemHit == kNewsItem) {
-            if (OfferMissionFromPort(kTradeVenue) != 0) {
+        if (itemHit == kTradeNewsItem) {
+            if (OfferMissionFromPort(kTradeVenue)) {
                 SetDialogGWorld(portDialog);
                 UpdateAllPortDialogs();
             }
         }
-    } while (done == 0);
+    } while (!done);
     DisposeDialogNoFlash(tradeDialog);
     tradeDialog = NULL;
     if (tradeBackgroundPic != NULL) {
         QDReleaseResource(tradeBackgroundPic);
         tradeBackgroundPic = NULL;
     }
-#ifdef MACBUILD
-    RefreshSAT();
-#endif
+    RefreshBehindDialog();
     shipData->targetStellar = savedStellar;
-    shipData->navTargetKind = savedRoute;
+    shipData->navTargetKind = savedTargetKind;
     statusRedraw[kRedrawNav] = 1;
+#if NOVA_VER > 10000
     ResetMissionOfferVenue();
+#endif
 }
 
-/* TradeFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0048d190
 // MAC: _TradeFilter i386 0x0004e092 ppc 0x00056d08
-Boolean TradeFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean TradeFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Rect box;
     short itemType;
@@ -430,115 +447,82 @@ Boolean TradeFilter(int32_t unused, EventRecord *ev, short *itemHit)
     short j;
     short last;
     short i;
-#if V111
-    short key;
-#else
-    EventChar c;
-#endif
+    FilterKey key;
     short button;
 
     SetDialogGWorld(tradeDialog);
     if (absquatulateStr[0] != 0) {
         ev->what = kMouseDown;
-        *itemHit = 1;
+        *itemHit = kTradeDoneItem;
         return 1;
     }
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
+    if (ev->what == kKeyDown || ev->what == kAutoKey) {
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map)) {
-            *itemHit = 2;
+            *itemHit = kTradeMapItem;
             return 1;
         }
         if (QuickKeyCheck(keyPrefs.playerInfo) && infoDialog == NULL) {
-            *itemHit = 16;
+            *itemHit = kTradePlayerInfoItem;
             return 1;
         }
         if (QuickKeyCheck(keyPrefs.missions) && missionInfoDialog == NULL) {
-            *itemHit = 17;
+            *itemHit = kTradeMissionInfoItem;
             return 1;
         }
-#if V111
-        key = (ev->message & kKeyCodeMask) >> 8;
-        if ((int)ev->what == kKeyDown) {
-            if (key == kReturnKeyCode || key == kEnterKeyCode || key == kEscapeKeyCode) {
+        key = FilterKeyOf(ev);
+        if (ev->what == kKeyDown) {
+            if (IsDoneKey(key)) {
                 ev->what = kMouseDown;
-                *itemHit = 1;
+                *itemHit = kTradeDoneItem;
                 return 1;
             }
         }
-        if (key == kTabKeyCode) {
+        if (key == kTabKey) {
             if ((ev->modifiers & shiftKey) != 0)
                 TradeDialogTabKey(1);
             else
                 TradeDialogTabKey(0);
         }
-        if (key == kDownArrowKeyCode)
+        if (key == kDownArrowKey)
             TradeDialogTabKey(0);
-        if (key == kUpArrowKeyCode)
+        if (key == kUpArrowKey)
             TradeDialogTabKey(1);
-        if (key == kBKeyCode) {
-            *itemHit = kBuyItem;
-            return 1;
-        }
-        if (key == kSKeyCode) {
-            *itemHit = kSellItem;
-            return 1;
-        }
-#else
-        c = EventCharOf(ev);
-        if ((int)ev->what == kKeyDown) {
-            if (IsReturnChar(c) || c == kEscapeChar) {
-                ev->what = kMouseDown;
-                *itemHit = 1;
-                return 1;
-            }
-        }
-        if (c == kTabChar) {
-            if ((*(unsigned short *)&ev->modifiers & shiftKey) != 0)
-                TradeDialogTabKey(1);
-            else
-                TradeDialogTabKey(0);
-        }
-        if (c == kDownArrowChar)
-            TradeDialogTabKey(0);
-        if (c == kUpArrowChar)
-            TradeDialogTabKey(1);
-        c = tolower(c);
-        if (c == 'b') {
-            *itemHit = kBuyItem;
-            return 1;
-        }
-        if (c == 's') {
-            *itemHit = kSellItem;
-            return 1;
-        }
+#if NOVA_VER <= 10010
+        key = tolower(key);
 #endif
+        if (key == kBKey) {
+            *itemHit = kTradeBuyItem;
+            return 1;
+        }
+        if (key == kSKey) {
+            *itemHit = kTradeSellItem;
+            return 1;
+        }
     }
-    if ((int)ev->what == kMouseDown) {
+    if (ev->what == kMouseDown) {
         SetDialogGWorld(tradeDialog);
-        where = ev->where;
-#ifdef MACBUILD
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
-        for (i = kFirstRowItem; i <= kLastRowItem; i++) {
-            GetDialogItem(tradeDialog, i, &itemType, &item, &box);
+        for (i = kTradeFirstRowItem; i <= kTradeLastRowItem; i++) {
+            GetDialogItemRect(tradeDialog, i, &itemType, &item, &box);
             if (PtInRectPoint(where, &box) &&
-                tradePrice[i - kFirstRowItem] != 0) {
-                InvalDialogItem(tradeDialog, selTradeItem + kFirstRowItem);
-                InvalDialogItem(tradeDialog, kBuyItem);
-                InvalDialogItem(tradeDialog, kSellItem);
+                tradePrice[i - kTradeFirstRowItem] != 0) {
+                InvalDialogItem(tradeDialog, selTradeItem + kTradeFirstRowItem);
+                InvalDialogItem(tradeDialog, kTradeBuyItem);
+                InvalDialogItem(tradeDialog, kTradeSellItem);
                 last = selTradeItem;
-                selTradeItem = i - kFirstRowItem;
+                selTradeItem = i - kTradeFirstRowItem;
                 while (StillDown()) {
                     if (selTradeItem != last) {
                         InvalDialogItem(tradeDialog,
-                                     selTradeItem + kFirstRowItem);
-                        InvalDialogItem(tradeDialog, last + kFirstRowItem);
+                                     selTradeItem + kTradeFirstRowItem);
+                        InvalDialogItem(tradeDialog, last + kTradeFirstRowItem);
                         TradeDialogUpdate();
                     }
                     GetMouse(&mouse);
-                    for (j = 0; j <= kLastRow; j++) {
-                        GetDialogItem(tradeDialog, j + kFirstRowItem, &itemType,
+                    for (j = 0; j <= kLastTradeRow; j++) {
+                        GetDialogItemRect(tradeDialog, j + kTradeFirstRowItem, &itemType,
                                       &item, &box);
                         if (PtInRectPoint(mouse, &box) &&
                             tradePrice[j] != 0) {
@@ -549,52 +533,42 @@ Boolean TradeFilter(int32_t unused, EventRecord *ev, short *itemHit)
                     }
                 }
                 SetDialogGWorld(tradeDialog);
-                InvalDialogItem(tradeDialog, selTradeItem + kFirstRowItem);
+                InvalDialogItem(tradeDialog, selTradeItem + kTradeFirstRowItem);
                 return 0;
             }
         }
         TradeDialogUpdate();
         button = TrackTradeButtons(where);
         if (button == 0) {
-            *itemHit = 1;
+            *itemHit = kTradeDoneItem;
             return 1;
         }
         if (button == 1) {
-            *itemHit = kBuyItem;
+            *itemHit = kTradeBuyItem;
             return 1;
         }
         if (button == 2) {
-            *itemHit = kSellItem;
+            *itemHit = kTradeSellItem;
             return 1;
         }
         *itemHit = -1;
         return 1;
     }
     if (ReadTick() >= missionOfferTime) {
-        *itemHit = 15;
-        missionOfferTime = ReadTick() + Rand(30) + 30;
+        *itemHit = kTradeNewsItem;
+        missionOfferTime = ReadTick() + Rand(kMissionOfferSpread) + kMissionOfferSpread;
         return 1;
     }
-    if ((int)ev->what == kUpdateEvt) {
-#ifdef MACBUILD
+    if (ev->what == kUpdateEvt) {
         BeginUpdate(GetDialogWindow(tradeDialog));
-#endif
         TradeDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(tradeDialog));
-#endif
         return 0;
     }
     return 0;
 }
-#ifdef MACBUILD
-#undef InvalDialogItem
-#endif
 
-#define kMapFilterCount 8
-
-
-/* TradeDialogTabKey. STATE: MATCH, byte-identical. OPEN: none */
+/* the next commodity, or the one before */
 // FUNCTION: EVNOVA 0x0048d5a0
 // MAC: _TradeDialogTabKey i386 0x0004cd81 ppc 0x00055cc0
 void TradeDialogTabKey(Boolean back)
@@ -602,111 +576,71 @@ void TradeDialogTabKey(Boolean back)
     Rect box;
     Rect bounds;
     short itemType;
-    void *item;
+    Handle item;
 
     if (back)
-        selTradeItem -= 1;
+        selTradeItem--;
     else
-        selTradeItem += 1;
-    if (selTradeItem > kMapFilterCount - 1)
+        selTradeItem++;
+    if (selTradeItem > kTradeRows - 1)
         selTradeItem = 0;
     if (selTradeItem < 0)
-        selTradeItem = kMapFilterCount - 1;
+        selTradeItem = kTradeRows - 1;
     while (tradePrice[selTradeItem] == 0) {
         if (back)
-            selTradeItem -= 1;
+            selTradeItem--;
         else
-            selTradeItem += 1;
-        if (selTradeItem > kMapFilterCount - 1)
+            selTradeItem++;
+        if (selTradeItem > kTradeRows - 1)
             selTradeItem = 0;
         if (selTradeItem < 0)
-            selTradeItem = kMapFilterCount - 1;
+            selTradeItem = kTradeRows - 1;
     }
-#ifdef MACBUILD
-    GetDialogItem(tradeDialog, 13, &itemType, (Handle *)&item, &box);
-    InvalWindowRect(GetDialogWindow(tradeDialog), &box);
-    GetDialogItem(tradeDialog, 14, &itemType, (Handle *)&item, &box);
-    InvalWindowRect(GetDialogWindow(tradeDialog), &box);
-#else
-    InvalDialogItem(tradeDialog, 13);
-    InvalDialogItem(tradeDialog, 14);
-#endif
-    GetDialogItem(tradeDialog, 3, &itemType, (Handle *)&item, &box);
+    InvalDialogItem(tradeDialog, kTradeBuyItem);
+    InvalDialogItem(tradeDialog, kTradeSellItem);
+    GetDialogItemRect(tradeDialog, kTradeHoldsItem, &itemType, &item, &box);
     bounds = box;
-    GetDialogItem(tradeDialog, 12, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(tradeDialog, kTradeCargoItem, &itemType, &item, &box);
     bounds.bottom = box.bottom;
     InvalDialogRect(tradeDialog, &bounds);
 }
 
-/* TradeDialogUpdate (mac _TradeDialogUpdate). STATE: MATCH, 1241/1241, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0048d6f0
 // MAC: _TradeDialogUpdate i386 0x0004ceea ppc 0x00055e5c
 void TradeDialogUpdate(void)
 {
-    extern char *strcpy(char *, const char *);   /* MSL, CALLED not inlined */
-
-#ifdef MACBUILD
     Rect box;
     Boolean seen[kMaxCargo];
-    Handle item;
     short itemType;
+    Handle item;
+    short j;
     short available;
     short missionTons;
     short junkTons;
     short missionSlots;
-    Boolean junkSeen[kMaxJunks];
     short junkSlots;
+    Boolean junkSeen[kMaxJunks];
     short k;
+    short listed; /* unused: the list of the names it counted is gone */
     Rect insetBox;
     unsigned char num[256];
     char message[255];
     char text[2048];
     short i;
     Boolean found;
-    short j;
-    short qty;
-    short p;
     short fleetHolds;
     short holds;
     short totalCargo;
     short over;
-#else
-    unsigned char message[256];
-    void *item;
-    short itemType;
-    short missionTons;
-    short junkTons;
-    short missionSlots;
-    Boolean seen[kMaxCargo];
-    short junkSlots;
-    short k;
-    Rect insetBox;
-    unsigned char num[256];
-    Rect box;
-    unsigned char text[2048];
-    Boolean found;
-    short i;
-    short j;
-    short qty;
-    short p;
-    short fleetHolds;
-    short holds;
-    short totalCargo;
-    short available;
-    short over;
-#endif
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(tradeDialog));
-    if (tradeBackgroundPic != NULL)
-        DrawPicHandle(tradeBackgroundPic, GetDialogPortRect(tradeDialog));
+    PaintDialogBackground(tradeDialog, tradeBackgroundPic, &insetBox);
 
     ForeColor(blackColor);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    GetDialogItem(tradeDialog, kHoldsItem, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(tradeDialog, kTradeHoldsItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(tradeDialog)))) {
         RGBForeColor(&rgbDarkGrey);
         FrameRect(&box);
@@ -714,29 +648,29 @@ void TradeDialogUpdate(void)
 #ifdef CEFIX /* F12.42 */
         CE_SetPen(box.left + CE_Scale(7), box.top + CE_Scale(12));
 #else
-        MoveTo((box.left + 7), (box.top + 12));
+        MoveTo(box.left + 7, box.top + 12);
 #endif
-        DrawIndString(kGameStrList, 0xc5);
+        DrawIndString(kGameStrList, kStrCommodity);
 #ifdef CEFIX /* F12.43 */
-        CE_SetPen(box.right - CE_Scale(0x7b), box.top + CE_Scale(12));
+        CE_SetPen(box.right - CE_Scale(123), box.top + CE_Scale(12));
 #else
-        MoveTo((box.right - 0x7b), (box.top + 12));
+        MoveTo(box.right - 123, box.top + 12);
 #endif
         if (TotalFleetHolds() > ShipTotalHolds())
-            DrawIndString(kGameStrList, 0xc6);
+            DrawIndString(kGameStrList, kStrInFleet);
         else
-            DrawIndString(kGameStrList, 0xc7);
+            DrawIndString(kGameStrList, kStrInHold);
 #ifdef CEFIX /* F12.44 */
-        CE_SetPen(box.right - CE_Scale(0x46), box.top + CE_Scale(12));
+        CE_SetPen(box.right - CE_Scale(70), box.top + CE_Scale(12));
 #else
-        MoveTo((box.right - 0x46), (box.top + 12));
+        MoveTo(box.right - 70, box.top + 12);
 #endif
-        DrawIndString(kGameStrList, 0xc8);
+        DrawIndString(kGameStrList, kStrPrice);
         ForeColor(blackColor);
     }
 
-    for (i = 0; i <= kLastRow; i++) {
-        GetDialogItem(tradeDialog, i + kFirstRowItem, &itemType, (Handle *)&item, &box);
+    for (i = 0; i <= kLastTradeRow; i++) {
+        GetDialogItemRect(tradeDialog, i + kTradeFirstRowItem, &itemType, &item, &box);
         if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(tradeDialog)))) {
             insetBox = box;
             InsetRect(&insetBox, 1, 1);
@@ -749,16 +683,16 @@ void TradeDialogUpdate(void)
 
             RGBForeColor(&rgbDarkGrey);
             MoveTo(box.left, box.top);
-            LineTo(box.left, (box.bottom - 1));
-            MoveTo((box.right - 1), box.top);
-            LineTo((box.right - 1), (box.bottom - 1));
+            LineTo(box.left, box.bottom - 1);
+            MoveTo(box.right - 1, box.top);
+            LineTo(box.right - 1, box.bottom - 1);
             if (i == 0) {
                 MoveTo(box.left, box.top);
-                LineTo((box.right - 1), box.top);
+                LineTo(box.right - 1, box.top);
             }
-            if (i == kLastRow) {
-                MoveTo(box.left, (box.bottom - 1));
-                LineTo((box.right - 1), (box.bottom - 1));
+            if (i == kLastTradeRow) {
+                MoveTo(box.left, box.bottom - 1);
+                LineTo(box.right - 1, box.bottom - 1);
             }
 
             if (tradePrice[i] != 0) {
@@ -767,19 +701,16 @@ void TradeDialogUpdate(void)
 #ifdef CEFIX /* F12.49 */
                     CE_SetPen(box.left + CE_Scale(7), box.top + CE_Scale(10));
 #else
-                    MoveTo((box.left + 7), (box.top + 10));
+                    MoveTo(box.left + 7, box.top + 10);
 #endif
                     DrawString(cargoName[i]);
-                    qty = shipData->cargo[i];
-                    if (qty > 0) {
-                        NumToString(qty, (StringPtr)text);
+                    if (shipData->cargo[i] > 0) {
+                        NumToString(shipData->cargo[i], (StringPtr)text);
 #ifdef CEFIX /* F12.50 */
-                        CE_SetPen(box.right - (StringWidth((StringPtr)text) + CE_Scale(0x6e)),
+                        CE_SetPen(box.right - (StringWidth((StringPtr)text) + CE_Scale(110)),
                                   box.top + CE_Scale(10));
 #else
-                        MoveTo((box.right -
-                                       (StringWidth((StringPtr)text) + 0x6e)),
-                               (box.top + 10));
+                        MoveTo(box.right - (StringWidth((StringPtr)text) + 110), box.top + 10);
 #endif
                         DrawString((StringPtr)text);
                     }
@@ -787,28 +718,25 @@ void TradeDialogUpdate(void)
 #ifdef CEFIX /* F12.45 */
                     CE_SetPen(box.left + CE_Scale(6), box.top + CE_Scale(10));
 #else
-                    MoveTo((box.left + 6), (box.top + 10));
+                    MoveTo(box.left + 6, box.top + 10);
 #endif
                     DrawString(junkData[junkType[i - kFirstJunkItem]].name);
-                    qty = junkData[junkType[i - kFirstJunkItem]].held;
-                    if (qty > 0) {
-                        NumToString(qty, (StringPtr)text);
+                    if (junkData[junkType[i - kFirstJunkItem]].held > 0) {
+                        NumToString(junkData[junkType[i - kFirstJunkItem]].held, (StringPtr)text);
 #ifdef CEFIX /* F12.46 */
-                        CE_SetPen(box.right - (StringWidth((StringPtr)text) + CE_Scale(0x6e)),
+                        CE_SetPen(box.right - (StringWidth((StringPtr)text) + CE_Scale(110)),
                                   box.top + CE_Scale(10));
 #else
-                        MoveTo((box.right -
-                                       (StringWidth((StringPtr)text) + 0x6e)),
-                               (box.top + 10));
+                        MoveTo(box.right - (StringWidth((StringPtr)text) + 110), box.top + 10);
 #endif
                         DrawString((StringPtr)text);
                     }
                 }
 
 #ifdef CEFIX /* F12.47 */
-                CE_SetPen(box.right - CE_Scale(0x46), box.top + CE_Scale(10));
+                CE_SetPen(box.right - CE_Scale(70), box.top + CE_Scale(10));
 #else
-                MoveTo((box.right - 0x46), (box.top + 10));
+                MoveTo(box.right - 70, box.top + 10);
 #endif
                 found = 0;
                 for (k = 0; k < kMaxDisasters; k++) {
@@ -817,25 +745,25 @@ void TradeDialogUpdate(void)
                         i == disasterData[k].commodity) {
                         found = 1;
                         if (disasterData[k].amount > 0)
-                            DrawIndString(kGameStrList, 0xcc);
+                            DrawIndString(kGameStrList, kStrHigher);
                         if (disasterData[k].amount < 0)
-                            DrawIndString(kGameStrList, 0xcd);
+                            DrawIndString(kGameStrList, kStrLower);
                         break;
                     }
                 }
                 if (!found) {
                     if (i <= kLastCommodity) {
-                        if (portDemand[i] == kPortShortage)
-                            DrawIndString(kGameStrList, 0xc9);
-                        if (portDemand[i] == kPortSurplus)
-                            DrawIndString(kGameStrList, 0xca);
-                        if (portDemand[i] == kPortEmbargo)
-                            DrawIndString(kGameStrList, 0xcb);
+                        if (portDemand[i] == kDemandLow)
+                            DrawIndString(kGameStrList, kStrLow);
+                        if (portDemand[i] == kDemandMedium)
+                            DrawIndString(kGameStrList, kStrMed);
+                        if (portDemand[i] == kDemandHigh)
+                            DrawIndString(kGameStrList, kStrHigh);
                     } else if (junkType[i - kFirstJunkItem] != -1) {
                         if (i == kFirstJunkItem)
-                            DrawIndString(kGameStrList, 0xcb);
-                        if (i == kLastRow)
-                            DrawIndString(kGameStrList, 0xc9);
+                            DrawIndString(kGameStrList, kStrHigh);
+                        if (i == kLastTradeRow)
+                            DrawIndString(kGameStrList, kStrLow);
                     }
                 }
 
@@ -844,8 +772,7 @@ void TradeDialogUpdate(void)
                 CE_SetPen(box.right - (StringWidth((StringPtr)text) + CE_Scale(10)),
                           box.top + CE_Scale(10));
 #else
-                MoveTo((box.right - (StringWidth((StringPtr)text) + 10)),
-                       (box.top + 10));
+                MoveTo(box.right - (StringWidth((StringPtr)text) + 10), box.top + 10);
 #endif
                 DrawString((StringPtr)text);
             }
@@ -853,14 +780,13 @@ void TradeDialogUpdate(void)
         }
     }
 
-    GetDialogItem(tradeDialog, kCargoItem, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(tradeDialog, kTradeCargoItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(tradeDialog)))) {
         ForeColor(blackColor);
         insetBox = box;
         InsetRect(&insetBox, 5, 3);
-        strcpy((char *)text, "");
+        strcpy(text, (char *)"");
 
-#ifdef MACBUILD
         available = 0;
         k = 0;
         missionTons = 0;
@@ -870,17 +796,13 @@ void TradeDialogUpdate(void)
 
         for (i = 0; i < kMaxCargo; i++)
             seen[i] = 0;
-#ifdef MAC1010 /* 1.0.10 spelling */
         for (i = 0; i < kMaxJunks; i++)
-#else
-        for (i = 0; i < sizeof(junkSeen); i++)
-#endif
             junkSeen[i] = 0;
         for (i = 0; i <= 1; i++)
             if (junkType[i] != -1)
                 junkSeen[junkType[i]] = 1;
         for (j = 0; j < kMaxActiveMissions; j++) {
-            if (currentMissionObjectives[j].active && currentMissions[j].hasCargo &&
+            if (currentMissionObjectives[j].active && currentMissions[j].cargoLoaded &&
                 currentMissions[j].cargoType != -1 && currentMissions[j].cargoQty >= 0) {
                 available++;
                 missionSlots++;
@@ -891,88 +813,57 @@ void TradeDialogUpdate(void)
                 }
             }
         }
-        for (p = 0; p < kMaxJunks; p++) {
-            if (junkData[p].held > 0 && p != junkType[0] && p != junkType[1]) {
+        for (i = 0; i < kMaxJunks; i++) {
+            if (junkData[i].held > 0 && i != junkType[0] && i != junkType[1]) {
                 available++;
-                junkTons += junkData[p].held;
+                junkTons += junkData[i].held;
                 junkSlots++;
                 k++;
             }
         }
         if (available > 0) {
-#else
-        available = 0;
-        k = 0;
-        missionTons = 0;
-        junkTons = 0;
-        missionSlots = 0;
-        junkSlots = 0;
-
-        for (i = 0; i < kMaxCargo; i++)
-            seen[i] = 0;
-        for (j = 0; j < kMaxActiveMissions; j++) {
-            if (currentMissionObjectives[j].active && currentMissions[j].hasCargo &&
-                currentMissions[j].cargoType != -1 && currentMissions[j].cargoQty >= 0) {
-                available++;
-                missionSlots++;
-                missionTons += currentMissions[j].cargoQty;
-                if (seen[currentMissions[j].cargoType] == 0) {
-                    seen[currentMissions[j].cargoType] = 1;
-                    k++;
-                }
-            }
-        }
-        for (j = 0; j < kMaxJunks; j++) {
-            if (junkData[j].held > 0 && j != junkType[0] && j != junkType[1]) {
-                available++;
-                junkTons += junkData[j].held;
-                junkSlots++;
-                k++;
-            }
-        }
-        if (available > 0) {
-#endif
+            listed = 0;
             if (missionSlots + junkSlots > 0) {
-                StrcatIndCString((char *)text, kGameStrList, 0x16b);
-                strcat((char *)text, " ");
+                StrcatIndCString(text, kGameStrList, kStrOtherCargo);
+                strcat(text, " ");
                 if (missionTons + junkTons > 0) {
                     NumToString(missionTons + junkTons, num);
                     PtoCstr(num);
-                    strcat((char *)text, (char *)num);
-                    strcat((char *)text, " ");
+                    strcat(text, (char *)num);
+                    strcat(text, " ");
                     if (missionTons + junkTons == 1)
                         pstrcpy(num, tonString);
                     else
                         pstrcpy(num, tonsString);
                     PtoCstr(num);
-                    strcat((char *)text, (char *)num);
-                    strcat((char *)text, " ");
-                    StrcatIndCString((char *)text, kGameStrList, 0x187);
-                    strcat((char *)text, " ");
+                    strcat(text, (char *)num);
+                    strcat(text, " ");
+                    StrcatIndCString(text, kGameStrList, kStrOf);
+                    strcat(text, " ");
                 }
                 if (missionSlots > 0) {
-                    StrcatIndCString((char *)text, kGameStrList, 0x16f);
+                    StrcatIndCString(text, kGameStrList, kStrMissionCargo);
                     if (junkSlots > 0) {
-                        strcat((char *)text, " ");
-                        StrcatIndCString((char *)text, kGameStrList, 0x188);
-                        strcat((char *)text, " ");
+                        strcat(text, " ");
+                        StrcatIndCString(text, kGameStrList, kStrAnd);
+                        strcat(text, " ");
                     }
                 }
                 if (junkSlots > 0)
-                    StrcatIndCString((char *)text, kGameStrList, 0x170);
-                strcat((char *)text, "\r\r");
+                    StrcatIndCString(text, kGameStrList, kStrMiscGoods);
+                strcat(text, "\r\r");
             }
         }
 
         holds = ShipTotalHolds();
         fleetHolds = TotalFleetHolds();
         totalCargo = TotalCargo(shipData);
-        StrcatIndCString((char *)text, kGameStrList, 0x16c);
+        StrcatIndCString(text, kGameStrList, kStrFreeCargoSpace);
         if (fleetHolds > holds) {
-            strcat((char *)text, " ");
-            StrcatIndCString((char *)text, kGameStrList, 0x16d);
+            strcat(text, " ");
+            StrcatIndCString(text, kGameStrList, kStrInYourShip);
         }
-        strcat((char *)text, ": ");
+        strcat(text, ": ");
         if (fleetHolds > holds) {
             over = totalCargo - missionTons;
             over -= fleetHolds - holds;
@@ -988,36 +879,36 @@ void TradeDialogUpdate(void)
         }
         NumToString(available, num);
         PtoCstr(num);
-        strcat((char *)text, (char *)num);
-        strcat((char *)text, " ");
+        strcat(text, (char *)num);
+        strcat(text, " ");
         if (available == 1)
             pstrcpy(num, tonString);
         else
             pstrcpy(num, tonsString);
         PtoCstr(num);
-        strcat((char *)text, (char *)num);
+        strcat(text, (char *)num);
         if (fleetHolds > holds) {
             available = fleetHolds - totalCargo;
             if (available < 0)
                 available = 0;
-            strcat((char *)text, "\r");
-            StrcatIndCString((char *)text, kGameStrList, 0x16c);
-            strcat((char *)text, " ");
-            StrcatIndCString((char *)text, kGameStrList, 0x16e);
-            strcat((char *)text, ": ");
+            strcat(text, "\r");
+            StrcatIndCString(text, kGameStrList, kStrFreeCargoSpace);
+            strcat(text, " ");
+            StrcatIndCString(text, kGameStrList, kStrInYourFleet);
+            strcat(text, ": ");
             NumToString(available, num);
             PtoCstr(num);
-            strcat((char *)text, (char *)num);
-            strcat((char *)text, " ");
+            strcat(text, (char *)num);
+            strcat(text, " ");
             if (available == 1)
                 pstrcpy(num, tonString);
             else
                 pstrcpy(num, tonsString);
             PtoCstr(num);
-            strcat((char *)text, (char *)num);
+            strcat(text, (char *)num);
         }
 
-        TETextBox(text, strlen((char *)text), &insetBox, 0);
+        TETextBox(text, strlen(text), &insetBox, 0);
         InvertRect(&insetBox);
         RGBForeColor(&rgbDarkGrey);
         FrameRect(&box);
@@ -1025,40 +916,40 @@ void TradeDialogUpdate(void)
     }
     DrawTradeButtons(-1);
 
-    GetDialogItem(tradeDialog, kNewsItem, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(tradeDialog, kTradeNewsItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(tradeDialog)))) {
-        for (p = 0; p < kMaxDisasters; p++) {
-            if (disasterData[p].loaded != 0 && disasterData[p].countdown > 0 &&
-                disasterData[p].stellarID == shipData->targetStellar) {
+        for (i = 0; i < kMaxDisasters; i++) {
+            if (disasterData[i].loaded != 0 && disasterData[i].countdown > 0 &&
+                disasterData[i].stellarID == shipData->targetStellar) {
                 if (cheatsActive) {
-                    strcpy((char *)text, "Disaster ID ");
-                    NumToString(p + 0x80, num);
+                    strcpy(text, (char *)"Disaster ID ");
+                    NumToString(i + kFirstResourceID, num);
                     PtoCstr(num);
-                    strcat((char *)text, (char *)num);
+                    strcat(text, (char *)num);
                 } else {
-                    strncpy((char *)text, (char *)disasterData[p].name, 0x3f);
+                    strncpy(text, (char *)disasterData[i].name, 63);
                     PtoCstr((StringPtr)text);
                 }
-                strcat((char *)text, " ");
-                StrcatIndCString((char *)text, kGameStrList, 0xc0);
-                strcat((char *)text, " ");
-                if (disasterData[p].amount > 0)
-                    StrcatIndCString((char *)text, kGameStrList, 0xc1);
+                strcat(text, " ");
+                StrcatIndCString(text, kGameStrList, kStrHas);
+                strcat(text, " ");
+                if (disasterData[i].amount > 0)
+                    StrcatIndCString(text, kGameStrList, kStrRaised);
                 else
-                    StrcatIndCString((char *)text, kGameStrList, 0xc2);
-                strcat((char *)text, " ");
-                StrcatIndCString((char *)text, kGameStrList, 0xb5);
-                strcat((char *)text, " ");
-                strncpy((char *)num, (char *)lcCargoName[disasterData[p].commodity], 0x40);
+                    StrcatIndCString(text, kGameStrList, kStrLowered);
+                strcat(text, " ");
+                StrcatIndCString(text, kGameStrList, kStrThePriceOf);
+                strcat(text, " ");
+                strncpy((char *)num, (char *)lcCargoName[disasterData[i].commodity], 64);
                 PtoCstr(num);
-                strcat((char *)text, (char *)num);
-                strcat((char *)text, ".");
+                strcat(text, (char *)num);
+                strcat(text, ".");
 
-                strcpy((char *)message, (char *)text);
+                strcpy(message, text);
                 ForeColor(blackColor);
                 TextFont(smallTextFont);
                 TextSize(smallTextSize);
-                TETextBox(message, strlen((char *)message), &box, 0);
+                TETextBox(message, strlen(message), &box, 0);
                 InvertRect(&box);
                 break;
             }
@@ -1068,15 +959,13 @@ void TradeDialogUpdate(void)
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(tradeDialog);
     ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(tradeDialog)),
-             GetDialogPortRect(tradeDialog), GetDialogPortRect(tradeDialog), 0,
-             GetWindowVisRgn(FrontWindow(tradeDialog)));
+    CopyLoadPortToDialog(tradeDialog, GetWindowVisRgn(FrontWindow(tradeDialog)),
+                         DialogPortRect(tradeDialog, &insetBox));
 }
 
-#define kStellarBackdropPictID 0x2134
+#define kStellarBackdropPictID 8500
 
-/* PreloadPortDialog. STATE: MATCH, byte-identical. OPEN: none */
+/* loads the pictures of the landing screen */
 // FUNCTION: EVNOVA 0x0048e970
 // MAC: _PreloadPortDialog i386 0x0004e5c7 ppc 0x000571c0
 void PreloadPortDialog(SpobRecord *spob, short stellar)
@@ -1085,22 +974,22 @@ void PreloadPortDialog(SpobRecord *spob, short stellar)
     PicHandle pic;
 
     portBackgroundPic = GetPicture(kStellarBackdropPictID);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    DisposeGWorldContainer(&planetPicContainer);
+#else
     planetPicContainer.world = NULL;
+#endif
 
-    if (spob->customPict >= kFirstResourceID)
-        planetPicId = spob->customPict;
+    if (spob->custPicID >= kFirstResourceID)
+        planetPicId = spob->custPicID;
     else
-        planetPicId = spob->type + 10000;
+        planetPicId = spob->type + kLandingPictBase;
 
     pic = GetPicture(planetPicId);
     if (pic != NULL) {
         QDGetPictureBounds(pic, &rect);
         OffsetRect(&rect, -rect.left, -rect.top);
-#ifdef MACBUILD
-        CreateGWorldContainer(&planetPicContainer, GetMainDevice(), gSpriteWorld->pixelDepth, &rect);
-#else
-        CreateGWorldContainer(&planetPicContainer, 0, gSpriteWorld->pixelDepth, &rect);
-#endif
+        CreateGWorldContainer(&planetPicContainer, kOffscreenDevice, gSpriteWorld->pixelDepth, &rect);
         if (planetPicContainer.world != NULL) {
             SetGWorldContainer(&planetPicContainer);
             ForeColor(blackColor);
@@ -1112,58 +1001,55 @@ void PreloadPortDialog(SpobRecord *spob, short stellar)
     }
 }
 
-#define kOutfitDescBase 3000    /* desc ID of outfit 0's description */
-#define kOutfitPictBase 6000    /* PICT ID of outfit 0's picture */
+/* the outfit dialog's items; the grid is kGridItem */
+#define kOutfitMapItem         2
+#define kOutfitDescItem        6
+#define kOutfitPictItem        8
+#define kOutfitOfferItem       8        /* a mission offer falls due */
+#define kOutfitPricesItem      9
+#define kOutfitMissionInfoItem 13
 
-/* the item grid: four across, five down, out of item 5's box */
+#define kOutfitDlogID    1002
+#define kOutfitPictID    8502
 
-
-#define kOutfitDlogID    0x3ea
-#define kOutfitPictID    0x2136
-#define kOutfitVenue     6
-
-
-/* DoOutfitDialog (mac _DoOutfitDialog). STATE: MATCH 100.0%, 1509/1509, byte-identical yes.
-   OPEN: none. The order of the address-taken locals decides the frame's use-5 tie between
-   weapID and the sell quantity (see notes). */
 // FUNCTION: EVNOVA 0x0048ea70
 // MAC: _DoOutfitDialog i386 0x0005bacf ppc 0x00063b20
-#ifdef MACBUILD
-#define InvalDialogItem(dlg, n)     (GetDialogItem(dlg, n, &itemType, &item, &box), InvalWindowRect(GetDialogWindow(dlg), &box))
-#endif
 void DoOutfitDialog(void)
-#ifdef MAC1010
 {
+    Rect box;
+    short itemHit;
+    short itemType;
+    short mods;
+#if NOVA_VER > 10003
+    short maxAfford;
+#endif
+    short savedOutfits[kMaxOutfits];
+    Handle item;
+    unsigned char msg[256];
+    unsigned char nameBuf[256];
     short i;
     short j;
     short count;
+    short found;
+    short slot;
+    short k;
     short shortfall;
     short ammo;
+    short savedStellar;
+    short savedTargetKind;
     short weapID;
     Boolean shown;
-    short itemHit;
-    int32_t cost;
-    short itemType;
-    short savedUnk6C;
-    short savedUnk6A;
-    int32_t qtyLimit;
-    int have;
     Boolean done;
-    short filterKey;
-    Handle item;
-    short maxAfford;
-    short savedOutfits[kMaxOutfits];
-    Rect box;
-    unsigned char msg[256];
-    unsigned char nameBuf[256];
-    short m;
-    short k;
+    int32_t cost;
+    int32_t qtyLimit;
+    int32_t mass;
+    int32_t freeMass;
 
     done = 0;
     for (i = 0; i < kMaxOutfits; i++)
         savedOutfits[i] = shipSystems[i];
-    savedUnk6C = shipData->targetStellar;
-    savedUnk6A = shipData->navTargetKind;
+    savedStellar = shipData->targetStellar;
+    savedTargetKind = shipData->navTargetKind;
     selOutfitItem = -1;
     selOutfitListItem = -1;
     outfitScroll = 0;
@@ -1173,7 +1059,7 @@ void DoOutfitDialog(void)
     SetupPortAvailableItems(dockedPort);
     if (dockedPort->techLevel == 0) {
         portBuysNoOutfits = 1;
-        for (i = 0; i < 8; i++) {
+        for (i = 0; i < kSpecialTechs; i++) {
             if (dockedPort->specialTech[i] > 0) {
                 portBuysNoOutfits = 0;
                 break;
@@ -1181,18 +1067,16 @@ void DoOutfitDialog(void)
         }
     } else
         portBuysNoOutfits = 0;
-    m = 0;
+    found = 0;
     for (i = 0; i < kMaxOutfits; i++) {
         if (dockedPortItems[i] != -1) {
-            m++;
+            found++;
             break;
         }
     }
-    if (m == 0) {
-        extern char *strcpy(char *, const char *);
-
-        strcpy(textShowString, "");
-        StrcatIndCString(textShowString, kGameStrList, 0xce);
+    if (found == 0) {
+        strcpy(textShowString, (char *)"");
+        StrcatIndCString(textShowString, kGameStrList, kStrNoItemsForSale);
         ShowTextDialog(0, 0, 0);
         return;
     }
@@ -1200,15 +1084,15 @@ void DoOutfitDialog(void)
     previewPicID = -1;
     missionsOutside = kOutfitVenue;
     offeringFromShip = 0;
-    missionOfferTime = ReadTick() + Rand(30) + 30;
+    missionOfferTime = ReadTick() + Rand(kMissionOfferSpread) + kMissionOfferSpread;
     outfitDialog = NULL;
     outfitDialog = GetNewDialog(kOutfitDlogID, OutfitDialogUpdate, OutfitFilter);
     if (outfitDialog == NULL)
         return;
     outfitBackgroundPic = GetPicture(kOutfitPictID);
     CenterWindow(FrontWindow(outfitDialog), FrontWindow(portDialog));
-    GetDialogItem(outfitDialog, kGridItem, &itemType, &item, &box);
-    SetupListRects((Point *)&box);
+    GetDialogItemRect(outfitDialog, kGridItem, &itemType, &item, &box);
+    SetupListRects(&box);
     strncpy(dialogDescTextPtr, "", 3);
     ShowWindowNoFlash(FrontWindow(outfitDialog));
     SetDialogGWorld(outfitDialog);
@@ -1223,70 +1107,77 @@ void DoOutfitDialog(void)
     do {
         if (gQuit)
             done = 1;
-        MyModalDialog(outfitDialog, OutfitFilter, &itemHit, &filterKey);
-        if (itemHit == 1)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        ModalDialog(NULL, &itemHit);
+        mods = GetKeyModifiers();
+#else
+        MyModalDialog(outfitDialog, OutfitFilter, &itemHit, &mods);
+#endif
+        if (itemHit == kOutfitDoneItem)
             done = 1;
-        if (itemHit == 2) {
+        if (itemHit == kOutfitMapItem) {
             hypergateMapMode = 0;
             DoSystemMap();
-            shipData->targetStellar = savedUnk6C;
-            shipData->navTargetKind = savedUnk6A;
+            shipData->targetStellar = savedStellar;
+            shipData->navTargetKind = savedTargetKind;
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
             UpdateAllPortDialogs();
             SetDialogGWorld(outfitDialog);
             RedrawDialog(outfitDialog);
         }
-        if (itemHit == 13) {
-            count = 0;
-            for (i = 0; i < kMaxActiveMissions; i++) {
-                if (currentMissionObjectives[i].active != 0
-                    && (currentMissionObjectives[i].flags & kMissionHidden) == 0)
-                    count++;
-            }
+        if (itemHit == kOutfitMissionInfoItem) {
+            CountListedMissions(count, i);
             if (count > 0) {
                 DoMissionInfoDialog();
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
                 UpdateAllPortDialogs();
                 SetDialogGWorld(outfitDialog);
-                RedrawDialog(portDialog);
+                RedrawDialog(portDialog); /* BUG: outfitDialog is meant */
             }
         }
-        if (itemHit == 8) {
+        if (itemHit == kOutfitOfferItem) {
             if (OfferMissionFromPort(kOutfitVenue)) {
                 SetDialogGWorld(portDialog);
                 UpdateAllPortDialogs();
                 SetDialogGWorld(outfitDialog);
             }
         }
-        if (itemHit == 7) {
+        if (itemHit == kOutfitBuyItem) {
             if (selOutfitItem != -1)
                 canBuy = CanBuyOutfitItem(selOutfitItem);
             else
                 canBuy = 0;
             if (canBuy && selOutfitItem != -1) {
                 count = 1;
-                if ((filterKey & optionKey) != 0) {
+                if ((mods & optionKey) != 0) {
+                    /* BUG: the day's price is lost for every outfit: AdjustedItemCost starts from the plain one */
                     cost = ApplyPriceAndTechnologyFlux(
-                        outfitSystem[selOutfitItem].cost, priceFluxMult[0],
+                        outfitSystem[selOutfitItem].cost, priceFluxMult[kOutfitPrices],
                         outfitSystem[selOutfitItem].techLevel,
                         stellarData[shipData->targetStellar].techLevel);
                     cost = AdjustedItemCost(&outfitSystem[selOutfitItem],
                                             &shipClass[shipData->type]);
+#if NOVA_VER <= 10006
+                    /* BUG: divides by zero for an outfit that costs nothing */
+                    qtyLimit = shipData->credits / cost;
+                    if (qtyLimit > kMaxTradeQty)
+                        qtyLimit = kMaxTradeQty;
+#else
                     if (cost > 0) {
                         qtyLimit = shipData->credits / cost;
                         if (qtyLimit > kMaxTradeQty)
                             qtyLimit = kMaxTradeQty;
                     } else
                         qtyLimit = kMaxTradeQty;
-                    if (outfitSystem[selOutfitItem].maxCount
-                        > shipSystems[selOutfitItem]) {
-                        if (qtyLimit > outfitSystem[selOutfitItem].maxCount
-                                       - shipSystems[selOutfitItem])
-                            qtyLimit = outfitSystem[selOutfitItem].maxCount
-                                       - shipSystems[selOutfitItem];
-                    }
+#endif
+#if NOVA_VER > 10004
+                    if (outfitSystem[selOutfitItem].maxCount > shipSystems[selOutfitItem])
+#endif
+                        if (qtyLimit > outfitSystem[selOutfitItem].maxCount - shipSystems[selOutfitItem])
+                            qtyLimit = outfitSystem[selOutfitItem].maxCount - shipSystems[selOutfitItem];
+#if NOVA_VER > 10003
                     if (qtyLimit > 1) {
                         HasMaxOfItem(selOutfitItem, 0, &maxAfford);
                         if (maxAfford < qtyLimit)
@@ -1294,15 +1185,16 @@ void DoOutfitDialog(void)
                         if (maxAfford - shipSystems[selOutfitItem] < qtyLimit)
                             qtyLimit = maxAfford - shipSystems[selOutfitItem];
                     }
+#endif
                     if (qtyLimit > 1) {
-                        count = DoQuantityDialog(qtyLimit, 0);
+                        count = DoQuantityDialog(qtyLimit, kQtyBuy);
                         OutfitDialogUpdate();
                     }
                 }
                 for (i = 0; i < count; i++) {
                     if (canBuy) {
                         cost = ApplyPriceAndTechnologyFlux(
-                            outfitSystem[selOutfitItem].cost, priceFluxMult[0],
+                            outfitSystem[selOutfitItem].cost, priceFluxMult[kOutfitPrices],
                             outfitSystem[selOutfitItem].techLevel,
                             stellarData[shipData->targetStellar].techLevel);
                         cost = AdjustedItemCost(&outfitSystem[selOutfitItem],
@@ -1321,10 +1213,14 @@ void DoOutfitDialog(void)
                         }
                         EvalMissionBitSetString(outfitSystem[selOutfitItem].onPurchase);
                     }
+#if NOVA_VER <= 10001
+                    canBuy = CanBuyOutfitItem(selOutfitItem);
+#else
                     if (selOutfitItem != -1)
                         canBuy = CanBuyOutfitItem(selOutfitItem);
                     else
                         canBuy = 0;
+#endif
                 }
                 SystemInfoToShipStats();
                 if (SetupPortAvailableItems(dockedPort)) {
@@ -1333,23 +1229,32 @@ void DoOutfitDialog(void)
                     outfitScroll = 0;
                     canBuy = canSell = 0;
                     strncpy(dialogDescTextPtr, "", 3);
-                    InvalDialogItem(outfitDialog, 6);
-                    InvalDialogItem(outfitDialog, 8);
-                    m = 0;
+#if TARGET_OS_MAC
+                    InvalDialogItem(outfitDialog, kOutfitDescItem);
+                    InvalDialogItem(outfitDialog, kOutfitPictItem);
+#else
+                    RedrawDialog(outfitDialog);
+#endif
+                    found = 0;
                     for (i = 0; i < kMaxOutfits; i++) {
                         if (dockedPortItems[i] != -1) {
-                            m++;
+                            found++;
                             break;
                         }
                     }
-                    if (m == 0)
+                    if (found == 0)
                         done = 1;
                 }
-                InvalDialogItem(outfitDialog, 4);
-                InvalDialogItem(outfitDialog, 5);
-                InvalDialogItem(outfitDialog, 7);
-                InvalDialogItem(outfitDialog, 9);
+#if TARGET_OS_MAC
+                InvalDialogItem(outfitDialog, kOutfitSellItem);
+                InvalDialogItem(outfitDialog, kGridItem);
+                InvalDialogItem(outfitDialog, kOutfitBuyItem);
+                InvalDialogItem(outfitDialog, kOutfitPricesItem);
+#else
+                RedrawDialog(outfitDialog);
+#endif
                 didOutfit = 1;
+#if NOVA_VER > 10001
                 if (shipSystems[selOutfitItem] > 0) {
                     if ((outfitSystem[selOutfitItem].flags & kOutfCantSell) != 0)
                         canSell = 0;
@@ -1357,31 +1262,34 @@ void DoOutfitDialog(void)
                         canSell = 1;
                 } else
                     canSell = 0;
+#endif
                 statusRedraw[kRedrawCargo] = 1;
                 DrawStatus();
                 SetDialogGWorld(outfitDialog);
+#if NOVA_VER > 10001
                 DrawOutfitButtons(-1);
+#endif
             }
         }
-        if (itemHit == 4 && canSell) {
+        if (itemHit == kOutfitSellItem && canSell) {
             count = 1;
-            if ((filterKey & optionKey) != 0) {
+            if ((mods & optionKey) != 0) {
                 qtyLimit = shipSystems[selOutfitItem];
                 if (qtyLimit > kMaxTradeQty)
                     qtyLimit = kMaxTradeQty;
                 if (qtyLimit > 1) {
-                    count = DoQuantityDialog(qtyLimit, 1);
+                    count = DoQuantityDialog(qtyLimit, kQtySell);
                     OutfitDialogUpdate();
                 }
             }
             shown = 0;
             for (i = 0; i < count; i++) {
                 if (canSell) {
-                    have = AdjustedItemMass(&outfitSystem[selOutfitItem],
+                    mass = AdjustedItemMass(&outfitSystem[selOutfitItem],
                                             &shipClass[shipData->type]);
-                    if (have < 0 && ShipFreeMass() + have < 0) {
+                    if (mass < 0 && ShipFreeMass() + mass < 0) {
                         if (!shown) {
-                            GetIndString(msg, kGameStrList, 0xcf);
+                            GetIndString(msg, kGameStrList, kStrItemMassNeeded);
                             PtoCstr(msg);
                             strcpy(textShowString, (char *)msg);
                             ShowTextDialog(0, 0, 0);
@@ -1391,42 +1299,46 @@ void DoOutfitDialog(void)
                     }
                 }
                 if (canSell) {
+#if NOVA_VER > 10004
                     for (j = 0; j < kOutfMods; j++) {
                         if (outfitSystem[selOutfitItem].modType[j] == kOutfModRaiseMax
                             && outfitSystem[selOutfitItem].modVal[j] >= kFirstResourceID
                             && outfitSystem[selOutfitItem].modVal[j] < kFirstResourceID + kMaxOutfits) {
                             k = (shipSystems[selOutfitItem] - count)
-                                * outfitSystem[outfitSystem[selOutfitItem].modVal[j] - kFirstResourceID].maxCount;
-                            shortfall = shipSystems[outfitSystem[selOutfitItem].modVal[j] - kFirstResourceID] - k;
+                                * outfitSystem[outfitSystem[selOutfitItem].modVal[j]
+                                               - kFirstResourceID].maxCount;
+                            shortfall = shipSystems[outfitSystem[selOutfitItem].modVal[j] - kFirstResourceID]
+                                - k;
                             if (shortfall > 0) {
                                 if (!shown) {
-                                    strcpy((char *)msg,"");
-
-                                    StrcatIndCString((char *)msg,kGameStrList, 0xd0);
-                                    strcat((char *)msg," ");
+                                    strcpy((char *)msg, "");
+                                    StrcatIndCString((char *)msg, kGameStrList, kStrYouNeedToSell);
+                                    strcat((char *)msg, " ");
                                     if (shortfall > 3)
                                         StrcatCommaNumber(shortfall, (char *)msg);
                                     else
-                                        StrcatOrdinalNumber(shortfall, (char *)msg,0);
-                                    strcat((char *)msg," ");
+                                        StrcatOrdinalNumber(shortfall, (char *)msg, 0);
+                                    strcat((char *)msg, " ");
                                     if (shortfall > 1)
                                         pstrcpy(nameBuf,
-                                            lcPluralOutfitName[outfitSystem[selOutfitItem].modVal[j] - kFirstResourceID]);
+                                            lcPluralOutfitName[outfitSystem[selOutfitItem].modVal[j]
+                                                               - kFirstResourceID]);
                                     else
                                         pstrcpy(nameBuf,
-                                            lcOutfitName[outfitSystem[selOutfitItem].modVal[j] - kFirstResourceID]);
+                                            lcOutfitName[outfitSystem[selOutfitItem].modVal[j]
+                                                         - kFirstResourceID]);
                                     PtoCstr(nameBuf);
-                                    strcat((char *)msg,(char *)nameBuf);
-                                    strcat((char *)msg," ");
-                                    StrcatIndCString((char *)msg,kGameStrList, 0xd4);
-                                    strcat((char *)msg," ");
+                                    strcat((char *)msg, (char *)nameBuf);
+                                    strcat((char *)msg, " ");
+                                    StrcatIndCString((char *)msg, kGameStrList, kStrBeforeYouCanSell);
+                                    strcat((char *)msg, " ");
                                     if (i < count - 1)
                                         pstrcpy(nameBuf, lcPluralOutfitName[selOutfitItem]);
                                     else
                                         pstrcpy(nameBuf, lcOutfitName[selOutfitItem]);
                                     PtoCstr(nameBuf);
-                                    strcat((char *)msg,(char *)nameBuf);
-                                    strcat((char *)msg,".");
+                                    strcat((char *)msg, (char *)nameBuf);
+                                    strcat((char *)msg, ".");
                                     strcpy(textShowString, (char *)msg);
                                     ShowTextDialog(0, 0, 0);
                                     shown = 1;
@@ -1435,6 +1347,7 @@ void DoOutfitDialog(void)
                             }
                         }
                     }
+#endif
                     weapID = -1;
                     for (j = 0; j < kOutfMods; j++) {
                         if (outfitSystem[selOutfitItem].modType[j] == kOutfModWeapon) {
@@ -1453,7 +1366,7 @@ void DoOutfitDialog(void)
                             for (j = 1; j < kMaxShips; j++) {
                                 if (shipData[j].active != 0
                                     && shipData[j].parentShip == 0
-                                    && shipData[j].aiType == kShipTypeFighter
+                                    && shipData[j].aiType == kAITypeFighter
                                     && shipData[j].type
                                        == weaponStats[weapID].ammoType - kFirstResourceID
                                     && !IsDisabled(&shipData[j]))
@@ -1463,22 +1376,25 @@ void DoOutfitDialog(void)
                         shortfall = ammo
                             - ((shipSystems[selOutfitItem] - (i + 1))
                                       * weaponStats[weapID].maxAmmo);
+#if NOVA_VER <= 10000
+                        if (shortfall > 0) {
+#else
                         if (shortfall > 0 && ammo > 0) {
+#endif
                             if (!shown) {
-                                strcpy((char *)msg,"");
-
-                                StrcatIndCString((char *)msg,kGameStrList, 0xd0);
-                                strcat((char *)msg," ");
+                                strcpy((char *)msg, "");
+                                StrcatIndCString((char *)msg, kGameStrList, kStrYouNeedToSell);
+                                strcat((char *)msg, " ");
                                 if (shortfall > 3)
                                     StrcatCommaNumber(shortfall, (char *)msg);
                                 else
-                                    StrcatOrdinalNumber(shortfall, (char *)msg,0);
-                                strcat((char *)msg," ");
+                                    StrcatOrdinalNumber(shortfall, (char *)msg, 0);
+                                strcat((char *)msg, " ");
                                 k = -1;
                                 for (j = 0; j < kMaxOutfits; j++) {
-                                    for (m = 0; m < kOutfMods; m++) {
-                                        if (outfitSystem[j].modType[m] == kOutfModAmmo
-                                            && outfitSystem[j].modVal[m] == weapID) {
+                                    for (slot = 0; slot < kOutfMods; slot++) {
+                                        if (outfitSystem[j].modType[slot] == kOutfModAmmo
+                                            && outfitSystem[j].modVal[slot] == weapID) {
                                             k = j;
                                             break;
                                         }
@@ -1492,25 +1408,25 @@ void DoOutfitDialog(void)
                                     else
                                         pstrcpy(nameBuf, lcOutfitName[k]);
                                     PtoCstr(nameBuf);
-                                    strcat((char *)msg,(char *)nameBuf);
+                                    strcat((char *)msg, (char *)nameBuf);
                                 } else {
                                     if (shortfall > 1)
-                                        StrcatIndCString((char *)msg,kGameStrList, 0xd2);
+                                        StrcatIndCString((char *)msg, kGameStrList, kStrUnits);
                                     else
-                                        StrcatIndCString((char *)msg,kGameStrList, 0xd1);
-                                    strcat((char *)msg," ");
-                                    StrcatIndCString((char *)msg,kGameStrList, 0xd3);
+                                        StrcatIndCString((char *)msg, kGameStrList, kStrUnit);
+                                    strcat((char *)msg, " ");
+                                    StrcatIndCString((char *)msg, kGameStrList, kStrOfAmmunition);
                                 }
-                                strcat((char *)msg," ");
-                                StrcatIndCString((char *)msg,kGameStrList, 0xd4);
-                                strcat((char *)msg," ");
+                                strcat((char *)msg, " ");
+                                StrcatIndCString((char *)msg, kGameStrList, kStrBeforeYouCanSell);
+                                strcat((char *)msg, " ");
                                 if (i < count - 1)
                                     pstrcpy(nameBuf, lcPluralOutfitName[selOutfitItem]);
                                 else
                                     pstrcpy(nameBuf, lcOutfitName[selOutfitItem]);
                                 PtoCstr(nameBuf);
-                                strcat((char *)msg,(char *)nameBuf);
-                                strcat((char *)msg,".");
+                                strcat((char *)msg, (char *)nameBuf);
+                                strcat((char *)msg, ".");
                                 strcpy(textShowString, (char *)msg);
                                 ShowTextDialog(0, 0, 0);
                                 shown = 1;
@@ -1521,7 +1437,7 @@ void DoOutfitDialog(void)
                 }
                 if (canSell) {
                     cost = ApplyPriceAndTechnologyFlux(
-                        outfitSystem[selOutfitItem].cost, priceFluxMult[0],
+                        outfitSystem[selOutfitItem].cost, priceFluxMult[kOutfitPrices],
                         outfitSystem[selOutfitItem].techLevel,
                         stellarData[shipData->targetStellar].techLevel);
                     cost = AdjustedItemCost(&outfitSystem[selOutfitItem],
@@ -1529,11 +1445,11 @@ void DoOutfitDialog(void)
                     if (shipSystems[selOutfitItem]
                         <= savedOutfits[selOutfitItem])
                         cost *= 0.5;
-                    have = ShipFreeMass();
-                    shipSystems[selOutfitItem] -= 1;
-                    if (ShipFreeMass() < 0 && have >= 0) {
-                        shipSystems[selOutfitItem] += 1;
-                        PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                    freeMass = ShipFreeMass();
+                    shipSystems[selOutfitItem]--;
+                    if (ShipFreeMass() < 0 && freeMass >= 0) {
+                        shipSystems[selOutfitItem]++;
+                        PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                         break;
                     } else {
                         shipData->credits += cost;
@@ -1561,16 +1477,20 @@ void DoOutfitDialog(void)
                             outfitScroll = 0;
                             canBuy = canSell = 0;
                             strncpy(dialogDescTextPtr, "", 3);
-                            InvalDialogItem(outfitDialog, 6);
-                            InvalDialogItem(outfitDialog, 8);
-                            m = 0;
+#if TARGET_OS_MAC
+                            InvalDialogItem(outfitDialog, kOutfitDescItem);
+                            InvalDialogItem(outfitDialog, kOutfitPictItem);
+#else
+                            RedrawDialog(outfitDialog);
+#endif
+                            found = 0;
                             for (i = 0; i < kMaxOutfits; i++) {
                                 if (dockedPortItems[i] != -1) {
-                                    m++;
+                                    found++;
                                     break;
                                 }
                             }
-                            if (m == 0)
+                            if (found == 0)
                                 done = 1;
                         }
                     }
@@ -1583,23 +1503,36 @@ void DoOutfitDialog(void)
                 } else
                     canSell = 0;
             }
+#if NOVA_VER > 10001
             if (selOutfitItem != -1)
                 canBuy = CanBuyOutfitItem(selOutfitItem);
             else
                 canBuy = 0;
-            InvalDialogItem(outfitDialog, 4);
-            InvalDialogItem(outfitDialog, 5);
-            InvalDialogItem(outfitDialog, 7);
-            InvalDialogItem(outfitDialog, 9);
+#endif
+#if TARGET_OS_MAC
+            InvalDialogItem(outfitDialog, kOutfitSellItem);
+            InvalDialogItem(outfitDialog, kGridItem);
+            InvalDialogItem(outfitDialog, kOutfitBuyItem);
+            InvalDialogItem(outfitDialog, kOutfitPricesItem);
+#else
+            RedrawDialog(outfitDialog);
+#endif
             didOutfit = 1;
             statusRedraw[kRedrawCargo] = 1;
             DrawStatus();
             SetDialogGWorld(outfitDialog);
+#if NOVA_VER > 10001
             DrawOutfitButtons(-1);
+#endif
         }
-        if (itemHit == 10 && outfitScroll >= kGridCols) {
+        if (itemHit == kOutfitScrollUpItem && outfitScroll >= kGridCols) {
             outfitScroll -= kGridCols;
+#if NOVA_VER <= 10000
+            /* BUG: with nothing selected (-1) this selects an item */
+            if (selOutfitListItem < kGridCells - kGridCols) {
+#else
             if (selOutfitListItem >= 0 && selOutfitListItem < kGridCells - kGridCols) {
+#endif
                 selOutfitListItem += kGridCols;
                 selOutfitItem =
                     dockedPortItems[outfitScroll + selOutfitListItem];
@@ -1609,17 +1542,21 @@ void DoOutfitDialog(void)
                 strncpy(dialogDescTextPtr, "", 3);
             }
             SetDialogGWorld(outfitDialog);
-            InvalDialogItem(outfitDialog, 4);
-            InvalDialogItem(outfitDialog, 7);
-            InvalDialogItem(outfitDialog, 5);
-            InvalDialogItem(outfitDialog, 6);
-            InvalDialogItem(outfitDialog, 8);
-            InvalDialogItem(outfitDialog, 9);
-            InvalDialogItem(outfitDialog, 10);
-            InvalDialogItem(outfitDialog, 11);
-            InvalDialogItem(outfitDialog, 13);
+#if TARGET_OS_MAC
+            InvalDialogItem(outfitDialog, kOutfitSellItem);
+            InvalDialogItem(outfitDialog, kOutfitBuyItem);
+            InvalDialogItem(outfitDialog, kGridItem);
+            InvalDialogItem(outfitDialog, kOutfitDescItem);
+            InvalDialogItem(outfitDialog, kOutfitPictItem);
+            InvalDialogItem(outfitDialog, kOutfitPricesItem);
+            InvalDialogItem(outfitDialog, kOutfitScrollUpItem);
+            InvalDialogItem(outfitDialog, kOutfitScrollDownItem);
+            InvalDialogItem(outfitDialog, kOutfitMissionInfoItem);
+#else
+            RedrawDialog(outfitDialog);
+#endif
         }
-        if (itemHit == 11) {
+        if (itemHit == kOutfitScrollDownItem) {
             count = 0;
             for (i = 0; i < kMaxOutfits; i++) {
                 if (dockedPortItems[i] != -1)
@@ -1637,22 +1574,26 @@ void DoOutfitDialog(void)
                     strncpy(dialogDescTextPtr, "", 3);
                 }
                 SetDialogGWorld(outfitDialog);
-                InvalDialogItem(outfitDialog, 4);
-                InvalDialogItem(outfitDialog, 7);
-                InvalDialogItem(outfitDialog, 5);
-                InvalDialogItem(outfitDialog, 6);
-                InvalDialogItem(outfitDialog, 8);
-                InvalDialogItem(outfitDialog, 9);
-                InvalDialogItem(outfitDialog, 10);
-                InvalDialogItem(outfitDialog, 11);
-                InvalDialogItem(outfitDialog, 13);
+#if TARGET_OS_MAC
+                InvalDialogItem(outfitDialog, kOutfitSellItem);
+                InvalDialogItem(outfitDialog, kOutfitBuyItem);
+                InvalDialogItem(outfitDialog, kGridItem);
+                InvalDialogItem(outfitDialog, kOutfitDescItem);
+                InvalDialogItem(outfitDialog, kOutfitPictItem);
+                InvalDialogItem(outfitDialog, kOutfitPricesItem);
+                InvalDialogItem(outfitDialog, kOutfitScrollUpItem);
+                InvalDialogItem(outfitDialog, kOutfitScrollDownItem);
+                InvalDialogItem(outfitDialog, kOutfitMissionInfoItem);
+#else
+                RedrawDialog(outfitDialog);
+#endif
             }
         }
     } while (!done);
 
-    k = ShipFuelCapacity(shipData);
-    if (shipData->fuel > k) {
-        shipData->fuel = k;
+    count = ShipFuelCapacity(shipData);
+    if (shipData->fuel > count) {
+        shipData->fuel = count;
         statusRedraw[kRedrawFuel] = 1;
     }
     count = ShipShieldCapacity(shipData);
@@ -1677,7 +1618,9 @@ void DoOutfitDialog(void)
         outfitBackgroundPic = NULL;
     }
     if (previewPic != NULL) {
+#if TARGET_OS_MAC && NOVA_VER > 10000
         HUnlock((Handle)previewPic);
+#endif
         QDReleaseResource(previewPic);
         previewPic = NULL;
     }
@@ -1689,700 +1632,36 @@ void DoOutfitDialog(void)
     RedrawStatus(0);
 #endif
     SWSetPortToWindow(gSpriteWorld);
-    RefreshSAT();
-    shipData->targetStellar = savedUnk6C;
-    shipData->navTargetKind = savedUnk6A;
+    RefreshBehindDialog();
+    shipData->targetStellar = savedStellar;
+    shipData->navTargetKind = savedTargetKind;
     statusRedraw[kRedrawNav] = 1;
+#if NOVA_VER > 10000
     ResetMissionOfferVenue();
+#endif
 }
-#else
-{
-#ifdef MACBUILD
-    short shortfall;
-    short itemHit;
-    int32_t cost;
-    short itemType;
-    short savedUnk6C;
-    short savedUnk6A;
-    int32_t qtyLimit;
-    int have;
-    short count;
-    short weapID;
-    Boolean shown;
-    Boolean done;
-    short filterKey;
-    Handle item;
-    short maxAfford;
-    short savedOutfits[kMaxOutfits];
-    Rect box;
-    unsigned char nameBuf[256];
-    unsigned char msg[256];
-    short i;
-    short j;
-    short k;
-    short m;
-    short ammo;
-    short n;
-#else
-    short itemHit;
-    short itemType;
-    void *item;
-    short filterKey;
-    short savedUnk6C;
-    short savedUnk6A;
-    int32_t qtyLimit;
-    int have;
-    short count;
-    short weapID;
-    short ammo;
-    Boolean done;
-    short shortfall;
-    short n;
-    short maxAfford;
-    short savedOutfits[kMaxOutfits];
-    Rect box;
-    unsigned char nameBuf[256];
-    char msg[256];
-    short i;
-    short j;
-    short k;
-    short m;
-    Boolean shown;
-    int32_t cost;
-#endif
 
-    done = 0;
-    for (i = 0; i < kMaxOutfits; i++)
-        savedOutfits[i] = shipSystems[i];
-    savedUnk6C = shipData->targetStellar;
-    savedUnk6A = shipData->navTargetKind;
-    selOutfitItem = -1;
-    selOutfitListItem = -1;
-    outfitScroll = 0;
-    boughtMap = boughtID = 0;
-    canBuy = canSell = 0;
-    ShipStatsToSystemInfo();
-    SetupPortAvailableItems(dockedPort);
-    if (dockedPort->techLevel == 0) {
-        portBuysNoOutfits = 1;
-        for (i = 0; i < 8; i++) {
-            if (dockedPort->specialTech[i] > 0) {
-                portBuysNoOutfits = 0;
-                break;
-            }
-        }
-    } else
-        portBuysNoOutfits = 0;
-#ifdef MACBUILD
-    m = 0;
-    for (count = 0; count < kMaxOutfits; count++) {
-        if (dockedPortItems[count] != -1) {
-            m++;
-            break;
-        }
-    }
-    if (m == 0) {
-#else
-    count = 0;
-    for (i = 0; i < kMaxOutfits; i++) {
-        if (dockedPortItems[i] != -1) {
-            count++;
-            break;
-        }
-    }
-    if (count == 0) {
-#endif
-        extern char *strcpy(char *, const char *);
-
-        strcpy(textShowString, "");
-        StrcatIndCString(textShowString, kGameStrList, 0xce);
-        ShowTextDialog(0, 0, 0);
-        return;
-    }
-    previewPic = NULL;
-    previewPicID = -1;
-    missionsOutside = kOutfitVenue;
-    offeringFromShip = 0;
-    missionOfferTime = ReadTick() + Rand(30) + 30;
-    outfitDialog = NULL;
-    outfitDialog = GetNewDialog(kOutfitDlogID, OutfitDialogUpdate, OutfitFilter);
-    if (outfitDialog == NULL)
-        return;
-    outfitBackgroundPic = GetPicture(kOutfitPictID);
-    CenterWindow(FrontWindow(outfitDialog), FrontWindow(portDialog));
-    GetDialogItem(outfitDialog, kGridItem, &itemType, (Handle *)&item, &box);
-    SetupListRects((Point *)&box);
-    strncpy(dialogDescTextPtr, "", 3);
-    ShowWindowNoFlash(FrontWindow(outfitDialog));
-    SetDialogGWorld(outfitDialog);
-    FlushEvents(everyEvent - diskMask, 0);
-    ForeColor(blackColor);
-    OutfitDialogUpdate();
-    SelectWindow(FrontWindow(outfitDialog));
-    BringToFront(FrontWindow(outfitDialog));
-    OfferMissionFromPort(kOutfitVenue);
-    RedrawDialog(outfitDialog);
-
-    do {
-        if (gQuit)
-            done = 1;
-        MyModalDialog(outfitDialog, OutfitFilter, &itemHit, &filterKey);
-        if (itemHit == 1)
-            done = 1;
-        if (itemHit == 2) {
-            hypergateMapMode = 0;
-            DoSystemMap();
-            shipData->targetStellar = savedUnk6C;
-            shipData->navTargetKind = savedUnk6A;
-            SetDialogGWorld(portDialog);
-            RedrawDialog(portDialog);
-            UpdateAllPortDialogs();
-            SetDialogGWorld(outfitDialog);
-            RedrawDialog(outfitDialog);
-        }
-        if (itemHit == 13) {
-            n = 0;
-            for (count = 0; count < kMaxActiveMissions; count++) {
-                if (currentMissionObjectives[count].active != 0
-                    && (currentMissionObjectives[count].flags & kMissionHidden) == 0)
-                    n++;
-            }
-            if (n > 0) {
-                DoMissionInfoDialog();
-                SetDialogGWorld(portDialog);
-                RedrawDialog(portDialog);
-                UpdateAllPortDialogs();
-                SetDialogGWorld(outfitDialog);
-                RedrawDialog(portDialog);
-            }
-        }
-        if (itemHit == 8) {
-            if (OfferMissionFromPort(kOutfitVenue)) {
-                SetDialogGWorld(portDialog);
-                UpdateAllPortDialogs();
-                SetDialogGWorld(outfitDialog);
-            }
-        }
-        if (itemHit == 7) {
-            if (selOutfitItem != -1)
-                canBuy = CanBuyOutfitItem(selOutfitItem);
-            else
-                canBuy = 0;
-            if (canBuy && selOutfitItem != -1) {
-                count = 1;
-                if ((filterKey & optionKey) != 0) {
-#ifndef V111
-                    cost = ApplyPriceAndTechnologyFlux(
-                        outfitSystem[selOutfitItem].cost, priceFluxMult[0],
-                        outfitSystem[selOutfitItem].techLevel,
-                        stellarData[shipData->targetStellar].techLevel);
-#endif
-                    cost = AdjustedItemCost(&outfitSystem[selOutfitItem],
-                                            &shipClass[shipData->type]);
-                    if (cost <= 0)
-                        qtyLimit = kMaxTradeQty;
-                    else {
-                        qtyLimit = shipData->credits / cost;
-                        if (qtyLimit > kMaxTradeQty)
-                            qtyLimit = kMaxTradeQty;
-                    }
-                    if (outfitSystem[selOutfitItem].maxCount
-                        > shipSystems[selOutfitItem]) {
-                        if (qtyLimit > outfitSystem[selOutfitItem].maxCount
-                                       - shipSystems[selOutfitItem])
-                            qtyLimit = outfitSystem[selOutfitItem].maxCount
-                                       - shipSystems[selOutfitItem];
-                    }
-                    if (qtyLimit > 1) {
-                        HasMaxOfItem(selOutfitItem, 0, &maxAfford);
-                        if (maxAfford < qtyLimit)
-                            qtyLimit = maxAfford;
-                        if (maxAfford - shipSystems[selOutfitItem] < qtyLimit)
-                            qtyLimit = maxAfford - shipSystems[selOutfitItem];
-                    }
-                    if (qtyLimit > 1) {
-                        count = DoQuantityDialog(qtyLimit, 0);
-                        OutfitDialogUpdate();
-                    }
-                }
-                for (m = 0; m < count; m++) {
-                    if (canBuy) {
-#ifndef V111
-                        cost = ApplyPriceAndTechnologyFlux(
-                            outfitSystem[selOutfitItem].cost, priceFluxMult[0],
-                            outfitSystem[selOutfitItem].techLevel,
-                            stellarData[shipData->targetStellar].techLevel);
-#endif
-                        cost = AdjustedItemCost(&outfitSystem[selOutfitItem],
-                                                &shipClass[shipData->type]);
-                        GrantOutfitItem(selOutfitItem);
-                        shipData->credits -= cost;
-                        crashlog_mission_bit_set(
-                            "purchasing outfit",
-                            (char *)outfitSystem[selOutfitItem].name, 1,
-                            selOutfitItem + kFirstResourceID,
-                            outfitSystem[selOutfitItem].onPurchase);
-                        if (shipData->credits < 0) {
-                            crashlog("warning: player's cash went below zero");
-                            shipData->credits = 0;
-                            m = count;
-                        }
-                        EvalMissionBitSetString(outfitSystem[selOutfitItem].onPurchase);
-                    }
-                    if (selOutfitItem != -1)
-                        canBuy = CanBuyOutfitItem(selOutfitItem);
-                    else
-                        canBuy = 0;
-                }
-                SystemInfoToShipStats();
-                if (SetupPortAvailableItems(dockedPort)) {
-                    selOutfitItem = 0;
-                    selOutfitListItem = -1;
-                    outfitScroll = 0;
-                    canBuy = canSell = 0;
-                    strncpy(dialogDescTextPtr, "", 3);
-#ifdef MACBUILD
-                    InvalDialogItem(outfitDialog, 6);
-                    InvalDialogItem(outfitDialog, 8);
-#else
-                    RedrawDialog(outfitDialog);
-#endif
-                    m = 0;
-                    for (i = 0; i < kMaxOutfits; i++) {
-                        if (dockedPortItems[i] != -1) {
-                            m++;
-                            break;
-                        }
-                    }
-                    if (m == 0)
-                        done = 1;
-                }
-#ifdef MACBUILD
-                InvalDialogItem(outfitDialog, 4);
-                InvalDialogItem(outfitDialog, 5);
-                InvalDialogItem(outfitDialog, 7);
-                InvalDialogItem(outfitDialog, 9);
-#else
-                RedrawDialog(outfitDialog);
-#endif
-                didOutfit = 1;
-                if (shipSystems[selOutfitItem] > 0) {
-                    if ((outfitSystem[selOutfitItem].flags & kOutfCantSell) != 0)
-                        canSell = 0;
-                    else
-                        canSell = 1;
-                } else
-                    canSell = 0;
-                statusRedraw[kRedrawCargo] = 1;
-                DrawStatus();
-                SetDialogGWorld(outfitDialog);
-                DrawOutfitButtons(-1);
-            }
-        }
-        if (itemHit == 4 && canSell) {
-            n = 1;
-            if ((filterKey & optionKey) != 0) {
-                qtyLimit = shipSystems[selOutfitItem];
-                if (qtyLimit > kMaxTradeQty)
-                    qtyLimit = kMaxTradeQty;
-                if (qtyLimit > 1) {
-                    n = DoQuantityDialog(qtyLimit, 1);
-                    OutfitDialogUpdate();
-                }
-            }
-            shown = 0;
-            for (count = 0; count < n; count++) {
-                if (canSell) {
-                    have = AdjustedItemMass(&outfitSystem[selOutfitItem],
-                                            &shipClass[shipData->type]);
-                    if (have < 0 && ShipFreeMass() + have < 0) {
-                        if (!shown) {
-                            GetIndString((unsigned char *)msg, kGameStrList, 0xcf);
-                            PtoCstr((unsigned char *)msg);
-                            strcpy(textShowString, (char *)msg);
-                            ShowTextDialog(0, 0, 0);
-                            shown = 1;
-                        }
-                        canSell = 0;
-                    }
-                }
-                if (canSell) {
-                    for (i = 0; i < kOutfMods; i++) {
-                        if (outfitSystem[selOutfitItem].modType[i] == kOutfModRaiseMax
-                            && outfitSystem[selOutfitItem].modVal[i] >= kFirstResourceID
-                            && outfitSystem[selOutfitItem].modVal[i] < kFirstResourceID + kMaxOutfits) {
-                            shortfall = shipSystems[outfitSystem[selOutfitItem].modVal[i] - kFirstResourceID]
-                                - ((shipSystems[selOutfitItem] - n)
-                                          * outfitSystem[outfitSystem[selOutfitItem].modVal[i] - kFirstResourceID].maxCount);
-                            if (shortfall > 0) {
-                                if (!shown) {
-                                    strcpy((char *)msg,"");
-
-                                    StrcatIndCString((char *)msg,kGameStrList, 0xd0);
-                                    strcat((char *)msg," ");
-                                    if (shortfall > 3)
-                                        StrcatCommaNumber(shortfall, (char *)msg);
-                                    else
-                                        StrcatOrdinalNumber(shortfall, (char *)msg,0);
-                                    strcat((char *)msg," ");
-                                    if (shortfall > 1)
-                                        pstrcpy(nameBuf,
-                                            lcPluralOutfitName[outfitSystem[selOutfitItem].modVal[i] - kFirstResourceID]);
-                                    else
-                                        pstrcpy(nameBuf,
-                                            lcOutfitName[outfitSystem[selOutfitItem].modVal[i] - kFirstResourceID]);
-                                    PtoCstr(nameBuf);
-                                    strcat((char *)msg,(char *)nameBuf);
-                                    strcat((char *)msg," ");
-                                    StrcatIndCString((char *)msg,kGameStrList, 0xd4);
-                                    strcat((char *)msg," ");
-                                    if (count < n - 1)
-                                        pstrcpy(nameBuf, lcPluralOutfitName[selOutfitItem]);
-                                    else
-                                        pstrcpy(nameBuf, lcOutfitName[selOutfitItem]);
-                                    PtoCstr(nameBuf);
-                                    strcat((char *)msg,(char *)nameBuf);
-                                    strcat((char *)msg,".");
-                                    strcpy(textShowString, (char *)msg);
-                                    ShowTextDialog(0, 0, 0);
-                                    shown = 1;
-                                }
-                                canSell = 0;
-                            }
-                        }
-                    }
-                    weapID = -1;
-                    for (i = 0; i < kOutfMods; i++) {
-                        if (outfitSystem[selOutfitItem].modType[i] == kOutfModWeapon) {
-                            weapID = outfitSystem[selOutfitItem].modVal[i];
-                            break;
-                        }
-                    }
-                    if (weapID != -1 && weaponStats[weapID].maxAmmo > 0) {
-                        if (weaponStats[weapID].ammoType >= 0
-                            && weaponStats[weapID].ammoType < kMaxWeapTypes
-                            && weaponStats[weapID].guidance != kGuidanceBay)
-                            ammo = shipData->weap[weaponStats[weapID].ammoType].ammo;
-                        else
-                            ammo = shipData->weap[weapID].ammo;
-                        if (weaponStats[weapID].guidance == kGuidanceBay) {
-                            for (m = 1; m < kMaxShips; m++) {
-                                if (shipData[m].active != 0
-                                    && shipData[m].parentShip == 0
-                                    && shipData[m].aiType == kShipTypeFighter
-                                    && shipData[m].type
-                                       == weaponStats[weapID].ammoType - kFirstResourceID
-                                    && !IsDisabled(&shipData[m]))
-                                    ammo++;
-                            }
-                        }
-                        shortfall = ammo
-                            - ((shipSystems[selOutfitItem] - (count + 1))
-                                      * weaponStats[weapID].maxAmmo);
-                        if (shortfall > 0 && ammo > 0) {
-                            if (!shown) {
-                                strcpy((char *)msg,"");
-
-                                StrcatIndCString((char *)msg,kGameStrList, 0xd0);
-                                strcat((char *)msg," ");
-                                if (shortfall > 3)
-                                    StrcatCommaNumber(shortfall, (char *)msg);
-                                else
-                                    StrcatOrdinalNumber(shortfall, (char *)msg,0);
-                                strcat((char *)msg," ");
-                                k = -1;
-                                for (m = 0; m < kMaxOutfits; m++) {
-                                    for (j = 0; j < kOutfMods; j++) {
-                                        if (outfitSystem[m].modType[j] == kOutfModAmmo
-                                            && outfitSystem[m].modVal[j] == weapID) {
-                                            k = m;
-                                            break;
-                                        }
-                                    }
-                                    if (k != -1)
-                                        break;
-                                }
-                                if (k != -1) {
-                                    if (shortfall > 1)
-                                        pstrcpy(nameBuf, lcPluralOutfitName[k]);
-                                    else
-                                        pstrcpy(nameBuf, lcOutfitName[k]);
-                                    PtoCstr(nameBuf);
-                                    strcat((char *)msg,(char *)nameBuf);
-                                } else {
-                                    if (shortfall > 1)
-                                        StrcatIndCString((char *)msg,kGameStrList, 0xd2);
-                                    else
-                                        StrcatIndCString((char *)msg,kGameStrList, 0xd1);
-                                    strcat((char *)msg," ");
-                                    StrcatIndCString((char *)msg,kGameStrList, 0xd3);
-                                }
-                                strcat((char *)msg," ");
-                                StrcatIndCString((char *)msg,kGameStrList, 0xd4);
-                                strcat((char *)msg," ");
-                                if (count < n - 1)
-                                    pstrcpy(nameBuf, lcPluralOutfitName[selOutfitItem]);
-                                else
-                                    pstrcpy(nameBuf, lcOutfitName[selOutfitItem]);
-                                PtoCstr(nameBuf);
-                                strcat((char *)msg,(char *)nameBuf);
-                                strcat((char *)msg,".");
-                                strcpy(textShowString, (char *)msg);
-                                ShowTextDialog(0, 0, 0);
-                                shown = 1;
-                            }
-                            canSell = 0;
-                        }
-                    }
-                }
-                if (canSell) {
-#ifndef V111
-                    cost = ApplyPriceAndTechnologyFlux(
-                        outfitSystem[selOutfitItem].cost, priceFluxMult[0],
-                        outfitSystem[selOutfitItem].techLevel,
-                        stellarData[shipData->targetStellar].techLevel);
-#endif
-                    cost = AdjustedItemCost(&outfitSystem[selOutfitItem],
-                                            &shipClass[shipData->type]);
-                    if (shipSystems[selOutfitItem]
-                        <= savedOutfits[selOutfitItem])
-                        cost *= 0.5;
-                    have = ShipFreeMass();
-                    shipSystems[selOutfitItem] -= 1;
-                    if (ShipFreeMass() < 0 && have >= 0) {
-                        shipSystems[selOutfitItem] += 1;
-                        PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-                        break;
-                    } else {
-                        shipData->credits += cost;
-                        for (j = 0; j < kOutfMods; j++) {
-                            if (shipSystems[selOutfitItem] <= 0) {
-                                if (outfitSystem[selOutfitItem].modType[j] == kOutfModWeapon
-                                    && shipData->selectedWeapon
-                                       == outfitSystem[selOutfitItem].modVal[j]) {
-                                    shipData->selectedWeapon = -1;
-                                    statusRedraw[kRedrawWeap] = 1;
-                                    break;
-                                }
-                            }
-                        }
-                        crashlog_mission_bit_set(
-                            "selling outfit",
-                            (char *)outfitSystem[selOutfitItem].name, 1,
-                            selOutfitItem + kFirstResourceID,
-                            outfitSystem[selOutfitItem].onSell);
-                        EvalMissionBitSetString(outfitSystem[selOutfitItem].onSell);
-                        SystemInfoToShipStats();
-                        if (SetupPortAvailableItems(dockedPort)) {
-                            selOutfitItem = 0;
-                            selOutfitListItem = -1;
-                            outfitScroll = 0;
-                            canBuy = canSell = 0;
-                            strncpy(dialogDescTextPtr, "", 3);
-#ifdef MACBUILD
-                            InvalDialogItem(outfitDialog, 6);
-                            InvalDialogItem(outfitDialog, 8);
-#else
-                            RedrawDialog(outfitDialog);
-#endif
-                            k = 0;
-                            for (count = 0; count < kMaxOutfits; count++) {
-                                if (dockedPortItems[count] != -1) {
-                                    k++;
-                                    break;
-                                }
-                            }
-                            if (k == 0)
-                                done = 1;
-                        }
-                    }
-                }
-                if (selOutfitItem != -1 && shipSystems[selOutfitItem] > 0) {
-                    if ((outfitSystem[selOutfitItem].flags & kOutfCantSell) != 0)
-                        canSell = 0;
-                    else
-                        canSell = 1;
-                } else
-                    canSell = 0;
-            }
-            if (selOutfitItem != -1)
-                canBuy = CanBuyOutfitItem(selOutfitItem);
-            else
-                canBuy = 0;
-#ifdef MACBUILD
-            InvalDialogItem(outfitDialog, 4);
-            InvalDialogItem(outfitDialog, 5);
-            InvalDialogItem(outfitDialog, 7);
-            InvalDialogItem(outfitDialog, 9);
-#else
-            RedrawDialog(outfitDialog);
-#endif
-            didOutfit = 1;
-            statusRedraw[kRedrawCargo] = 1;
-            DrawStatus();
-            SetDialogGWorld(outfitDialog);
-            DrawOutfitButtons(-1);
-        }
-        if (itemHit == 10 && outfitScroll >= kGridCols) {
-            outfitScroll -= kGridCols;
-            if (selOutfitListItem >= 0 && selOutfitListItem < kGridCells - kGridCols) {
-                selOutfitListItem += kGridCols;
-                selOutfitItem =
-                    dockedPortItems[outfitScroll + selOutfitListItem];
-                LoadDescription(dialogDescTextPtr, selOutfitItem + kOutfitDescBase);
-            } else {
-                selOutfitItem = selOutfitListItem = -1;
-                strncpy(dialogDescTextPtr, "", 3);
-            }
-            SetDialogGWorld(outfitDialog);
-#ifdef MACBUILD
-            InvalDialogItem(outfitDialog, 4);
-            InvalDialogItem(outfitDialog, 7);
-            InvalDialogItem(outfitDialog, 5);
-            InvalDialogItem(outfitDialog, 6);
-            InvalDialogItem(outfitDialog, 8);
-            InvalDialogItem(outfitDialog, 9);
-            InvalDialogItem(outfitDialog, 10);
-            InvalDialogItem(outfitDialog, 11);
-            InvalDialogItem(outfitDialog, 13);
-#else
-            RedrawDialog(outfitDialog);
-#endif
-        }
-        if (itemHit == 11) {
-            m = 0;
-            for (i = 0; i < kMaxOutfits; i++) {
-                if (dockedPortItems[i] != -1)
-                    m++;
-            }
-            if (outfitScroll < m - kGridCells) {
-                outfitScroll += kGridCols;
-                if (selOutfitListItem >= kGridCols) {
-                    selOutfitListItem -= kGridCols;
-                    selOutfitItem =
-                        dockedPortItems[outfitScroll + selOutfitListItem];
-                    LoadDescription(dialogDescTextPtr, selOutfitItem + kOutfitDescBase);
-                } else {
-                    selOutfitItem = selOutfitListItem = -1;
-                    strncpy(dialogDescTextPtr, "", 3);
-                }
-                SetDialogGWorld(outfitDialog);
-#ifdef MACBUILD
-                InvalDialogItem(outfitDialog, 4);
-                InvalDialogItem(outfitDialog, 7);
-                InvalDialogItem(outfitDialog, 5);
-                InvalDialogItem(outfitDialog, 6);
-                InvalDialogItem(outfitDialog, 8);
-                InvalDialogItem(outfitDialog, 9);
-                InvalDialogItem(outfitDialog, 10);
-                InvalDialogItem(outfitDialog, 11);
-                InvalDialogItem(outfitDialog, 13);
-#else
-                RedrawDialog(outfitDialog);
-#endif
-            }
-        }
-    } while (!done);
-
-    k = ShipFuelCapacity(shipData);
-    if (shipData->fuel > k) {
-        shipData->fuel = k;
-        statusRedraw[kRedrawFuel] = 1;
-    }
-    i = ShipShieldCapacity(shipData);
-    if (shipData->shield > i) {
-        shipData->shield = i;
-        statusRedraw[kRedrawShield] = 1;
-    }
-    j = ShipArmorCapacity(shipData);
-    if (shipData->armor > j) {
-        shipData->armor = j;
-        statusRedraw[kRedrawShield] = 1;
-    }
-    for (i = 0; i < kMaxOutfits; i++) {
-        if (shipSystems[i] > 0 && (outfitSystem[i].flags & kOutfRemoveAfterBuy) != 0)
-            shipSystems[i] = 0;
-    }
-    SystemInfoToShipStats();
-    DisposeDialogNoFlash(outfitDialog);
-    outfitDialog = NULL;
-    if (outfitBackgroundPic != NULL) {
-        QDReleaseResource(outfitBackgroundPic);
-        outfitBackgroundPic = NULL;
-    }
-    if (previewPic != NULL) {
-#ifdef MACBUILD
-        HUnlock((Handle)previewPic);
-#endif
-        QDReleaseResource(previewPic);
-        previewPic = NULL;
-    }
-    SWSetPortToBackground(gSpriteWorld);
-    SetSystemBackgroundColor();
-    PaintRect(&gSpriteWorld->backFrameP->frameRect);
-    ForeColor(blackColor);
-#ifndef V111
-    RedrawStatus(0);
-#endif
-    SWSetPortToWindow(gSpriteWorld);
-#ifdef MACBUILD
-    RefreshSAT();
-#endif
-    shipData->targetStellar = savedUnk6C;
-    shipData->navTargetKind = savedUnk6A;
-    statusRedraw[kRedrawNav] = 1;
-    ResetMissionOfferVenue();
-}
-#endif
-#ifdef MACBUILD
-#undef InvalDialogItem
-#endif
-
-/* the grid filters' arrow keys: virtual key codes in 1.1.1, characters on win */
-#if V111
-#define kGridLeftKey        0x7b
-#define kGridRightKey       0x7c
-#define kGridUpKey          kUpArrowKeyCode
-#define kGridDownKey        kDownArrowKeyCode
-#define kGridPageUpKey      kPageUpKeyCode
-#define kGridPageDownKey    kPageDownKeyCode
-#else
-#define kGridLeftKey        kLeftArrowChar
-#define kGridRightKey       kRightArrowChar
-#define kGridUpKey          kUpArrowChar
-#define kGridDownKey        kDownArrowChar
-#define kGridPageUpKey      kPageUpChar
-#define kGridPageDownKey    kPageDownChar
-#endif
-#ifdef MACBUILD
-#define InvalDialogItem(dlg, n)     (GetDialogItem(dlg, n, &itemType, &item, &r), InvalWindowRect(GetDialogWindow(dlg), &r))
-#endif
-/* OutfitFilter. STATE: MATCH 100%, 562/562, relocregcheck 0 of 154.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x004903c0
 // MAC: _OutfitFilter i386 0x00058039 ppc 0x00060298
-Boolean OutfitFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean OutfitFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
+    Rect gridBox;
+#if TARGET_OS_MAC
     Rect box;
-#ifdef MACBUILD
-    Rect r;
 #endif
     short itemType;
     Handle item;
     Point where;
-    EventKey c;
+    FilterKey c;
     short i;
-    short count;
-    int32_t slot;
-    short old;
+    short n;
     short oldPos;
+    short old;
     short row;
-    short button;
-    int what;
 
-    if ((absquatulateStr)[0] != 0) {
+    if (absquatulateStr[0] != 0) {
         ev->what = kMouseDown;
-        *itemHit = 1;
+        *itemHit = kOutfitDoneItem;
         return 1;
     }
     *itemHit = -1;
@@ -2400,98 +1679,97 @@ Boolean OutfitFilter(int32_t unused, EventRecord *ev, short *itemHit)
         canSell = 0;
         canBuy = 0;
     }
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
+    if (ev->what == kKeyDown || ev->what == kAutoKey) {
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map) && mapDialog == NULL) {
-            *itemHit = 2;
+            *itemHit = kOutfitMapItem;
             return 1;
         }
         if (QuickKeyCheck(keyPrefs.missions) && missionInfoDialog == NULL) {
-            *itemHit = 13;
+            *itemHit = kOutfitMissionInfoItem;
             return 1;
         }
-#if V111
-        c = (ev->message & kKeyCodeMask) >> 8;
-        if ((int)ev->what == kKeyDown) {
-            if (c == kReturnKeyCode || c == kEnterKeyCode || c == kEscapeKeyCode) {
+        c = FilterKeyOf(ev);
+#if NOVA_VER <= 10004
+        if (ev->what == kKeyDown) {
+            if (IsDoneKey(c)) {
                 ev->what = kMouseDown;
-                *itemHit = 1;
+                *itemHit = kOutfitDoneItem;
+                return 1;
+            }
+#if NOVA_VER > 10001
+            c = tolower(c);
+#endif
+            if (c == kBKey) {
+                ev->what = kMouseDown;
+                *itemHit = kOutfitBuyItem;
+                return 1;
+            }
+            if (c == kSKey) {
+                ev->what = kMouseDown;
+                *itemHit = kOutfitSellItem;
                 return 1;
             }
         }
-        if (c == kBKeyCode) {
-            ev->what = kMouseDown;
-            *itemHit = 7;
-            return 1;
-        }
-        if (c == kSKeyCode) {
-            ev->what = kMouseDown;
-            *itemHit = 4;
-            return 1;
-        }
 #else
-        c = EventCharOf(ev);
-#ifdef MAC1010 /* 1.0.10 real: 0x10037490 the what test jumps over all three chars, escape too */
-        if ((int)ev->what == kKeyDown && (IsReturnChar(c) || c == kEscapeChar)) {
+#if TARGET_OS_MAC
+        if (ev->what == kKeyDown && IsDoneKey(c)) {
 #else
-        if (((int)ev->what == kKeyDown && IsReturnChar(c)) || c == kEscapeChar) {
+        if ((ev->what == kKeyDown && IsReturnChar(c)) || c == kEscapeKey) {
 #endif
             ev->what = kMouseDown;
-            *itemHit = 1;
+            *itemHit = kOutfitDoneItem;
             return 1;
         }
+#if NOVA_VER <= 10010
         c = tolower(c);
-        if (c == 'b') {
+#endif
+        if (c == kBKey) {
             ev->what = kMouseDown;
-            *itemHit = 7;
+            *itemHit = kOutfitBuyItem;
             return 1;
         }
-        if (c == 's') {
+        if (c == kSKey) {
             ev->what = kMouseDown;
-            *itemHit = 4;
+            *itemHit = kOutfitSellItem;
             return 1;
         }
 #endif
-#ifdef MAC1010 /* 1.0.10 spelling */
-        if ((c >= kGridLeftKey && c <= kGridDownKey) || c == kGridPageUpKey || c == kGridPageDownKey) {
-#else
-        if (c == kGridLeftKey || c == kGridRightKey || c == kGridUpKey ||
-            c == kGridDownKey || c == kGridPageUpKey || c == kGridPageDownKey) {
-#endif
+        if (IsArrowKey(c) || c == kPageUpKey || c == kPageDownKey) {
             old = selOutfitItem;
             if (selOutfitListItem != -1) {
-                count = 0;
+                n = 0;
                 for (i = 0; i < kMaxOutfits; i++) {
                     if (dockedPortItems[i] != -1)
-                        count++;
+                        n++;
                 }
-                if (c == kGridRightKey) {
+                if (c == kRightArrowKey) {
                     if (selOutfitListItem < kGridCells - 1) {
                         if (dockedPortItems[outfitScroll + selOutfitListItem
                                             + 1] != -1)
                             selOutfitListItem++;
-                    } else if (outfitScroll < count - kGridCells) {
+                    } else if (outfitScroll < n - kGridCells) {
                         outfitScroll += kGridCols;
                         selOutfitListItem -= kGridCols - 1;
                     }
-                } else if (c == kGridLeftKey) {
+                } else if (c == kLeftArrowKey) {
                     if (selOutfitListItem > 0) {
                         selOutfitListItem--;
                     } else if (outfitScroll > 0) {
                         outfitScroll -= kGridCols;
                         selOutfitListItem += kGridCols - 1;
                     }
-                } else if (c == kGridUpKey || c == kGridPageUpKey) {
+                } else if (c == kUpArrowKey || c == kPageUpKey) {
                     if (selOutfitListItem >= kGridCols)
                         selOutfitListItem -= kGridCols;
                     else if (outfitScroll > 0)
                         outfitScroll -= kGridCols;
-                } else if (c == kGridDownKey || c == kGridPageDownKey) {
+                } else if (c == kDownArrowKey || c == kPageDownKey) {
                     if (selOutfitListItem < kGridCells - kGridCols) {
                         if (dockedPortItems[outfitScroll + selOutfitListItem
                                             + kGridCols] != -1)
                             selOutfitListItem += kGridCols;
-                    } else if (outfitScroll < count - kGridCells) {
+                    } else if (outfitScroll < n - kGridCells) {
                         outfitScroll += kGridCols;
                     }
                 }
@@ -2501,27 +1779,16 @@ Boolean OutfitFilter(int32_t unused, EventRecord *ev, short *itemHit)
                     selOutfitItem = dockedPortItems[outfitScroll + selOutfitListItem];
                 }
             } else {
-                if (c == kGridRightKey || c == kGridDownKey ||
-                    c == kGridPageDownKey)
+                if (c == kRightArrowKey || c == kDownArrowKey ||
+                    c == kPageDownKey)
                     selOutfitListItem = 0;
                 else
                     selOutfitListItem = kGridCells - 1;
-#ifdef MACBUILD
                 selOutfitItem = dockedPortItems[outfitScroll + selOutfitListItem];
                 while (selOutfitItem == -1 && selOutfitListItem > 0) {
                     selOutfitListItem--;
                     selOutfitItem = dockedPortItems[outfitScroll + selOutfitListItem];
                 }
-#else
-                what = selOutfitListItem;
-                what += outfitScroll;
-                selOutfitItem = dockedPortItems[what];
-                while (selOutfitItem == -1 && selOutfitListItem > 0) {
-                    what--;
-                    selOutfitListItem--;
-                    selOutfitItem = dockedPortItems[what];
-                }
-#endif
             }
             if (selOutfitItem != old) {
                 if (selOutfitListItem != -1) {
@@ -2544,27 +1811,25 @@ Boolean OutfitFilter(int32_t unused, EventRecord *ev, short *itemHit)
             }
         }
     }
-    what = ev->what;
-    if (what == kMouseDown) {
+    if (ev->what == kMouseDown) {
         SetDialogGWorld(outfitDialog);
         RedrawDialog(outfitDialog);
-        where = ev->where;
-#ifdef MACBUILD
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
-        GetDialogItem(outfitDialog, kGridItem, &itemType, &item, &box);
-        if (PtInRectPoint(where, &box)) {
+        GetDialogItemRect(outfitDialog, kGridItem, &itemType, &item, &gridBox);
+        if (PtInRectPoint(where, &gridBox)) {
 #ifdef CEFIX /* F13.01 */
-            count = CE_GridDivide(where.h - box.left, ceGridCellWidth);
-            row = CE_GridDivide(where.v - box.top, ceGridCellHeight);
+            n = CE_GridDivide(where.h - gridBox.left, ceGridCellWidth);
+            row = CE_GridDivide(where.v - gridBox.top, ceGridCellHeight);
 #else
-            count = (where.h - box.left) / kGridCellWide;
-            row = (where.v - box.top) / kGridCellHigh;
+            /* BUG: the squares lie 83 by 54 apart: near an edge the click takes the one before */
+            n = (where.h - gridBox.left) / kGridCellWide;
+            row = (where.v - gridBox.top) / kGridCellHigh;
 #endif
-            if (count >= 0 && count <= kGridCols - 1 && row >= 0 &&
+            if (n >= 0 && n <= kGridCols - 1 && row >= 0 &&
                 row <= kGridCells / kGridCols - 1) {
                 oldPos = selOutfitListItem;
-                selOutfitListItem = row * kGridCols + count;
+                selOutfitListItem = row * kGridCols + n;
                 if (dockedPortItems[selOutfitListItem + outfitScroll] == -1) {
                     selOutfitListItem = selOutfitItem = -1;
                 } else {
@@ -2573,15 +1838,15 @@ Boolean OutfitFilter(int32_t unused, EventRecord *ev, short *itemHit)
                 }
                 if (selOutfitListItem != oldPos) {
                     SetDialogGWorld(outfitDialog);
-                    InvalDialogItem(outfitDialog, 1);
-                    InvalDialogItem(outfitDialog, 4);
-                    InvalDialogItem(outfitDialog, 7);
-                    InvalDialogItem(outfitDialog, 5);
-                    InvalDialogItem(outfitDialog, 6);
-                    InvalDialogItem(outfitDialog, 8);
-                    InvalDialogItem(outfitDialog, 9);
-                    InvalDialogItem(outfitDialog, 10);
-                    InvalDialogItem(outfitDialog, 11);
+                    InvalDialogItem(outfitDialog, kOutfitDoneItem);
+                    InvalDialogItem(outfitDialog, kOutfitSellItem);
+                    InvalDialogItem(outfitDialog, kOutfitBuyItem);
+                    InvalDialogItem(outfitDialog, kGridItem);
+                    InvalDialogItem(outfitDialog, kOutfitDescItem);
+                    InvalDialogItem(outfitDialog, kOutfitPictItem);
+                    InvalDialogItem(outfitDialog, kOutfitPricesItem);
+                    InvalDialogItem(outfitDialog, kOutfitScrollUpItem);
+                    InvalDialogItem(outfitDialog, kOutfitScrollDownItem);
                     if (selOutfitItem != -1) {
                         canBuy = CanBuyOutfitItem(selOutfitItem);
                         if (shipSystems[selOutfitItem] > 0) {
@@ -2607,93 +1872,95 @@ Boolean OutfitFilter(int32_t unused, EventRecord *ev, short *itemHit)
             }
         }
         OutfitDialogUpdate();
-        button = TrackOutfitButtons(where);
-        if (button == 0) {
-            *itemHit = 1;
+        n = TrackOutfitButtons(where);
+        if (n == 0) {
+            *itemHit = kOutfitDoneItem;
             return 1;
         }
-        if (button == 1) {
-            *itemHit = 7;
+        if (n == 1) {
+            *itemHit = kOutfitBuyItem;
             return 1;
         }
-        if (button == 2) {
-            *itemHit = 4;
+        if (n == 2) {
+            *itemHit = kOutfitSellItem;
             return 1;
         }
-        if (button == 3) {
-            *itemHit = 10;
+        if (n == 3) {
+            *itemHit = kOutfitScrollUpItem;
             return 1;
         }
-        if (button == 4) {
-            *itemHit = 11;
+        if (n == 4) {
+            *itemHit = kOutfitScrollDownItem;
             return 1;
         }
         *itemHit = -1;
         return 1;
     }
-    if (what == kUpdateEvt) {
-#ifdef MACBUILD
+    if (ev->what == kUpdateEvt) {
         BeginUpdate(GetDialogWindow(outfitDialog));
-#endif
         OutfitDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(outfitDialog));
-#endif
         return 1;
     }
     if (ReadTick() >= missionOfferTime) {
-        *itemHit = 8;
-        missionOfferTime = ReadTick() + Rand(30) + 30;
+        *itemHit = kOutfitOfferItem;
+        missionOfferTime = ReadTick() + Rand(kMissionOfferSpread) + kMissionOfferSpread;
         return 1;
     }
     return 0;
 }
-#ifdef MACBUILD
-#undef InvalDialogItem
-#endif
 
-/* OutfitDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00490c70
 // MAC: _OutfitDialogUpdate i386 0x000572cb ppc 0x0005f680
 void OutfitDialogUpdate(void)
 {
-    int c;
-    short skipped;
-    Handle item;
-    short itemType;
+    short loaded;
     unsigned char line1[256];
+    short itemType;
+    Handle item;
+    Rect bounds;
     Rect box;
     unsigned char line2[256];
     short i;
     short drawn;
+    int32_t cost;
     int32_t mass;
-    int32_t freeMass;
+    int32_t needed;
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(outfitDialog));
-    if (outfitBackgroundPic != NULL)
-        DrawPicHandle(outfitBackgroundPic, GetDialogPortRect(outfitDialog));
+    PaintDialogBackground(outfitDialog, outfitBackgroundPic, &bounds);
     ForeColor(blackColor);
-    skipped = 0;
-    GetDialogItem(outfitDialog, kGridItem, &itemType, &item, &box);
+    loaded = 0;
+    GetDialogItemRect(outfitDialog, kGridItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(outfitDialog)))) {
         TextFont(smallTextFont);
         TextSize(smallTextSize);
         ForeColor(blackColor);
         drawn = 0;
         for (i = outfitScroll; i < kMaxOutfits; i++) {
+#if NOVA_VER <= 10000
+            if (drawn < kGridCells && dockedPortItems[i] != -1) {
+#else
             if (drawn < kGridCells && (i >= 0 && dockedPortItems[i] != -1)) {
-                if (skipped < 3) {
+#endif
+                if (loaded < kMaxIconLoads) {
+#if NOVA_VER <= 10000
+                    if (!RetrieveMenuIcon(dockedPortItems[i] + kOutfitPictBase,
+                                        MenuIconPort(&loadPort),
+                                        &listPicScreenRect[i - outfitScroll]))
+                        loaded++;
+#else
                     if (i - outfitScroll >= 0 &&
                         i - outfitScroll < kGridCells) {
                         if (!RetrieveMenuIcon(dockedPortItems[i] + kOutfitPictBase,
                                             MenuIconPort(&loadPort),
                                             &listPicScreenRect[i - outfitScroll]))
-                            skipped++;
+                            loaded++;
                     } else {
-                        skipped++;
+                        loaded++;
                     }
+#endif
                 } else {
                     InvalDialogRect(outfitDialog, &box);
                     break;
@@ -2706,57 +1973,64 @@ void OutfitDialogUpdate(void)
                                   - (StringWidth(line1) + CE_Scale(3)),
                               listScreenRect[i - outfitScroll].top + CE_Scale(12));
 #else
-                    MoveTo((listScreenRect[i - outfitScroll].right
-                                   - (StringWidth(line1) + 3)),
-                           (listScreenRect[i - outfitScroll].top + 12));
+                    MoveTo(listScreenRect[i - outfitScroll].right - (StringWidth(line1) + 3),
+                           listScreenRect[i - outfitScroll].top + 12);
 #endif
                     DrawString(line1);
                     ForeColor(blackColor);
                 }
+#if NOVA_VER > 10000
                 if (cheatsActive) {
                     NumToString(dockedPortItems[i] + kFirstResourceID, line1);
                     ForeColor(whiteColor);
-                    MoveTo(((listScreenRect[i - outfitScroll].left
-                                    + listScreenRect[i - outfitScroll].right
-                                    - StringWidth(line1)) / 2),
-                           (listScreenRect[i - outfitScroll].top + 24));
+                    MoveTo((listScreenRect[i - outfitScroll].left
+                               + listScreenRect[i - outfitScroll].right
+                               - StringWidth(line1)) / 2,
+                           listScreenRect[i - outfitScroll].top + 24);
                     DrawString(line1);
                     ForeColor(blackColor);
                 }
+#endif
                 if (SplitTwoLineString(outfitShortNames[dockedPortItems[i]],
                                        line1, line2)) {
-                    c = line1[1];
-                    if (isalpha(HeldChar(c, line1[1])) || isdigit(HeldChar(c, line1[1])))
+                    if (isalpha(line1[1]) || isdigit(line1[1]))
                         ForeColor(whiteColor);
                     else
+#if NOVA_VER <= 10000
+                        RGBForeColor(&rgbDarkGrey);
+#else
                         RGBForeColor(&rgbLessDarkGrey);
+#endif
 #ifdef CEFIX /* F12.51 */
                     CE_SetPen((listScreenRect[i - outfitScroll].left
                                    + listScreenRect[i - outfitScroll].right) / 2
                                   - StringWidth(line1) / 2,
                               listScreenRect[i - outfitScroll].bottom - CE_Scale(14));
 #else
-                    MoveTo(((listScreenRect[i - outfitScroll].left
-                                    + listScreenRect[i - outfitScroll].right) / 2
-                                   - StringWidth(line1) / 2),
-                           (listScreenRect[i - outfitScroll].bottom - 14));
+                    MoveTo((listScreenRect[i - outfitScroll].left
+                               + listScreenRect[i - outfitScroll].right) / 2
+                               - StringWidth(line1) / 2,
+                           listScreenRect[i - outfitScroll].bottom - 14);
 #endif
                     DrawString(line1);
-                    c = line2[1];
-                    if (isalpha(HeldChar(c, line2[1])) || isdigit(HeldChar(c, line2[1])))
+                    if (isalpha(line2[1]) || isdigit(line2[1]))
                         ForeColor(whiteColor);
                     else
+#if NOVA_VER <= 10000
+                        RGBForeColor(&rgbDarkGrey);
+#else
                         RGBForeColor(&rgbLessDarkGrey);
+#endif
 #ifdef CEFIX /* F12.52 */
                     CE_SetPen((listScreenRect[i - outfitScroll].left
                                    + listScreenRect[i - outfitScroll].right) / 2
                                   - StringWidth(line2) / 2,
                               listScreenRect[i - outfitScroll].bottom - CE_Scale(3));
 #else
-                    MoveTo(((listScreenRect[i - outfitScroll].left
-                                    + listScreenRect[i - outfitScroll].right) / 2
-                                   - StringWidth(line2) / 2),
-                           (listScreenRect[i - outfitScroll].bottom - 3));
+                    MoveTo((listScreenRect[i - outfitScroll].left
+                               + listScreenRect[i - outfitScroll].right) / 2
+                               - StringWidth(line2) / 2,
+                           listScreenRect[i - outfitScroll].bottom - 3);
 #endif
                     DrawString(line2);
                     ForeColor(blackColor);
@@ -2767,10 +2041,10 @@ void OutfitDialogUpdate(void)
                                   - StringWidth(line1) / 2,
                               listScreenRect[i - outfitScroll].bottom - CE_Scale(6));
 #else
-                    MoveTo(((listScreenRect[i - outfitScroll].left
-                                    + listScreenRect[i - outfitScroll].right) / 2
-                                   - StringWidth(line1) / 2),
-                           (listScreenRect[i - outfitScroll].bottom - 6));
+                    MoveTo((listScreenRect[i - outfitScroll].left
+                               + listScreenRect[i - outfitScroll].right) / 2
+                               - StringWidth(line1) / 2,
+                           listScreenRect[i - outfitScroll].bottom - 6);
 #endif
                     ForeColor(whiteColor);
                     DrawString(line1);
@@ -2789,26 +2063,27 @@ void OutfitDialogUpdate(void)
         }
     }
     if (selOutfitListItem != -1) {
-        GetDialogItem(outfitDialog, 8, &itemType, &item, &box);
+        GetDialogItemRect(outfitDialog, kOutfitPictItem, &itemType, &item, &box);
         if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(outfitDialog)))) {
             if (previewPicID != selOutfitItem + kOutfitPictBase) {
                 if (previewPic != NULL) {
-#ifdef MACBUILD
+#if TARGET_OS_MAC && NOVA_VER > 10000
                     HUnlock((Handle)previewPic);
 #endif
                     QDReleaseResource(previewPic);
                     previewPic = NULL;
                 }
                 previewPicID = selOutfitItem + kOutfitPictBase;
-#ifdef MACBUILD
+#if NOVA_VER <= 10000
+                previewPic = GetPicture(previewPicID);
+#else
                 if (previewPicID >= kFirstResourceID) {
                     previewPic = GetPicture(previewPicID);
+#if TARGET_OS_MAC
                     if (previewPic != NULL)
                         HLock((Handle)previewPic);
+#endif
                 }
-#else
-                if (previewPicID >= kFirstResourceID)
-                    previewPic = GetPicture(previewPicID);
 #endif
             }
             if (previewPic != NULL) {
@@ -2818,81 +2093,84 @@ void OutfitDialogUpdate(void)
                 ForeColor(whiteColor);
                 TextFont(smallTextFont);
                 TextSize(smallTextSize);
-                GetIndString(line1, kGameStrList, 0xd5);
-                DrawStringCentered(line1, box.left, box.right,
-                                   ((box.bottom + box.top) / 2 - 6));
-                GetIndString(line1, kGameStrList, 0xd6);
-                DrawStringCentered(line1, box.left, box.right,
-                                   ((box.bottom + box.top) / 2 + 6));
+                GetIndString(line1, kGameStrList, kStrNoPicture);
+                DrawCenteredText(line1, box.left, box.right, (box.bottom + box.top) / 2 - 6);
+                GetIndString(line1, kGameStrList, kStrAvailable);
+                DrawCenteredText(line1, box.left, box.right, (box.bottom + box.top) / 2 + 6);
                 ForeColor(blackColor);
             }
         }
-        GetDialogItem(outfitDialog, 9, &itemType, &item, &box);
+        GetDialogItemRect(outfitDialog, kOutfitPricesItem, &itemType, &item, &box);
         if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(outfitDialog)))) {
             TextFont(smallTextFont);
             TextSize(smallTextSize);
             ForeColor(whiteColor);
-            MoveTo(box.left, (box.top + 12));
-            DrawIndString(kGameStrList, 0xd7);
-            MoveTo((box.left + 0x46), (box.top + 12));
-            ApplyPriceAndTechnologyFlux(outfitSystem[selOutfitItem].cost, priceFluxMult[0],
+            MoveTo(box.left, box.top + 12);
+            DrawIndString(kGameStrList, kStrItemPrice);
+            MoveTo(box.left + 70, box.top + 12);
+            /* dropped, as in DoOutfitDialog */
+            cost = ApplyPriceAndTechnologyFlux(outfitSystem[selOutfitItem].cost, priceFluxMult[kOutfitPrices],
                             outfitSystem[selOutfitItem].techLevel,
                             stellarData[shipData->targetStellar].techLevel);
-            DrawCommaNumber(AdjustedItemCost(&outfitSystem[selOutfitItem],
-                                             &shipClass[shipData->type]));
-            DrawString("\p ");
-            DrawIndString(kGameStrList, 0x22);
-            MoveTo(box.left, (box.top + 0x18));
-            DrawIndString(kGameStrList, 0xd9);
-            MoveTo((box.left + 0x46), (box.top + 0x18));
+            cost = AdjustedItemCost(&outfitSystem[selOutfitItem], &shipClass[shipData->type]);
+            DrawCommaNumber(cost);
+            DrawLiteral(" ");
+            DrawIndString(kGameStrList, kStrCr);
+            MoveTo(box.left, box.top + 24);
+            DrawIndString(kGameStrList, kStrYouHave);
+            MoveTo(box.left + 70, box.top + 24);
             DrawCommaNumber(shipData->credits);
-            DrawString("\p ");
-            DrawIndString(kGameStrList, 0x22);
+            DrawLiteral(" ");
+            DrawIndString(kGameStrList, kStrCr);
             if (outfitSystem[selOutfitItem].mass > 0) {
-                MoveTo(box.left, (box.top + 0x30));
-                DrawIndString(kGameStrList, 0xd8);
-                MoveTo((box.left + 0x46), (box.top + 0x30));
+                MoveTo(box.left, box.top + 48);
+                DrawIndString(kGameStrList, kStrItemMass);
+                MoveTo(box.left + 70, box.top + 48);
                 mass = AdjustedItemMass(&outfitSystem[selOutfitItem],
                                         &shipClass[shipData->type]);
                 DrawCommaNumber(mass);
-                DrawString("\p ");
+                DrawLiteral(" ");
                 if (mass == 1)
                     DrawString(tonString);
                 else
                     DrawString(tonsString);
-                MoveTo(box.left, (box.top + 0x3c));
-                DrawIndString(kGameStrList, 0xda);
-                MoveTo((box.left + 0x46), (box.top + 0x3c));
-                freeMass = ShipFreeMass();
-                if (freeMass < 0)
-                    freeMass = 0;
-                DrawCommaNumber(freeMass);
-                DrawString("\p ");
-                if (freeMass == 1)
+                MoveTo(box.left, box.top + 60);
+                DrawIndString(kGameStrList, kStrAvailableCount);
+                MoveTo(box.left + 70, box.top + 60);
+                mass = ShipFreeMass();
+                if (mass < 0)
+                    mass = 0;
+                DrawCommaNumber(mass);
+                DrawLiteral(" ");
+                if (mass == 1)
                     DrawString(tonString);
                 else
                     DrawString(tonsString);
             }
-            MoveTo(box.left, (box.top + 0x5d));
+            MoveTo(box.left, box.top + 93);
+#if NOVA_VER <= 10003
+            if (HasMaxOfItem(selOutfitItem, NULL)) {
+#else
             if (HasMaxOfItem(selOutfitItem, NULL, NULL)) {
+#endif
                 if (shipSystems[selOutfitItem] > 0)
-                    DrawIndString(kGameStrList, 0xdb);
+                    DrawIndString(kGameStrList, kStrCannotHaveMore);
                 else
-                    DrawIndString(kGameStrList, 0xdc);
+                    DrawIndString(kGameStrList, kStrCannotHaveAny);
             } else {
-                mass = AdjustedItemMass(&outfitSystem[selOutfitItem],
+                needed = AdjustedItemMass(&outfitSystem[selOutfitItem],
                                         &shipClass[shipData->type]);
-                if (mass > 0 && mass > ShipFreeMass()) {
+                if (needed > 0 && needed > ShipFreeMass()) {
                     if (shipSystems[selOutfitItem] > 0)
-                        DrawIndString(kGameStrList, 0xdd);
+                        DrawIndString(kGameStrList, kStrCannotHoldMore);
                     else
-                        DrawIndString(kGameStrList, 0xde);
+                        DrawIndString(kGameStrList, kStrCannotHoldAny);
                 }
             }
             ForeColor(blackColor);
         }
     }
-    GetDialogItem(outfitDialog, 6, &itemType, &item, &box);
+    GetDialogItemRect(outfitDialog, kOutfitDescItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(outfitDialog)))) {
         TextFont(smallTextFont);
         TextSize(smallTextSize);
@@ -2902,52 +2180,49 @@ void OutfitDialogUpdate(void)
     DrawOutfitButtons(-1);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(outfitDialog);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(outfitDialog)),
-             GetDialogPortRect(outfitDialog), GetDialogPortRect(outfitDialog), 0,
-             NULL);
-#ifdef MAC1010
-    QDFlushPortBuffer(GetWindowGrafPort(GetDialogWindow(outfitDialog)), NULL);
-#else
-#if V111
+    CopyLoadPortToDialog(outfitDialog, NULL, DialogPortRect(outfitDialog, &bounds));
+#if TARGET_OS_MAC
     QDFlushPortBuffer(GetWindowGrafPort(FrontWindow(outfitDialog)), NULL);
-#endif
 #endif
 }
 
-#define kSpecialTechCount  8
-
-#define kPortDlogID         0x3e8
-#define kLastPriceMult      1
-#define kPortVenue          3
-#define kMissionOfferSpread 30
-#define kLandTimeSteps      3
+#define kPortDlogID         1000
+#define kShipBuyDays        4
 #define kAllButtonsOff      -8
+
+#define kPortPlayerInfoItem  2
+#define kPortMapItem         3
+#define kPortNameItem        3
+#define kPortPictItem        5
+#define kPortDescItem        6
+#define kPortMissionInfoItem 14
+#define kPortOfferItem       15     /* a mission offer falls due */
 
 #define SpobHasTrade(s)     ((s)->flags & kSpobTradeCenter)
 #define SpobHasOutfitter(s) ((s)->flags & kSpobHasOutfitter)
 #define SpobAmbientLoop(s)  ((s)->flags2 & kSpobLoopSound)
 
-
-
-/* CanBuyOutfitItem (mac _CanBuyOutfitItem). STATE: MATCH, 391/391, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00491950
 // MAC: _CanBuyOutfitItem i386 0x0004e7c4 ppc 0x00057448
 Boolean CanBuyOutfitItem(short outfit)
 {
+#if NOVA_VER > 10000
     Boolean isCargo;
     Boolean isMap;
-#ifndef MAC1010
+#endif
+#if NOVA_VER > 10010
     short cargoDelta;
 #endif
     int32_t freeMass;
     int32_t mass;
+    int32_t cost;
     Boolean can;
+#if NOVA_VER > 10000
     Boolean isFakeID;
+#endif
     Boolean avail;
     short i;
-    short stellar;
-#ifdef MAC1010
+#if NOVA_VER > 10000 && NOVA_VER <= 10010
     short cargoDelta;
 #endif
 
@@ -2959,7 +2234,7 @@ Boolean CanBuyOutfitItem(short outfit)
                     stellarData[shipData[0].targetStellar].techLevel) {
                 can = 1;
             } else {
-                for (i = 0; i < kSpecialTechCount; i++) {
+                for (i = 0; i < kSpecialTechs; i++) {
                     if (stellarData[shipData[0].targetStellar]
                                 .specialTech[i] == outfitSystem[outfit].techLevel) {
                         can = 1;
@@ -2972,8 +2247,13 @@ Boolean CanBuyOutfitItem(short outfit)
         }
         mass = AdjustedItemMass(&outfitSystem[outfit],
                                 &shipClass[shipData[0].type]);
+#if NOVA_VER <= 10003
+        if (!HasMaxOfItem(outfit, 0)
+#else
         if (!HasMaxOfItem(outfit, 0, 0)
+#endif
                 && (freeMass >= mass || mass <= 0)) {
+#if NOVA_VER > 10000
             isCargo = 0;
             cargoDelta = 0;
             isMap = 0;
@@ -2983,11 +2263,12 @@ Boolean CanBuyOutfitItem(short outfit)
                     isCargo = 1;
                     cargoDelta = outfitSystem[outfit].modVal[i];
                 }
-                if (outfitSystem[outfit].modType[i] == kModTypeMap)
+                if (outfitSystem[outfit].modType[i] == kOutfModMap)
                     isMap = 1;
-                if (outfitSystem[outfit].modType[i] == kModTypeFakeID)
+                if (outfitSystem[outfit].modType[i] == kOutfModFakeID)
                     isFakeID = 1;
             }
+#endif
             if (outfitSystem[outfit].modType[0] == kOutfModAmmo) {
                 if (outfitSystem[outfit].modVal[0] >= 0) {
                     if (weaponStats[outfitSystem[outfit].modVal[0]].guidance ==
@@ -3005,12 +2286,22 @@ Boolean CanBuyOutfitItem(short outfit)
                 } else {
                     can = 1;
                 }
+#if NOVA_VER <= 10000
+            } else if (outfitSystem[outfit].modType[0] == kOutfModCargo) {
+                if (outfitSystem[outfit].modVal[0] < 0) {
+#else
             } else if (isCargo) {
                 if (cargoDelta < 0) {
-                    if (shipClass[shipData[0].type].cargoNotFixed == 0) {
+#endif
+                    if (shipClass[shipData[0].type].massExpansionsAllowed == 0) {
                         can = 0;
-                    } else if (ShipTotalHolds() - TotalCargo(shipData) >=
-                            abs(cargoDelta)) {
+#if NOVA_VER <= 10000
+                    } else if (ShipTotalHolds() - TotalCargo(shipData) > abs(outfitSystem[outfit].modVal[0])) {
+#elif NOVA_VER <= 10001
+                    } else if (ShipTotalHolds() - TotalCargo(shipData) > abs(cargoDelta)) {
+#else
+                    } else if (ShipTotalHolds() - TotalCargo(shipData) >= abs(cargoDelta)) {
+#endif
                         can = 1;
                     } else {
                         can = 0;
@@ -3018,13 +2309,21 @@ Boolean CanBuyOutfitItem(short outfit)
                 } else {
                     can = 1;
                 }
+#if NOVA_VER <= 10000
+            } else if (outfitSystem[outfit].modType[0] == kOutfModMap) {
+#else
             } else if (isMap) {
-                if (boughtMap == 0)
+#endif
+                if (!boughtMap)
                     can = 1;
                 else
                     can = 0;
+#if NOVA_VER <= 10000
+            } else if (outfitSystem[outfit].modType[0] == kOutfModFakeID) {
+#else
             } else if (isFakeID) {
-                if (boughtID == 0)
+#endif
+                if (!boughtID)
                     can = 1;
                 else
                     can = 0;
@@ -3037,50 +2336,49 @@ Boolean CanBuyOutfitItem(short outfit)
         if (can) {
             avail = 1;
             if (playerIsLanded != 0) {
-                stellar = shipData[0].targetStellar;
-                if (stellar != -1) {
-                    if (InGovtClass(outfitSystem[outfit].govtRestrict, 0)) {
+                if (shipData[0].targetStellar != -1) {
+                    if (InGovtClass(outfitSystem[outfit].govtRestrict, kRestrictToGovt)) {
                         avail = 0;
-                        if (stellarData[stellar].govt ==
-                                outfitSystem[outfit].govtRestrict - ResClassBase(0))
+                        if (stellarData[shipData[0].targetStellar].govt ==
+                                outfitSystem[outfit].govtRestrict - ResClassBase(kRestrictToGovt))
                             avail = 1;
-                        else if (stellarData[stellar].govt != -1
-                                 && GovtAllies(stellarData[stellar].govt,
+                        else if (stellarData[shipData[0].targetStellar].govt != -1
+                                 && GovtAllies(stellarData[shipData[0].targetStellar].govt,
                                                outfitSystem[outfit].govtRestrict
-                                                   - ResClassBase(0)))
+                                                   - ResClassBase(kRestrictToGovt)))
                             avail = 1;
-                    } else if (InGovtClass(outfitSystem[outfit].govtRestrict, 1)) {
+                    } else if (InGovtClass(outfitSystem[outfit].govtRestrict, kRestrictToGovtOrIndep)) {
                         avail = 0;
-                        if (stellarData[stellar].govt ==
-                                outfitSystem[outfit].govtRestrict - ResClassBase(1)) {
+                        if (stellarData[shipData[0].targetStellar].govt ==
+                                outfitSystem[outfit].govtRestrict - ResClassBase(kRestrictToGovtOrIndep)) {
                             avail = 1;
-                        } else if (stellarData[stellar].govt != -1) {
-                            if (GovtAllies(stellarData[stellar].govt,
+                        } else if (stellarData[shipData[0].targetStellar].govt != -1) {
+                            if (GovtAllies(stellarData[shipData[0].targetStellar].govt,
                                            outfitSystem[outfit].govtRestrict
-                                               - ResClassBase(1)))
+                                               - ResClassBase(kRestrictToGovtOrIndep)))
                                 avail = 1;
                         } else {
                             avail = 1;
                         }
-                    } else if (InGovtClass(outfitSystem[outfit].govtRestrict, 2)) {
+                    } else if (InGovtClass(outfitSystem[outfit].govtRestrict, kRestrictNotGovt)) {
                         avail = 1;
-                        if (stellarData[stellar].govt ==
-                                outfitSystem[outfit].govtRestrict - ResClassBase(2))
+                        if (stellarData[shipData[0].targetStellar].govt ==
+                                outfitSystem[outfit].govtRestrict - ResClassBase(kRestrictNotGovt))
                             avail = 0;
-                        else if (stellarData[stellar].govt != -1
-                                 && GovtAllies(stellarData[stellar].govt,
+                        else if (stellarData[shipData[0].targetStellar].govt != -1
+                                 && GovtAllies(stellarData[shipData[0].targetStellar].govt,
                                                outfitSystem[outfit].govtRestrict
-                                                   - ResClassBase(2)))
+                                                   - ResClassBase(kRestrictNotGovt)))
                             avail = 0;
-                    } else if (InGovtClass(outfitSystem[outfit].govtRestrict, 3)) {
+                    } else if (InGovtClass(outfitSystem[outfit].govtRestrict, kRestrictNotGovtOrIndep)) {
                         avail = 1;
-                        if (stellarData[stellar].govt ==
-                                outfitSystem[outfit].govtRestrict - ResClassBase(3)) {
+                        if (stellarData[shipData[0].targetStellar].govt ==
+                                outfitSystem[outfit].govtRestrict - ResClassBase(kRestrictNotGovtOrIndep)) {
                             avail = 0;
-                        } else if (stellarData[stellar].govt != -1) {
-                            if (GovtAllies(stellarData[stellar].govt,
+                        } else if (stellarData[shipData[0].targetStellar].govt != -1) {
+                            if (GovtAllies(stellarData[shipData[0].targetStellar].govt,
                                            outfitSystem[outfit].govtRestrict
-                                               - ResClassBase(3)))
+                                               - ResClassBase(kRestrictNotGovtOrIndep)))
                                 avail = 0;
                         } else {
                             avail = 0;
@@ -3099,16 +2397,13 @@ Boolean CanBuyOutfitItem(short outfit)
                 can = 0;
         }
         if (can) {
-            ApplyPriceAndTechnologyFlux(outfitSystem[selOutfitItem].cost, priceFluxMult[0],
-                            outfitSystem[selOutfitItem].techLevel,
-                            stellarData[shipData[0].targetStellar].techLevel);
-            {
-                int32_t cost = AdjustedItemCost(&outfitSystem[selOutfitItem],
-                                             &shipClass[shipData[0].type]);
-
-                if (shipData[0].credits < cost)
-                    can = 0;
-            }
+            /* BUG: the price is the selected outfit's, not `outfit's; every caller passes the selected one */
+            cost = ApplyPriceAndTechnologyFlux(outfitSystem[selOutfitItem].cost, priceFluxMult[kOutfitPrices],
+                                               outfitSystem[selOutfitItem].techLevel,
+                                               stellarData[shipData[0].targetStellar].techLevel);
+            cost = AdjustedItemCost(&outfitSystem[selOutfitItem], &shipClass[shipData[0].type]);
+            if (shipData[0].credits < cost)
+                can = 0;
         }
     } else {
         can = 0;
@@ -3116,13 +2411,6 @@ Boolean CanBuyOutfitItem(short outfit)
     return can;
 }
 
-/* the mac engine invalidates a dialog item through the caller's own GetDialogItem locals */
-#ifdef MACBUILD
-#define InvalDialogItem(dlg, n)     (GetDialogItem(dlg, n, &itemType, &item, &box), InvalWindowRect(GetDialogWindow(dlg), &box))
-#endif
-/* DoPortDialog (mac _DoPortDialog). STATE: MATCH 561/561, byte-identical yes (2413 bytes),
-   relocregcheck 0 of 237. `n' holds the fuel call's result and counts the shown missions;
-   the sound handle is stored straight into planetSnd. OPEN: none. */
 // FUNCTION: EVNOVA 0x00491f30
 // MAC: _DoPortDialog i386 0x0005f911 ppc 0x000675a4
 void DoPortDialog(SpobRecord *spob, short stellar)
@@ -3130,14 +2418,15 @@ void DoPortDialog(SpobRecord *spob, short stellar)
     Boolean uninhabited;
     short i;
     short itemHit;
+#if TARGET_OS_MAC
+    short itemType;
+#endif
     short savedStellar;
-    short savedRoute;
+    short savedTargetKind;
     short n;
     short j;
-    unsigned short vol;
     Boolean quit;
-#ifdef MACBUILD
-    short itemType;
+#if TARGET_OS_MAC
     Handle item;
     Rect box;
 #endif
@@ -3167,12 +2456,11 @@ void DoPortDialog(SpobRecord *spob, short stellar)
                                   PortFilter);
     if (portDialog == NULL)
         return;
-    if (spob->customSound >= kFirstResourceID && settings.ambientSounds != 0) {
-        planetSnd = ST_LoadSndResource(spob->customSound);
-        planetSoundSpec.handle = (void **)planetSnd;
-        vol = gSoundVolume;
-        planetSoundSpec.leftLevel = vol;
-        planetSoundSpec.rightLevel = vol;
+    if (spob->custSndID >= kFirstResourceID && settings.ambientSounds != 0) {
+        planetSnd = ST_LoadSndResource(spob->custSndID);
+        planetSoundSpec.handle = planetSnd;
+        planetSoundSpec.leftLevel = gSoundVolume;
+        planetSoundSpec.rightLevel = gSoundVolume;
         ambientNoiseDelay = 0;
     } else {
         planetSnd = NULL;
@@ -3210,11 +2498,11 @@ void DoPortDialog(SpobRecord *spob, short stellar)
     missionOfferTime = ReadTick() + Rand(kMissionOfferSpread)
                        + kMissionOfferSpread;
     OfferMissionFromPort(kPortVenue);
-#if V111
+#if NOVA_VER > 10010
     if (!useLegacyRenderingPipeline) {
         statusRedraw[kRedrawFuel] = 1;
         statusRedraw[kRedrawCargo] = 1;
-        gSpriteWorld->fastBlit = 1;
+        gSpriteWorld->fastBlit = 1; /* DrawStatus copies to the window only then */
         DrawStatus();
         gSpriteWorld->fastBlit = 0;
     }
@@ -3225,25 +2513,25 @@ void DoPortDialog(SpobRecord *spob, short stellar)
         MyModalDialog(portDialog, PortFilter, &itemHit, 0);
         if (gQuit)
             quit = 1;
-        if (itemHit == 12) {
+        if (itemHit == kPortLeaveItem) {
             quit = 1;
-        } else if (itemHit == 2) {
+        } else if (itemHit == kPortPlayerInfoItem) {
             DoPlayerInfoDialog();
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
-        } else if (itemHit == 3) {
+        } else if (itemHit == kPortMapItem) {
             savedStellar = shipData->targetStellar;
-            savedRoute = shipData->navTargetKind;
+            savedTargetKind = shipData->navTargetKind;
             hypergateMapMode = 0;
             DoSystemMap();
             shipData->targetStellar = savedStellar;
-            shipData->navTargetKind = savedRoute;
+            shipData->navTargetKind = savedTargetKind;
             UpdateAllPortDialogs();
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
-        } else if (itemHit == 4) {
+        } else if (itemHit == kPortRefuelItem) {
             uninhabited = SpobUninhabited(dockedPort);
-            if (uninhabited == 0) {
+            if (!uninhabited) {
                 n = ShipFuelCapacity(shipData);
                 shipData->fuel = (short)shipData->fuel;
                 n -= shipData->fuel;
@@ -3255,18 +2543,18 @@ void DoPortDialog(SpobRecord *spob, short stellar)
                 shipData->fuel += n;
                 statusRedraw[kRedrawFuel] = 1;
                 statusRedraw[kRedrawCargo] = 1;
-                gSpriteWorld->fastBlit = 1;
+                gSpriteWorld->fastBlit = 1; /* DrawStatus copies to the window only then */
                 DrawStatus();
                 gSpriteWorld->fastBlit = 0;
                 SetDialogGWorld(portDialog);
             }
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
-        } else if (itemHit == 5) {
+        } else if (itemHit == kPortPictItem) {
             if (planetSnd != NULL
                     && SpobAmbientLoop(dockedPort) == 0)
                 ST_PlaySoundParam(&planetSoundSpec);
-        } else if (itemHit == 7) {
+        } else if (itemHit == kPortTradeItem) {
             if (SpobHasTrade(dockedPort) != 0) {
                 SetDialogGWorld(portDialog);
                 DrawPlanetButtons(kAllButtonsOff);
@@ -3276,35 +2564,42 @@ void DoPortDialog(SpobRecord *spob, short stellar)
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
             }
-        } else if (itemHit == 8) {
+        } else if (itemHit == kPortOutfitItem) {
             if (SpobHasOutfitter(dockedPort) != 0) {
-                InvalDialogItem(portDialog, 8);
+#if TARGET_OS_MAC || NOVA_VER > 10006
+                InvalDialogItem(portDialog, kPortOutfitItem);
+#endif
                 UpdateAllPortDialogs();
                 DoOutfitDialog();
                 statusRedraw[kRedrawCargo] = 1;
                 DrawStatus();
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
-            }
-        } else if (itemHit == 9) {
-            if (SpobHasShipyard(dockedPort) != 0) {
-                InvalDialogItem(portDialog, 9);
-                UpdateAllPortDialogs();
-                shipBuyMode = 0;
-                DoShipyardDialog();
-                statusRedraw[kRedrawCargo] = 1;
-                SetDialogGWorld(portDialog);
-#ifndef MACBUILD
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
                 RedrawDialog(portDialog);
 #endif
             }
-        } else if (itemHit == 10) {
-            if (canDoMissions != 0) {
-                savedStellar = shipData->targetStellar;
-                savedRoute = shipData->navTargetKind;
+        } else if (itemHit == kPortShipyardItem) {
+            if (SpobHasShipyard(dockedPort) != 0) {
+#if TARGET_OS_MAC || NOVA_VER > 10006
+                InvalDialogItem(portDialog, kPortShipyardItem);
+#endif
+                UpdateAllPortDialogs();
+                shipBuyMode = kModeBuyShip;
+                DoShipyardDialog();
+                statusRedraw[kRedrawCargo] = 1;
                 SetDialogGWorld(portDialog);
-#ifdef MACBUILD
-                InvalDialogItem(portDialog, 10);
+#if !TARGET_OS_MAC
+                RedrawDialog(portDialog);
+#endif
+            }
+        } else if (itemHit == kPortMissionsItem) {
+            if (canDoMissions) {
+                savedStellar = shipData->targetStellar;
+                savedTargetKind = shipData->navTargetKind;
+                SetDialogGWorld(portDialog);
+#if TARGET_OS_MAC
+                InvalDialogItem(portDialog, kPortMissionsItem);
 #else
                 RedrawDialog(portDialog);
 #endif
@@ -3319,15 +2614,15 @@ void DoPortDialog(SpobRecord *spob, short stellar)
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
                 shipData->targetStellar = savedStellar;
-                shipData->navTargetKind = savedRoute;
+                shipData->navTargetKind = savedTargetKind;
                 statusRedraw[kRedrawCargo] = 1;
                 statusRedraw[kRedrawNav] = 1;
                 DrawStatus();
             }
-        } else if (itemHit == 11) {
+        } else if (itemHit == kPortBarItem) {
             SetDialogGWorld(portDialog);
-#ifdef MACBUILD
-            InvalDialogItem(portDialog, 11);
+#if TARGET_OS_MAC
+            InvalDialogItem(portDialog, kPortBarItem);
 #else
             RedrawDialog(portDialog);
 #endif
@@ -3338,27 +2633,24 @@ void DoPortDialog(SpobRecord *spob, short stellar)
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
             }
-        } else if (itemHit == 14) {
-            n = 0;
-            for (i = 0; i < kMaxActiveMissions; i++) {
-                if (currentMissionObjectives[i].active != 0
-                    && (currentMissionObjectives[i].flags & kMissionHidden) == 0)
-                    n++;
-            }
+        } else if (itemHit == kPortMissionInfoItem) {
+            CountListedMissions(n, i);
             if (n > 0) {
                 DoMissionInfoDialog();
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
             }
-        } else if (itemHit == 15) {
+        } else if (itemHit == kPortOfferItem) {
             if (OfferMissionFromPort(kPortVenue)) {
                 SetDialogGWorld(portDialog);
                 UpdateAllPortDialogs();
             }
         }
-    } while (quit == 0);
+    } while (!quit);
     DoEscortLand();
+#if TARGET_OS_MAC || NOVA_VER > 10006
     if (planetPicContainer.world != NULL)
+#endif
         DisposeGWorldContainer(&planetPicContainer);
     if (portBackgroundPic != NULL) {
         QDReleaseResource(portBackgroundPic);
@@ -3368,13 +2660,13 @@ void DoPortDialog(SpobRecord *spob, short stellar)
         ST_HaltSound(planetSnd);
         ST_DisposeSound(planetSnd);
     }
-    if (didOutfit != 0)
+    if (didOutfit)
         IncrementGameTime();
-    if (didBuyShip != 0) {
-        for (i = 0; i <= kLandTimeSteps; i++)
+    if (didBuyShip) {
+        for (i = 0; i <= kShipBuyDays - 1; i++)
             IncrementGameTime();
     }
-    if (didOutfit != 0 || didBuyShip != 0) {
+    if (didOutfit || didBuyShip) {
         shipData->targetShip = -1;
         statusRedraw[kRedrawWeap] = 1;
     }
@@ -3382,50 +2674,33 @@ void DoPortDialog(SpobRecord *spob, short stellar)
     portDialog = NULL;
     onPlanet = 0;
 }
-#ifdef MACBUILD
-#undef InvalDialogItem
-#endif
 
-#define kActivateEvt  8
+#define kAmbientPeriod 480
+#define kNameBaseline  18
+#define kNameSize      18
 
-#define kAmbientPeriod   480
-
-
-#define kNameBaseline 0x12
-#define kNameSize     0x12
-
-/*
- * A click inside item 5 - the planet image - reports the image rather than
- * whatever button the tracker thought it was over.
- */
-
-/* PortFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004928a0
 // MAC: _PortFilter i386 0x0004f041 ppc 0x00057c18
-Boolean PortFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean PortFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Rect box;
     short itemType;
-    void *item;
+    Handle item;
     Point where;
     short button;
-#if V111
-    short key;
-#else
-    EventChar c;
-#endif
+    FilterKey key;
 
     *itemHit = -1;
-    if ((absquatulateStr)[0] != 0) {
+    if (absquatulateStr[0] != 0) {
         ev->what = kMouseDown;
-        *itemHit = 12;
+        *itemHit = kPortLeaveItem;
         return 1;
     }
     if (SpobUninhabited(dockedPort))
         canDoMissions = 0;
     else
         canDoMissions = 1;
-    if ((int)ev->what == kActivateEvt && ambientNoiseDelay != 0)
+    if (ev->what == kActivateEvt && ambientNoiseDelay != 0)
         ambientNoiseDelay = ReadTick() + kAmbientPeriod + Rand(kAmbientPeriod);
     if (planetSnd != NULL) {
         if ((dockedPort->flags2 & kSpobLoopSound) != 0) {
@@ -3437,188 +2712,145 @@ Boolean PortFilter(int32_t unused, EventRecord *ev, short *itemHit)
         }
     }
     *itemHit = -1;
-    if ((int)ev->what == kActivateEvt)
+    if (ev->what == kActivateEvt) /* a second time */
         ambientNoiseDelay = ReadTick() + kAmbientPeriod + Rand(kAmbientPeriod);
-    if ((int)ev->what == kKeyDown) {
+    if (ev->what == kKeyDown) {
         if (KeyCheck(keyPrefs.map) && mapDialog == NULL) {
-            *itemHit = 3;
+            *itemHit = kPortMapItem;
             return 1;
         }
         if (KeyCheck(keyPrefs.playerInfo) && infoDialog == NULL) {
-            *itemHit = 2;
+            *itemHit = kPortPlayerInfoItem;
             return 1;
         }
         if (KeyCheck(keyPrefs.missions) && missionInfoDialog == NULL) {
-            *itemHit = 14;
+            *itemHit = kPortMissionInfoItem;
             return 1;
         }
-#if V111
-        key = (ev->message & kKeyCodeMask) >> 8;
-        if (key == kReturnKeyCode || key == kEnterKeyCode || key == kEscapeKeyCode) {
-            ev->what = kMouseDown;
-            *itemHit = 12;
-            return 1;
-        }
-        if (key == kRKeyCode || key == kFKeyCode) {
-            *itemHit = 4;
-            return 1;
-        }
-        if (key == kCKeyCode || key == kTKeyCode) {
-            *itemHit = 7;
-            return 1;
-        }
-        if (key == kOKeyCode) {
-            *itemHit = 8;
-            return 1;
-        }
-        if (key == kSKeyCode) {
-            *itemHit = 9;
-            return 1;
-        }
-        if (key == kNKeyCode) {
-            *itemHit = 10;
-            return 1;
-        }
-        if (key == kBKeyCode) {
-            *itemHit = 11;
-            return 1;
-        }
-#else
-        c = EventCharOf(ev);
-        c = tolower(c);
-        if (IsReturnChar(c) || c == kEscapeChar) {
-            ev->what = kMouseDown;
-            *itemHit = 12;
-            return 1;
-        }
-        if (c == 'r' || c == 'f') {
-            *itemHit = 4;
-            return 1;
-        }
-        if (c == 'c' || c == 't') {
-            *itemHit = 7;
-            return 1;
-        }
-        if (c == 'o') {
-            *itemHit = 8;
-            return 1;
-        }
-        if (c == 's') {
-            *itemHit = 9;
-            return 1;
-        }
-        if (c == 'n') {
-            *itemHit = 10;
-            return 1;
-        }
-        if (c == 'b') {
-            *itemHit = 11;
-            return 1;
-        }
+        key = FilterKeyOf(ev);
+#if NOVA_VER <= 10010
+        key = tolower(key);
 #endif
+        if (IsDoneKey(key)) {
+            ev->what = kMouseDown;
+            *itemHit = kPortLeaveItem;
+            return 1;
+        }
+        if (key == kRKey || key == kFKey) {
+            *itemHit = kPortRefuelItem;
+            return 1;
+        }
+        if (key == kCKey || key == kTKey) {
+            *itemHit = kPortTradeItem;
+            return 1;
+        }
+        if (key == kOKey) {
+            *itemHit = kPortOutfitItem;
+            return 1;
+        }
+        if (key == kSKey) {
+            *itemHit = kPortShipyardItem;
+            return 1;
+        }
+        if (key == kNKey) {
+            *itemHit = kPortMissionsItem;
+            return 1;
+        }
+        if (key == kBKey) {
+            *itemHit = kPortBarItem;
+            return 1;
+        }
     }
-    if ((int)ev->what == kMouseDown) {
-        where = ev->where;
-#ifdef MACBUILD
+    if (ev->what == kMouseDown) {
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
         PortDialogUpdate();
         button = TrackPlanetButtons(where);
-        GetDialogItem(portDialog, 5, &itemType, (Handle *)&item, &box);
+        GetDialogItemRect(portDialog, kPortPictItem, &itemType, &item, &box);
         if (PtInRectPoint(where, &box)) {
-            *itemHit = 5;
+            *itemHit = kPortPictItem;
             return 1;
         }
         if (button == 0) {
-            *itemHit = 12;
+            *itemHit = kPortLeaveItem;
             return 1;
         }
         if (button == 1) {
-            *itemHit = 4;
+            *itemHit = kPortRefuelItem;
             return 1;
         }
         if (button == 2) {
-            *itemHit = 7;
+            *itemHit = kPortTradeItem;
             return 1;
         }
         if (button == 3) {
-            *itemHit = 8;
+            *itemHit = kPortOutfitItem;
             return 1;
         }
         if (button == 4) {
-            *itemHit = 9;
+            *itemHit = kPortShipyardItem;
             return 1;
         }
         if (button == 5) {
-            *itemHit = 10;
+            *itemHit = kPortMissionsItem;
             return 1;
         }
         if (button == 6) {
-            *itemHit = 11;
+            *itemHit = kPortBarItem;
             return 1;
         }
         *itemHit = -1;
         return 1;
     }
-    if ((int)ev->what == kUpdateEvt) {
-#ifdef MACBUILD
+    if (ev->what == kUpdateEvt) {
         BeginUpdate(GetDialogWindow(portDialog));
-#endif
         PortDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(portDialog));
-#endif
         return 1;
     }
     return 0;
 }
 
-/* PortDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00492c40
 // MAC: _PortDialogUpdate i386 0x0004ebbd ppc 0x00057884
 void PortDialogUpdate(void)
 {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     Rect memBox;
     Str255 memText;
 #endif
+    Rect bounds;
     Rect box;
     short itemType;
     Handle item;
-    Boolean inside;
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(portDialog));
-    if (portBackgroundPic != NULL)
-        DrawPicHandle(portBackgroundPic, GetDialogPortRect(portDialog));
-    GetDialogItem(portDialog, 3, &itemType, &item, &box);
-    inside = RectInRgn(&box, GetWindowVisRgn(FrontWindow(portDialog)));
-    if (inside) {
+    PaintDialogBackground(portDialog, portBackgroundPic, &bounds);
+    GetDialogItemRect(portDialog, kPortNameItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(portDialog)))) {
         ForeColor(blackColor);
         PaintRect(&box);
         ForeColor(whiteColor);
-        MoveTo(box.left, (box.top + kNameBaseline));
-        TextFont(gTimesFont);
+        MoveTo(box.left, box.top + kNameBaseline);
+        TextFont(timesFont);
         TextSize(kNameSize);
 #ifdef CEFIX /* F12.55 */
-        DrawStringCentered(dockedPort->name, box.left, box.right,
-                           box.top + CE_Scale(kNameBaseline));
+        DrawCenteredText((StringPtr)dockedPort->name, box.left, box.right,
+                         box.top + CE_Scale(kNameBaseline));
 #else
-        DrawStringCentered(dockedPort->name, box.left, box.right,
-                           (box.top + kNameBaseline));
+        DrawCenteredText((StringPtr)dockedPort->name, box.left, box.right, box.top + kNameBaseline);
 #endif
         ForeColor(blackColor);
     }
-    GetDialogItem(portDialog, 5, &itemType, &item, &box);
-    inside = RectInRgn(&box, GetWindowVisRgn(FrontWindow(portDialog)));
-    if (inside) {
+    GetDialogItemRect(portDialog, kPortPictItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(portDialog)))) {
         if (planetPicContainer.world != NULL)
             CopyBits(GWorldContainerBits(&planetPicContainer),
-                     (BitMapPtr)GWorldContainerBits(&loadPort),
-                     &planetPicContainer.bounds, &box, 0,
+                     GWorldContainerBits(&loadPort),
+                     &planetPicContainer.bounds, &box, srcCopy,
                      GetWindowVisRgn(FrontWindow(portDialog)));
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         if (cheatsActive) {
             memBox.top = box.top + 3;
             memBox.left = box.left + 3;
@@ -3637,9 +2869,8 @@ void PortDialogUpdate(void)
         }
 #endif
     }
-    GetDialogItem(portDialog, 6, &itemType, &item, &box);
-    inside = RectInRgn(&box, GetWindowVisRgn(FrontWindow(portDialog)));
-    if (inside) {
+    GetDialogItemRect(portDialog, kPortDescItem, &itemType, &item, &box);
+    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(portDialog)))) {
         ForeColor(blackColor);
         TextFont(smallTextFont);
         TextSize(smallTextSize);
@@ -3647,75 +2878,55 @@ void PortDialogUpdate(void)
         InvertRect(&box);
     }
     SetGWorldContainer(&loadPort);
-    DrawPlanetButtons(-8);
+    DrawPlanetButtons(kAllButtonsOff);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(portDialog);
     ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(portDialog)),
-             GetDialogPortRect(portDialog), GetDialogPortRect(portDialog),
-             0, NULL);
+    CopyLoadPortToDialog(portDialog, NULL, &bounds);
 }
 
-/*
- * The modal driver every dialog in the binary runs through. Its first two
- * parameters are dead here — the callers all pass the dialog and its event
- * proc, which were installed on the dialog record by GetNewDialog and are
- * picked up from there — and the fourth is an optional out-slot for the
- * modifier state that GetKeyModifiers reports.
- */
-/* MyModalDialog. STATE: MATCH, byte-identical. OPEN: none */
+/* win takes the dialog and its filter from the dialog record, GetNewDialog has put them there */
 // FUNCTION: EVNOVA 0x00492f10
 // MAC: _MyModalDialog i386 0x00059954 ppc 0x00061ac4
+#if TARGET_OS_MAC || NOVA_VER > 10006
 void MyModalDialog(DialogPtr dlg, void *eventProc, short *itemHit,
                     short *modifiers)
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 {
     EventRecord ev;
     Rect r;
     GrafPtr savedPort;
     WindowPtr window;
-    int32_t sleep;
+    Boolean gotEvent;
 
     *itemHit = -1;
-#ifdef MAC1010
-    HandleIntroMusic(0);
-    sleep = inBackground ? ((gameLoaded && inBackground) ? 30 : 0) : 0;
-    WaitNextEvent(everyEvent, &ev, sleep, NULL);
-#else
-    WaitNextEvent(everyEvent, &ev, (inBackground && gameLoaded) ? 30 : 0, NULL);
-#endif
+    ServiceIntroMusic(0);
+    gotEvent = WaitNextEvent(everyEvent, &ev,
+                             inBackground ? ((gameLoaded && inBackground) ? kBackgroundSleep : 0) : 0, NULL);
     if (ev.what == kHighLevelEvent)
         AEProcessAppleEvent(&ev);
     if (ev.what == activateEvt && (ev.modifiers & activeFlag))
         SwitchedIn(&ev);
-    if (ev.what == osEvt && (ev.message & (suspendResumeMessage << 24))) {
+    if (ev.what == osEvt && (ev.message & ((int32_t)suspendResumeMessage << 24))) {
         if (ev.message & resumeFlag) {
             inBackground = 0;
             InitCursor();
             cursorHidden = 0;
             ShowTheCursor();
             if (!settings.windowed) {
-#if V111
-                SetSystemUIMode(kUIModeAllHidden, kUIOptionAutoShowMenuBar);
-#else
                 HideTheMenuBar();
-#endif
                 mBarHidden = 1;
                 r = *GetCWindowPortRect((WindowRef)gWind);
                 r.top -= 30;
                 InvalWindowRect((WindowRef)gWind, &r);
-                if (gSystemVersion < kMacOSXSystemVersion && mBarHidden && SWIsWindowInForeground(gSpriteWorld))
+                if (gSystemVersion < kMacOSXSystemVersion && mBarHidden
+                    && SWIsWindowInForeground(gSpriteWorld))
                     KeepMenuBarHidden((GrafPtr)gSpriteWorld->windowFrameP->framePort);
             }
             SwitchedIn(&ev);
         } else {
             if (!settings.windowed) {
-#if V111
-                SetSystemUIMode(kUIModeNormal, 0);
-#else
                 ShowTheMenuBar();
-#endif
                 mBarHidden = 0;
             }
             inBackground = 1;
@@ -3745,7 +2956,7 @@ void MyModalDialog(DialogPtr dlg, void *eventProc, short *itemHit,
                     PaintRect(GetWindowPortRect((WindowRef)gWind));
                 } else {
                     mainScreenBackgroundDirty = 1;
-                    MainScreenUpdate(1);
+                    MainScreenUpdate(kUpdateWindow);
                 }
             } else {
                 RedrawStatus(0);
@@ -3805,10 +3016,10 @@ void MyModalDialog(DialogPtr dlg, void *eventProc, short *itemHit,
         }
         if (commDialog != NULL && window == GetDialogWindow(commDialog)) {
             SetPort((GrafPtr)GetDialogPort(commDialog));
-            if (commDialogMode == 1) {
+            if (commDialogMode == kCommModePlanet) {
                 PlanetCommDialogUpdate();
             } else if (commShip != NULL) {
-                if (commDialogMode == 2)
+                if (commDialogMode == kCommModeEscort)
                     EscortDialogUpdate();
                 else
                     CommDialogUpdate();
@@ -3830,7 +3041,7 @@ void MyModalDialog(DialogPtr dlg, void *eventProc, short *itemHit,
             SetPort((GrafPtr)GetDialogPort(captureDialog));
             CapturedAssignmentDialogUpdate();
         }
-        if (newsDialog != NULL && window == GetDialogWindow(newsDialog)) {
+        if (newsDialog != NULL && window == GetDialogWindow(newsDialog)) { /* a second time */
             SetPort((GrafPtr)GetDialogPort(newsDialog));
             NewsDialogUpdate();
         }
@@ -3856,60 +3067,63 @@ void MyModalDialog(DialogPtr dlg, void *eventProc, short *itemHit,
         *modifiers = GetKeyModifiers();
 }
 #endif
+#endif
 
-#define kShipDescBase 13000    /* desc ID of ship 0's shipyard blurb */
-#define kHireDescBase 14000     /* ...and of its hire-an-escort blurb */
+#define kShipyardDlogID 1004
+#define kShipyardPictID 8501
 
-/* the item grid: four across, five down, out of item 5's box */
-#define kMovieItem    8
+/* the shipyard dialog's items; the grid is kGridItem */
+#define kShipyardMapItem         3
+#define kShipyardPlayerInfoItem  4
+#define kShipyardDescItem        6
+#define kMovieItem               8
+#define kShipyardOfferItem       8      /* a mission offer falls due */
+#define kShipyardPricesItem      9
+#define kShipyardMissionInfoItem 11
 
-
-#define kShipyardPictID 0x2135
-
-/* per-mission state, stride 0x14; buttons.c's MissionState only names +0x00 */
-
-/* DoShipyardDialog (mac _DoShipyardDialog). STATE: MATCH 100%, exe 981 / obj 981, frame 0x32c,
-   byte-identical yes (2026-09-25). `weap' also counts the first scan, the name digits and the
-   default outfits; `itemType' and `digitBuf' are declared last (a compound: neither alone). */
 // FUNCTION: EVNOVA 0x00492f30
 // MAC: _DoShipyardDialog i386 0x0005e679 ppc 0x00066438
 void DoShipyardDialog(void)
 {
-    void *item;
-    short halfHeight;
-    Rect box;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    Rect bounds;
+    char digitBuf[256];
+#endif
     short itemHit;
-    unsigned char msgText[256];
-    int hireCost;
-    unsigned char defaultName[256];
-    short i;
+    Rect box;
     short itemType;
-    short outf;
-    int32_t tradeIn;
+    short halfHeight;
+    Handle item;
+    unsigned char msgText[256];
+    unsigned char defaultName[256];
+#if TARGET_OS_MAC || NOVA_VER > 10006
+    char digitBuf[256];
+#endif
+    short j;
     int32_t cost;
-    short weap;
-    Boolean weapHasSlot;
-    short savedTargetStellar;
+    short i;
+    Boolean keepsWeapon;
+    short savedStellar;
     short n;
-    short savedUnk6A;
+    short savedTargetKind;
     Boolean confirmed;
     Boolean done;
-    char digitBuf[256];
 
+    done = 0;
     SetupPortAvailableShipTypes(dockedPort);
     done = 1;
-    for (weap = 0; weap < kMaxShipTypes; weap++) {
-        if (dockedPortShipTypes[weap] != -1) {
+    for (i = 0; i < kMaxShipTypes; i++) {
+        if (dockedPortShipTypes[i] != -1) {
             done = 0;
             break;
         }
     }
     if (done) {
         strcpy(textShowString, "");
-        if (shipBuyMode == 0)
-            StrcatIndCString(textShowString, kGameStrList, 0xdf);
+        if (shipBuyMode == kModeBuyShip)
+            StrcatIndCString(textShowString, kGameStrList, kStrNoShipsForSale);
         else
-            StrcatIndCString(textShowString, kGameStrList, 0xe0);
+            StrcatIndCString(textShowString, kGameStrList, kStrNoShipsForHire);
         ShowTextDialog(0, 0, 0);
         return;
     }
@@ -3919,21 +3133,21 @@ void DoShipyardDialog(void)
     lastClickItem = -1;
     shipyardScroll = 0;
     canBuy = 0;
-    savedTargetStellar = shipData->targetStellar;
-    savedUnk6A = shipData->navTargetKind;
+    savedStellar = shipData->targetStellar;
+    savedTargetKind = shipData->navTargetKind;
     previewPic = NULL;
     previewPicID = -1;
-    missionsOutside = 5;
+    missionsOutside = kShipyardVenue;
     offeringFromShip = 0;
-    missionOfferTime = ReadTick() + Rand(30) + 30;
+    missionOfferTime = ReadTick() + Rand(kMissionOfferSpread) + kMissionOfferSpread;
     shipyardDialog = NULL;
-    shipyardDialog = GetNewDialog(0x3ec, ShipyardDialogUpdate, ShipyardFilter);
+    shipyardDialog = GetNewDialog(kShipyardDlogID, ShipyardDialogUpdate, ShipyardFilter);
     if (shipyardDialog == NULL)
         return;
     shipyardBackgroundPic = GetPicture(kShipyardPictID);
     CenterWindow(FrontWindow(shipyardDialog), FrontWindow(portDialog));
-    GetDialogItem(shipyardDialog, kGridItem, &itemType, (Handle *)&item, &box);
-    SetupListRects((Point *)&box);
+    GetDialogItemRect(shipyardDialog, kGridItem, &itemType, &item, &box);
+    SetupListRects(&box);
     strncpy(dialogDescTextPtr, "", 3);
     ShowWindowNoFlash(FrontWindow(shipyardDialog));
     SetDialogGWorld(shipyardDialog);
@@ -3942,25 +3156,23 @@ void DoShipyardDialog(void)
     ShipyardDialogUpdate();
     SelectWindow(FrontWindow(shipyardDialog));
     BringToFront(FrontWindow(shipyardDialog));
-    if (shipBuyMode == 0)
-        OfferMissionFromPort(5);
+    if (shipBuyMode == kModeBuyShip)
+        OfferMissionFromPort(kShipyardVenue);
     RedrawDialog(shipyardDialog);
-    GetDialogItem(shipyardDialog, kMovieItem, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(shipyardDialog, kMovieItem, &itemType, &item, &box);
 
     do {
         if (gQuit)
             done = 1;
         MyModalDialog(shipyardDialog, ShipyardFilter, &itemHit, 0);
-        if (itemHit == 1) {
+        if (itemHit == kShipyardBuyItem) {
             if (selShipyardItem != -1) {
                 n = selShipyardItem;
-                if (canBuy != 0) {
-                    if (shipBuyMode == 0) {
-                        extern char *strcpy(char *, const char *);
-
+                if (canBuy) {
+                    if (shipBuyMode == kModeBuyShip) {
                         RedrawDialog(shipyardDialog);
-                        strcpy((char *)msgText, "");
-                        StrcatIndCString((char *)msgText, kGameStrList, 0x78);
+                        strcpy((char *)msgText, (char *)"");
+                        StrcatIndCString((char *)msgText, kGameStrList, kStrNameYourNew);
                         strcat((char *)msgText, " ");
                         strncpy((char *)defaultName, (char *)shipyardLongNames[n], 200);
                         PtoCstr(defaultName);
@@ -3971,95 +3183,100 @@ void DoShipyardDialog(void)
                                shipClass[n].name);
                         PtoCstr(defaultName);
                         strcat((char *)defaultName, " ");
-                        for (weap = 0; weap <= 2; weap++) {
+                        for (i = 0; i <= 2; i++) {
                             NumToString(Rand(9) + 1, (unsigned char *)digitBuf);
                             PtoCstr((unsigned char *)digitBuf);
                             strcat((char *)defaultName, digitBuf);
                         }
                         CtoPstr((char *)defaultName);
                         confirmed = EVTextInputDialog(msgText,
-                                                      defaultName, 0x40);
-#ifdef MACBUILD
-                        RefreshSAT();
-#endif
+                                                      defaultName, 64);
+                        RefreshBehindDialog();
                         SetDialogGWorld(shipyardDialog);
                         RedrawDialog(shipyardDialog);
-                        if (confirmed != 0) {
+                        if (confirmed) {
                             didBuyShip = 1;
-                            tradeIn = ApplyPriceAndTechnologyFlux(
-                                PlayerShipTradeInPrice(), priceFluxMult[0],
+                            cost = ApplyPriceAndTechnologyFlux(
+                                PlayerShipTradeInPrice(), priceFluxMult[kOutfitPrices],
                                 shipClass[shipData->type].techLevel,
                                 stellarData[shipData->targetStellar].techLevel);
-                            tradeIn = ApplyPriceAndTechnologyFlux(
-                                tradeIn, priceFluxMult[1],
+                            cost = ApplyPriceAndTechnologyFlux(
+                                cost, priceFluxMult[kShipPrices],
                                 shipClass[shipData->type].techLevel,
                                 stellarData[shipData->targetStellar].techLevel);
-                            shipData->credits += tradeIn;
+                            shipData->credits += cost;
                             crashlog_mission_bit_set(
                                 "retiring ship", (char *)shipClass[shipData->type].name,
-                                1, shipData->type + 128,
+                                1, shipData->type + kFirstResourceID,
                                 shipClass[shipData->type].onRetire);
                             EvalMissionBitSetString(shipClass[shipData->type].onRetire);
                             shipData->type = n;
                             cost = ApplyPriceAndTechnologyFlux(
-                                shipClass[n].cost, priceFluxMult[1],
+                                shipClass[n].cost, priceFluxMult[kShipPrices],
                                 shipClass[n].techLevel,
                                 stellarData[shipData->targetStellar].techLevel);
                             shipData->credits -= cost;
                             pstrcpy(shipName, textInputString);
                             CullNameString(shipName);
-                            for (weap = 1; weap < kMaxShips; weap++) {
-                                if (shipData[weap].active != 0 &&
-                                    shipData[weap].parentShip == 0 &&
-                                    shipData[weap].aiType == kShipTypeFighter)
-                                    shipData[weap].active = 0;
+                            for (i = 1; i < kMaxShips; i++) {
+                                if (shipData[i].active != 0 &&
+                                    shipData[i].parentShip == 0 &&
+                                    shipData[i].aiType == kAITypeFighter) {
+#if NOVA_VER <= 10001
+                                    shipData[i].aiType = kAITypeEscort;
+                                    shipData[i].hired = 1;
+#else
+                                    shipData[i].active = 0;
+#endif
+                                }
                             }
-                            for (weap = 0; weap < kMaxWeapTypes; weap++) {
-                                weapHasSlot = 0;
-                                for (outf = 0; outf < kMaxOutfits; outf++) {
-                                    if (outfitSystem[outf].modType[0] == kOutfModWeapon &&
-                                        outfitSystem[outf].modVal[0] == weap &&
-                                        outfitSystem[outf].persistent != 0) {
-                                        weapHasSlot = 1;
+                            for (i = 0; i < kMaxWeapTypes; i++) {
+                                keepsWeapon = 0;
+                                for (j = 0; j < kMaxOutfits; j++) {
+                                    if (outfitSystem[j].modType[0] == kOutfModWeapon &&
+                                        outfitSystem[j].modVal[0] == i &&
+                                        outfitSystem[j].persistent != 0) {
+                                        keepsWeapon = 1;
                                         break;
                                     }
                                 }
-                                if (!weapHasSlot) {
-                                    shipData->weap[weap].count = 0;
-                                    shipData->weap[weap].ammo = 0;
+                                if (!keepsWeapon) {
+                                    shipData->weap[i].count = 0;
+                                    shipData->weap[i].ammo = 0;
                                 }
                             }
-                            for (weap = 0; weap < kMaxOutfits; weap++) {
-                                if (outfitSystem[weap].persistent == 0)
-                                    shipSystems[weap] = 0;
+                            for (i = 0; i < kMaxOutfits; i++) {
+                                if (outfitSystem[i].persistent == 0)
+                                    shipSystems[i] = 0;
                             }
-                            for (outf = 0; outf < kDefaultOutfitSlots; outf++) {
-                                if (shipClass[shipData->type].defOutfCount[outf] > 0)
-                                    shipSystems[shipClass[shipData->type].defOutfID[outf]] +=
-                                        shipClass[shipData->type].defOutfCount[outf];
+                            for (j = 0; j < kDefaultOutfitSlots; j++) {
+                                if (shipClass[shipData->type].defOutfCount[j] > 0)
+                                    shipSystems[shipClass[shipData->type].defOutfID[j]] +=
+                                        shipClass[shipData->type].defOutfCount[j];
                             }
                             SystemInfoToShipStats();
-                            for (weap = 0; weap < kMaxWeapTypes; weap++) {
-                                if (shipClass[shipData->type].weapCount[weap] >
-                                    shipData->weap[weap].count)
-                                    shipData->weap[weap].count =
-                                        shipClass[shipData->type].weapCount[weap];
-                                if (shipClass[shipData->type].weapAmmo[weap] > 0) {
-                                    if (weaponStats[weap].ammoType >= 0 && weaponStats[weap].ammoType < kMaxWeapTypes
-                                        && weaponStats[weap].guidance != kGuidanceBay)
-                                        i = weaponStats[weap].ammoType;
+                            for (i = 0; i < kMaxWeapTypes; i++) {
+                                if (shipClass[shipData->type].weapCount[i] >
+                                    shipData->weap[i].count)
+                                    shipData->weap[i].count =
+                                        shipClass[shipData->type].weapCount[i];
+                                if (shipClass[shipData->type].weapAmmo[i] > 0) {
+                                    if (weaponStats[i].ammoType >= 0
+                                        && weaponStats[i].ammoType < kMaxWeapTypes
+                                        && weaponStats[i].guidance != kGuidanceBay)
+                                        j = weaponStats[i].ammoType;
                                     else
-                                        i = weap;
-                                    if (shipClass[shipData->type].weapAmmo[weap] >
-                                        shipData->weap[i].ammo)
-                                        shipData->weap[i].ammo =
-                                            shipClass[shipData->type].weapAmmo[weap];
+                                        j = i;
+                                    if (shipClass[shipData->type].weapAmmo[i] >
+                                        shipData->weap[j].ammo)
+                                        shipData->weap[j].ammo =
+                                            shipClass[shipData->type].weapAmmo[i];
                                 }
                             }
                             DestroyPartialFleetCargo(0);
                             crashlog_mission_bit_set(
                                 "purchasing ship", (char *)shipClass[shipData->type].name,
-                                1, shipData->type + 128,
+                                1, shipData->type + kFirstResourceID,
                                 shipClass[shipData->type].onPurchase);
                             EvalMissionBitSetString(shipClass[shipData->type].onPurchase);
                             shipData->targetShip = -1;
@@ -4076,46 +3293,49 @@ void DoShipyardDialog(void)
                             shipData->pos.x = dockedPort->pos.h;
                             shipData->pos.y = dockedPort->pos.v;
                             statusRedraw[kRedrawCargo] = 1;
+#if NOVA_VER > 10000
                             LoadIntfResource();
+#endif
                             DrawStatus();
                             SetDialogGWorld(shipyardDialog);
                             done = 1;
                         }
+                        /* BUG: rolled also when the naming dialog was cancelled: the ship may leave the yard */
                         shipClass[selShipyardItem].dailySaleRoll = Rand(100) + 1;
                         SetDialogGWorld(shipyardDialog);
                         RedrawDialog(shipyardDialog);
                     } else {
-                        hireCost = ApplyPriceAndTechnologyFlux(shipClass[selShipyardItem].cost,
-                                                   priceFluxMult[1],
+                        cost = ApplyPriceAndTechnologyFlux(shipClass[selShipyardItem].cost,
+                                                   priceFluxMult[kShipPrices],
                                                    shipClass[selShipyardItem].techLevel,
                                                    stellarData[shipData->targetStellar].techLevel);
-                        shipData->credits -= hireCost * 0.1;
+                        shipData->credits -= cost * 0.1;
                         statusRedraw[kRedrawCargo] = 1;
                         SpawnEscort(selShipyardItem, shipData->targetStellar);
                         shipClass[selShipyardItem].dailyHireRoll = Rand(100) + 1;
                         done = 1;
                     }
                 } else {
-                    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                    PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                 }
             } else {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
             }
         }
-        if (itemHit == 3) {
-            savedTargetStellar = shipData->targetStellar;
-            savedUnk6A = shipData->navTargetKind;
+        if (itemHit == kShipyardMapItem) {
+            savedStellar = shipData->targetStellar;
+            savedTargetKind = shipData->navTargetKind;
             hypergateMapMode = 0;
             DoSystemMap();
-            shipData->targetStellar = savedTargetStellar;
-            shipData->navTargetKind = savedUnk6A;
+            shipData->targetStellar = savedStellar;
+            shipData->navTargetKind = savedTargetKind;
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
             UpdateAllPortDialogs();
             SetDialogGWorld(shipyardDialog);
             RedrawDialog(shipyardDialog);
         }
-        if (itemHit == 4) {
+        if (itemHit == kShipyardPlayerInfoItem) {
             DoPlayerInfoDialog();
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
@@ -4123,10 +3343,10 @@ void DoShipyardDialog(void)
             SetDialogGWorld(shipyardDialog);
             RedrawDialog(shipyardDialog);
         }
-        if (itemHit == 8 && shipBuyMode == 0) {
-            if (OfferMissionFromPort(5) != 0) {
+        if (itemHit == kShipyardOfferItem && shipBuyMode == kModeBuyShip) {
+            if (OfferMissionFromPort(kShipyardVenue)) {
                 SetDialogGWorld(portDialog);
-#ifdef MACBUILD
+#if TARGET_OS_MAC || NOVA_VER <= 10006
                 UpdateAllPortDialogs(portDialog);
                 SetDialogGWorld(shipyardDialog);
                 ShipyardDialogUpdate(shipyardDialog);
@@ -4137,13 +3357,8 @@ void DoShipyardDialog(void)
 #endif
             }
         }
-        if (itemHit == 0xb) {
-            n = 0;
-            for (weap = 0; weap < kMaxActiveMissions; weap++) {
-                if (currentMissionObjectives[weap].active != 0 &&
-                    (currentMissionObjectives[weap].flags & kMissionHidden) == 0)
-                    n++;
-            }
+        if (itemHit == kShipyardMissionInfoItem) {
+            CountListedMissions(n, i);
             if (n > 0) {
                 DoMissionInfoDialog();
                 SetDialogGWorld(portDialog);
@@ -4153,23 +3368,23 @@ void DoShipyardDialog(void)
                 RedrawDialog(shipyardDialog);
             }
         }
-        if (itemHit == 10 && selShipyardItem != -1) {
+        if (itemHit == kShipyardShipInfoItem && selShipyardItem != -1) {
             ShipyardDialogUpdate();
             DoShipyardDescription(selShipyardItem);
             SetDialogGWorld(shipyardDialog);
             RedrawDialog(shipyardDialog);
         }
-        if (itemHit == 0xc && shipyardScroll >= kGridCols) {
+        if (itemHit == kShipyardScrollUpItem && shipyardScroll >= kGridCols) {
             shipyardScroll -= kGridCols;
             selShipyardItem = selShipListItem = -1;
             strncpy(dialogDescTextPtr, "", 3);
             EndLoopingMovie();
             RedrawDialog(shipyardDialog);
         }
-        if (itemHit == 0xd) {
+        if (itemHit == kShipyardScrollDownItem) {
             n = 0;
-            for (weap = 0; weap < kMaxShipTypes; weap++) {
-                if (dockedPortShipTypes[weap] != -1)
+            for (i = 0; i < kMaxShipTypes; i++) {
+                if (dockedPortShipTypes[i] != -1)
                     n++;
             }
             if (shipyardScroll < n - kGridCells) {
@@ -4180,15 +3395,19 @@ void DoShipyardDialog(void)
                 RedrawDialog(shipyardDialog);
             }
         }
-        if (itemHit == 7)
+        if (itemHit == kShipyardDoneItem)
             done = 1;
-    } while (done == 0);
+    } while (!done);
 
-    if (shipBuyMode != 0) {
-        n = -((GetDialogPortRect(shipyardDialog)->right -
-                       GetDialogPortRect(shipyardDialog)->left) / 2);
-        halfHeight = -((GetDialogPortRect(shipyardDialog)->bottom -
-                        GetDialogPortRect(shipyardDialog)->top) / 2);
+    if (shipBuyMode != kModeBuyShip) {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        GetDialogPortRect(shipyardDialog, &bounds);
+        n = (bounds.right - bounds.left) / -2;
+        halfHeight = (bounds.bottom - bounds.top) / -2;
+#else
+        n = (GetDialogPortRect(shipyardDialog)->right - GetDialogPortRect(shipyardDialog)->left) / -2;
+        halfHeight = (GetDialogPortRect(shipyardDialog)->bottom - GetDialogPortRect(shipyardDialog)->top) / -2;
+#endif
     }
     EndLoopingMovie();
     DisposeDialogNoFlash(shipyardDialog);
@@ -4199,13 +3418,13 @@ void DoShipyardDialog(void)
         shipyardBackgroundPic = NULL;
     }
     if (previewPic != NULL) {
-#ifdef MACBUILD
+#if TARGET_OS_MAC && NOVA_VER > 10000
         HUnlock((Handle)previewPic);
 #endif
         QDReleaseResource(previewPic);
         previewPic = NULL;
     }
-    if (shipBuyMode != 0) {
+    if (shipBuyMode != kModeBuyShip) {
         box.left = box.right = ((GetCWindowPortRect((WindowRef)gWind)->left +
                              GetCWindowPortRect((WindowRef)gWind)->right) / 2);
         box.top = box.bottom = ((GetCWindowPortRect((WindowRef)gWind)->top +
@@ -4223,130 +3442,109 @@ void DoShipyardDialog(void)
     ForeColor(blackColor);
     RedrawStatus(0);
     SWSetPortToWindow(gSpriteWorld);
-#ifdef MACBUILD
-    RefreshSAT();
-#endif
-    shipData->targetStellar = savedTargetStellar;
-    shipData->navTargetKind = savedUnk6A;
+    RefreshBehindDialog();
+    shipData->targetStellar = savedStellar;
+    shipData->navTargetKind = savedTargetKind;
     statusRedraw[kRedrawNav] = 1;
+#if NOVA_VER > 10000
     ResetMissionOfferVenue();
+#endif
 }
 
-#ifdef MACBUILD
-#define InvalDialogItem(dlg, n)     (GetDialogItem(dlg, n, &itemType, &item, &movieBox), InvalWindowRect(GetDialogWindow(dlg), &movieBox))
-#endif
-/* ShipyardFilter (mac _ShipyardFilter). STATE: MATCH 587/587 (2026-09-24).
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00493fc0
 // MAC: _ShipyardFilter i386 0x00060449 ppc 0x00068154
-Boolean ShipyardFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean ShipyardFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
+    Rect gridBox;
     Rect box;
-    Rect movieBox;
     short itemType;
     Handle item;
     Point where;
-    EventKey c;
+    FilterKey c;
     short i;
-    short count;
-    int32_t slot;
-    short old;
-    short oldPos;
+    short n;
     short row;
-    short button;
-    int32_t cell;
+    short old;
 
-    if ((absquatulateStr)[0] != 0) {
+    if (absquatulateStr[0] != 0) {
         ev->what = kMouseDown;
-        *itemHit = 7;
+        *itemHit = kShipyardDoneItem;
         return 1;
     }
     LoopingMovieIdle();
     *itemHit = -1;
     CalcShipCanBuy();
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
-#if V111
-        c = (ev->message & kKeyCodeMask) >> 8;
-        if ((int)ev->what == kKeyDown) {
-            if (c == kReturnKeyCode || c == kEnterKeyCode || c == kEscapeKeyCode) {
+    if (ev->what == kKeyDown || ev->what == kAutoKey) {
+        c = FilterKeyOf(ev);
+        if (ev->what == kKeyDown) {
+            if (IsDoneKey(c)) {
                 ev->what = kMouseDown;
-                *itemHit = 7;
+                *itemHit = kShipyardDoneItem;
                 return 1;
             }
-            if ((c == kBKeyCode && shipBuyMode == 0) || (c == kHKeyCode && shipBuyMode == 1)) {
+#if NOVA_VER > 10001 && NOVA_VER <= 10010
+            c = tolower(c);
+#endif
+#if NOVA_VER <= 10004
+            if (c == kBKey) {
+#else
+            if ((c == kBKey && shipBuyMode == kModeBuyShip) || (c == kHKey && shipBuyMode == kModeHireShip)) {
+#endif
                 ev->what = kMouseDown;
-                *itemHit = 1;
+                *itemHit = kShipyardBuyItem;
                 return 1;
             }
+#if NOVA_VER > 10010
             if (c == kSpaceKeyCode) {
                 ev->what = kMouseDown;
-                *itemHit = 10;
+                *itemHit = kShipyardShipInfoItem;
                 return 1;
             }
-        }
-#else
-        c = EventCharOf(ev);
-        if ((int)ev->what == kKeyDown) {
-            if (IsReturnChar(c) || c == kEscapeChar) {
-                ev->what = kMouseDown;
-                *itemHit = 7;
-                return 1;
-            }
-            c = tolower(c);
-            if ((c == 'b' && shipBuyMode == 0) || (c == 'h' && shipBuyMode == 1)) {
-                ev->what = kMouseDown;
-                *itemHit = 1;
-                return 1;
-            }
+#endif
 #ifdef CEFIX /* F19.01 */
             if (c == ' ') {
                 ev->what = kMouseDown;
-                *itemHit = 10;
+                *itemHit = kShipyardShipInfoItem;
                 return 1;
             }
 #endif
         }
-#endif
-#ifdef MAC1010 /* 1.0.10 spelling */
-        if ((c >= kGridLeftKey && c <= kGridDownKey) || c == kGridPageUpKey || c == kGridPageDownKey) {
-#else
-        if (c == kGridLeftKey || c == kGridRightKey || c == kGridUpKey ||
-            c == kGridDownKey || c == kGridPageUpKey || c == kGridPageDownKey) {
-#endif
+        if (IsArrowKey(c) || c == kPageUpKey || c == kPageDownKey) {
             old = selShipyardItem;
             if (selShipListItem != -1) {
-                count = 0;
-                for (i = 0; i < 512; i++) { /* BUG: not kMaxShipTypes: with over 512 ships for sale the keys stop scrolling early */
+                n = 0;
+                /* BUG: not kMaxShipTypes: with over 512 ships for sale the keys stop scrolling early */
+                for (i = 0; i < 512; i++) {
                     if (dockedPortShipTypes[i] != -1)
-                        count++;
+                        n++;
                 }
-                if (c == kGridRightKey) {
+                if (c == kRightArrowKey) {
                     if (selShipListItem < kGridCells - 1) {
                         if (dockedPortShipTypes[shipyardScroll + selShipListItem
                                                 + 1] != -1)
                             selShipListItem++;
-                    } else if (shipyardScroll < count - kGridCells) {
+                    } else if (shipyardScroll < n - kGridCells) {
                         shipyardScroll += kGridCols;
                         selShipListItem -= kGridCols - 1;
                     }
-                } else if (c == kGridLeftKey) {
+                } else if (c == kLeftArrowKey) {
                     if (selShipListItem > 0) {
                         selShipListItem--;
                     } else if (shipyardScroll > 0) {
                         shipyardScroll -= kGridCols;
                         selShipListItem += kGridCols - 1;
                     }
-                } else if (c == kGridUpKey || c == kGridPageUpKey) {
+                } else if (c == kUpArrowKey || c == kPageUpKey) {
                     if (selShipListItem >= kGridCols)
                         selShipListItem -= kGridCols;
                     else if (shipyardScroll > 0)
                         shipyardScroll -= kGridCols;
-                } else if (c == kGridDownKey || c == kGridPageDownKey) {
+                } else if (c == kDownArrowKey || c == kPageDownKey) {
                     if (selShipListItem < kGridCells - kGridCols) {
                         if (dockedPortShipTypes[shipyardScroll + selShipListItem
                                                 + kGridCols] != -1)
                             selShipListItem += kGridCols;
-                    } else if (shipyardScroll < count - kGridCells) {
+                    } else if (shipyardScroll < n - kGridCells) {
                         shipyardScroll += kGridCols;
                     }
                 }
@@ -4356,8 +3554,8 @@ Boolean ShipyardFilter(int32_t unused, EventRecord *ev, short *itemHit)
                     selShipyardItem = dockedPortShipTypes[shipyardScroll + selShipListItem];
                 }
             } else {
-                if (c == kGridRightKey || c == kGridDownKey ||
-                    c == kGridPageDownKey)
+                if (c == kRightArrowKey || c == kDownArrowKey ||
+                    c == kPageDownKey)
                     selShipListItem = 0;
                 else
                     selShipListItem = kGridCells - 1;
@@ -4369,22 +3567,32 @@ Boolean ShipyardFilter(int32_t unused, EventRecord *ev, short *itemHit)
             }
             if (selShipyardItem != old) {
                 if (selShipyardItem != -1) {
-                    if (shipBuyMode != 0)
-                        LoadDescription(dialogDescTextPtr,
-                                        (selShipyardItem + kHireDescBase));
+                    if (shipBuyMode != kModeBuyShip)
+                        LoadDescription(dialogDescTextPtr, selShipyardItem + kHireDescBase);
                     else
-                        LoadDescription(dialogDescTextPtr,
-                                        (selShipyardItem + kShipDescBase));
+                        LoadDescription(dialogDescTextPtr, selShipyardItem + kShipDescBase);
                     RedrawDialog(shipyardDialog);
                     CalcShipCanBuy();
                     EndLoopingMovie();
+#if NOVA_VER <= 10009
+                    if (shipMovieFilenames[selShipyardItem][0] != 0) {
+#else
                     if (selShipyardItem != -1 &&
                         shipMovieFilenames[selShipyardItem][0] != 0) {
-                        GetDialogItem(shipyardDialog, kMovieItem, &itemType,
-                                      &item, &movieBox);
+#endif
+                        GetDialogItemRect(shipyardDialog, kMovieItem, &itemType,
+                                      &item, &box);
                         StartLoopingMovie(shipMovieFilenames[selShipyardItem],
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                                          shipyardDialog,
+#else
+#ifdef CEFIX /* F33.01 */
+                                          shipyardDialog,
+#else
                                           FrontWindow(shipyardDialog),
-                                          &movieBox);
+#endif
+#endif
+                                          &box);
                     }
                 } else {
                     canBuy = 0;
@@ -4392,81 +3600,89 @@ Boolean ShipyardFilter(int32_t unused, EventRecord *ev, short *itemHit)
             }
         }
     }
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
+    if (ev->what == kKeyDown || ev->what == kAutoKey) {
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map) && mapDialog == NULL) {
-            *itemHit = 3;
+            *itemHit = kShipyardMapItem;
             return 1;
         }
         if (QuickKeyCheck(keyPrefs.playerInfo) && infoDialog == NULL) {
-            *itemHit = 4;
+            *itemHit = kShipyardPlayerInfoItem;
             return 1;
         }
         if (QuickKeyCheck(keyPrefs.missions) && missionInfoDialog == NULL) {
-            *itemHit = 11;
+            *itemHit = kShipyardMissionInfoItem;
             return 1;
         }
-#if V111
-        return 0;
-#else
-        c = tolower(EventCharOf(ev));
-        return 0;
+#if NOVA_VER <= 10010
+        c = EventCharOf(ev); /* c is unused */
+        c = tolower(c);
 #endif
+        return 0;
     }
-    if ((int)ev->what == kMouseDown) {
-        where = ev->where;
-#ifdef MACBUILD
+    if (ev->what == kMouseDown) {
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
-        GetDialogItem(shipyardDialog, kGridItem, &itemType, &item, &box);
-        if (PtInRectPoint(where, &box)) {
+        GetDialogItemRect(shipyardDialog, kGridItem, &itemType, &item, &gridBox);
+        if (PtInRectPoint(where, &gridBox)) {
 #ifdef CEFIX /* F13.02 */
-            count = CE_GridDivide(where.h - box.left, ceGridCellWidth);
-            row = CE_GridDivide(where.v - box.top, ceGridCellHeight);
+            n = CE_GridDivide(where.h - gridBox.left, ceGridCellWidth);
+            row = CE_GridDivide(where.v - gridBox.top, ceGridCellHeight);
 #else
-            count = (where.h - box.left) / kGridCellWide;
-            row = (where.v - box.top) / kGridCellHigh;
+            /* BUG: the squares lie 83 by 54 apart: near an edge the click takes the one before */
+            n = (where.h - gridBox.left) / kGridCellWide;
+            row = (where.v - gridBox.top) / kGridCellHigh;
 #endif
-            if (count >= 0 && count <= kGridCols - 1 && row >= 0 &&
+            if (n >= 0 && n <= kGridCols - 1 && row >= 0 &&
                 row <= kGridCells / kGridCols - 1) {
-                oldPos = selShipListItem;
-                selShipListItem = row * kGridCols + count;
+                old = selShipListItem;
+                selShipListItem = row * kGridCols + n;
                 if (dockedPortShipTypes[selShipListItem + shipyardScroll] == -1) {
                     selShipyardItem = selShipListItem = -1;
                 } else {
                     selShipyardItem =
                         dockedPortShipTypes[selShipListItem + shipyardScroll];
                 }
-                if (selShipListItem != oldPos) {
-                    InvalDialogItem(shipyardDialog, 1);
-                    InvalDialogItem(shipyardDialog, 5);
-                    InvalDialogItem(shipyardDialog, 6);
-                    InvalDialogItem(shipyardDialog, 8);
-                    InvalDialogItem(shipyardDialog, 9);
-                    InvalDialogItem(shipyardDialog, 10);
+                if (selShipListItem != old) {
+                    InvalDialogItem(shipyardDialog, kShipyardBuyItem);
+                    InvalDialogItem(shipyardDialog, kGridItem);
+                    InvalDialogItem(shipyardDialog, kShipyardDescItem);
+                    InvalDialogItem(shipyardDialog, kMovieItem);
+                    InvalDialogItem(shipyardDialog, kShipyardPricesItem);
+                    InvalDialogItem(shipyardDialog, kShipyardShipInfoItem);
                     if (selShipListItem != -1) {
-                        if (shipBuyMode != 0)
-                            LoadDescription(dialogDescTextPtr,
-                                            (selShipyardItem + kHireDescBase));
+                        if (shipBuyMode != kModeBuyShip)
+                            LoadDescription(dialogDescTextPtr, selShipyardItem + kHireDescBase);
                         else
-                            LoadDescription(dialogDescTextPtr,
-                                            (selShipyardItem + kShipDescBase));
+                            LoadDescription(dialogDescTextPtr, selShipyardItem + kShipDescBase);
                     } else {
                         strncpy(dialogDescTextPtr, "", 3);
                     }
                     CalcShipCanBuy();
                     EndLoopingMovie();
+#if NOVA_VER <= 10009 /* BUG: an empty square reads shipMovieFilenames[-1] */
+                    if (shipMovieFilenames[selShipyardItem][0] != 0) {
+#else
                     if (selShipyardItem != -1 &&
                         shipMovieFilenames[selShipyardItem][0] != 0) {
-                        GetDialogItem(shipyardDialog, kMovieItem, &itemType,
-                                      &item, &movieBox);
+#endif
+                        GetDialogItemRect(shipyardDialog, kMovieItem, &itemType,
+                                      &item, &box);
                         StartLoopingMovie(shipMovieFilenames[selShipyardItem],
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                                          shipyardDialog,
+#else
+#ifdef CEFIX /* F33.02 */
+                                          shipyardDialog,
+#else
                                           FrontWindow(shipyardDialog),
-                                          &movieBox);
+#endif
+#endif
+                                          &box);
                     }
                 }
                 if (selShipListItem == lastClickItem && selShipListItem != -1 &&
-                    ev->when - lastClickTime <= 15) {
+                    ev->when - lastClickTime <= kDoubleClickTicks) {
                     ShipyardDialogUpdate();
                     DoShipyardDescription(selShipyardItem);
                     SetDialogGWorld(shipyardDialog);
@@ -4477,173 +3693,193 @@ Boolean ShipyardFilter(int32_t unused, EventRecord *ev, short *itemHit)
             }
         }
         ShipyardDialogUpdate();
-        button = TrackShipyardButtons(where);
-        if (button == 0) {
-            *itemHit = 7;
+        n = TrackShipyardButtons(where);
+        if (n == 0) {
+            *itemHit = kShipyardDoneItem;
             return 1;
         }
-        if (button == 1) {
-            *itemHit = 1;
+        if (n == 1) {
+            *itemHit = kShipyardBuyItem;
             return 1;
         }
-        if (button == 2) {
-            *itemHit = 10;
+        if (n == 2) {
+            *itemHit = kShipyardShipInfoItem;
             return 1;
         }
-        if (button == 3) {
-            *itemHit = 12;
+        if (n == 3) {
+            *itemHit = kShipyardScrollUpItem;
             return 1;
         }
-        if (button == 4) {
-            *itemHit = 13;
+        if (n == 4) {
+            *itemHit = kShipyardScrollDownItem;
             return 1;
         }
         *itemHit = -1;
         return 1;
     }
-    if (shipBuyMode == 0) {
+    if (shipBuyMode == kModeBuyShip) {
+#ifdef CEFIX /* F33.06 */
+        /* no mission offer while a movie plays: each one redraws the dialog */
+        if ((loopingMovie != NULL ? 0 : ReadTick()) >= missionOfferTime) {
+#else
         if (ReadTick() >= missionOfferTime) {
-            *itemHit = 8;
-            missionOfferTime = ReadTick() + Rand(30) + 30;
+#endif
+            *itemHit = kShipyardOfferItem;
+            missionOfferTime = ReadTick() + Rand(kMissionOfferSpread) + kMissionOfferSpread;
             return 1;
         }
     }
-    if ((int)ev->what == kUpdateEvt) {
-#ifdef MACBUILD
+    if (ev->what == kUpdateEvt) {
         BeginUpdate(GetDialogWindow(shipyardDialog));
-#endif
         ShipyardDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(shipyardDialog));
-#endif
         return 0;
     }
     return 0;
 }
-#ifdef MACBUILD
-#undef InvalDialogItem
+
+#if NOVA_VER <= 10000
+#define ShipyardPictID(shipType) (shipClass[shipType].spriteIndex + kShipyardPictBase)
+#else
+#define ShipyardPictID(shipType) (shipClass[shipType].shipyardPictID)
 #endif
 
-/* ShipyardDialogUpdate (mac _ShipyardDialogUpdate). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004948b0
 // MAC: _ShipyardDialogUpdate i386 0x00058a10 ppc 0x00060d04
 void ShipyardDialogUpdate(void)
 {
-    int c;
+    int32_t net;
     short i;
-    Handle item;
-    short itemType;
     unsigned char line1[256];
+    short itemType;
+    Handle item;
+    Rect bounds;
     Rect box;
     unsigned char line2[256];
     short drawn;
-    short skipped;
+    short loaded;
     int32_t price;
     int32_t tradeIn;
-    int32_t net;
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(shipyardDialog));
-    if (shipyardBackgroundPic != NULL)
-        DrawPicHandle(shipyardBackgroundPic, GetDialogPortRect(shipyardDialog));
-    skipped = 0;
-    GetDialogItem(shipyardDialog, kGridItem, &itemType, &item, &box);
-    box.right += 1;
-    box.bottom += 1;
+    PaintDialogBackground(shipyardDialog, shipyardBackgroundPic, &bounds);
+    loaded = 0;
+    GetDialogItemRect(shipyardDialog, kGridItem, &itemType, &item, &box);
+    box.right++;
+    box.bottom++;
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipyardDialog)))) {
         TextFont(smallTextFont);
         TextSize(smallTextSize);
         ForeColor(blackColor);
         drawn = 0;
         for (i = shipyardScroll; i < kMaxShipTypes; i++) {
-                if (RectInRgn(&listScreenRect[i - shipyardScroll],
-                              GetWindowVisRgn(FrontWindow(shipyardDialog))) &&
-                    drawn < kGridCells && (i >= 0 &&
-                    dockedPortShipTypes[i] != -1)) {
-                    if (skipped < 3) {
-                        if (i - shipyardScroll >= 0 &&
-                            i - shipyardScroll < kGridCells) {
-                            if (!RetrieveMenuIcon(
-                                    shipClass[dockedPortShipTypes[i]].shipyardPictID,
-                                    MenuIconPort(&loadPort), &listPicScreenRect[i - shipyardScroll]))
-                                skipped++;
-                        } else {
-                            skipped++;
-                        }
+            if (RectInRgn(&listScreenRect[i - shipyardScroll],
+                          GetWindowVisRgn(FrontWindow(shipyardDialog))) &&
+#if NOVA_VER <= 10000
+                drawn < kGridCells && dockedPortShipTypes[i] != -1) {
+#else
+                drawn < kGridCells && (i >= 0 &&
+                dockedPortShipTypes[i] != -1)) {
+#endif
+                if (loaded < kMaxIconLoads) {
+#if NOVA_VER <= 10000
+                    if (!RetrieveMenuIcon(
+                            ShipyardPictID(dockedPortShipTypes[i]),
+                            MenuIconPort(&loadPort), &listPicScreenRect[i - shipyardScroll]))
+                        loaded++;
+#else
+                    if (i - shipyardScroll >= 0 &&
+                        i - shipyardScroll < kGridCells) {
+                        if (!RetrieveMenuIcon(
+                                ShipyardPictID(dockedPortShipTypes[i]),
+                                MenuIconPort(&loadPort), &listPicScreenRect[i - shipyardScroll]))
+                            loaded++;
                     } else {
-                        InvalDialogRect(shipyardDialog, &box);
-                        break;
+                        loaded++;
                     }
-                    if (cheatsActive) {
-                        NumToString(dockedPortShipTypes[i] + kFirstResourceID,
-                                    line1);
-                        ForeColor(whiteColor);
-                        MoveTo(((listScreenRect[i - shipyardScroll].left
-                                        + listScreenRect[i - shipyardScroll].right
-                                        - StringWidth(line1)) / 2),
-                               (listScreenRect[i - shipyardScroll].top + 24));
-                        DrawString(line1);
-                        ForeColor(blackColor);
-                    }
-                    if (SplitTwoLineString(shipyardShortNames[dockedPortShipTypes[i]],
-                                           line1, line2)) {
-                        c = line1[1];
-                        if (isalpha(HeldChar(c, line1[1])) || isdigit(HeldChar(c, line1[1])))
-                            ForeColor(whiteColor);
-                        else
-                            RGBForeColor(&rgbLessDarkGrey);
-#ifdef CEFIX /* F12.56 */
-                        CE_SetPen((listScreenRect[i - shipyardScroll].left
-                                       + listScreenRect[i - shipyardScroll].right) / 2
-                                      - StringWidth(line1) / 2,
-                                  listScreenRect[i - shipyardScroll].bottom - CE_Scale(14));
-#else
-                        MoveTo(((listScreenRect[i - shipyardScroll].left
-                                        + listScreenRect[i - shipyardScroll].right) / 2
-                                       - StringWidth(line1) / 2),
-                               (listScreenRect[i - shipyardScroll].bottom - 14));
 #endif
-                        DrawString(line1);
-                        c = line2[1];
-                        if (isalpha(HeldChar(c, line2[1])) || isdigit(HeldChar(c, line2[1])))
-                            ForeColor(whiteColor);
-                        else
-                            RGBForeColor(&rgbLessDarkGrey);
-#ifdef CEFIX /* F12.57 */
-                        CE_SetPen((listScreenRect[i - shipyardScroll].left
-                                       + listScreenRect[i - shipyardScroll].right) / 2
-                                      - StringWidth(line2) / 2,
-                                  listScreenRect[i - shipyardScroll].bottom - CE_Scale(3));
-#else
-                        MoveTo(((listScreenRect[i - shipyardScroll].left
-                                        + listScreenRect[i - shipyardScroll].right) / 2
-                                       - StringWidth(line2) / 2),
-                               (listScreenRect[i - shipyardScroll].bottom - 3));
-#endif
-                        DrawString(line2);
-                        ForeColor(blackColor);
-                    } else {
-#ifdef CEFIX /* F12.58 */
-                        CE_SetPen((listScreenRect[i - (int32_t)shipyardScroll].left
-                                       + listScreenRect[i - (int32_t)shipyardScroll].right) / 2
-                                      - StringWidth(line1) / 2,
-                                  listScreenRect[i - (int32_t)shipyardScroll].bottom - CE_Scale(6));
-#else
-                        MoveTo(((listScreenRect[i - (int32_t)shipyardScroll].left
-                                        + listScreenRect[i - (int32_t)shipyardScroll].right) / 2
-                                       - StringWidth(line1) / 2),
-                               (listScreenRect[i - (int32_t)shipyardScroll].bottom - 6));
-#endif
-                        ForeColor(whiteColor);
-                        DrawString(line1);
-                        ForeColor(blackColor);
-                    }
-                    RGBForeColor(&shopGridColor[1]);
-                    FrameRect(&listScreenRect[i - shipyardScroll]);
-                    ForeColor(blackColor);
-                    drawn++;
+                } else {
+                    InvalDialogRect(shipyardDialog, &box);
+                    break;
                 }
+#if NOVA_VER > 10000
+                if (cheatsActive) {
+                    NumToString(dockedPortShipTypes[i] + kFirstResourceID,
+                                line1);
+                    ForeColor(whiteColor);
+                    MoveTo((listScreenRect[i - shipyardScroll].left
+                               + listScreenRect[i - shipyardScroll].right
+                               - StringWidth(line1)) / 2,
+                           listScreenRect[i - shipyardScroll].top + 24);
+                    DrawString(line1);
+                    ForeColor(blackColor);
+                }
+#endif
+                if (SplitTwoLineString(shipyardShortNames[dockedPortShipTypes[i]],
+                                       line1, line2)) {
+                    if (isalpha(line1[1]) || isdigit(line1[1]))
+                        ForeColor(whiteColor);
+                    else
+#if NOVA_VER <= 10000
+                        RGBForeColor(&rgbDarkGrey);
+#else
+                        RGBForeColor(&rgbLessDarkGrey);
+#endif
+#ifdef CEFIX /* F12.56 */
+                    CE_SetPen((listScreenRect[i - shipyardScroll].left
+                                   + listScreenRect[i - shipyardScroll].right) / 2
+                                  - StringWidth(line1) / 2,
+                              listScreenRect[i - shipyardScroll].bottom - CE_Scale(14));
+#else
+                    MoveTo((listScreenRect[i - shipyardScroll].left
+                               + listScreenRect[i - shipyardScroll].right) / 2
+                               - StringWidth(line1) / 2,
+                           listScreenRect[i - shipyardScroll].bottom - 14);
+#endif
+                    DrawString(line1);
+                    if (isalpha(line2[1]) || isdigit(line2[1]))
+                        ForeColor(whiteColor);
+                    else
+#if NOVA_VER <= 10000
+                        RGBForeColor(&rgbDarkGrey);
+#else
+                        RGBForeColor(&rgbLessDarkGrey);
+#endif
+#ifdef CEFIX /* F12.57 */
+                    CE_SetPen((listScreenRect[i - shipyardScroll].left
+                                   + listScreenRect[i - shipyardScroll].right) / 2
+                                  - StringWidth(line2) / 2,
+                              listScreenRect[i - shipyardScroll].bottom - CE_Scale(3));
+#else
+                    MoveTo((listScreenRect[i - shipyardScroll].left
+                               + listScreenRect[i - shipyardScroll].right) / 2
+                               - StringWidth(line2) / 2,
+                           listScreenRect[i - shipyardScroll].bottom - 3);
+#endif
+                    DrawString(line2);
+                    ForeColor(blackColor);
+                } else {
+#ifdef CEFIX /* F12.58 */
+                    CE_SetPen((listScreenRect[i - (int32_t)shipyardScroll].left
+                                   + listScreenRect[i - (int32_t)shipyardScroll].right) / 2
+                                  - StringWidth(line1) / 2,
+                              listScreenRect[i - (int32_t)shipyardScroll].bottom - CE_Scale(6));
+#else
+                    MoveTo((listScreenRect[i - shipyardScroll].left
+                               + listScreenRect[i - shipyardScroll].right) / 2
+                               - StringWidth(line1) / 2,
+                           listScreenRect[i - shipyardScroll].bottom - 6);
+#endif
+                    ForeColor(whiteColor);
+                    DrawString(line1);
+                    ForeColor(blackColor);
+                }
+                RGBForeColor(&shopGridColor[1]);
+                FrameRect(&listScreenRect[i - shipyardScroll]);
+                ForeColor(blackColor);
+                drawn++;
+            }
         }
         if (selShipListItem != -1) {
             RGBForeColor(&shopGridColor[0]);
@@ -4652,32 +3888,38 @@ void ShipyardDialogUpdate(void)
         }
     }
     if (selShipyardItem != -1) {
-        GetDialogItem(shipyardDialog, kMovieItem, &itemType, &item, &box);
+        GetDialogItemRect(shipyardDialog, kMovieItem, &itemType, &item, &box);
         if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipyardDialog)))) {
             if (loopingMovie != NULL) {
+#ifdef CEFIX /* F33.05 */
+                /* a frame before the copy, or the box shows white while the movie loads */
+                shipyardDialog->needsUpdate = 0;
+                MoviesTask(loopingMovie, 0);
+#endif
                 CopyBits(GetPortBitMapForCopyBits(
                              GetDialogPort(shipyardDialog)),
-                         (BitMapPtr)GWorldContainerBits(&loadPort), &box, &box, 0,
+                         GWorldContainerBits(&loadPort), &box, &box, srcCopy,
                          GetWindowVisRgn(FrontWindow(shipyardDialog)));
             } else {
-                if (previewPicID != shipClass[selShipyardItem].shipyardPictID) {
+                if (previewPicID != ShipyardPictID(selShipyardItem)) {
                     if (previewPic != NULL) {
-#ifdef MACBUILD
+#if TARGET_OS_MAC && NOVA_VER > 10000
                         HUnlock((Handle)previewPic);
 #endif
                         QDReleaseResource(previewPic);
                         previewPic = NULL;
                     }
-                    previewPicID = shipClass[selShipyardItem].shipyardPictID;
-#ifdef MACBUILD
+                    previewPicID = ShipyardPictID(selShipyardItem);
+#if NOVA_VER <= 10000
+                    previewPic = GetPicture(previewPicID);
+#else
                     if (previewPicID >= kFirstResourceID) {
                         previewPic = GetPicture(previewPicID);
+#if TARGET_OS_MAC
                         if (previewPic != NULL)
                             HLock((Handle)previewPic);
+#endif
                     }
-#else
-                    if (previewPicID >= kFirstResourceID)
-                        previewPic = GetPicture(previewPicID);
 #endif
                 }
                 if (previewPic != NULL) {
@@ -4687,85 +3929,83 @@ void ShipyardDialogUpdate(void)
                     ForeColor(whiteColor);
                     TextFont(smallTextFont);
                     TextSize(smallTextSize);
-                    GetIndString(line1, kGameStrList, 0xd5);
-                    DrawStringCentered(line1, box.left, box.right,
-                                       ((box.bottom + box.top) / 2 - 6));
-                    GetIndString(line1, kGameStrList, 0xd6);
-                    DrawStringCentered(line1, box.left, box.right,
-                                       ((box.bottom + box.top) / 2 + 6));
+                    GetIndString(line1, kGameStrList, kStrNoPicture);
+                    DrawCenteredText(line1, box.left, box.right, (box.bottom + box.top) / 2 - 6);
+                    GetIndString(line1, kGameStrList, kStrAvailable);
+                    DrawCenteredText(line1, box.left, box.right, (box.bottom + box.top) / 2 + 6);
                     ForeColor(blackColor);
                 }
             }
         }
-        GetDialogItem(shipyardDialog, 9, &itemType, &item, &box);
+        GetDialogItemRect(shipyardDialog, kShipyardPricesItem, &itemType, &item, &box);
         if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipyardDialog)))) {
             TextFont(smallTextFont);
             TextSize(smallTextSize);
-            if (shipBuyMode == 0 && selShipyardItem != shipData->type) {
+            if (shipBuyMode == kModeBuyShip && selShipyardItem != shipData->type) {
                 ForeColor(whiteColor);
-                MoveTo(box.left, (box.top + 12));
-                DrawIndString(kGameStrList, 0xe1);
-                MoveTo((box.left + 0x46), (box.top + 12));
+                MoveTo(box.left, box.top + 12);
+                DrawIndString(kGameStrList, kStrShipPrice);
+                MoveTo(box.left + 70, box.top + 12);
                 price = ApplyPriceAndTechnologyFlux(
-                    shipClass[selShipyardItem].cost, priceFluxMult[1],
+                    shipClass[selShipyardItem].cost, priceFluxMult[kShipPrices],
                     shipClass[selShipyardItem].techLevel,
                     stellarData[shipData->targetStellar].techLevel);
                 DrawCommaNumber(price);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x22);
-                MoveTo(box.left, (box.top + 0x18));
-                DrawIndString(kGameStrList, 0xe2);
-                MoveTo((box.left + 0x46), (box.top + 0x18));
-                net = tradeIn = ApplyPriceAndTechnologyFlux(
-                    PlayerShipTradeInPrice(), priceFluxMult[0],
+                DrawLiteral(" ");
+                DrawIndString(kGameStrList, kStrCr);
+                MoveTo(box.left, box.top + 24);
+                DrawIndString(kGameStrList, kStrTradeIn);
+                MoveTo(box.left + 70, box.top + 24);
+                tradeIn = ApplyPriceAndTechnologyFlux(
+                    PlayerShipTradeInPrice(), priceFluxMult[kOutfitPrices],
                     shipClass[shipData->type].techLevel,
                     stellarData[shipData->targetStellar].techLevel);
                 tradeIn = ApplyPriceAndTechnologyFlux(
-                    net, priceFluxMult[1],
+                    tradeIn, priceFluxMult[kShipPrices],
                     shipClass[shipData->type].techLevel,
                     stellarData[shipData->targetStellar].techLevel);
                 DrawCommaNumber(tradeIn);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x22);
+                DrawLiteral(" ");
+                DrawIndString(kGameStrList, kStrCr);
                 net = price - tradeIn;
                 if (net < 0)
                     net = 0;
-                MoveTo(box.left, (box.top + 0x30));
-                DrawIndString(kGameStrList, 0xe3);
-                MoveTo((box.left + 0x46), (box.top + 0x30));
+                MoveTo(box.left, box.top + 48);
+                DrawIndString(kGameStrList, kStrFinalPrice);
+                MoveTo(box.left + 70, box.top + 48);
                 DrawCommaNumber(net);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x22);
-                MoveTo(box.left, (box.top + 0x48));
-                DrawIndString(kGameStrList, 0xd9);
-                MoveTo((box.left + 0x46), (box.top + 0x48));
+                DrawLiteral(" ");
+                DrawIndString(kGameStrList, kStrCr);
+                MoveTo(box.left, box.top + 72);
+                DrawIndString(kGameStrList, kStrYouHave);
+                MoveTo(box.left + 70, box.top + 72);
                 DrawCommaNumber(shipData->credits);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x22);
+                DrawLiteral(" ");
+                DrawIndString(kGameStrList, kStrCr);
                 ForeColor(blackColor);
-            } else if (shipBuyMode != 0) {
+            } else if (shipBuyMode != kModeBuyShip) {
                 ForeColor(whiteColor);
-                MoveTo(box.left, (box.top + 12));
-                DrawIndString(kGameStrList, 0xe4);
-                MoveTo((box.left + 0x46), (box.top + 12));
-                tradeIn = ApplyPriceAndTechnologyFlux(
-                    shipClass[selShipyardItem].cost, priceFluxMult[1],
+                MoveTo(box.left, box.top + 12);
+                DrawIndString(kGameStrList, kStrHiringPrice);
+                MoveTo(box.left + 70, box.top + 12);
+                price = ApplyPriceAndTechnologyFlux(
+                    shipClass[selShipyardItem].cost, priceFluxMult[kShipPrices],
                     shipClass[selShipyardItem].techLevel,
                     stellarData[shipData->targetStellar].techLevel);
-                DrawCommaNumber(0.1 * tradeIn);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x22);
-                MoveTo(box.left, (box.top + 0x24));
-                DrawIndString(kGameStrList, 0xd9);
-                MoveTo((box.left + 0x46), (box.top + 0x24));
+                DrawCommaNumber(0.1 * price);
+                DrawLiteral(" ");
+                DrawIndString(kGameStrList, kStrCr);
+                MoveTo(box.left, box.top + 36);
+                DrawIndString(kGameStrList, kStrYouHave);
+                MoveTo(box.left + 70, box.top + 36);
                 DrawCommaNumber(shipData->credits);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x22);
+                DrawLiteral(" ");
+                DrawIndString(kGameStrList, kStrCr);
                 ForeColor(blackColor);
             }
         }
     }
-    GetDialogItem(shipyardDialog, 6, &itemType, &item, &box);
+    GetDialogItemRect(shipyardDialog, kShipyardDescItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipyardDialog)))) {
         TextFont(smallTextFont);
         TextSize(smallTextSize);
@@ -4775,25 +4015,60 @@ void ShipyardDialogUpdate(void)
     DrawShipyardButtons(-1);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(shipyardDialog);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(shipyardDialog)),
-             GetDialogPortRect(shipyardDialog),
-             GetDialogPortRect(shipyardDialog), 0,
-             GetWindowVisRgn(FrontWindow(shipyardDialog)));
+    CopyLoadPortToDialog(shipyardDialog, GetWindowVisRgn(FrontWindow(shipyardDialog)), &bounds);
 }
 
+#if NOVA_VER <= 10000
+/* V100 stand-in, stripped by 1.0.0's linker; its body is EV Override's function at this place */
+#define kShipIconSheetPictID 5100 /* the ships' icons in one picture; 5101 and up: one icon each */
+#define kShipIcons           64
 
-#define kLabelStrList 150
-#define kLabelStrIdx  5
+void LoadShipIcons(void)
+{
+    PicHandle pic;
+    short i;
+    short wide;
+    short high;
+    Rect box;
 
+    SetGWorldContainer(&iconsPort);
+    pic = GetPicture(kShipIconSheetPictID);
+    if (pic != NULL) {
+        wide = (*pic)->picFrame.right - (*pic)->picFrame.left;
+        high = (*pic)->picFrame.bottom - (*pic)->picFrame.top;
+        SetRect(&box, 0, 0, wide, high);
+        DrawPicture(pic, &box);
+        HPurge((Handle)pic);
+        QDReleaseResource(pic);
+    }
+    for (i = 0; i < kShipIcons; i++) {
+        pic = GetPicture(kShipIconSheetPictID + 1 + i);
+        if (pic != NULL) {
+            DrawPicture(pic, &listPicOffRect[i]);
+            HPurge((Handle)pic);
+            QDReleaseResource(pic);
+        }
+    }
+    SWSetPortToWindow(gSpriteWorld);
+}
+#endif
 
+#define kShipDescDlogID      1019   /* with room for a picture */
+#define kPlainShipDescDlogID 1005
+#define kShipDescPictID      8507
+#define kPlainShipDescPictID 8506
 
-#define kDescDlogID      0x3fb   /* 1019: the layout with a picture well */
-#define kPlainDescDlogID 0x3ed   /* 1005: the layout without one */
-#define kDescPictID      8507    /* backdrop to match each layout */
-#define kPlainDescPictID 8506
+#define kShipDescDoneItem        1
+#define kShipDescPlayerInfoItem  2
+#define kShipDescNameItem        3
+#define kShipDescMapItem         4
+#define kShipDescStatsItem       5
+#define kShipDescMissionInfoItem 6
+#define kShipDescPictItem        7
+#define kShipDescWeaponsItem     8
 
-/* DoShipyardDescription (mac _DoShipyardDescription). STATE: MATCH, byte-identical. OPEN: none */
+#define kDoneButtonStr 5            /* of STR# 150 */
+
 // FUNCTION: EVNOVA 0x004956a0
 // MAC: _DoShipyardDescription i386 0x0005b6d2 ppc 0x00063764
 void DoShipyardDescription(short ship)
@@ -4801,7 +4076,7 @@ void DoShipyardDescription(short ship)
     Boolean done;
     short itemHit;
     short savedStellar;
-    short savedRoute;
+    short savedTargetKind;
     short i;
     short shown;
 
@@ -4811,16 +4086,15 @@ void DoShipyardDescription(short ship)
     if (descResourcePictId >= kFirstResourceID)
         bigShipPic = GetPicture(descResourcePictId);
     if (bigShipPic != NULL)
-        shipDescDialog = GetNewDialog(kDescDlogID, ShipDescDialogUpdate, ShipDescFilter);
+        shipDescDialog = GetNewDialog(kShipDescDlogID, ShipDescDialogUpdate, ShipDescFilter);
     else
-        shipDescDialog = GetNewDialog(kPlainDescDlogID, ShipDescDialogUpdate,
-                                ShipDescFilter);
+        shipDescDialog = GetNewDialog(kPlainShipDescDlogID, ShipDescDialogUpdate, ShipDescFilter);
     if (shipDescDialog == NULL)
         return;
     if (descResourcePictId >= kFirstResourceID)
-        shipDescBackgroundPic = GetPicture(kDescPictID);
+        shipDescBackgroundPic = GetPicture(kShipDescPictID);
     else
-        shipDescBackgroundPic = GetPicture(kPlainDescPictID);
+        shipDescBackgroundPic = GetPicture(kPlainShipDescPictID);
     CenterWindow(FrontWindow(shipDescDialog), FrontWindow(portDialog));
     ShowWindowNoFlash(FrontWindow(shipDescDialog));
     SetDialogGWorld(shipDescDialog);
@@ -4834,22 +4108,22 @@ void DoShipyardDescription(short ship)
         if (gQuit)
             done = 1;
         MyModalDialog(shipDescDialog, ShipDescFilter, &itemHit, 0);
-        if (itemHit == 1)
+        if (itemHit == kShipDescDoneItem)
             done = 1;
-        if (itemHit == 4) {
+        if (itemHit == kShipDescMapItem) {
             savedStellar = shipData->targetStellar;
-            savedRoute = shipData->navTargetKind;
+            savedTargetKind = shipData->navTargetKind;
             hypergateMapMode = 0;
             DoSystemMap();
             shipData->targetStellar = savedStellar;
-            shipData->navTargetKind = savedRoute;
+            shipData->navTargetKind = savedTargetKind;
             SetDialogGWorld(portDialog);
-            RedrawDialog(shipDescDialog);
+            RedrawDialog(shipDescDialog); /* BUG: portDialog is meant */
             PortDialogUpdate();
             SetDialogGWorld(shipDescDialog);
             RedrawDialog(shipDescDialog);
         }
-        if (itemHit == 2) {
+        if (itemHit == kShipDescPlayerInfoItem) {
             DoPlayerInfoDialog();
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
@@ -4857,13 +4131,8 @@ void DoShipyardDescription(short ship)
             SetDialogGWorld(shipDescDialog);
             RedrawDialog(shipDescDialog);
         }
-        if (itemHit == 6) {
-            shown = 0;
-            for (i = 0; i < kMaxActiveMissions; i++) {
-                if (currentMissionObjectives[i].active != 0
-                    && (currentMissionObjectives[i].flags & kMissionHidden) == 0)
-                    shown++;
-            }
+        if (itemHit == kShipDescMissionInfoItem) {
+            CountListedMissions(shown, i);
             if (shown > 0) {
                 DoMissionInfoDialog();
                 SetDialogGWorld(portDialog);
@@ -4873,7 +4142,7 @@ void DoShipyardDescription(short ship)
                 RedrawDialog(shipDescDialog);
             }
         }
-    } while (done == 0);
+    } while (!done);
     DisposeDialogNoFlash(shipDescDialog);
     shipDescDialog = NULL;
     if (shipDescBackgroundPic != NULL) {
@@ -4883,83 +4152,68 @@ void DoShipyardDescription(short ship)
     if (bigShipPic != NULL)
         QDReleaseResource(bigShipPic);
     bigShipPic = NULL;
-#ifdef MACBUILD
-    RefreshSAT();
-#endif
+    RefreshBehindDialog();
 }
 
-/* ShipDescFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004959d0
 // MAC: _ShipDescFilter i386 0x000510e5 ppc 0x00059a0c
-Boolean ShipDescFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean ShipDescFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     short itemType;
-    void *item;
+    Handle item;
+    Point where;
     unsigned char label[256];
     Rect box;
-    Point where;
     short lastHit;
     short hit;
-#if V111
-    short key;
-#else
-    EventChar c;
-#endif
+    FilterKey key;
 
-    if ((int)ev->what == kKeyDown) {
+    if (ev->what == kKeyDown) {
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map) && mapDialog == NULL) {
-            *itemHit = 4;
+            *itemHit = kShipDescMapItem;
             return 1;
         }
         if (QuickKeyCheck(keyPrefs.playerInfo) && infoDialog == NULL) {
-            *itemHit = 2;
+            *itemHit = kShipDescPlayerInfoItem;
             return 1;
         }
         if (QuickKeyCheck(keyPrefs.missions) && missionInfoDialog == NULL) {
-            *itemHit = 6;
+            *itemHit = kShipDescMissionInfoItem;
             return 1;
         }
-#if V111
-        key = (ev->message & kKeyCodeMask) >> 8;
-        if (key == kReturnKeyCode || key == kEnterKeyCode || key == kEscapeKeyCode
-                || key == kSpaceKeyCode) {
+        key = FilterKeyOf(ev);
+#if NOVA_VER > 10010
+        if (IsDoneKey(key) || key == kSpaceKey) {
 #else
-        c = EventCharOf(ev);
-        c = tolower(c);
+        key = tolower(key);
 #ifdef CEFIX /* F19.02 */
-        if (IsReturnChar(c) || c == kEscapeChar || c == ' ') {
+        if (IsDoneKey(key) || key == kSpaceKey) {
 #else
-        if (IsReturnChar(c) || c == kEscapeChar) {
+        if (IsDoneKey(key)) {
 #endif
 #endif
             ev->what = kMouseDown;
-            *itemHit = 1;
+            *itemHit = kShipDescDoneItem;
             return 1;
         }
     }
-    if ((int)ev->what == kUpdateEvt) {
-#ifdef MACBUILD
+    if (ev->what == kUpdateEvt) {
         BeginUpdate(GetDialogWindow(shipDescDialog));
-#endif
         DrawDialog(shipDescDialog);
         ShipDescDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(shipDescDialog));
-#endif
         return 0;
     }
-    if ((int)ev->what == kMouseDown) {
+    if (ev->what == kMouseDown) {
         where = ev->where;
-#ifdef MACBUILD
         GlobalToLocal(&where);
-#endif
-        GetDialogItem(shipDescDialog, 1, &itemType, (Handle *)&item, &box);
+        GetDialogItemRect(shipDescDialog, kShipDescDoneItem, &itemType, &item, &box);
         if (PtInRectPoint(where, &box)) {
-            GetIndString(label, kLabelStrList, kLabelStrIdx);
+            GetIndString(label, kButtonStrList, kDoneButtonStr);
             DrawButton(GetDialogPort(shipDescDialog), &box, label, 0, 1, 0);
-#ifndef MACBUILD
-            nv_UpdateDialogWindow(0);
+#if !TARGET_OS_MAC
+            UpdateDialogWindow(0);
 #endif
             lastHit = 1;
             while (StillDown()) {
@@ -4974,14 +4228,17 @@ Boolean ShipDescFilter(int32_t unused, EventRecord *ev, short *itemHit)
                         DrawButton(GetDialogPort(shipDescDialog), &box, label, 0, 1, 0);
                     else
                         DrawButton(GetDialogPort(shipDescDialog), &box, label, 0, 0, 0);
-#ifndef MACBUILD
-                    nv_UpdateDialogWindow(0);
+#if !TARGET_OS_MAC && NOVA_VER > 10006
+                    UpdateDialogWindow(0);
 #endif
                 }
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                UpdateDialogWindow(0);
+#endif
                 lastHit = hit;
             }
             if (lastHit == 1) {
-                *itemHit = 1;
+                *itemHit = kShipDescDoneItem;
                 return 1;
             }
             *itemHit = -1;
@@ -4991,8 +4248,15 @@ Boolean ShipDescFilter(int32_t unused, EventRecord *ev, short *itemHit)
     return 0;
 }
 
+#define DrawShipDescLabel(h, y, drawLabel) \
+    { \
+        RGBForeColor(&rgbMedGrey); \
+        MoveTo(h, box.top + y); \
+        drawLabel; \
+        ForeColor(whiteColor); \
+        MoveTo(h + 45, box.top + y); \
+    }
 
-/* ShipDescDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00495c80
 // MAC: _ShipDescDialogUpdate i386 0x0004f915 ppc 0x00058710
 void ShipDescDialogUpdate(void)
@@ -5000,13 +4264,14 @@ void ShipDescDialogUpdate(void)
     short numWeapTypes;
     short drawn;
     short sel;
+    Rect bounds;
+    short itemType;
     Rect box;
+    Handle item;
     Boolean hasPict;
     char line[1024];
     unsigned char buf[256];
-    Rect box2;
-    Handle item;
-    short itemType;
+    Rect weaponsBox;
     short i;
     short j;
     int32_t freeMass;
@@ -5014,38 +4279,34 @@ void ShipDescDialogUpdate(void)
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(shipDescDialog));
-    if (shipDescBackgroundPic != NULL)
-        DrawPicHandle(shipDescBackgroundPic, GetDialogPortRect(shipDescDialog));
+    PaintDialogBackground(shipDescDialog, shipDescBackgroundPic, &bounds);
     if (descResourcePictId >= kFirstResourceID)
         hasPict = 1;
     else
         hasPict = 0;
     ForeColor(blackColor);
-    GetDialogItem(shipDescDialog, 3, &itemType, &item, &box);
+    GetDialogItemRect(shipDescDialog, kShipDescNameItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipDescDialog)))) {
-        TextFont(gTimesFont);
+        TextFont(timesFont);
         TextSize(18);
-        MoveTo(box.left, (box.top + 18));
+        MoveTo(box.left, box.top + 18);
         ForeColor(whiteColor);
 #ifdef CEFIX /* F12.59 */
         if (hasPict)
-            DrawStringCentered(shipyardLongNames[selShipyardItem], box.left,
-                               box.right, box.top + CE_Scale(18));
+            DrawCenteredText(shipyardLongNames[selShipyardItem], box.left,
+                             box.right, box.top + CE_Scale(18));
         else
-            DrawStringCentered(shipClass[selShipyardItem].name, box.left,
-                               box.right, box.top + CE_Scale(18));
+            DrawCenteredText(shipClass[selShipyardItem].name, box.left,
+                             box.right, box.top + CE_Scale(18));
 #else
         if (hasPict)
-            DrawStringCentered(shipyardLongNames[selShipyardItem], box.left,
-                               box.right, (box.top + 18));
+            DrawCenteredText(shipyardLongNames[selShipyardItem], box.left, box.right, box.top + 18);
         else
-            DrawStringCentered(shipClass[selShipyardItem].name, box.left,
-                               box.right, (box.top + 18));
+            DrawCenteredText(shipClass[selShipyardItem].name, box.left, box.right, box.top + 18);
 #endif
         ForeColor(blackColor);
     }
-    GetDialogItem(shipDescDialog, 5, &itemType, &item, &box);
+    GetDialogItemRect(shipDescDialog, kShipDescStatsItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipDescDialog)))) {
         sel = selShipyardItem;
         ForeColor(blackColor);
@@ -5054,103 +4315,75 @@ void ShipDescDialogUpdate(void)
         TextFont(smallTextFont);
         TextSize(smallTextSize);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo(box.left, (box.top + 12));
-        DrawIndString(kGameStrList, 229);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 45), (box.top + 12));
+        DrawShipDescLabel(box.left, 12, DrawIndString(kGameStrList, kStrSpeed));
 #ifdef CEFIX /* F29.01 */
         NumToString(CE_RoundD(shipClass[sel].maxSpeed * 100.0), buf);
 #else
-        NumToString((shipClass[sel].maxSpeed * 100.0), buf);
+        NumToString(shipClass[sel].maxSpeed * 100.0, buf);
 #endif
         DrawString(buf);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo(box.left, (box.top + 24));
-        DrawIndString(kGameStrList, 230);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 45), (box.top + 24));
+        DrawShipDescLabel(box.left, 24, DrawIndString(kGameStrList, kStrAccel));
         if (shipClass[sel].accel > 0.073)
-            DrawIndString(kGameStrList, 245);
+            DrawIndString(kGameStrList, kStrExcellent);
         else if (shipClass[sel].accel > 0.055)
-            DrawIndString(kGameStrList, 246);
+            DrawIndString(kGameStrList, kStrVeryGood);
         else if (shipClass[sel].accel > 0.038)
-            DrawIndString(kGameStrList, 247);
+            DrawIndString(kGameStrList, kStrGood);
         else if (shipClass[sel].accel > 0.025)
-            DrawIndString(kGameStrList, 248);
+            DrawIndString(kGameStrList, kStrAverage);
         else if (shipClass[sel].accel > 0.013)
-            DrawIndString(kGameStrList, 249);
+            DrawIndString(kGameStrList, kStrPoor);
         else if (shipClass[sel].accel > 0.0)
-            DrawIndString(kGameStrList, 250);
+            DrawIndString(kGameStrList, kStrTerrible);
         else
-            DrawIndString(kGameStrList, 396);
+            DrawIndString(kGameStrList, kStrNA);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo(box.left, (box.top + 36));
-        DrawIndString(kGameStrList, 231);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 45), (box.top + 36));
+        DrawShipDescLabel(box.left, 36, DrawIndString(kGameStrList, kStrTurn));
         if (shipClass[sel].turnRate <= 0.0f)
-            DrawIndString(kGameStrList, 396);
+            DrawIndString(kGameStrList, kStrNA);
         else if (shipClass[sel].turnRate <= 1.0f)
-            DrawIndString(kGameStrList, 250);
+            DrawIndString(kGameStrList, kStrTerrible);
         else if (shipClass[sel].turnRate <= 2.0f)
-            DrawIndString(kGameStrList, 249);
+            DrawIndString(kGameStrList, kStrPoor);
         else if (shipClass[sel].turnRate <= 3.0f)
-            DrawIndString(kGameStrList, 248);
+            DrawIndString(kGameStrList, kStrAverage);
         else if (shipClass[sel].turnRate <= 4.0f)
-            DrawIndString(kGameStrList, 247);
+            DrawIndString(kGameStrList, kStrGood);
         else if (shipClass[sel].turnRate <= 5.0f)
-            DrawIndString(kGameStrList, 246);
+            DrawIndString(kGameStrList, kStrVeryGood);
         else
-            DrawIndString(kGameStrList, 245);
+            DrawIndString(kGameStrList, kStrExcellent);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo(box.left, (box.top + 48));
-        DrawString(shieldString[0]);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 45), (box.top + 48));
+        DrawShipDescLabel(box.left, 48, DrawString(shieldString[kShieldsLabel]));
         if (shipClass[sel].shield > 0)
             DrawCommaNumber(shipClass[sel].shield);
         else
-            DrawIndString(kGameStrList, 335);
+            DrawIndString(kGameStrList, kStrNone);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo(box.left, (box.top + 60));
-        DrawString(armorString[0]);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 45), (box.top + 60));
+        DrawShipDescLabel(box.left, 60, DrawString(armorString[kArmorLabel]));
         if (shipClass[sel].armor > 0)
             DrawCommaNumber(shipClass[sel].armor);
         else
-            DrawIndString(kGameStrList, 335);
+            DrawIndString(kGameStrList, kStrNone);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo(box.left, (box.top + 72));
-        DrawIndString(kGameStrList, 232);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 45), (box.top + 72));
+        DrawShipDescLabel(box.left, 72, DrawIndString(kGameStrList, kStrGuns));
         if (shipClass[sel].maxGuns > 0) {
             NumToString(shipClass[sel].maxGuns, buf);
-            DrawIndString(kGameStrList, 238);
-            DrawString("\p ");
+            DrawIndString(kGameStrList, kStrMaximumOf);
+            DrawLiteral(" ");
             DrawString(buf);
         } else
-            DrawIndString(kGameStrList, 335);
+            DrawIndString(kGameStrList, kStrNone);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo(box.left, (box.top + 84));
-        DrawIndString(kGameStrList, 233);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 45), (box.top + 84));
+        DrawShipDescLabel(box.left, 84, DrawIndString(kGameStrList, kStrTurrets));
         if (shipClass[sel].maxTurrets > 0) {
             NumToString(shipClass[sel].maxTurrets, buf);
-            DrawIndString(kGameStrList, 238);
-            DrawString("\p ");
+            DrawIndString(kGameStrList, kStrMaximumOf);
+            DrawLiteral(" ");
             DrawString(buf);
         } else
-            DrawIndString(kGameStrList, 335);
+            DrawIndString(kGameStrList, kStrNone);
 
         freeMass = shipClass[sel].freeMass;
         for (i = 0; i < kMaxWeapTypes; i++) {
@@ -5160,7 +4393,7 @@ void ShipDescDialogUpdate(void)
                         && i == outfitSystem[j].modVal[0]
                         && outfitSystem[j].techLevel < kOutfTechAbsent) {
                         mass = AdjustedItemMass(&outfitSystem[j], &shipClass[sel]);
-                        mass = shipClass[sel].weapCount[i] * mass;
+                        mass *= shipClass[sel].weapCount[i];
                         if (mass > freeMass)
                             freeMass = 0;
                         else
@@ -5171,11 +4404,18 @@ void ShipDescDialogUpdate(void)
             }
             if (shipClass[sel].weapAmmo[i] > 0) {
                 for (j = 0; j < kMaxOutfits; j++) {
+#ifdef CEFIX /* F29.06 */
+                    if (outfitSystem[j].modType[0] == kOutfModAmmo
+                        && (weaponStats[i].guidance == kGuidanceBay ? i : weaponStats[i].ammoType)
+                               == outfitSystem[j].modVal[0]
+                        && outfitSystem[j].techLevel < kOutfTechAbsent) {
+#else
                     if (outfitSystem[j].modType[0] == kOutfModAmmo
                         && i == outfitSystem[j].modVal[0]
                         && outfitSystem[j].techLevel < kOutfTechAbsent) {
+#endif
                         mass = AdjustedItemMass(&outfitSystem[j], &shipClass[sel]);
-                        mass = shipClass[sel].weapAmmo[i] * mass;
+                        mass *= shipClass[sel].weapAmmo[i];
                         if (mass > freeMass)
                             freeMass = 0;
                         else
@@ -5191,7 +4431,7 @@ void ShipDescDialogUpdate(void)
                 && outfitSystem[shipClass[sel].defOutfID[i]].techLevel < kOutfTechAbsent) {
                 mass = AdjustedItemMass(&outfitSystem[shipClass[sel].defOutfID[i]],
                                         &shipClass[sel]);
-                mass = shipClass[sel].defOutfCount[i] * mass;
+                mass *= shipClass[sel].defOutfCount[i];
                 if (mass > freeMass)
                     freeMass = 0;
                 else
@@ -5199,48 +4439,40 @@ void ShipDescDialogUpdate(void)
             }
         }
 
-        MoveTo((box.left + 130), (box.top + 12));
+        MoveTo(box.left + 130, box.top + 12);
         RGBForeColor(&rgbMedGrey);
-        DrawIndString(kGameStrList, 234);
+        DrawIndString(kGameStrList, kStrSpace);
         ForeColor(whiteColor);
-        MoveTo((box.left + 175), (box.top + 12));
+        MoveTo(box.left + 175, box.top + 12);
         NumToString(freeMass, buf);
         DrawString(buf);
-        DrawString("\p ");
+        DrawLiteral(" ");
         if (freeMass == 1)
             DrawString(tonString);
         else
             DrawString(tonsString);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo((box.left + 130), (box.top + 24));
-        DrawIndString(kGameStrList, 110);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 175), (box.top + 24));
+        DrawShipDescLabel(box.left + 130, 24, DrawIndString(kGameStrList, kStrCargoColon));
         NumToString(shipClass[sel].cargo, buf);
         DrawString(buf);
-        DrawString("\p ");
+        DrawLiteral(" ");
         if (shipClass[sel].cargo == 1)
             DrawString(tonString);
         else
             DrawString(tonsString);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo((box.left + 130), (box.top + 36));
-        DrawString(fuelString[4]);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 175), (box.top + 36));
+        DrawShipDescLabel(box.left + 130, 36, DrawString(fuelString[kFuelEnergyLabel]));
         if (shipClass[sel].fuel == 0)
-            DrawIndString(kGameStrList, 335);
+            DrawIndString(kGameStrList, kStrNone);
         else {
-            numWeapTypes = shipClass[sel].fuel / 100;
+            numWeapTypes = shipClass[sel].fuel / kJumpFuel;
             NumToString(numWeapTypes, buf);
             DrawString(buf);
-            DrawString("\p ");
+            DrawLiteral(" ");
             if (numWeapTypes == 1)
-                DrawIndString(kGameStrList, 239);
+                DrawIndString(kGameStrList, kStrJump);
             else
-                DrawIndString(kGameStrList, 240);
+                DrawIndString(kGameStrList, kStrJumps);
         }
 
         numWeapTypes = 0;
@@ -5251,24 +4483,24 @@ void ShipDescDialogUpdate(void)
         if (numWeapTypes == 0) {
             ForeColor(whiteColor);
             if (hasPict) {
-                GetDialogItem(shipDescDialog, 8, &itemType, &item, &box2);
-                MoveTo(box2.left, (box2.top + 12));
+                GetDialogItemRect(shipDescDialog, kShipDescWeaponsItem, &itemType, &item, &weaponsBox);
+                MoveTo(weaponsBox.left, weaponsBox.top + 12);
             } else {
-                MoveTo(box.left, (box.top + 108));
+                MoveTo(box.left, box.top + 108);
             }
-            DrawIndString(kGameStrList, 242);
+            DrawIndString(kGameStrList, kStrNoStandardWeapons);
         } else {
             ForeColor(whiteColor);
             drawn = 0;
             if (hasPict) {
                 strcpy(line, "");
-                GetDialogItem(shipDescDialog, 8, &itemType, &item, &box2);
-                MoveTo(box2.left, (box2.top + 12));
-                box2.top += 16;
+                GetDialogItemRect(shipDescDialog, kShipDescWeaponsItem, &itemType, &item, &weaponsBox);
+                MoveTo(weaponsBox.left, weaponsBox.top + 12);
+                weaponsBox.top += 16;
             } else {
-                MoveTo(box.left, (box.top + 108));
+                MoveTo(box.left, box.top + 108);
             }
-            DrawIndString(kGameStrList, 241);
+            DrawIndString(kGameStrList, kStrStandardWeapons);
             for (i = 0; i < kMaxWeapTypes; i++) {
                 if (shipClass[sel].weapCount[i] > 0) {
                     if (!hasPict)
@@ -5281,7 +4513,7 @@ void ShipDescDialogUpdate(void)
                             strcat(line, " ");
                         } else {
                             DrawString(buf);
-                            DrawString("\p ");
+                            DrawLiteral(" ");
                         }
                         for (j = 0; j < kMaxOutfits; j++) {
                             if (outfitSystem[j].modType[0] == kOutfModWeapon
@@ -5300,7 +4532,7 @@ void ShipDescDialogUpdate(void)
                             if (hasPict)
                                 strcat(line, "s");
                             else
-                                DrawString("\ps");
+                                DrawLiteral("s");
                         }
                         if (shipClass[sel].weapAmmo[i] > 0) {
                             NumToString(shipClass[sel].weapAmmo[i], buf);
@@ -5309,12 +4541,12 @@ void ShipDescDialogUpdate(void)
                                 PtoCstr(buf);
                                 strcat(line, (char *)buf);
                                 strcat(line, " ");
-                                StrcatIndCString(line, kGameStrList, 243);
+                                StrcatIndCString(line, kGameStrList, kStrAmmo);
                             } else {
-                                DrawString("\p + ");
+                                DrawLiteral(" + ");
                                 DrawString(buf);
-                                DrawString("\p ");
-                                DrawIndString(kGameStrList, 243);
+                                DrawLiteral(" ");
+                                DrawIndString(kGameStrList, kStrAmmo);
                             }
                         }
                     } else {
@@ -5325,7 +4557,7 @@ void ShipDescDialogUpdate(void)
                             strcat(line, " ");
                         } else {
                             DrawString(buf);
-                            DrawString("\p ");
+                            DrawLiteral(" ");
                         }
                         for (j = 0; j < kMaxOutfits; j++) {
                             if (outfitSystem[j].modType[0] == kOutfModAmmo
@@ -5344,7 +4576,7 @@ void ShipDescDialogUpdate(void)
                             if (hasPict)
                                 strcat(line, "s");
                             else
-                                DrawString("\ps");
+                                DrawLiteral("s");
                         }
                     }
                     if (hasPict && numWeapTypes > 1
@@ -5355,63 +4587,49 @@ void ShipDescDialogUpdate(void)
             }
             if (hasPict) {
                 ForeColor(blackColor);
-                TETextBox(line, strlen(line), &box2, 0);
-                InvertRect(&box2);
+                TETextBox(line, strlen(line), &weaponsBox, 0);
+                InvertRect(&weaponsBox);
             }
         }
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo((box.left + 130), (box.top + 48));
-        DrawIndString(kGameStrList, 235);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 175), (box.top + 48));
+        DrawShipDescLabel(box.left + 130, 48, DrawIndString(kGameStrList, kStrLength));
         NumToString(shipClass[sel].shipLength, buf);
         DrawString(buf);
-        DrawString("\p ");
-        DrawIndString(kGameStrList, 244);
+        DrawLiteral(" ");
+        DrawIndString(kGameStrList, kStrMeters);
 
-        RGBForeColor(&rgbMedGrey);
-        MoveTo((box.left + 130), (box.top + 60));
-        DrawIndString(kGameStrList, 236);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 175), (box.top + 60));
+        DrawShipDescLabel(box.left + 130, 60, DrawIndString(kGameStrList, kStrMass));
         NumToString(shipClass[sel].mass, buf);
         DrawString(buf);
-        DrawString("\p ");
+        DrawLiteral(" ");
         if (shipClass[sel].mass == 1)
             DrawString(tonString);
         else
             DrawString(tonsString);
 
         if (shipClass[sel].crew > 0) {
-            RGBForeColor(&rgbMedGrey);
-            MoveTo((box.left + 130), (box.top + 72));
-            DrawIndString(kGameStrList, 237);
-            ForeColor(whiteColor);
-            MoveTo((box.left + 175), (box.top + 72));
+            DrawShipDescLabel(box.left + 130, 72, DrawIndString(kGameStrList, kStrCrew));
             NumToString(shipClass[sel].crew, buf);
             DrawString(buf);
         }
     }
-    GetDialogItem(shipDescDialog, 1, &itemType, &item, &box);
+    GetDialogItemRect(shipDescDialog, kShipDescDoneItem, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipDescDialog)))) {
-        GetIndString(buf, kButtonStrList, 5);
+        GetIndString(buf, kButtonStrList, kDoneButtonStr);
         DrawButton(GetDialogPort(shipDescDialog), &box, buf, 0, 0, 0);
     }
     if (bigShipPic != NULL) {
-        GetDialogItem(shipDescDialog, 7, &itemType, &item, &box);
+        GetDialogItemRect(shipDescDialog, kShipDescPictItem, &itemType, &item, &box);
         if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(shipDescDialog))))
             DrawPicHandle(bigShipPic, &box);
     }
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(shipDescDialog);
     ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(shipDescDialog)),
-             GetDialogPortRect(shipDescDialog), GetDialogPortRect(shipDescDialog), 0, 0);
+    CopyLoadPortToDialog(shipDescDialog, NULL, &bounds);
 }
 
-/* UpdateAllPortDialogs. STATE: MATCH, byte-identical. OPEN: none */
+/* draws those that are open */
 // FUNCTION: EVNOVA 0x00497430
 // MAC: _UpdateAllPortDialogs i386 0x000598a6 ppc 0x000619d8
 void UpdateAllPortDialogs(void)
@@ -5432,23 +4650,25 @@ void UpdateAllPortDialogs(void)
         SetDialogGWorld(missionDialog);
         if (missionsOutside != 0)
             SingleMissionDialogUpdate();
+#if NOVA_VER <= 10001
+        else
+#else
         else if (portDialog != NULL)
+#endif
             MissionDialogUpdate();
     }
-#ifndef MACBUILD
+#if !TARGET_OS_MAC
     if (portDialog != NULL || shipyardDialog != NULL || outfitDialog != NULL
             || missionDialog != NULL)
-        nv_UpdateDialogWindow(1);
+        UpdateDialogWindow(1);
 #endif
 }
 
-#define kFileMenu 128
-
-/* IterateInGameEventLoop (mac _IterateInGameEventLoop). STATE: MATCH, byte-identical. OPEN: none */
+/* handles the events that wait; tickCount above 0: at most so many */
 // FUNCTION: EVNOVA 0x00497500
 // MAC: _IterateInGameEventLoop i386 0x00056859 ppc 0x0005ebe0
 void IterateInGameEventLoop(short tickCount)
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 {
     EventRecord ev;
     WindowPtr window;
@@ -5457,8 +4677,9 @@ void IterateInGameEventLoop(short tickCount)
     short i;
     Boolean exitLoop;
     Boolean gotEvent;
-    int32_t menuChoice;
     Boolean depthMismatch;
+    int32_t menuChoice;
+    short part;
 #if !TARGET_API_MAC_CARBON
     Point where;
 #endif
@@ -5466,10 +4687,10 @@ void IterateInGameEventLoop(short tickCount)
     exitLoop = false;
     i = 0;
     while (!exitLoop) {
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
         HandleIntroMusic(0);
 #endif
-        gotEvent = WaitNextEvent(everyEvent, &ev, (gameLoaded && inBackground) ? 30 : 0, NULL);
+        gotEvent = WaitNextEvent(everyEvent, &ev, (gameLoaded && inBackground) ? kBackgroundSleep : 0, NULL);
         i++;
         if (!gotEvent && ev.what != nullEvent)
             continue;
@@ -5478,7 +4699,8 @@ void IterateInGameEventLoop(short tickCount)
             AEProcessAppleEvent(&ev);
             break;
         case mouseDown:
-            switch (FindWindow(ev.where, &window)) {
+            part = FindWindow(ev.where, &window);
+            switch (part) {
             case inDrag:
                 if (gameInProgress && gameLoaded)
                     RefreshSAT();
@@ -5512,7 +4734,7 @@ void IterateInGameEventLoop(short tickCount)
                 if (gameLoaded) {
                     if ((FrontWindow)() == (WindowRef)gWind && !screenFaded) {
                         ShowTheCursor();
-                        GetIndString(str, kAlertStrList, 10);
+                        GetIndString(str, kRuntimeErrorStrList, kQuitQuestion);
                         if (EVYesNoDialog(str))
                             gQuit = 1;
                         else
@@ -5522,7 +4744,7 @@ void IterateInGameEventLoop(short tickCount)
                     SysBeep(0);
                 }
                 break;
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
             case inSysWindow:
                 SystemClick(&ev, window);
                 break;
@@ -5533,15 +4755,16 @@ void IterateInGameEventLoop(short tickCount)
         case autoKey:
             if (ev.modifiers & cmdKey) {
                 AdjustMenus();
-#ifdef MAC1010
+#if NOVA_VER <= 10010
                 menuChoice = MenuKey(ev.message);
-                if ((short)(menuChoice >> 16) == kFileMenu && (short)menuChoice == 1 && gameInProgress && gameLoaded) {
-                    PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+                if ((short)(menuChoice >> 16) == kFileMenu && (short)menuChoice == kQuitItem && gameInProgress
+                    && gameLoaded) {
+                    PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
                     ShowTheCursor();
                     HideCursorSprite();
                     RefreshSAT();
                     if (!screenFaded) {
-                        GetIndString(str, kAlertStrList, 10);
+                        GetIndString(str, kRuntimeErrorStrList, kQuitQuestion);
                         if (EVYesNoDialog(str))
                             gQuit = 1;
                         else
@@ -5557,7 +4780,7 @@ void IterateInGameEventLoop(short tickCount)
         case updateEvt:
             depthMismatch = 0;
             if (useLegacyRenderingPipeline && gSpriteWorld->mainSWGDH != NULL
-                    && (*(*(GDHandle)gSpriteWorld->mainSWGDH)->gdPMap)->pixelSize
+                    && (*(*gSpriteWorld->mainSWGDH)->gdPMap)->pixelSize
                         != gSpriteWorld->pixelDepth)
                 depthMismatch = 1;
             if (depthMismatch)
@@ -5580,21 +4803,22 @@ void IterateInGameEventLoop(short tickCount)
                 } else {
                     CopyBits(GWorldContainerBits(&loadPort),
                              GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
-                             GetCWindowPortRect((WindowRef)gWind), GetCWindowPortRect((WindowRef)gWind), 0, NULL);
+                             GetCWindowPortRect((WindowRef)gWind), GetCWindowPortRect((WindowRef)gWind),
+                             srcCopy, NULL);
                 }
             }
             SWSetPortToWindow(gSpriteWorld);
             EndUpdate((WindowRef)gWind);
             SWSetPortToWindow(gSpriteWorld);
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
             ValidRect(GetCWindowPortRect((WindowRef)gWind));
 #else
             ValidWindowRect(gWind, GetWindowPortRect(gWind));
 #endif
             break;
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
         case diskEvt:
-            if ((int32_t)ev.message >> 16) {
+            if (HiWord(ev.message)) {
                 where.v = where.h = 100;
                 DILoad();
                 DIBadMount(where, ev.message);
@@ -5603,16 +4827,17 @@ void IterateInGameEventLoop(short tickCount)
             break;
 #endif
         case osEvt:
-            if (ev.message & (suspendResumeMessage << 24)) {
+            if (ev.message & ((int32_t)suspendResumeMessage << 24)) {
                 if (ev.message & resumeFlag) {
-#ifdef MAC1010
+#if NOVA_VER <= 10010
                     HideTheMenuBar();
 #endif
                     inBackground = 0;
                     InitCursor();
                     cursorHidden = 0;
                     ShowTheCursor();
-                    if (gSystemVersion < kMacOSXSystemVersion && mBarHidden && SWIsWindowInForeground(gSpriteWorld))
+                    if (gSystemVersion < kMacOSXSystemVersion && mBarHidden
+                        && SWIsWindowInForeground(gSpriteWorld))
                         KeepMenuBarHidden((GrafPtr)gSpriteWorld->windowFrameP->framePort);
                     SwitchedIn(&ev);
                     if (gameLoaded) {
@@ -5652,11 +4877,11 @@ void IterateInGameEventLoop(short tickCount)
     do {
         HandleIntroMusic(0);
         ResetLastTick();
-        WaitTicks((gameLoaded && inBackground) ? 30 : 0);
+        WaitTicks((gameLoaded && inBackground) ? kBackgroundSleep : 0);
         i++;
         if (gNeedUpdateFlag) {
             depthMismatch = 0;
-            if (((VideoColorDepth + 7) & ~7) != gSpriteWorld->pixelDepth)
+            if (PixelSizeOf(VideoColorDepth) != gSpriteWorld->pixelDepth)
                 depthMismatch = 1;
             if (!depthMismatch) {
                 SWSetPortToWindow(gSpriteWorld);
@@ -5671,22 +4896,27 @@ void IterateInGameEventLoop(short tickCount)
                         CopyBits(GWorldContainerBits(&loadPort),
                                  GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
                                  GetCWindowPortRect(gWind), GetCWindowPortRect(gWind),
-                                 0, 0);
+                                 srcCopy, NULL);
                     }
                 }
                 SWSetPortToWindow(gSpriteWorld);
                 gNeedUpdateFlag = 0;
             }
-        } else if (!closeRequested) {
-            exitLoop = 1;
-        } else {
-            closeRequested = 0;
+        } else if (gRequestQuit) {
+            gRequestQuit = 0;
             if (!screenFaded) {
                 ShowTheCursor();
-                GetIndString(str, kAlertStrList, 10);
+#if NOVA_VER <= 10006
+                GetIniIndString((char *)str, kRuntimeErrorStrList, kQuitQuestion);
+                if (EVYesNoDialogCString(str))
+#else
+                GetIndString(str, kRuntimeErrorStrList, kQuitQuestion);
                 if (EVYesNoDialog(str))
+#endif
                     gQuit = 1;
             }
+        } else {
+            exitLoop = 1;
         }
         if (tickCount > 0 && i >= tickCount)
             exitLoop = 1;
@@ -5694,10 +4924,18 @@ void IterateInGameEventLoop(short tickCount)
 }
 #endif
 
-/* the port's body takes no arguments and answers the single window; every
-   caller still passes the dialog, so it is declared that way here */
+#define kNoteAlertDlogID 3000
+#define kTextInputDlogID 3001
+#define kYesNoDlogID     3002
 
-/* EVNoteAlert (mac _EVNoteAlert). STATE: MATCH, byte-identical. OPEN: none */
+/* the items of the three alerts */
+#define kAlertOKItem     1
+#define kAlertTextItem   3
+#define kAlertNoItem     5
+#define kInputTextItem   5
+#define kInputCancelItem 6
+
+/* a text and an OK button */
 // FUNCTION: EVNOVA 0x004976b0
 // MAC: _EVNoteAlert i386 0x00055710 ppc 0x0005d994
 void EVNoteAlert(const unsigned char *text)
@@ -5707,47 +4945,64 @@ void EVNoteAlert(const unsigned char *text)
     short itemHit;
     short itemType;
     Handle item;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     Str255 str;
 #endif
 
     done = 0;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     alertDialog = NULL;
-    alertDialog = GetNewDialog(3000, NULL, NULL);
+#endif
+    alertDialog = GetNewDialog(kNoteAlertDlogID, NULL, NULL);
     if (alertDialog == NULL)
         return;
     SetDialogGWorld(alertDialog);
-    SetDialogDefaultItem(alertDialog, 1);
+    SetDialogDefaultItem(alertDialog, kAlertOKItem);
+#if TARGET_OS_MAC || NOVA_VER > 10006
     ShowMacWindow(FrontWindow(alertDialog));
     SetDialogGWorld(alertDialog);
     SelectWindow(FrontWindow(alertDialog));
     SetDialogGWorld(alertDialog);
+#endif
     DrawDialog(alertDialog);
-    FrameDefaultButton(alertDialog, 1);
-#ifdef MACBUILD
+    FrameDefaultButton(alertDialog, kAlertOKItem);
+#if TARGET_OS_MAC
     strncpy((char *)str, (const char *)text, 254);
 #endif
-    GetDialogItem(alertDialog, 3, &itemType, &item, &box);
-#ifdef MACBUILD
+    GetDialogItemHandle(alertDialog, kAlertTextItem, &itemType, &item, &box);
+#if TARGET_OS_MAC
     SetDialogItemText(item, str);
+#elif NOVA_VER <= 10006
+    SetControlText((ControlPtr)item, (const char *)text);
 #else
-    SetDialogItemText((Handle)item,text);
+    SetDialogItemText(item, text);
 #endif
     FlushEvents(everyEvent - diskMask, 0);
     ShowTheCursor();
     do {
         ModalDialog(NULL, &itemHit);
-        if (itemHit == 1)
+        if (itemHit == kAlertOKItem)
             done = 1;
-    } while (done == 0);
-#ifdef MACBUILD
+    } while (!done);
+#if TARGET_OS_MAC
     HideWindow(GetDialogWindow(alertDialog));
 #endif
     DisposeDialog(alertDialog);
     alertDialog = NULL;
 }
 
-/* EVYesNoDialog (mac _EVYesNoDialog). STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+/* EVNoteAlert for a text of the ini file */
+// WIN106: 0x00459b60
+void EVNoteAlertCString(const unsigned char *text)
+{
+    unsigned char buf[256];
+
+    strcpy((char *)buf, (const char *)text);
+    EVNoteAlert(buf);
+}
+#endif
+
 // FUNCTION: EVNOVA 0x004977d0
 // MAC: _EVYesNoDialog i386 0x0005558c ppc 0x0005d84c
 Boolean EVYesNoDialog(unsigned char *text)
@@ -5758,44 +5013,56 @@ Boolean EVYesNoDialog(unsigned char *text)
     short itemHit;
     short itemType;
     Handle item;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     Str255 str;
 #endif
 
     done = 0;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     alertDialog = NULL;
-    alertDialog = GetNewDialog(3002, NULL, NULL);
+#endif
+    alertDialog = GetNewDialog(kYesNoDlogID, NULL, NULL);
     if (alertDialog == NULL)
+#if NOVA_VER <= 10002
+        return; /* BUG: no value is returned */
+#else
         return 0;
-    SetDialogDefaultItem(alertDialog, 1);
+#endif
+    SetDialogDefaultItem(alertDialog, kAlertOKItem);
     ShowMacWindow(FrontWindow(alertDialog));
     SelectWindow(FrontWindow(alertDialog));
     SetDialogGWorld(alertDialog);
-    FrameDefaultButton(alertDialog, 1);
-#ifdef MACBUILD
+    FrameDefaultButton(alertDialog, kAlertOKItem);
+#if TARGET_OS_MAC
     strncpy((char *)str, (const char *)text, 254);
 #endif
-    GetDialogItem(alertDialog, 3, &itemType, &item, &box);
-#ifdef MACBUILD
+    GetDialogItemHandle(alertDialog, kAlertTextItem, &itemType, &item, &box);
+#if TARGET_OS_MAC
     SetDialogItemText(item, str);
+#elif NOVA_VER <= 10006
+    SetControlText((ControlPtr)item, (const char *)text);
 #else
-    SetDialogItemText((Handle)item,text);
+    SetDialogItemText(item, text);
 #endif
     FlushEvents(everyEvent - diskMask, 0);
     ShowTheCursor();
     do {
         ModalDialog(NULL, &itemHit);
-        if (itemHit == 1) {
+        if (itemHit == kAlertOKItem) {
             result = 1;
             done = 1;
         }
-        if (itemHit == 5) {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        else if (itemHit == kAlertNoItem) {
+#else
+        if (itemHit == kAlertNoItem) {
+#endif
             result = 0;
             done = 1;
         }
-    } while (done == 0);
+    } while (!done);
     SWSetPortToWindow(gSpriteWorld);
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     HideWindow(GetDialogWindow(alertDialog));
 #endif
     DisposeDialog(alertDialog);
@@ -5804,7 +5071,18 @@ Boolean EVYesNoDialog(unsigned char *text)
     return result;
 }
 
-/* EVTextInputDialog (mac _EVTextInputDialog). STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+/* EVYesNoDialog for a text of the ini file */
+// WIN106: 0x00459d00
+Boolean EVYesNoDialogCString(const unsigned char *text)
+{
+    unsigned char buf[256];
+
+    strcpy((char *)buf, (const char *)text);
+    return EVYesNoDialog(buf);
+}
+#endif
+
 // FUNCTION: EVNOVA 0x00497900
 // MAC: _EVTextInputDialog i386 0x000552a3 ppc 0x0005d610
 Boolean EVTextInputDialog(unsigned char *prompt, unsigned char *initial, short maxLen)
@@ -5816,40 +5094,62 @@ Boolean EVTextInputDialog(unsigned char *prompt, unsigned char *initial, short m
     Rect box;
     Handle item;
     short itemType;
-#ifdef MACBUILD
+#if TARGET_OS_MAC || NOVA_VER <= 10006
     short len;
 #endif
 
     done = 0;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     alertDialog = NULL;
-    alertDialog = GetNewDialog(3001, NULL, NULL);
+#endif
+    alertDialog = GetNewDialog(kTextInputDlogID, NULL, NULL);
     if (alertDialog == NULL)
+#if NOVA_VER <= 10002
+        return; /* BUG: no value is returned */
+#else
         return 0;
-    SetDialogDefaultItem(alertDialog, 1);
+#endif
+    SetDialogDefaultItem(alertDialog, kAlertOKItem);
     ShowMacWindow(FrontWindow(alertDialog));
     SelectWindow(FrontWindow(alertDialog));
     SetDialogGWorld(alertDialog);
-    FrameDefaultButton(alertDialog, 1);
-    GetDialogItem(alertDialog, 3, &itemType, &item, &box);
-    SetDialogItemText((Handle)item,prompt);
-#ifdef MACBUILD
+    FrameDefaultButton(alertDialog, kAlertOKItem);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    PStr2CStr((char *)text, prompt);
+#endif
+    GetDialogItemHandle(alertDialog, kAlertTextItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    SetControlText((ControlPtr)item, (const char *)text);
+    PStr2CStr((char *)text, initial);
+    GetDialogItemHandle(alertDialog, kInputTextItem, &itemType, &item, &box);
+    SetControlText((ControlPtr)item, (const char *)text);
+#else
+    SetDialogItemText(item, prompt);
+#if TARGET_OS_MAC
     strncpy((char *)text, (const char *)initial, 254);
-    GetDialogItem(alertDialog, 5, &itemType, &item, &box);
+    GetDialogItem(alertDialog, kInputTextItem, &itemType, &item, &box);
     SetDialogItemText(item, text);
 #else
-    GetDialogItem(alertDialog, 5, &itemType, &item, &box);
-    SetDialogItemText((Handle)item,initial);
+    GetDialogItemHandle(alertDialog, kInputTextItem, &itemType, &item, &box);
+    SetDialogItemText(item, initial);
 #endif
-    SelectDialogItemText(alertDialog, 5, 0, 254);
+#endif
+    SelectDialogItemText(alertDialog, kInputTextItem, 0, 254);
     FlushEvents(everyEvent - diskMask, 0);
     ShowTheCursor();
     do {
         ModalDialog(NULL, &itemHit);
-        if (itemHit == 1) {
-            GetDialogItem(alertDialog, 5, &itemType, &item, &box);
-            GetDialogItemText((Handle)item,text);
-#ifdef MACBUILD
+        if (itemHit == kAlertOKItem) {
+            GetDialogItemHandle(alertDialog, kInputTextItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            GetControlText((ControlPtr)item, (char *)text);
+#else
+            GetDialogItemText(item, text);
+#endif
+#if TARGET_OS_MAC
             PtoCstr(text);
+#endif
+#if TARGET_OS_MAC || NOVA_VER <= 10006
             len = strlen((char *)text);
             if (len <= maxLen) {
 #else
@@ -5859,16 +5159,25 @@ Boolean EVTextInputDialog(unsigned char *prompt, unsigned char *initial, short m
                 done = 1;
             } else {
                 SysBeep(0);
-                SelectDialogItemText(alertDialog, 5, 0, maxLen - 1);
+                SelectDialogItemText(alertDialog, kInputTextItem, 0, maxLen - 1);
             }
         }
-        if (itemHit == 6) {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        else if (itemHit == kInputCancelItem) {
+#else
+        if (itemHit == kInputCancelItem) {
+#endif
             result = 0;
             done = 1;
         }
-    } while (done == 0);
-    GetDialogItem(alertDialog, 5, &itemType, &item, &box);
-    GetDialogItemText((Handle)item,textInputString);
+    } while (!done);
+    GetDialogItemHandle(alertDialog, kInputTextItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    GetControlText((ControlPtr)item, (char *)text);
+    CStr2PStr((char *)textInputString, (const char *)text);
+#else
+    GetDialogItemText(item, textInputString);
+#endif
     SWSetPortToWindow(gSpriteWorld);
     DisposeDialog(alertDialog);
     alertDialog = NULL;
@@ -5876,38 +5185,50 @@ Boolean EVTextInputDialog(unsigned char *prompt, unsigned char *initial, short m
     return result;
 }
 
-
-/* RetrieveMenuIcon. STATE: MATCH 100.0%, exe 122 / obj 122, byte-identical yes (376 bytes),
-   relocregcheck 0 of 29. OPEN: none. The miss-path rect address is held in `j', a later web
-   of the scan counter (a split web is numbered after the CSEs; a Rect * local is band 1
-   and takes ESI before GetPicture's argument), with `oldest' declared before `j'. `j' is a
-   long: a 16-bit-int Mac compiler carried an address in a long, never an int. */
+/* true when everything was loaded already */
 // FUNCTION: EVNOVA 0x00497b70
 // MAC: _RetrieveMenuIcon i386 0x0004f425 ppc 0x000580cc
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 Boolean RetrieveMenuIcon(short picID, CGrafPtr dest, Rect *destRect)
+#else
+Boolean RetrieveMenuIcon(short picID, GWorldContainer *dest, Rect *destRect)
+#endif
 {
     short i;
     short slot;
     uint32_t oldest;
     PicHandle pic;
     CGrafPtr savedPort;
-    Boolean missed;
+#if NOVA_VER > 10000
+    Boolean noPicture;
+#endif
 
+#if NOVA_VER > 10000
+    noPicture = false;
+#endif
     slot = -1;
     for (i = 0; i < kPictCacheSlots; i++) {
         if (iconCache[i].picID == -1)
             slot = i;
         if (iconCache[i].picID == picID) {
-            CopyBits(GetPortBitMapForCopyBits(iconsPort.world), GetPortBitMapForCopyBits(dest),
-                     &listPicOffRect[i], destRect, 0, NULL);
+            CopyBits(GWorldContainerBits(&iconsPort), MenuIconBits(dest),
+                     &listPicOffRect[i], destRect, srcCopy, NULL);
             iconCache[i].stamp = TickCount();
+#if NOVA_VER > 10000
+            noPicture = true;
+#endif
             return true;
         }
     }
     if (slot == -1) {
+#if NOVA_VER <= 10000
+        slot = 0;
+        oldest = iconCache[i].stamp; /* BUG: i is kPictCacheSlots here, one past the last slot */
+        for (i = 1; i < kPictCacheSlots; i++) {
+#else
         oldest = iconCache[0].stamp;
         for (i = 0; i < kPictCacheSlots; i++) {
+#endif
             if (iconCache[i].stamp < oldest) {
                 oldest = iconCache[i].stamp;
                 slot = i;
@@ -5917,87 +5238,42 @@ Boolean RetrieveMenuIcon(short picID, CGrafPtr dest, Rect *destRect)
     if (slot < 0 || slot >= kPictCacheSlots)
         slot = 0;
     GetPort((GrafPtr *)&savedPort);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    GWorldContainerSetPort(&iconsPort);
+#else
     SetPort((GrafPtr)iconsPort.world);
+#endif
     ForeColor(blackColor);
     pic = GetPicture(picID);
     if (pic != NULL) {
         DrawPicHandle(pic, &listPicOffRect[slot]);
         QDReleaseResource(pic);
-        iconCache[slot].picID = picID;
-        iconCache[slot].stamp = TickCount();
-        missed = false;
+#if NOVA_VER <= 10000
     } else {
         PaintRect(&listPicOffRect[slot]);
-        missed = true;
     }
-    SetPort((GrafPtr)savedPort);
-    CopyBits(GetPortBitMapForCopyBits(iconsPort.world), GetPortBitMapForCopyBits(dest),
-             &listPicOffRect[slot], destRect, 0, NULL);
-    return missed;
-}
+    iconCache[slot].picID = picID;
+    iconCache[slot].stamp = TickCount();
 #else
-Boolean RetrieveMenuIcon(short picID, GWorldContainer *dest, Rect *destRect)
-{
-    int slot;
-    int i;
-    PicHandle pic;
-    CGrafPtr savedPort;
-    Boolean missed;
-    uint32_t oldest;
-    int32_t j;
-    short id;
-
-    slot = -1;
-    i = 0;
-    do {
-        id = iconCache[(short)i].picID;
-        if (id == -1)
-            slot = i;
-        if (picID == id) {
-            CopyBits((BitMapPtr)GetGWCPixMap(&iconsPort), (BitMapPtr)GetGWCPixMap(dest),
-                     &listPicOffRect[(short)i], destRect, 0, 0);
-            iconCache[(short)i].stamp = ReadTick();
-            return 1;
-        }
-        i = i + 1;
-    } while ((short)i < kPictCacheSlots);
-    if ((short)slot == -1) {
-        oldest = iconCache[0].stamp;
-        j = 0;
-        do {
-            if (iconCache[(short)j].stamp < oldest) {
-                oldest = iconCache[(short)j].stamp;
-                slot = j;
-            }
-            j = j + 1;
-        } while ((short)j < kPictCacheSlots);
-    }
-    if ((short)slot < 0 || kPictCacheSlots <= (short)slot)
-        slot = 0;
-    GetPort(&savedPort);
-    SetPort(iconsPort.world);
-    ForeColor(blackColor);
-    pic = GetPicture(picID);
-    if (pic != 0) {
-        j = (int32_t)&listPicOffRect[(short)slot];
-        DrawPicHandle(pic, (Rect *)j);
-        QDReleaseResource(pic);
-        iconCache[(short)slot].picID = picID;
-        iconCache[(short)slot].stamp = ReadTick();
-        missed = 0;
+        iconCache[slot].picID = picID;
+        iconCache[slot].stamp = TickCount();
+        noPicture = false;
     } else {
-        j = (int32_t)&listPicOffRect[(short)slot];
-        PaintRect((Rect *)j);
-        missed = 1;
+        PaintRect(&listPicOffRect[slot]);
+        noPicture = true;
     }
-    SetPort(savedPort);
-    CopyBits((BitMapPtr)GetGWCPixMap(&iconsPort), (BitMapPtr)GetGWCPixMap(dest),
-             (Rect *)j, destRect, 0, 0);
-    return missed;
-}
 #endif
+    SetPort((GrafPtr)savedPort);
+    CopyBits(GWorldContainerBits(&iconsPort), MenuIconBits(dest),
+             &listPicOffRect[slot], destRect, srcCopy, NULL);
+#if NOVA_VER <= 10000
+    return false;
+#else
+    return noPicture;
+#endif
+}
 
-/* SwitchedIn. STATE: MATCH, byte-identical. OPEN: none */
+/* the game comes to the front */
 // FUNCTION: EVNOVA 0x00497cf0
 // MAC: _SwitchedIn i386 0x000513a4 ppc 0x00059ca0
 void SwitchedIn(EventRecord *ev)
@@ -6015,42 +5291,30 @@ void SwitchedIn(EventRecord *ev)
     OSCursorReset();
     cursorHidden = 0;
     ShowTheCursor();
-#if defined(MACBUILD) && V111
     if (introMusicMovie != NULL)
+#if NOVA_VER > 10010
         introMusicPaused = 0;
 #else
-    if (introMusicMovie != NULL)
         StartMovie(introMusicMovie);
 #endif
 }
 
-/* SwitchedOut. STATE: MATCH, byte-identical. OPEN: none */
+/* another program comes to the front */
 // FUNCTION: EVNOVA 0x00497d50
 // MAC: _SwitchedOut i386 0x0004f381 ppc 0x00057ff8
 void SwitchedOut(EventRecord *ev)
 {
-    void *snd;
-
     inBackground = 1;
-#if defined(MACBUILD) && V111
     if (introMusicMovie != NULL)
+#if NOVA_VER > 10010
         introMusicPaused = 1;
 #else
-    if (introMusicMovie != NULL)
         StopMovie(introMusicMovie);
 #endif
-#ifdef MAC1010
-#if TARGET_API_MAC_CARBON
+#if !TARGET_OS_MAC || TARGET_API_MAC_CARBON
     if (warpUpSnd[0] != NULL && ST_IsSoundPlaying(warpUpSnd[0]) != 0)
         ST_HaltSound(warpUpSnd[0]);
     if (warpUpSnd[1] != NULL && ST_IsSoundPlaying(warpUpSnd[1]) != 0)
-        ST_HaltSound(warpUpSnd[1]);
-#endif
-#else
-    if (warpUpSnd[0] != NULL && ST_IsSoundPlaying(warpUpSnd[0]) != 0)
-        ST_HaltSound(warpUpSnd[0]);
-    snd = warpUpSnd[1];
-    if (snd != NULL && ST_IsSoundPlaying(snd) != 0)
         ST_HaltSound(warpUpSnd[1]);
 #endif
     OSCursorReset();
@@ -6061,17 +5325,11 @@ void SwitchedOut(EventRecord *ev)
     BackColor(whiteColor);
 }
 
-/*
- * SpriteWorld's +0x1c is windowFrameP, so the destination rect is the same
- * frameRect member reached through the other frame.
- */
-
-/* RefreshWindowBuffer. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00497df0
 // MAC: _RefreshWindowBuffer i386 0x00051420 ppc 0x00059d54
 void RefreshWindowBuffer(void)
 {
-#if !defined(MAC1010) || TARGET_API_MAC_CARBON
+#if !TARGET_OS_MAC || TARGET_API_MAC_CARBON
     SWSetPortToWorkArea(gSpriteWorld);
     if (gameLoaded && gameInProgress)
         SetSystemBackgroundColor();
@@ -6080,20 +5338,16 @@ void RefreshWindowBuffer(void)
     PaintRect(&gSpriteWorld->workFrameP->frameRect);
     ForeColor(blackColor);
     SWSetPortToWindow(gSpriteWorld);
-#if V111 || defined(MAC1010)
+#if TARGET_OS_MAC
     if (useLegacyRenderingPipeline) {
-#ifdef MACBUILD
         SetRetainedWindow(gWind, false);
-#endif
         CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
                  GetPortPixMapBits(GetWindowPort(gWind)),
                  &gSpriteWorld->workFrameP->frameRect,
                  &gSpriteWorld->windowFrameP->frameRect,
-                 0, NULL);
+                 srcCopy, NULL);
         QDFlushPortBuffer(GetWindowPort(gWind), NULL);
-#ifdef MACBUILD
         SetRetainedWindow(gWind, true);
-#endif
         QDFlushPortBuffer(GetWindowPort(gWind), NULL);
     } else {
         QDFlushPortBuffer(GetWindowPort(gWind), NULL);
@@ -6101,31 +5355,30 @@ void RefreshWindowBuffer(void)
 #else
     CopyBits(GetPortBitMapForCopyBits(
                  gSpriteWorld->workFrameP->framePort),
+#if NOVA_VER <= 10006
+             GetPortBitMapForCopyBits((CGrafPtr)gWind),
+#else
              GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
+#endif
              &gSpriteWorld->workFrameP->frameRect,
              &gSpriteWorld->windowFrameP->frameRect,
-             0, 0);
+             srcCopy, NULL);
     ScreenEndScene();
 #endif
 #endif
 }
 
-/*
- * mwcc 418 marks a name intrinsic-eligible on the declaration it gets from the
- * SYSTEM header, so any redeclaration that does not merge with it clears the
- * marking. Block scope is the only spelling that works.
- */
+pascal Boolean CapturedAssignmentFilter(int32_t unused, EventRecord *ev, short *itemHit);
 
+#define kCaptureDlogID 1018
+#define kCapturePictID 8516
+#define kCaptureStrIdx 118
 
+#define kCaptureOwnItem    1
+#define kCaptureEscortItem 2
+#define kCaptureTextItem   3
 
-#define kCaptureStrIdx  0x76
-
-Boolean CapturedAssignmentFilter(int32_t unused, EventRecord *ev, short *itemHit);
-
-#define kCaptureDlogID   0x3fa
-#define kCapturePictID   0x2144
-
-/* DoCapturedShipAssignmentDialog. STATE: MATCH, byte-identical. OPEN: none */
+/* true: the player takes the ship for his own, false: as an escort */
 // FUNCTION: EVNOVA 0x00497eb0
 // MAC: _DoCapturedShipAssignmentDialog i386 0x0005b508 ppc 0x000635a8
 Boolean DoCapturedShipAssignmentDialog(void)
@@ -6135,7 +5388,9 @@ Boolean DoCapturedShipAssignmentDialog(void)
     short itemHit;
 
     done = 0;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     captureDialog = NULL;
+#endif
     captureDialog = GetNewDialog(kCaptureDlogID, CapturedAssignmentDialogUpdate,
                                  CapturedAssignmentFilter);
     if (captureDialog == NULL)
@@ -6152,17 +5407,21 @@ Boolean DoCapturedShipAssignmentDialog(void)
         if (gQuit)
             done = 1;
         MyModalDialog(captureDialog, CapturedAssignmentFilter, &itemHit, 0);
-        if (itemHit == 1) {
-            PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
+        if (itemHit == kCaptureOwnItem) {
+            PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
             result = 1;
             done = 1;
         }
-        if (itemHit == 2) {
-            PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        else if (itemHit == kCaptureEscortItem) {
+#else
+        if (itemHit == kCaptureEscortItem) {
+#endif
+            PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
             result = 0;
             done = 1;
         }
-    } while (done == 0);
+    } while (!done);
     SWSetPortToWindow(gSpriteWorld);
     DisposeDialogNoFlash(captureDialog);
     captureDialog = NULL;
@@ -6173,78 +5432,59 @@ Boolean DoCapturedShipAssignmentDialog(void)
     return result;
 }
 
-/* CapturedAssignmentFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00498040
 // MAC: _CapturedAssignmentFilter i386 0x00051782 ppc 0x0005a024
-Boolean CapturedAssignmentFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean CapturedAssignmentFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
-    EventKey key;
-    EventWhat what;
+    FilterKey key;
 
-    what = ev->what;
-    if (what == kKeyDown) {
-#if V111
-        key = (ev->message & kKeyCodeMask) >> 8;
-        if (key == kMKeyCode) {
-            *itemHit = 1;
-            return 1;
-        }
-        if (key == kEKeyCode) {
-            *itemHit = 2;
-            return 1;
-        }
-#else
-        key = EventCharOf(ev);
+    if (ev->what == kKeyDown) {
+        key = FilterKeyOf(ev);
+#if NOVA_VER <= 10010
         key = tolower(key);
-        if (key == 'm') {
-            *itemHit = 1;
-            return 1;
-        }
-        if (key == 'e') {
-            *itemHit = 2;
-            return 1;
-        }
 #endif
+        if (key == kMKey) {
+            *itemHit = kCaptureOwnItem;
+            return 1;
+        }
+        if (key == kEKey) {
+            *itemHit = kCaptureEscortItem;
+            return 1;
+        }
     }
-    if (what == kMouseDown) {
-        where = ev->where;
-#ifdef MACBUILD
+    if (ev->what == kMouseDown) {
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
         CapturedAssignmentDialogUpdate();
         button = TrackCapAssignButtons(where);
         if (button == 0) {
-            *itemHit = 1;
+            *itemHit = kCaptureOwnItem;
             return 1;
         }
         if (button == 1) {
-            *itemHit = 2;
+            *itemHit = kCaptureEscortItem;
             return 1;
         }
         *itemHit = -1;
         return 1;
     }
-    if (what == kUpdateEvt) {
-#ifdef MACBUILD
+    if (ev->what == kUpdateEvt) {
         BeginUpdate(GetDialogWindow(captureDialog));
-#endif
         CapturedAssignmentDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(captureDialog));
-#endif
     }
     return 0;
 }
 
-/* CapturedAssignmentDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00498110
 // MAC: _CapturedAssignmentDialogUpdate i386 0x0005157d ppc 0x00059e90
 void CapturedAssignmentDialogUpdate(void)
 {
     short itemType;
-    void *item;
+    Handle item;
+    Rect bounds;
     Rect box;
     char text[255];
 
@@ -6252,12 +5492,10 @@ void CapturedAssignmentDialogUpdate(void)
     TextFont(smallTextFont);
     TextSize(smallTextSize);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(captureDialog));
-    if (captureBackgroundPic != NULL)
-        DrawPicHandle(captureBackgroundPic, GetDialogPortRect(captureDialog));
+    PaintDialogBackground(captureDialog, captureBackgroundPic, &bounds);
     ForeColor(whiteColor);
     BackColor(blackColor);
-    GetDialogItem(captureDialog, 3, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(captureDialog, kCaptureTextItem, &itemType, &item, &box);
     strcpy(text, "");
     StrcatIndCString(text, kGameStrList, kCaptureStrIdx);
     TETextBox(text, strlen(text), &box, 0);
@@ -6267,38 +5505,44 @@ void CapturedAssignmentDialogUpdate(void)
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(captureDialog);
     ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(captureDialog)),
-             GetDialogPortRect(captureDialog), GetDialogPortRect(captureDialog), 0,
-             GetWindowVisRgn(FrontWindow(captureDialog)));
+    CopyLoadPortToDialog(captureDialog, GetWindowVisRgn(FrontWindow(captureDialog)), &bounds);
 }
 
-/*
- * The port's TE record. textedit.c calls +0x08 one `long unk8`; this driver
- * writes the two halves separately from smallTextFont/smallTextSize, which names
- * them.
- */
-
-#define kTextDialogPictID      0xbbc     /* dlog 3004, with a picture item */
-#define kTextDialogPlainID     0xbbb     /* dlog 3003 */
-#define kTextDlgBackdropPictID 0x214c    /* three stacked backdrop pieces */
-#define kTextDlgSinglePictID   0x214f
-#define kTextDlgMinHeight      0x30
+#define kTextPictDlogID        3004      /* with room for a picture */
+#define kTextPlainDlogID       3003
+#define kTextDlgBackdropPictID 8524      /* top, middle and bottom */
+#define kTextDlgSinglePictID   8527
+#define kTextDlgMinHeight      48
 #define kTextDlgSlackMargin    16
 #define kTextDlgRecentre       0.3
 #define kScrollLineStep        10
 
+#define kTextPictItem       2
+#define kTextTextItem       3
+#define kTextMapItem        4
 
-
-                                                         /* 0x004d18b0 (mac _SizeWindow) */
-                                                         /* 0x004d1a30 (mac _MoveWindow) */
-
-/* on mac ShowTextDialog paints gWind through GetWindowPortRect and invalidates items itself */
-#ifdef MACBUILD
-#define GetCWindowPortRect(w)       GetWindowPortRect(w)
-#define InvalDialogItem(dlg, n)     (GetDialogItem(dlg, n, &itemType, &item, &box), InvalWindowRect(GetDialogWindow(dlg), &box))
+/* the mac ShowTextDialog paints gWind through GetWindowPortRect */
+#if TARGET_OS_MAC
+#define GetCWindowPortRect(w) GetWindowPortRect(w)
 #endif
-/* ShowTextDialog. STATE: MATCH, byte-identical. OPEN: none */
+
+/* what lies behind a text dialog while the game is paused */
+#define RepaintMainScreen() \
+    { \
+        if (showingIntroText) { \
+            SetGWorldContainer(&loadPort); \
+            ForeColor(blackColor); \
+            PaintRect(&loadPort.bounds); \
+            SWSetPortToWindow(gSpriteWorld); \
+            ForeColor(blackColor); \
+            PaintRect(GetCWindowPortRect((WindowRef)gWind)); \
+        } else { \
+            mainScreenBackgroundDirty = 1; \
+            MainScreenUpdate(kUpdateWindow); \
+        } \
+    }
+
+/* shows textShowString; allowMap: with a button for the map */
 // FUNCTION: EVNOVA 0x004982a0
 // MAC: _ShowTextDialog i386 0x0005a752 ppc 0x000628d4
 void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
@@ -6306,17 +5550,18 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
     Rect box;
     short savedStellar;
     short itemHit;
-    short savedRoute;
-    short itemType;
+    short savedTargetKind;
+    DialogItemType itemType;
     Handle item;
     Boolean savedUp;
-    Rect *win;
     Boolean savedDown;
-    Point pt;
-    Boolean done;
-    short savedBottom;
-    short slack;
     short viewHeight;
+    Point pt;
+#if TARGET_OS_MAC
+    FontInfo fontInfo;
+#endif
+    Boolean done;
+    short slack;
     short textHeight;
     short minHeight;
     short i;
@@ -6324,28 +5569,15 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
     done = 0;
     if (showMovie && settings.noMovies == 0 && descMovieName[0] != 0
         && (descFlags & kDescMovieAfter) == 0)
-        PlayQTMovie(descMovieName, (descFlags & kDescMovieDoubled),
-                    (descFlags & kDescMovieFade));
+        PlayQTMovie(descMovieName, descFlags & kDescMovieDoubled, descFlags & kDescMovieFade);
 
     if (strlen(textShowString) == 0) {
         if (screenFaded) {
             if (gPause) {
-                if (showingIntroText) {
-                    SetGWorldContainer(&loadPort);
-                    ForeColor(blackColor);
-                    PaintRect(&loadPort.bounds);
-                    SWSetPortToWindow(gSpriteWorld);
-                    ForeColor(blackColor);
-                    PaintRect(GetCWindowPortRect((WindowRef)gWind));
-                } else {
-                    mainScreenBackgroundDirty = 1;
-                    MainScreenUpdate(1);
-                }
+                RepaintMainScreen();
             } else {
                 UpdateAllPortDialogs();
-#ifdef MACBUILD
-                RefreshSAT();
-#endif
+                RefreshBehindDialog();
                 RedrawStatus(1);
             }
             if (showingIntroText == 0)
@@ -6357,11 +5589,9 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
     strcat(textShowString, "\r");
     textDialog = NULL;
     if (descResourcePictId >= kFirstResourceID && showMovie) {
-        textDialog = GetNewDialog(kTextDialogPictID, TextDialogUpdate,
-                                  TextDialogFilter);
+        textDialog = GetNewDialog(kTextPictDlogID, TextDialogUpdate, TextDialogFilter);
     } else {
-        textDialog = GetNewDialog(kTextDialogPlainID, TextDialogUpdate,
-                                  TextDialogFilter);
+        textDialog = GetNewDialog(kTextPlainDlogID, TextDialogUpdate, TextDialogFilter);
         descResourcePictId = -1;
     }
     if (textDialog == NULL)
@@ -6372,61 +5602,59 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
         textDialogBackgroundPic[1] = NULL;
         textDialogBackgroundPic[2] = NULL;
     } else {
-        for (i = 0; i < 3; i++)
+        for (i = 0; i < kBackdropPicts; i++)
             textDialogBackgroundPic[i] = GetPicture(kTextDlgBackdropPictID + i);
     }
     SetDialogGWorld(textDialog);
-    GetDialogItem(textDialog, 3, &itemType, &item, &box);
+    GetDialogItemHandle(textDialog, kTextTextItem, &itemType, &item, &box);
     textDialogTextHandle = TENew(&box, &box);
     (*textDialogTextHandle)->txFont = smallTextFont;
     (*textDialogTextHandle)->txSize = smallTextSize;
     TextFont((*textDialogTextHandle)->txFont);
     TextSize((*textDialogTextHandle)->txSize);
-    TESetLineMetrics(textDialogTextHandle);
+    TESetLineMetrics(textDialogTextHandle, fontInfo);
     TESetText(textShowString, strlen(textShowString), textDialogTextHandle);
     textHeight = TEMeasureText(textDialogTextHandle, box.right - box.left);
-    GetDialogItem(textDialog, 3, &itemType, &item, &box);
+    GetDialogItemHandle(textDialog, kTextTextItem, &itemType, &item, &box);
     viewHeight = box.bottom - box.top;
     if (textHeight < viewHeight && descResourcePictId < kFirstResourceID) {
         if (textHeight >= kTextDlgMinHeight)
             minHeight = textHeight;
         else
             minHeight = kTextDlgMinHeight;
-        win = GetDialogPortRect(textDialog);
-        box = *win;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        GetDialogPortRect(textDialog, &box);
+#else
+        box = *GetDialogPortRect(textDialog);
+#endif
         slack = viewHeight - minHeight - kTextDlgSlackMargin;
         box.bottom -= slack;
-#ifdef MACBUILD
-        SizeWindow(GetDialogWindow(textDialog), (box.right - box.left),
-                   (box.bottom - box.top), true);
-        pt.v = 0;
-        pt.h = 0;
+        SizeDialogWindow(textDialog, box.right - box.left, box.bottom - box.top, true);
+        pt.h = pt.v = 0;
+#if TARGET_OS_MAC
         LocalToGlobal(&pt);
+#endif
         pt.v += slack * kTextDlgRecentre;
+#if TARGET_OS_MAC
         MoveWindow(GetDialogWindow(textDialog), pt.h, pt.v, true);
 #else
-        SizeDialogWindow(textDialog, (box.right - box.left),
-                     (box.bottom - box.top), 1);
-        pt.v = 0;
-        pt.h = 0;
-        pt.v += slack * kTextDlgRecentre;
-        OffsetDialogWindow(textDialog, pt.h, pt.v, 1);
+        OffsetDialogWindow(textDialog, pt.h, pt.v, true);
 #endif
-        GetDialogItem(textDialog, 1, &itemType, &item, &box);
+        GetDialogItem(textDialog, kTextOkItem, &itemType, &item, &box);
         OffsetRect(&box, 0, -slack);
-        SetDialogItem(textDialog, 1, itemType, item, &box);
-        GetDialogItem(textDialog, 5, &itemType, &item, &box);
+        SetDialogItem(textDialog, kTextOkItem, itemType, item, &box);
+        GetDialogItem(textDialog, kTextScrollUpItem, &itemType, &item, &box);
         OffsetRect(&box, 0, -slack);
-        SetDialogItem(textDialog, 5, itemType, item, &box);
-        GetDialogItem(textDialog, 6, &itemType, &item, &box);
+        SetDialogItem(textDialog, kTextScrollUpItem, itemType, item, &box);
+        GetDialogItem(textDialog, kTextScrollDownItem, &itemType, &item, &box);
         OffsetRect(&box, 0, -slack);
-        SetDialogItem(textDialog, 6, itemType, item, &box);
-        GetDialogItem(textDialog, 3, &itemType, &item, &box);
+        SetDialogItem(textDialog, kTextScrollDownItem, itemType, item, &box);
+        GetDialogItem(textDialog, kTextTextItem, &itemType, &item, &box);
         box.bottom -= slack;
-        SetDialogItem(textDialog, 3, itemType, item, &box);
-        GetDialogItem(textDialog, 3, &itemType, &item,
+        SetDialogItem(textDialog, kTextTextItem, itemType, item, &box);
+        GetDialogItemRect(textDialog, kTextTextItem, &itemType, &item,
                       &(*textDialogTextHandle)->destRect);
-        GetDialogItem(textDialog, 3, &itemType, &item,
+        GetDialogItemRect(textDialog, kTextTextItem, &itemType, &item,
                       &(*textDialogTextHandle)->viewRect);
         TECalText(textDialogTextHandle);
     }
@@ -6438,9 +5666,9 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
     FlushEvents(everyEvent - diskMask, 0);
     canScrollTextUp = 0;
     canScrollTextDown = 1;
-    savedBottom = (*textDialogTextHandle)->destRect.bottom;
+    viewHeight = (*textDialogTextHandle)->destRect.bottom;
     TEPinScroll(0, -1, textDialogTextHandle);
-    if ((*textDialogTextHandle)->destRect.bottom == savedBottom)
+    if ((*textDialogTextHandle)->destRect.bottom == viewHeight)
         canScrollTextDown = 0;
     TEPinScroll(0, 1, textDialogTextHandle);
     savedUp = canScrollTextUp;
@@ -6450,36 +5678,13 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
     BringToFront(FrontWindow(textDialog));
     ShowTheCursor();
 
-    if (gPause) {
-        if (showingIntroText) {
-            SetGWorldContainer(&loadPort);
-            ForeColor(blackColor);
-            PaintRect(&loadPort.bounds);
-            SWSetPortToWindow(gSpriteWorld);
-            ForeColor(blackColor);
-            PaintRect(GetCWindowPortRect((WindowRef)gWind));
-        } else {
-            mainScreenBackgroundDirty = 1;
-            MainScreenUpdate(1);
-        }
-    }
+    if (gPause)
+        RepaintMainScreen();
     if (screenFaded) {
         if (gPause) {
-            if (showingIntroText) {
-                SetGWorldContainer(&loadPort);
-                ForeColor(blackColor);
-                PaintRect(&loadPort.bounds);
-                SWSetPortToWindow(gSpriteWorld);
-                ForeColor(blackColor);
-                PaintRect(GetCWindowPortRect((WindowRef)gWind));
-            } else {
-                mainScreenBackgroundDirty = 1;
-                MainScreenUpdate(1);
-            }
+            RepaintMainScreen();
         } else {
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            RefreshBehindDialog();
             RedrawStatus(1);
         }
         FadeScreenIn();
@@ -6494,19 +5699,19 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
         if (gQuit != 0)
             done = 1;
         MyModalDialog(textDialog, TextDialogFilter, &itemHit, 0);
-        if (itemHit == 1)
+        if (itemHit == kTextOkItem)
             done = 1;
-        if (itemHit == 5 && canScrollTextUp != 0)
-            ScrollDialogText(textDialog, 3, textDialogTextHandle, kScrollLineStep, 1);
-        if (itemHit == 6 && canScrollTextDown != 0)
-            ScrollDialogText(textDialog, 3, textDialogTextHandle, -kScrollLineStep, 1);
-        if (itemHit == 4 && allowMap) {
+        if (itemHit == kTextScrollUpItem && canScrollTextUp)
+            ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, kScrollLineStep, 1);
+        if (itemHit == kTextScrollDownItem && canScrollTextDown)
+            ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, -kScrollLineStep, 1);
+        if (itemHit == kTextMapItem && allowMap) {
             savedStellar = shipData->targetStellar;
-            savedRoute = shipData->navTargetKind;
+            savedTargetKind = shipData->navTargetKind;
             hypergateMapMode = 0;
             DoSystemMap();
             shipData->targetStellar = savedStellar;
-            shipData->navTargetKind = savedRoute;
+            shipData->navTargetKind = savedTargetKind;
             if (portDialog != NULL) {
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
@@ -6522,16 +5727,16 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
         }
         SetDialogGWorld(textDialog);
         if (canScrollTextUp != savedUp) {
-            InvalDialogItem(textDialog, 5);
+            InvalDialogItem(textDialog, kTextScrollUpItem);
             savedUp = canScrollTextUp;
         }
         if (canScrollTextDown != savedDown) {
-            InvalDialogItem(textDialog, 6);
+            InvalDialogItem(textDialog, kTextScrollDownItem);
             savedDown = canScrollTextDown;
         }
-    } while (done == 0);
+    } while (!done);
 
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < kBackdropPicts; i++) {
         if (textDialogBackgroundPic[i] != NULL) {
             QDReleaseResource(textDialogBackgroundPic[i]);
             textDialogBackgroundPic[i] = NULL;
@@ -6543,55 +5748,31 @@ void ShowTextDialog(Boolean allowMap, Boolean redrawMission, Boolean showMovie)
     textDialog = NULL;
 
     if (gPause) {
-        if (showingIntroText) {
-            SetGWorldContainer(&loadPort);
-            ForeColor(blackColor);
-            PaintRect(&loadPort.bounds);
-            SWSetPortToWindow(gSpriteWorld);
-            ForeColor(blackColor);
-            PaintRect(GetCWindowPortRect((WindowRef)gWind));
-        } else {
-            mainScreenBackgroundDirty = 1;
-            MainScreenUpdate(1);
-        }
+        RepaintMainScreen();
     } else {
         UpdateAllPortDialogs();
     }
     if (descMovieName[0] != 0 && settings.noMovies == 0
         && (descFlags & kDescMovieAfter) != 0) {
-        PlayQTMovie(descMovieName, (descFlags & kDescMovieDoubled),
-                    (descFlags & kDescMovieFade));
+        PlayQTMovie(descMovieName, descFlags & kDescMovieDoubled, descFlags & kDescMovieFade);
         if (screenFaded) {
             if (gPause) {
-                if (showingIntroText) {
-                    SetGWorldContainer(&loadPort);
-                    ForeColor(blackColor);
-                    PaintRect(&loadPort.bounds);
-                    SWSetPortToWindow(gSpriteWorld);
-                    ForeColor(blackColor);
-                    PaintRect(GetCWindowPortRect((WindowRef)gWind));
-                } else {
-                    mainScreenBackgroundDirty = 1;
-                    MainScreenUpdate(1);
-                }
+                RepaintMainScreen();
             } else {
                 UpdateAllPortDialogs();
-#ifdef MACBUILD
-                RefreshSAT();
-#endif
+                RefreshBehindDialog();
                 RedrawStatus(1);
             }
             FadeScreenIn();
         }
     }
 }
-#ifdef MACBUILD
+
+#if TARGET_OS_MAC
 #undef GetCWindowPortRect
-#undef InvalDialogItem
 #endif
 
-/* CalcShipCanBuy (mac _CalcShipCanBuy). STATE: MATCH 100.0%, exe 212 / obj 212 instrs,
-   byte-identical yes. OPEN: none */
+/* sets canBuy for selShipyardItem */
 // FUNCTION: EVNOVA 0x00498dc0
 // MAC: _CalcShipCanBuy i386 0x0004f5eb ppc 0x000582b4
 void CalcShipCanBuy(void)
@@ -6599,39 +5780,36 @@ void CalcShipCanBuy(void)
     int32_t price;
     int32_t need;
     int32_t tradeIn;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
-    unsigned long long key;
-    Boolean sig[4];
-
-#ifndef MAC1010
-    key = shipData[5].licenseCode;
 #endif
-    KeyMismatch(sig[0], key, shipData[5].licenseCode, 0xef0971bf3d10d5ddLL, 0x0c302b2a15333394LL);
-    KeyMismatch(sig[1], key, shipData[5].licenseCode, 0x921ec281c26516f7LL, 0x0b5e33bfc5433b83LL);
-    KeyMismatch(sig[2], key, shipData[5].licenseCode, 0xab89232d6fa52638LL, 0x0359021eca0c887fLL);
-    KeyMismatch(sig[3], key, shipData[5].licenseCode, 0x69d6a8458c7c1bd1LL, 0x083ec9282b467090LL);
-    for (i = 0; i < 4; i++) {
-        if (sig[i] == 0) {
+    Boolean mismatch[kShipyardCodes];
+
+    CHECK_SHIPYARD_CODES(mismatch, shipData[kLicenseCodeShip].licenseCode);
+    for (i = 0; i < kShipyardCodes; i++) {
+        if (mismatch[i] == 0) {
             canBuy = 0;
             return;
         }
     }
 
-    if (shipBuyMode == 0) {
+    if (shipBuyMode == kModeBuyShip) {
         if (selShipyardItem != -1) {
             if (shipData[0].type == selShipyardItem) {
                 canBuy = 0;
             } else {
                 price = ApplyPriceAndTechnologyFlux(
-                            shipClass[selShipyardItem].cost, priceFluxMult[1],
+                            shipClass[selShipyardItem].cost, priceFluxMult[kShipPrices],
                             shipClass[selShipyardItem].techLevel,
                             stellarData[shipData[0].targetStellar].techLevel);
                 tradeIn = ApplyPriceAndTechnologyFlux(
-                            PlayerShipTradeInPrice(), priceFluxMult[0],
+                            PlayerShipTradeInPrice(), priceFluxMult[kOutfitPrices],
                             shipClass[shipData[0].type].techLevel,
                             stellarData[shipData[0].targetStellar].techLevel);
                 tradeIn = ApplyPriceAndTechnologyFlux(
-                            tradeIn, priceFluxMult[1],
+                            tradeIn, priceFluxMult[kShipPrices],
                             shipClass[shipData[0].type].techLevel,
                             stellarData[shipData[0].targetStellar].techLevel);
                 need = price - tradeIn;
@@ -6645,18 +5823,18 @@ void CalcShipCanBuy(void)
         } else {
             canBuy = 0;
         }
-        if (canBuy != 0) {
-            if (PlayerMeetsRequirements(shipClass[selShipyardItem].requires[0],
-                                        shipClass[selShipyardItem].requires[1]) == 0)
+        if (canBuy) {
+            if (!PlayerMeetsRequirements(shipClass[selShipyardItem].requires[0],
+                                        shipClass[selShipyardItem].requires[1]))
                 canBuy = 0;
         }
     } else {
         if (selShipyardItem != -1) {
-            need = ApplyPriceAndTechnologyFlux(
-                        shipClass[selShipyardItem].cost, priceFluxMult[1],
+            price = ApplyPriceAndTechnologyFlux(
+                        shipClass[selShipyardItem].cost, priceFluxMult[kShipPrices],
                         shipClass[selShipyardItem].techLevel,
                         stellarData[shipData[0].targetStellar].techLevel);
-            need = need * 0.1;
+            need = price * 0.1;
             if (shipData[0].credits >= need)
                 canBuy = 1;
             else
@@ -6665,20 +5843,16 @@ void CalcShipCanBuy(void)
             canBuy = 0;
         }
     }
-    if (canBuy != 0) {
-        if (EvalMissionBitTestString(shipClass[selShipyardItem].availability) == 0)
+    if (canBuy) {
+        if (!EvalMissionBitTestString(shipClass[selShipyardItem].availability))
             canBuy = 0;
     }
 }
 
-#define kStripCells 128
-#define kCellWide 0x53
-#define kCellHigh 0x36
-
-/* SetupListRects (mac _SetupListRects). STATE: MATCH, byte-identical. OPEN: none */
+/* the grid of pictures of outfits or ships */
 // FUNCTION: EVNOVA 0x00499150
 // MAC: _SetupListRects i386 0x00051a2c ppc 0x0005a340
-void SetupListRects(Point *where)
+void SetupListRects(Rect *box)
 {
 #ifdef CEFIX /* F12.60 */
     int i;
@@ -6687,8 +5861,8 @@ void SetupListRects(Point *where)
 
     for (i = 0; i < kGridCells; i++) {
         cell = &listScreenRect[i];
-        cell->left = i % kGridCols * ceGridCellWidth + where->h;
-        cell->top = i / kGridCols * ceGridCellHeight + where->v;
+        cell->left = i % kGridCols * ceGridCellWidth + box->left;
+        cell->top = i / kGridCols * ceGridCellHeight + box->top;
         cell->right = cell->left + ceGridCellWidth + 1;
         cell->bottom = cell->top + ceGridCellHeight + 1;
         icon = &listPicScreenRect[i];
@@ -6697,7 +5871,7 @@ void SetupListRects(Point *where)
         icon->right = icon->left + ceGridThumbSize;
         icon->top = icon->bottom - ceGridThumbSize;
     }
-    for (i = 0; i < kStripCells; i++) {
+    for (i = 0; i < kPictCacheSlots; i++) {
         listPicOffRect[i].left = ceGridThumbSize * i;
         listPicOffRect[i].top = 0;
         listPicOffRect[i].right = listPicOffRect[i].left + ceGridThumbSize;
@@ -6709,31 +5883,29 @@ void SetupListRects(Point *where)
     short row;
 
     for (i = 0; i < kGridCells; i++) {
-        row = i / 4;
-        col = i % 4;
-        SetRect(&listScreenRect[i], col * kCellWide + where->h, row * kCellHigh + where->v,
-                (col + 1) * kCellWide + where->h + 1,
-                (row + 1) * kCellHigh + where->v + 1);
+        row = i / kGridCols;
+        col = i % kGridCols;
+        SetRect(&listScreenRect[i], col * kGridStepWide + box->left, row * kGridStepHigh + box->top,
+                (col + 1) * kGridStepWide + box->left + 1,
+                (row + 1) * kGridStepHigh + box->top + 1);
         col = (listScreenRect[i].right + listScreenRect[i].left) / 2;
         row = (listScreenRect[i].top + listScreenRect[i].bottom) / 2;
-        SetRect(&listPicScreenRect[i], col - 0x10, row - 0x18, col + 0x10, row + 8);
+        SetRect(&listPicScreenRect[i], col - 16, row - 24, col + 16, row + 8);
     }
-    for (i = 0; i < kStripCells; i++)
-        SetRect(&listPicOffRect[i], i * 0x20, 0, (i + 1) * 0x20, 0x20);
+    for (i = 0; i < kPictCacheSlots; i++)
+        SetRect(&listPicOffRect[i], i * kMenuIconSize, 0, (i + 1) * kMenuIconSize, kMenuIconSize);
 #endif
 }
 
-#define kScrollTicksToLines 0.01667     /* ~1/60: ticks to scroll units */
+#define kScrollTicksToLines 0.01667 /* about 1/60 */
 
-
-/* ScrollDialogText. STATE: MATCH 100.0%, exe 144 / obj 144 instrs. Notes: Research/notes/scrolldlgtext.md */
 // FUNCTION: EVNOVA 0x00499270
 // MAC: _ScrollDialogText i386 0x00051839 ppc 0x0005a10c
 void ScrollDialogText(DialogPtr dlg, short item, TEHandle hTE, short dv, Boolean force)
 {
     Rect box;
     short type;
-    void *handle;
+    Handle handle;
     short savedTop;
     short delta;
 
@@ -6752,7 +5924,7 @@ void ScrollDialogText(DialogPtr dlg, short item, TEHandle hTE, short dv, Boolean
     TEPinScroll(0, dv, hTE);
     ForeColor(blackColor);
     BackColor(whiteColor);
-    (*hTE)->inPort = (GrafPtr)GetDialogPort(textDialog);
+    (*hTE)->inPort = (GrafPtr)GetDialogPort(textDialog); /* BUG: dlg is meant: a mission's offer has no textDialog */
     lastTextScrollTime = ReadTick();
     SetDialogGWorld(dlg);
 
@@ -6763,142 +5935,89 @@ void ScrollDialogText(DialogPtr dlg, short item, TEHandle hTE, short dv, Boolean
 
     if ((*hTE)->destRect.top == savedTop && dv < 0)
         canScrollTextDown = 0;
-    else if ((*hTE)->viewRect.bottom > (*hTE)->destRect.top)
+    else if ((*hTE)->viewRect.bottom > (*hTE)->destRect.top) /* BUG: always true: Down stays lit at the end */
         canScrollTextDown = 1;
 
-    GetDialogItem(dlg, item, &type, (Handle *)&handle, &box);
+    GetDialogItemRect(dlg, item, &type, &handle, &box);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(dlg);
     ForeColor(blackColor);
     CopyBits(GWorldContainerBits(&loadPort), GetPortBitMapForCopyBits(GetDialogPort(dlg)),
-             &box, &box, 0, 0);
+             &box, &box, srcCopy, NULL);
 }
 
+#define kScrollPageStep 250
 
-#define kScrollPageStep   250
-
-
-/* TextDialogFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00499440
 // MAC: _TextDialogFilter i386 0x00051f77 ppc 0x0005a820
-Boolean TextDialogFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean TextDialogFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Rect box;
     Point where;
     short itemType;
-    void *item;
+    Handle item;
     short button;
-#if V111
-    short key;
-#else
-    EventChar c;
-#endif
+    FilterKey key;
 
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
+    if (ev->what == kKeyDown || ev->what == kAutoKey) {
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map)) {
-            *itemHit = 4;
+            *itemHit = kTextMapItem;
             return 1;
         }
-#if V111
-        key = (ev->message & kKeyCodeMask) >> 8;
-        if ((int)ev->what == kKeyDown) {
-            if (key == kReturnKeyCode || key == kEnterKeyCode || key == kEscapeKeyCode) {
-                *itemHit = 1;
+        key = FilterKeyOf(ev);
+        if (ev->what == kKeyDown) {
+            if (IsDoneKey(key)) {
+                *itemHit = kTextOkItem;
                 return 1;
             }
         }
-        if (canScrollTextUp != 0) {
-            if (key == kUpArrowKeyCode) {
-                *itemHit = 5;
+        if (canScrollTextUp) {
+            if (key == kUpArrowKey) {
+                *itemHit = kTextScrollUpItem;
                 return 1;
             }
-            if (key == kHomeKeyCode) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, kScrollToEnd, 1);
+            if (key == kHomeKey) {
+                ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, kScrollToEnd, 1);
                 *itemHit = -1;
                 canScrollTextUp = 0;
                 return 1;
             }
-            if (key == kPageUpKeyCode) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, kScrollPageStep, 1);
+            if (key == kPageUpKey) {
+                ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, kScrollPageStep, 1);
                 *itemHit = -1;
                 return 1;
             }
         }
-        if (canScrollTextDown != 0) {
-            if (key == kDownArrowKeyCode) {
-                *itemHit = 6;
+        if (canScrollTextDown) {
+            if (key == kDownArrowKey) {
+                *itemHit = kTextScrollDownItem;
                 return 1;
             }
-            if (key == kEndKeyCode) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, -kScrollToEnd, 1);
+            if (key == kEndKey) {
+                ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, -kScrollToEnd, 1);
                 *itemHit = -1;
                 canScrollTextDown = 0;
                 return 1;
             }
-            if (key == kPageDownKeyCode) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, -kScrollPageStep, 1);
+            if (key == kPageDownKey) {
+                ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, -kScrollPageStep, 1);
                 *itemHit = -1;
                 return 1;
             }
         }
-#else
-        c = EventCharOf(ev);
-        if ((int)ev->what == kKeyDown) {
-            if (IsReturnChar(c) || c == kEscapeChar) {
-                *itemHit = 1;
-                return 1;
-            }
-        }
-        if (canScrollTextUp != 0) {
-            if (c == kUpArrowChar) {
-                *itemHit = 5;
-                return 1;
-            }
-            if (c == kHomeChar) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, kScrollToEnd, 1);
-                *itemHit = -1;
-                canScrollTextUp = 0;
-                return 1;
-            }
-            if (c == kPageUpChar) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, kScrollPageStep, 1);
-                *itemHit = -1;
-                return 1;
-            }
-        }
-        if (canScrollTextDown != 0) {
-            if (c == kDownArrowChar) {
-                *itemHit = 6;
-                return 1;
-            }
-            if (c == kEndChar) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, -kScrollToEnd, 1);
-                *itemHit = -1;
-                canScrollTextDown = 0;
-                return 1;
-            }
-            if (c == kPageDownChar) {
-                ScrollDialogText(textDialog, 3, textDialogTextHandle, -kScrollPageStep, 1);
-                *itemHit = -1;
-                return 1;
-            }
-        }
-#endif
     }
-    if ((int)ev->what == kMouseDown) {
+    if (ev->what == kMouseDown) {
         SetDialogGWorld(textDialog);
-        where = ev->where;
-#ifdef MACBUILD
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
-        if (canScrollTextUp != 0) {
-            GetDialogItem(textDialog, 5, &itemType, (Handle *)&item, &box);
-            if (PtInRectPoint(where, &box) && canScrollTextUp != 0) {
+        if (canScrollTextUp) {
+            GetDialogItemRect(textDialog, kTextScrollUpItem, &itemType, &item, &box);
+            if (PtInRectPoint(where, &box) && canScrollTextUp) {
                 lastTextScrollTime = ReadTick();
                 while (StillDown()) {
                     BusyIdle();
-                    ScrollDialogText(textDialog, 3, textDialogTextHandle, 1, 1);
+                    ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, 1, 1);
                     SetDialogGWorld(textDialog);
                     DrawTextButtons(1);
                     while (lastTextScrollTime == ReadTick() && StillDown())
@@ -6910,13 +6029,13 @@ Boolean TextDialogFilter(int32_t unused, EventRecord *ev, short *itemHit)
                 return 1;
             }
         }
-        if (canScrollTextDown != 0) {
-            GetDialogItem(textDialog, 6, &itemType, (Handle *)&item, &box);
-            if (PtInRectPoint(where, &box) && canScrollTextDown != 0) {
+        if (canScrollTextDown) {
+            GetDialogItemRect(textDialog, kTextScrollDownItem, &itemType, &item, &box);
+            if (PtInRectPoint(where, &box) && canScrollTextDown) {
                 lastTextScrollTime = ReadTick();
                 while (StillDown()) {
                     BusyIdle();
-                    ScrollDialogText(textDialog, 3, textDialogTextHandle, -1, 1);
+                    ScrollDialogText(textDialog, kTextTextItem, textDialogTextHandle, -1, 1);
                     SetDialogGWorld(textDialog);
                     DrawTextButtons(2);
                     while (lastTextScrollTime == ReadTick() && StillDown())
@@ -6931,38 +6050,32 @@ Boolean TextDialogFilter(int32_t unused, EventRecord *ev, short *itemHit)
         TextDialogUpdate();
         button = TrackTextButtons(where);
         if (button == 0)
-            *itemHit = 1;
+            *itemHit = kTextOkItem;
         else if (button == 1)
-            *itemHit = 5;
+            *itemHit = kTextScrollUpItem;
         else if (button == 2)
-            *itemHit = 6;
+            *itemHit = kTextScrollDownItem;
         else
             *itemHit = -1;
         SetDialogGWorld(textDialog);
         DrawTextButtons(-1);
         return 1;
     }
-    if ((int)ev->what == kUpdateEvt) {
+    if (ev->what == kUpdateEvt) {
         if (gPause != 0)
             mainScreenBackgroundDirty = 1;
-#ifdef MACBUILD
         BeginUpdate(GetDialogWindow(textDialog));
-#endif
         TextDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(textDialog));
-#endif
     }
     return 0;
 }
 
-/* TextDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00499870
 // MAC: _TextDialogUpdate i386 0x00051b40 ppc 0x0005a474
 void TextDialogUpdate(void)
 {
     PicHandle loaded;
-    PicHandle pic;
     Rect r;
     Rect r2;
     short itemType;
@@ -6970,14 +6083,13 @@ void TextDialogUpdate(void)
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(textDialog));
+    PaintRect(DialogPortRect(textDialog, &r2));
     if (descResourcePictId < kFirstResourceID) {
-        pic = textDialogBackgroundPic[1];
-        if (pic != NULL) {
-            QDGetPictureBounds(pic, &r);
+        if (textDialogBackgroundPic[kBackdropMiddle] != NULL) {
+            QDGetPictureBounds(textDialogBackgroundPic[kBackdropMiddle], &r);
             OffsetRect(&r, -r.left, -r.top);
-            if (textDialogBackgroundPic[0] != NULL) {
-                QDGetPictureBounds(textDialogBackgroundPic[0], &r2);
+            if (textDialogBackgroundPic[kBackdropTop] != NULL) {
+                QDGetPictureBounds(textDialogBackgroundPic[kBackdropTop], &r2);
                 OffsetRect(&r2, -r2.left, -r2.top);
                 OffsetRect(&r, 0, r2.bottom);
             }
@@ -6985,38 +6097,34 @@ void TextDialogUpdate(void)
             CE_ScaleOffsetRect(&r, GetDialogPortRect(textDialog)->left,
                                GetDialogPortRect(textDialog)->top);
 #else
-            OffsetRect(&r, GetDialogPortRect(textDialog)->left,
-                       GetDialogPortRect(textDialog)->top);
+            OffsetRectToDialog(&r, textDialog, &r2);
 #endif
-            DrawPicHandle(textDialogBackgroundPic[1], &r);
+            DrawPicHandle(textDialogBackgroundPic[kBackdropMiddle], &r);
         }
-        if (textDialogBackgroundPic[0] != NULL) {
-            QDGetPictureBounds(textDialogBackgroundPic[0], &r);
+        if (textDialogBackgroundPic[kBackdropTop] != NULL) {
+            QDGetPictureBounds(textDialogBackgroundPic[kBackdropTop], &r);
             OffsetRect(&r, -r.left, -r.top);
 #ifdef CEFIX /* F12.62 */
             CE_ScaleOffsetRect(&r, GetDialogPortRect(textDialog)->left,
                                GetDialogPortRect(textDialog)->top);
 #else
-            OffsetRect(&r, GetDialogPortRect(textDialog)->left,
-                       GetDialogPortRect(textDialog)->top);
+            OffsetRectToDialog(&r, textDialog, &r2);
 #endif
-            DrawPicHandle(textDialogBackgroundPic[0], &r);
+            DrawPicHandle(textDialogBackgroundPic[kBackdropTop], &r);
         }
-        pic = textDialogBackgroundPic[2];
-        if (pic != NULL) {
-            QDGetPictureBounds(pic, &r);
+        if (textDialogBackgroundPic[kBackdropBottom] != NULL) {
+            QDGetPictureBounds(textDialogBackgroundPic[kBackdropBottom], &r);
             OffsetRect(&r, -r.left, -r.top);
 #ifdef CEFIX /* F12.63 */
             CE_ScaleOffsetRectBottom(&r, GetDialogPortRect(textDialog)->left,
                                      GetDialogPortRect(textDialog)->bottom - (r.bottom - r.top));
 #else
-            OffsetRect(&r, GetDialogPortRect(textDialog)->left,
-                       GetDialogPortRect(textDialog)->bottom - (r.bottom - r.top));
+            OffsetRectToDialogBottom(&r, textDialog, &r2);
 #endif
-            DrawPicHandle(textDialogBackgroundPic[2], &r);
+            DrawPicHandle(textDialogBackgroundPic[kBackdropBottom], &r);
         }
     } else if (textDialogBackgroundPic[0] != NULL) {
-        DrawPicHandle(textDialogBackgroundPic[0], GetDialogPortRect(textDialog));
+        DrawPicHandle(textDialogBackgroundPic[0], DialogPortRect(textDialog, &r2));
     }
     DrawTextButtons(-1);
     TextFont(smallTextFont);
@@ -7024,13 +6132,13 @@ void TextDialogUpdate(void)
     if (descResourcePictId >= kFirstResourceID) {
         loaded = GetPicture(descResourcePictId);
         if (loaded != NULL) {
-            GetDialogItem(textDialog, 2, &itemType, &item, &r);
+            GetDialogItemRect(textDialog, kTextPictItem, &itemType, &item, &r);
             DrawPicHandle(loaded, &r);
             QDReleaseResource(loaded);
         }
     }
     (*textDialogTextHandle)->inPort = (GrafPtr)loadPort.world;
-    GetDialogItem(textDialog, 3, &itemType, &item, &r);
+    GetDialogItemRect(textDialog, kTextTextItem, &itemType, &item, &r);
     ForeColor(whiteColor);
     BackColor(blackColor);
     TEUpdate(&r, textDialogTextHandle);
@@ -7039,48 +6147,30 @@ void TextDialogUpdate(void)
     (*textDialogTextHandle)->inPort = (GrafPtr)GetDialogPort(textDialog);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(textDialog);
-    GetDialogItem(textDialog, 1, &itemType, &item, &r);
+    GetDialogItemRect(textDialog, kTextOkItem, &itemType, &item, &r);
     ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(textDialog)),
-             GetDialogPortRect(textDialog), GetDialogPortRect(textDialog), 0, NULL);
+    CopyLoadPortToDialog(textDialog, NULL, DialogPortRect(textDialog, &r2));
 }
 
-/*
- * 0x00591518 is the player-info key itself: the main-screen event proc at
- * 0x004959d0 opens this dialog on it, guarded by infoDialog == NULL, so
- * pressing it again while the dialog is up dismisses it.
- */
+#define kPlayerInfoDlogID      1017
+#define kPlayerInfoFirstPictID 8518     /* top, middle and bottom */
 
+#define kInfoDoneItem        1
+#define kInfoGeneralPageItem 2
+#define kInfoCargoPageItem   3
+#define kInfoExtrasPageItem  4
+#define kInfoRanksPageItem   5
+#define kInfoTextItem        6
 
+/* selPlayerInfoMode; playerInfoText[] holds the text of the last three */
+#define kInfoGeneralPage 1
+#define kInfoCargoPage   2
+#define kInfoExtrasPage  3
+#define kInfoRanksPage   4
 #define kPlayerInfoPages 4
 
-
-/* the 3-picture composite; win 0x7d4be0/e4/e8 are one mac symbol's 3 slots */
-
-
-/* per-mission state / record, only the fields this scan needs */
-/* rank record, only the fields the net-worth/achievement scans touch */
-
-
-/* pre-filled elsewhere (whatever grants the special item / mission text);
-   this function only reads and measures them */
-
-
-/* --- DoPlayerInfoDialog (0x00499c10) --- */
-
-/* the port's TE record; only the fields this driver measures */
-
-/*
- * 0x007d5278 is one mac symbol, _playerInfoText: three 4096-byte pages,
- * declared once at the head of the file; this function walks it.
- */
-#define kPlayerInfoDlogID      0x3f9
-#define kPlayerInfoFirstPictID 0x2146
-#define kRetireQuestionIdx     0x123
-
-#ifdef MACBUILD
-/* MyModalDialogIsland (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _MyModalDialogIsland i386 0x0005a749 ppc 0x000628d0
 void MyModalDialogIsland(DialogPtr dlg, void *eventProc, short *itemHit, short *modifiers)
 {
@@ -7088,31 +6178,41 @@ void MyModalDialogIsland(DialogPtr dlg, void *eventProc, short *itemHit, short *
 }
 #endif
 
-/* DoPlayerInfoDialog (mac _DoPlayerInfoDialog). STATE: MATCH 100.0%, exe 470 / obj 470,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00499c10
 // MAC: _DoPlayerInfoDialog i386 0x0005a00a ppc 0x00062244
 void DoPlayerInfoDialog(void)
 {
-    Handle item;
-    short itemHit;
     Rect r;
+    Rect windowRect;
+#if NOVA_VER > 10002
     Rect buttonBox[2];
+#else
+    Rect buttonBox[1];
+#endif
+    Rect textBox;
+    short itemHit;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     short itemType;
-    Rect saved;
-    Rect box6;
+#else
+    DialogItemType itemType;
+#endif
+    Handle item;
+    Point pt;
+#if TARGET_OS_MAC
+    FontInfo fontInfo;
+#endif
+#if NOVA_VER > 10000
     unsigned char buf[256];
+#endif
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    char text[256];
+#endif
     short delta;
     short i;
     short tallest;
     Boolean done;
     short height;
     short boxHeight;
-    short dv;
-    char *p;
-#ifdef MACBUILD
-    Point pt;
-#endif
 
     done = 0;
     if (screenFaded != 0)
@@ -7124,68 +6224,77 @@ void DoPlayerInfoDialog(void)
     if (fadePending[0] != 0 || fadePending[1] != 0)
         return;
     ShipStatsToSystemInfo();
-    selPlayerInfoMode = 1;
+    selPlayerInfoMode = kInfoGeneralPage;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     infoDialog = NULL;
-    infoDialog = GetNewDialog(kPlayerInfoDlogID, PlayerInfoDialogUpdate,
-                                    PlayerInfoFilter);
+#endif
+    infoDialog = GetNewDialog(kPlayerInfoDlogID, PlayerInfoDialogUpdate, PlayerInfoFilter);
     if (infoDialog == NULL)
         return;
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < kBackdropPicts; i++)
         playerInfoBackgroundPic[i] = GetPicture(kPlayerInfoFirstPictID + i);
     SetDialogGWorld(infoDialog);
     SetupPlayerInfoText();
-    saved = *GetDialogPortRect(infoDialog);
-    GetDialogItem(infoDialog, 6, &itemType, &item, &box6);
-    GetDialogItem(infoDialog, 1, &itemType, &item, &buttonBox[0]);
-    GetDialogItem(infoDialog, 7, &itemType, &item, &buttonBox[1]);
-    textDialogTextHandle = TENew(&box6, &box6);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    GetDialogPortRect(infoDialog, &windowRect);
+#else
+    windowRect = *GetDialogPortRect(infoDialog);
+#endif
+    GetDialogItemHandle(infoDialog, kInfoTextItem, &itemType, &item, &textBox);
+    GetDialogItemHandle(infoDialog, kInfoDoneItem, &itemType, &item, &buttonBox[0]);
+#if NOVA_VER > 10002
+    GetDialogItemHandle(infoDialog, kInfoJettisonItem, &itemType, &item, &buttonBox[1]);
+#endif
+    textDialogTextHandle = TENew(&textBox, &textBox);
     (*textDialogTextHandle)->txFont = smallTextFont;
     (*textDialogTextHandle)->txSize = smallTextSize;
     TextFont((*textDialogTextHandle)->txFont);
     TextSize((*textDialogTextHandle)->txSize);
-    TESetLineMetrics(textDialogTextHandle);
+    TESetLineMetrics(textDialogTextHandle, fontInfo);
     tallest = -1;
-    for (i = 0; i < 3; i++) {
-        p = playerInfoText[i];
-        TESetText(p, strlen(p), textDialogTextHandle);
+    for (i = 0; i < kInfoTexts; i++) {
+        TESetText(&playerInfoText[i], strlen((char *)&playerInfoText[i]), textDialogTextHandle);
         TECalText(textDialogTextHandle);
         height = TEWrappedHeight(textDialogTextHandle);
         if (height > tallest || tallest <= 0)
             tallest = height;
     }
     TEDispose(textDialogTextHandle);
-    boxHeight = box6.bottom - box6.top;
+    boxHeight = textBox.bottom - textBox.top;
     if (tallest > boxHeight) {
         delta = tallest - boxHeight + 4;
-        r = saved;
+        r = windowRect;
         r.bottom += delta;
-#ifdef MACBUILD
-        SizeWindow(GetDialogWindow(infoDialog), (r.right - r.left),
-                   (r.bottom - r.top), true);
-        pt.v = 0;
-        pt.h = 0;
+        SizeDialogWindow(infoDialog, r.right - r.left, r.bottom - r.top, true);
+        pt.h = pt.v = 0;
+#if TARGET_OS_MAC
         LocalToGlobal(&pt);
+#endif
         pt.v -= delta * 0.5;
+#if TARGET_OS_MAC
         MoveWindow(GetDialogWindow(infoDialog), pt.h, pt.v, true);
 #else
-        SizeDialogWindow(infoDialog, (r.right - r.left),
-                     (r.bottom - r.top), 1);
-        dv = 0;
-        dv -= delta * 0.5;
-        OffsetDialogWindow(infoDialog, 0, dv, 1);
+        OffsetDialogWindow(infoDialog, pt.h, pt.v, true);
 #endif
         r = buttonBox[0];
         OffsetRect(&r, 0, delta);
-        GetDialogItem(infoDialog, 1, &itemType, &item, &buttonBox[0]);
-        SetDialogItem(infoDialog, 1, itemType, item, &r);
+        GetDialogItem(infoDialog, kInfoDoneItem, &itemType, &item, &buttonBox[0]);
+        SetDialogItem(infoDialog, kInfoDoneItem, itemType, item, &r);
+#if NOVA_VER > 10002
         r = buttonBox[1];
-        GetDialogItem(infoDialog, 7, &itemType, &item, &buttonBox[1]);
+        GetDialogItem(infoDialog, kInfoJettisonItem, &itemType, &item, &buttonBox[1]);
         OffsetRect(&r, 0, delta);
-        SetDialogItem(infoDialog, 7, itemType, item, &r);
-        r = box6;
+        SetDialogItem(infoDialog, kInfoJettisonItem, itemType, item, &r);
+#elif NOVA_VER > 10001
+        r = buttonBox[0]; /* BUG: item 7 is moved onto item 1 */
+        OffsetRect(&r, 0, delta);
+        GetDialogItem(infoDialog, kInfoJettisonItem, &itemType, &item, &buttonBox[0]);
+        SetDialogItem(infoDialog, kInfoJettisonItem, itemType, item, &r);
+#endif
+        r = textBox;
         r.bottom += delta;
-        GetDialogItem(infoDialog, 6, &itemType, &item, &box6);
-        SetDialogItem(infoDialog, 6, itemType, item, &r);
+        GetDialogItem(infoDialog, kInfoTextItem, &itemType, &item, &textBox);
+        SetDialogItem(infoDialog, kInfoTextItem, itemType, item, &r);
     }
     CenterWindow(FrontWindow(infoDialog), gWind);
     ShowWindowNoFlash(FrontWindow(infoDialog));
@@ -7199,62 +6308,65 @@ void DoPlayerInfoDialog(void)
         if (gQuit != 0)
             done = 1;
         MyModalDialog(infoDialog, PlayerInfoFilter, &itemHit, 0);
-        if (itemHit == 1)
+        if (itemHit == kInfoDoneItem)
             done = 1;
-        if (itemHit >= 2 && itemHit <= 5) {
+        if (itemHit >= kInfoGeneralPageItem && itemHit <= kInfoRanksPageItem) {
             selPlayerInfoMode = itemHit - 1;
             RedrawDialog(infoDialog);
         }
-        if (itemHit == 7 && selPlayerInfoMode == 2) {
+#if NOVA_VER > 10000
+        if (itemHit == kInfoJettisonItem && selPlayerInfoMode == kInfoCargoPage) {
             if (PlayerHasJettisonableCargo()) {
-                GetIndString(buf, kGameStrList, kRetireQuestionIdx);
+                GetIndString(buf, kGameStrList, kStrJettisonQuestion);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                PStr2CStr(text, buf);
+                if (EVYesNoDialog((unsigned char *)text)) {
+#else
                 if (EVYesNoDialog(buf)) {
+#endif
                     JettisonCargo(1);
                     done = 1;
                 }
             }
             RedrawDialog(infoDialog);
         }
-    } while (done == 0);
+#endif
+    } while (!done);
     SWSetPortToWindow(gSpriteWorld);
     while (KeyCheck(keyPrefs.playerInfo))
         BusyIdle();
     DisposeDialogNoFlash(infoDialog);
     infoDialog = NULL;
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < kBackdropPicts; i++) {
         if (playerInfoBackgroundPic[i] != NULL) {
             QDReleaseResource(playerInfoBackgroundPic[i]);
             playerInfoBackgroundPic[i] = NULL;
         }
     }
     SWSetPortToWindow(gSpriteWorld);
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     RefreshSAT();
+#elif NOVA_VER <= 10006
+    RedrawDialogs(1);
 #endif
-    FlushEvents(7, 0);
+    FlushEvents(kClickEvents, 0);
 }
 
-/* PlayerInfoFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0049a3a0
 // MAC: _PlayerInfoFilter i386 0x00053ae9 ppc 0x0005c1b8
-Boolean PlayerInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean PlayerInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Point where;
     short button;
-#if V111
-    short key;
-#else
-    int c;
-#endif
+    FilterKey key;
 
-#if V111
     if (ev->what == kKeyDown || ev->what == kAutoKey) {
-        key = (ev->message & kKeyCodeMask) >> 8;
-        if (key == kTabKeyCode) {
+        key = FilterKeyOf(ev);
+        if (key == kTabKey) {
             if ((ev->modifiers & shiftKey) != 0)
-                selPlayerInfoMode -= 1;
+                selPlayerInfoMode--;
             else
-                selPlayerInfoMode += 1;
+                selPlayerInfoMode++;
             if (selPlayerInfoMode > kPlayerInfoPages)
                 selPlayerInfoMode = 1;
             if (selPlayerInfoMode < 1)
@@ -7264,603 +6376,527 @@ Boolean PlayerInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
             return 1;
         }
         if (ev->what == kKeyDown) {
-            if (key == kEnterKeyCode || key == kReturnKeyCode || key == kEscapeKeyCode
-                    || KeyCheck(keyPrefs.playerInfo)) {
-                *itemHit = 1;
+#if TARGET_OS_MAC
+            if (key == kEnterKey || key == kReturnKey || key == kEscapeKey || KeyCheck(keyPrefs.playerInfo)) {
+#else
+            if (IsDoneKey(key) || KeyCheck(keyPrefs.playerInfo)) {
+#endif
+                *itemHit = kInfoDoneItem;
                 return 1;
             }
         }
     }
-#else
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
-        c = EventCharOf(ev);
-        if (c == kTabChar) {
-            if ((*(unsigned short *)&ev->modifiers & shiftKey) != 0)
-                selPlayerInfoMode -= 1;
-            else
-                selPlayerInfoMode += 1;
-            if (selPlayerInfoMode > kPlayerInfoPages)
-                selPlayerInfoMode = 1;
-            if (selPlayerInfoMode < 1)
-                selPlayerInfoMode = kPlayerInfoPages;
-            RedrawDialog(infoDialog);
-            *itemHit = selPlayerInfoMode + 1;
-            return 1;
-        }
-        if ((int)ev->what == kKeyDown) {
-#ifdef MAC1010 /* 1.0.10 spelling */
-            if (c == kEnterChar || c == kReturnChar || c == kEscapeChar || KeyCheck(keyPrefs.playerInfo)) {
-#else
-            if (IsReturnChar(c) || c == kEscapeChar || KeyCheck(keyPrefs.playerInfo)) {
-#endif
-                *itemHit = 1;
-                return 1;
-            }
-        }
-    }
-#endif
-    if ((int)ev->what == kMouseDown) {
-        where = ev->where;
-#ifdef MACBUILD
+    if (ev->what == kMouseDown) {
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
         PlayerInfoDialogUpdate();
         button = TrackPlayerInfoButtons(selPlayerInfoMode, where);
         if (button == 0) {
-            *itemHit = 1;
+            *itemHit = kInfoDoneItem;
             return 1;
         }
         if (button == 1) {
-            *itemHit = 2;
+            *itemHit = kInfoGeneralPageItem;
             return 1;
         }
         if (button == 2) {
-            *itemHit = 3;
+            *itemHit = kInfoCargoPageItem;
             return 1;
         }
         if (button == 3) {
-            *itemHit = 4;
+            *itemHit = kInfoExtrasPageItem;
             return 1;
         }
         if (button == 4) {
-            *itemHit = 5;
+            *itemHit = kInfoRanksPageItem;
             return 1;
         }
+#if NOVA_VER > 10000
         if (button == 5) {
-            *itemHit = 7;
+            *itemHit = kInfoJettisonItem;
             return 1;
         }
+#endif
         *itemHit = -1;
         return 1;
     }
-    if ((int)ev->what == kUpdateEvt) {
-#ifdef MACBUILD
+    if (ev->what == kUpdateEvt) {
         BeginUpdate(GetDialogWindow(infoDialog));
-#endif
         PlayerInfoDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(GetDialogWindow(infoDialog));
-#endif
         return 0;
     }
     return 0;
 }
 
-/* PlayerInfoDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
+#define DrawPlayerInfoLabel(h, y, drawLabel) \
+    { \
+        RGBForeColor(&rgbLightGrey); \
+        MoveTo(box.left + h, box.top + y); \
+        drawLabel; \
+        ForeColor(whiteColor); \
+        MoveTo(box.left + h + 75, box.top + y); \
+    }
+
 // FUNCTION: EVNOVA 0x0049a540
 // MAC: _PlayerInfoDialogUpdate i386 0x0005244f ppc 0x0005ac78
 void PlayerInfoDialogUpdate(void)
 {
     Rect box;
     Rect box2;
+    Rect bounds;
     short itemType;
-    void *itemHandle;
+    Handle itemHandle;
     unsigned char cheatBuf[256];
-    PStrChar buf[2048];
+    char buf[2048];
     short i;
     int32_t stellarWorth;
     int32_t escortWorth;
-    short sys;
-    short jumps;
+    short n;
     short count;
     Boolean onMission;
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(infoDialog));
+    PaintRect(DialogPortRect(infoDialog, &box2));
 
-    if (playerInfoBackgroundPic[1] != NULL) {
-        QDGetPictureBounds(playerInfoBackgroundPic[1], &box);
+    if (playerInfoBackgroundPic[kBackdropMiddle] != NULL) {
+        QDGetPictureBounds(playerInfoBackgroundPic[kBackdropMiddle], &box);
         OffsetRect(&box, -box.left, -box.top);
-        if (playerInfoBackgroundPic[0] != NULL) {
-            QDGetPictureBounds(playerInfoBackgroundPic[0], &box2);
+        if (playerInfoBackgroundPic[kBackdropTop] != NULL) {
+            QDGetPictureBounds(playerInfoBackgroundPic[kBackdropTop], &box2);
             OffsetRect(&box2, -box2.left, -box2.top);
             OffsetRect(&box, 0, box2.bottom);
         }
-        if (playerInfoBackgroundPic[2] != NULL) {
-            QDGetPictureBounds(playerInfoBackgroundPic[2], &box2);
+        if (playerInfoBackgroundPic[kBackdropBottom] != NULL) {
+            QDGetPictureBounds(playerInfoBackgroundPic[kBackdropBottom], &box2);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            GetDialogPortRect(infoDialog, &bounds);
+            box.bottom = (bounds.bottom - bounds.top) - (box2.bottom - box2.top);
+#else
             box.bottom = (GetDialogPortRect(infoDialog)->bottom -
                              GetDialogPortRect(infoDialog)->top) -
                             (box2.bottom - box2.top);
+#endif
         }
-        QDGetPictureBounds(playerInfoBackgroundPic[1], &box2);
+        QDGetPictureBounds(playerInfoBackgroundPic[kBackdropMiddle], &box2);
         if (box.bottom - box.top < box2.bottom - box2.top)
             box.bottom = box.top + (box2.bottom - box2.top);
 #ifdef CEFIX /* F12.64 */
         CE_ScaleOffsetRect(&box, GetDialogPortRect(infoDialog)->left,
                            GetDialogPortRect(infoDialog)->top);
 #else
-        OffsetRect(&box, GetDialogPortRect(infoDialog)->left,
-                   GetDialogPortRect(infoDialog)->top);
+        OffsetRectToDialog(&box, infoDialog, &box2);
 #endif
-        DrawPicHandle(playerInfoBackgroundPic[1], &box);
+        DrawPicHandle(playerInfoBackgroundPic[kBackdropMiddle], &box);
     }
 
-    if (playerInfoBackgroundPic[0] != NULL) {
-        QDGetPictureBounds(playerInfoBackgroundPic[0], &box);
+    if (playerInfoBackgroundPic[kBackdropTop] != NULL) {
+        QDGetPictureBounds(playerInfoBackgroundPic[kBackdropTop], &box);
         OffsetRect(&box, -box.left, -box.top);
 #ifdef CEFIX /* F12.65 */
         CE_ScaleOffsetRect(&box, GetDialogPortRect(infoDialog)->left,
                            GetDialogPortRect(infoDialog)->top);
 #else
-        OffsetRect(&box, GetDialogPortRect(infoDialog)->left,
-                   GetDialogPortRect(infoDialog)->top);
+        OffsetRectToDialog(&box, infoDialog, &box2);
 #endif
-        DrawPicHandle(playerInfoBackgroundPic[0], &box);
+        DrawPicHandle(playerInfoBackgroundPic[kBackdropTop], &box);
     }
 
-    if (playerInfoBackgroundPic[2] != NULL) {
-        QDGetPictureBounds(playerInfoBackgroundPic[2], &box);
+    if (playerInfoBackgroundPic[kBackdropBottom] != NULL) {
+        QDGetPictureBounds(playerInfoBackgroundPic[kBackdropBottom], &box);
         OffsetRect(&box, -box.left, -box.top);
 #ifdef CEFIX /* F12.66 */
         CE_ScaleOffsetRectBottom(&box, GetDialogPortRect(infoDialog)->left,
                                  GetDialogPortRect(infoDialog)->bottom -
                                  (box.bottom - box.top));
 #else
-        OffsetRect(&box, GetDialogPortRect(infoDialog)->left,
-                   GetDialogPortRect(infoDialog)->bottom -
-                   (box.bottom - box.top));
+        OffsetRectToDialogBottom(&box, infoDialog, &box2);
 #endif
-        DrawPicHandle(playerInfoBackgroundPic[2], &box);
+        DrawPicHandle(playerInfoBackgroundPic[kBackdropBottom], &box);
     }
 
     TextFont(smallTextFont);
     TextSize(smallTextSize);
-    GetDialogItem(infoDialog, 6, &itemType, (Handle *)&itemHandle, &box);
-    if (!RectInRgn(&box, GetWindowVisRgn(FrontWindow(infoDialog))))
-        goto blit_back;
+    GetDialogItemRect(infoDialog, kInfoTextItem, &itemType, &itemHandle, &box);
+    if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(infoDialog)))) {
+        if (selPlayerInfoMode == kInfoGeneralPage) {
+            DrawPlayerInfoLabel(5, 12, DrawIndString(kGameStrList, kStrPilotName));
+            DrawString(playerName);
 
-    if (selPlayerInfoMode == 1) {
-        /* --- left column --- */
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0xc));
-        DrawIndString(kGameStrList, 0xfb);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0xc));
-        DrawString(playerName);
+            DrawPlayerInfoLabel(5, 28, DrawIndString(kGameStrList, kStrCurrentDate));
+            DateToMedString(gameTime, buf);
+            DrawCText(buf);
 
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0x1c));
-        DrawIndString(kGameStrList, 0xfc);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0x1c));
-        DateToMedString(gameTime, (char *)buf);
-        CtoPstr((char *)buf);
-        DrawString((const unsigned char *)buf);
-
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0x2c));
-        DrawIndString(kGameStrList, 0xfd);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0x2c));
-        DrawString(systemData[shipData->curSystem].name);
-        if (cheatsActive) {
-            DrawString("\p (");
-            NumToString(shipData->curSystem + 128, cheatBuf);
-            DrawString(cheatBuf);
-            DrawString("\p)");
-        }
-
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0x3c));
-        DrawIndString(kGameStrList, 0x146);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0x3c));
-        if (SystemIsInhabited(shipData->curSystem)) {
-            DrawLegalStatusString(shipData->curSystem);
+            DrawPlayerInfoLabel(5, 44, DrawIndString(kGameStrList, kStrSystem));
+            DrawString(systemData[shipData->curSystem].name);
             if (cheatsActive) {
-                DrawString("\p (");
-                NumToString(playerRecord[shipData->curSystem], cheatBuf);
+                DrawLiteral(" (");
+                NumToString(shipData->curSystem + kFirstResourceID, cheatBuf);
                 DrawString(cheatBuf);
-                DrawString("\p)");
+                DrawLiteral(")");
             }
-        } else {
-            DrawIndString(kGameStrList, 0x18c);
-        }
 
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0x4c));
-        DrawIndString(kGameStrList, 0xfe);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0x4c));
-        DrawCombatRatingString();
-        if (cheatsActive) {
-            DrawString("\p (");
-            NumToString(playerKills, cheatBuf);
-            DrawString(cheatBuf);
-            DrawString("\p)");
-        }
+            DrawPlayerInfoLabel(5, 60, DrawIndString(kGameStrList, kStrLegalStatus));
+            if (SystemIsInhabited(shipData->curSystem)) {
+                DrawLegalStatusString(shipData->curSystem);
+                if (cheatsActive) {
+                    DrawLiteral(" (");
+                    NumToString(playerRecord[shipData->curSystem], cheatBuf);
+                    DrawString(cheatBuf);
+                    DrawLiteral(")");
+                }
+            } else {
+                DrawIndString(kGameStrList, kStrNA);
+            }
 
-        /* --- right column --- */
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 0xcd), (box.top + 0xc));
-        DrawIndString(kGameStrList, 0xff);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x118), (box.top + 0xc));
-        DrawString(shipName);
+            DrawPlayerInfoLabel(5, 76, DrawIndString(kGameStrList, kStrCombatRating));
+            DrawCombatRatingString();
+            if (cheatsActive) {
+                DrawLiteral(" (");
+                NumToString(playerKills, cheatBuf);
+                DrawString(cheatBuf);
+                DrawLiteral(")");
+            }
 
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 0xcd), (box.top + 0x1c));
-        DrawIndString(kGameStrList, 0x100);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x118), (box.top + 0x1c));
-        DrawString(shipClass[shipData->type].name);
-        if (cheatsActive) {
-            DrawString("\p (");
-            NumToString(shipData->type + 128, cheatBuf);
-            DrawString(cheatBuf);
-            DrawString("\p)");
-        }
+            DrawPlayerInfoLabel(205, 12, DrawIndString(kGameStrList, kStrShipName));
+            DrawString(shipName);
 
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 0xcd), (box.top + 0x2c));
-        DrawIndString(kGameStrList, 0x101);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x118), (box.top + 0x2c));
+            DrawPlayerInfoLabel(205, 28, DrawIndString(kGameStrList, kStrShipClass));
+            DrawString(shipClass[shipData->type].name);
+            if (cheatsActive) {
+                DrawLiteral(" (");
+                NumToString(shipData->type + kFirstResourceID, cheatBuf);
+                DrawString(cheatBuf);
+                DrawLiteral(")");
+            }
+
+            DrawPlayerInfoLabel(205, 44, DrawIndString(kGameStrList, kStrTurnRate));
 #ifdef CEFIX /* F29.02 */
-        NumToString(CE_TruncF32(ShipTurnRate(shipData) * 30.0f), (StringPtr)buf);
+            NumToString(CE_TruncF32(ShipTurnRate(shipData) * 30.0f), (StringPtr)buf);
 #else
-        NumToString((ShipTurnRate(shipData) * 30.0f), (StringPtr)buf);
+            NumToString(ShipTurnRate(shipData) * 30.0f, (StringPtr)buf);
 #endif
-        DrawString((const unsigned char *)buf);
-        DrawIndString(kGameStrList, 0x102);
-
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 0xcd), (box.top + 0x3c));
-        DrawIndString(kGameStrList, 0x103);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x118), (box.top + 0x3c));
-#ifdef CEFIX /* F29.03 */
-        NumToString(CE_TruncF32(ShipAccelRate(shipData) * 2500.0), (StringPtr)buf);
-#else
-        NumToString((ShipAccelRate(shipData) * 2500.0), (StringPtr)buf);
-#endif
-        DrawString((const unsigned char *)buf);
-
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 0xcd), (box.top + 0x4c));
-        DrawIndString(kGameStrList, 0x104);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x118), (box.top + 0x4c));
-#ifdef CEFIX /* F29.04-05 */
-        if (strictPlay)
-            NumToString(CE_TruncF32(ShipMaxSpeed(shipData) * 100.0f), (StringPtr)buf);
-        else
-            NumToString(CE_TruncF32(ShipMaxSpeed(shipData) * 100.0f *
-                                    0.6666666666666666), (StringPtr)buf);
-#else
-        if (strictPlay)
-            NumToString((ShipMaxSpeed(shipData) * 100.0f), (StringPtr)buf);
-        else
-            NumToString((ShipMaxSpeed(shipData) * 100.0f *
-                               0.6666666666666666), (StringPtr)buf);
-#endif
-        DrawString((const unsigned char *)buf);
-
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 0xcd), (box.top + 0x5c));
-        pstrcpy((StringPtr)buf, creditsString);
-        if ((char)buf[0] > 0)
-            buf[1] = toupper((char)buf[1]);
-        DrawString((const unsigned char *)buf);
-        DrawString("\p:");
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x118), (box.top + 0x5c));
-        DrawCommaNumber(shipData->credits);
-
-        /* --- shields / armor / fuel, left column continued --- */
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0x5c));
-        DrawString(shieldString[1]);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0x5c));
-        if (ShipShieldCapacity(shipData) > 0.0) {
-            if (shipData->shield >= 0.0f) {
-                if (shipData->shield <= ShipShieldCapacity(shipData)) {
-                    NumToString((shipData->shield /
-                                       ShipShieldCapacity(shipData) * 100.0), (StringPtr)buf);
-                    DrawString((const unsigned char *)buf);
-                    DrawString("\p%");
-                } else {
-                    DrawString("\p100%");
-                }
-            } else {
-                DrawString("\p0%");
-            }
-        } else {
-            DrawIndString(kGameStrList, 0x18c);
-        }
-
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0x6c));
-        DrawString(armorString[1]);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0x6c));
-        if (IsDying(shipData)) {
-            DrawIndString(kGameStrList, 0x105);
-        } else if (ShipArmorCapacity(shipData) > 0.0) {
-            if (shipData->armor <= ShipArmorCapacity(shipData)) {
-                NumToString((shipData->armor /
-                                   ShipArmorCapacity(shipData) * 100.0), (StringPtr)buf);
-                DrawString((const unsigned char *)buf);
-                DrawString("\p%");
-            } else {
-                DrawString("\p100%");
-            }
-        } else {
-            DrawIndString(kGameStrList, 0x18c);
-        }
-
-        RGBForeColor(&rgbLightGrey);
-        MoveTo((box.left + 5), (box.top + 0x7c));
-        DrawString(fuelString[5]);
-        ForeColor(whiteColor);
-        MoveTo((box.left + 0x50), (box.top + 0x7c));
-        if (ShipFuelCapacity(shipData) <= 0.0) {
-            DrawIndString(kGameStrList, 0x14f);
-        } else {
-            NumToString((shipData->fuel /
-                               ShipFuelCapacity(shipData) * 100.0), (StringPtr)buf);
             DrawString((const unsigned char *)buf);
-            DrawString("\p%");
-            jumps = (shipData->fuel / 100.0);
-            if (jumps > 0) {
-                DrawString("\p  (");
-                NumToString(jumps, (StringPtr)buf);
-                DrawString((const unsigned char *)buf);
-                DrawString("\p ");
-                if (jumps > 1)
-                    DrawIndString(kGameStrList, 0xf0);
-                else
-                    DrawIndString(kGameStrList, 0xef);
-                if ((short)shipData->fuel % 100 > 0) {
-                    DrawString("\p ");
-                    DrawIndString(kGameStrList, 0x106);
-                    DrawString("\p ");
-                    DrawString(fuelString[6]);
+            DrawIndString(kGameStrList, kStrDegreesPerSec);
+
+            DrawPlayerInfoLabel(205, 60, DrawIndString(kGameStrList, kStrAccelRate));
+#ifdef CEFIX /* F29.03 */
+            NumToString(CE_TruncF32(ShipAccelRate(shipData) * 2500.0), (StringPtr)buf);
+#else
+            NumToString(ShipAccelRate(shipData) * 2500.0, (StringPtr)buf);
+#endif
+            DrawString((const unsigned char *)buf);
+
+            DrawPlayerInfoLabel(205, 76, DrawIndString(kGameStrList, kStrMaxSpeed));
+#ifdef CEFIX /* F29.04-05 */
+            if (strictPlay)
+                NumToString(CE_TruncF32(ShipMaxSpeed(shipData) * 100.0f), (StringPtr)buf);
+            else /* the type's own speed: ShipMaxSpeed gives the player 1.5 times as much */
+                NumToString(CE_TruncF32(ShipMaxSpeed(shipData) * 100.0f *
+                                        (2.0 / 3.0)), (StringPtr)buf);
+#else
+            if (strictPlay)
+                NumToString(ShipMaxSpeed(shipData) * 100.0f, (StringPtr)buf);
+            else /* the type's own speed: ShipMaxSpeed gives the player 1.5 times as much */
+                NumToString(ShipMaxSpeed(shipData) * 100.0f * (2.0 / 3.0), (StringPtr)buf);
+#endif
+            DrawString((const unsigned char *)buf);
+
+            RGBForeColor(&rgbLightGrey);
+            MoveTo(box.left + 205, box.top + 92);
+            pstrcpy((StringPtr)buf, creditsString);
+            if (buf[0] > 0)
+                buf[1] = toupper(buf[1]);
+            DrawString((const unsigned char *)buf);
+            DrawLiteral(":");
+            ForeColor(whiteColor);
+            MoveTo(box.left + 280, box.top + 92);
+            DrawCommaNumber(shipData->credits);
+
+            DrawPlayerInfoLabel(5, 92, DrawString(shieldString[kShieldStatusLabel]));
+#if NOVA_VER > 10000
+            if (ShipShieldCapacity(shipData) > 0.0) {
+#endif
+                if (shipData->shield >= 0.0f) {
+                    if (shipData->shield <= ShipShieldCapacity(shipData)) {
+                        NumToString(shipData->shield / ShipShieldCapacity(shipData) * 100.0, (StringPtr)buf);
+                        DrawString((const unsigned char *)buf);
+                        DrawLiteral("%");
+                    } else {
+                        DrawLiteral("100%");
+                    }
+                } else {
+                    DrawLiteral("0%");
                 }
-                DrawString("\p)");
-            } else if (shipData->fuel > 0.0f) {
-                DrawString("\p  (");
-                DrawString(fuelString[6]);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x107);
-                DrawString("\p)");
-            }
-        }
-
-        /* --- net worth: escort resale value + known-system tribute + rank bonus --- */
-        stellarWorth = 0;
-        escortWorth = 0;
-        for (i = 1; i < kMaxShips; i++) {
-            if (shipData[i].active == 0)
-                continue;
-            if (shipData[i].parentShip != 0)
-                continue;
-            onMission = 0;
-            if (shipData[i].specialMission != -1 &&
-                currentMissionObjectives[shipData[i].specialMission].active != 0 &&
-                currentMissions[shipData[i].specialMission].shipBehav == kMissionModeEscort)
-                onMission = 1;
-            if (onMission)
-                continue;
-            if (shipData[i].hired == 0)
-                continue;
-            escortWorth += shipClass[shipData[i].type].cost * 0.01;
-        }
-
-        for (i = 0; i < kMaxStellars; i++) {
-            if (stellarData[i].loaded == 0 || stellarData[i].dominated == 0)
-                continue;
-            sys = stellarData[i].system;
-            if (sys < 0 || sys >= kMaxSystems)
-                continue;
-            if (systemData[sys].loaded == 0 || systemData[sys].prepared == 0)
-                continue;
-            stellarWorth += stellarData[i].tribute;
-        }
-
-        for (i = 0; i < kMaxRanks; i++) {
-            if (rankData[i].active == 0 || rankData[i].loaded == 0)
-                continue;
-            if (rankData[i].salary == 0)
-                continue;
-            if (shipData->credits < rankData[i].salaryCap || rankData[i].salaryCap <= 0)
-                stellarWorth += rankData[i].salary;
-        }
-
-        if (stellarWorth < 0) {
-            escortWorth -= stellarWorth;
-            stellarWorth = 0;
-        }
-        if (escortWorth > 0 || stellarWorth > 0) {
-            RGBForeColor(&rgbLightGrey);
-            MoveTo((box.left + 5), (box.top + 0x8c));
-            if (escortWorth > stellarWorth) {
-                DrawIndString(kGameStrList, 0x108);
-                DrawString("\p  ");
-                ForeColor(whiteColor);
-                DrawCommaNumber(escortWorth - stellarWorth);
-            } else if (escortWorth != 0) {
-                DrawIndString(kGameStrList, 0x10a);
-                DrawString("\p ");
-                DrawIndString(kGameStrList, 0x109);
-                DrawString("\p  ");
-                ForeColor(whiteColor);
-                DrawCommaNumber(stellarWorth - escortWorth);
+#if NOVA_VER > 10000
             } else {
-                DrawIndString(kGameStrList, 0x109);
-                DrawString("\p  ");
-                ForeColor(whiteColor);
-                DrawCommaNumber(stellarWorth);
+                DrawIndString(kGameStrList, kStrNA);
             }
-            DrawString("\p ");
-            DrawString(creditsString);
-            RGBForeColor(&rgbLightGrey);
-            DrawString("\p ");
-            DrawIndString(kGameStrList, 0x10b);
-        }
-    } else if (selPlayerInfoMode == 2) {
-        if (PlayerHasAnyCargo()) {
-            ForeColor(blackColor);
-            box2 = box;
-            box2.bottom -= 10;
-            box2.right -= 5;
-            box2.left += 5;
-            box2.top += 5;
-            TETextBox(playerInfoText[0], strlen(playerInfoText[0]), &box2, 0);
-            InvertRect(&box2);
-        } else {
-            RGBForeColor(&rgbLightGrey);
-            if (TotalFleetHolds() > ShipTotalHolds())
-                GetIndString((StringPtr)buf, kGameStrList, 0x10c);
-            else
-                GetIndString((StringPtr)buf, kGameStrList, 0x10d);
-#ifdef CEFIX /* F12.67 */
-            DrawStringCentered((StringPtr)buf, box.left, box.right, box.top + CE_Scale(0x37));
-#else
-            DrawStringCentered((StringPtr)buf, box.left, box.right, (box.top + 0x37));
 #endif
-        }
-    } else if (selPlayerInfoMode == 3) {
-        count = 0;
-        for (i = 0; i < kMaxOutfits; i++) {
-            if (shipSystems[i] > 0 && lcOutfitName[i][0] != 0 &&
-                    (outfitSystem[i].flags & kOutfShowInRanks) == 0) {
-                count++;
-                break;
+
+            DrawPlayerInfoLabel(5, 108, DrawString(armorString[kArmorStatusLabel]));
+            if (IsDying(shipData)) {
+                DrawIndString(kGameStrList, kStrFailed);
+#if NOVA_VER <= 10000
+            } else {
+#elif !TARGET_OS_MAC && NOVA_VER <= 10006
+            } else if (ShipArmorCapacity(shipData) > 0.0f) {
+#else
+            } else if (ShipArmorCapacity(shipData) > 0.0) {
+#endif
+                if (shipData->armor <= ShipArmorCapacity(shipData)) {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                    NumToString(shipData->armor / ShipArmorCapacity(shipData) * 100.0f, (StringPtr)buf);
+#else
+                    NumToString(shipData->armor / ShipArmorCapacity(shipData) * 100.0, (StringPtr)buf);
+#endif
+                    DrawString((const unsigned char *)buf);
+                    DrawLiteral("%");
+                } else {
+                    DrawLiteral("100%");
+                }
+#if NOVA_VER > 10000
+            } else {
+                DrawIndString(kGameStrList, kStrNA);
+#endif
             }
-        }
-        if (count > 0) {
-            ForeColor(blackColor);
-            box2 = box;
-            box2.bottom -= 10;
-            box2.right -= 5;
-            box2.left += 5;
-            box2.top += 5;
-            TETextBox(playerInfoText[1], strlen(playerInfoText[1]), &box2, 0);
-            InvertRect(&box2);
-        } else {
-            RGBForeColor(&rgbLightGrey);
-            GetIndString((StringPtr)buf, kGameStrList, 0x10e);
-#ifdef CEFIX /* F12.67 */
-            DrawStringCentered((StringPtr)buf, box.left, box.right, box.top + CE_Scale(0x37));
+
+            DrawPlayerInfoLabel(5, 124, DrawString(fuelString[kFuelEnergyStatus]));
+#if NOVA_VER <= 10000
+            if (ShipFuelCapacity(shipData) == 0) {
 #else
-            DrawStringCentered((StringPtr)buf, box.left, box.right, (box.top + 0x37));
+            if (ShipFuelCapacity(shipData) <= 0.0) {
 #endif
-        }
-    } else if (selPlayerInfoMode == 4) {
-        count = 0;
-        for (i = 0; i < kMaxRanks; i++) {
-            if (rankData[i].active != 0 && rankData[i].loaded != 0) {
-                count++;
-                break;
+                DrawIndString(kGameStrList, kStrNone);
+            } else {
+                NumToString(shipData->fuel / (float)ShipFuelCapacity(shipData) * 100.0, (StringPtr)buf);
+                DrawString((const unsigned char *)buf);
+                DrawLiteral("%");
+                n = shipData->fuel / kHyperFuelUnit;
+                if (n > 0) {
+                    DrawLiteral("  (");
+                    NumToString(n, (StringPtr)buf);
+                    DrawString((const unsigned char *)buf);
+                    DrawLiteral(" ");
+                    if (n > 1)
+                        DrawIndString(kGameStrList, kStrJumps);
+                    else
+                        DrawIndString(kGameStrList, kStrJump);
+                    if ((short)shipData->fuel % kJumpFuel > 0) {
+                        DrawLiteral(" ");
+                        DrawIndString(kGameStrList, kStrPlus);
+                        DrawLiteral(" ");
+                        DrawString(fuelString[kFuelManeuvering]);
+                    }
+                    DrawLiteral(")");
+                } else if (shipData->fuel > 0.0f) {
+                    DrawLiteral("  (");
+                    DrawString(fuelString[kFuelManeuvering]);
+                    DrawLiteral(" ");
+                    DrawIndString(kGameStrList, kStrOnly);
+                    DrawLiteral(")");
+                }
             }
-        }
-        for (i = 0; i < kMaxOutfits; i++) {
-            if (shipSystems[i] > 0 && lcOutfitName[i][0] != 0 &&
-                    (outfitSystem[i].flags & kOutfShowInRanks) != 0)
-                count++;
-        }
-        if (count > 0) {
-            ForeColor(blackColor);
-            box2 = box;
-            box2.bottom -= 10;
-            box2.right -= 5;
-            box2.left += 5;
-            box2.top += 5;
-            TETextBox(playerInfoText[2], strlen(playerInfoText[2]), &box2, 0);
-            InvertRect(&box2);
-        } else {
-            RGBForeColor(&rgbLightGrey);
-            GetIndString((StringPtr)buf, kGameStrList, 0x10f);
-#ifdef CEFIX /* F12.67 */
-            DrawStringCentered((StringPtr)buf, box.left, box.right, box.top + CE_Scale(0x37));
-#else
-            DrawStringCentered((StringPtr)buf, box.left, box.right, (box.top + 0x37));
+
+            /* the daily income and expenses */
+            stellarWorth = 0;
+            escortWorth = 0;
+            n = 0;
+            for (i = 1; i < kMaxShips; i++) {
+                if (shipData[i].active == 0)
+                    continue;
+                if (shipData[i].parentShip != 0)
+                    continue;
+                onMission = 0;
+                if (shipData[i].specialMission != -1 &&
+                    currentMissionObjectives[shipData[i].specialMission].active != 0 &&
+                    currentMissions[shipData[i].specialMission].specialShipBehavior
+                        == kShipBehavProtectPlayer)
+                    onMission = 1;
+                if (onMission)
+                    continue;
+                if (shipData[i].hired == 0)
+                    continue;
+                escortWorth += shipClass[shipData[i].type].cost * 0.01;
+            }
+
+            for (i = 0; i < kMaxStellars; i++) {
+                if (stellarData[i].loaded == 0 || stellarData[i].dominated == 0)
+                    continue;
+                if (stellarData[i].system < 0 || stellarData[i].system >= kMaxSystems)
+                    continue;
+                if (systemData[stellarData[i].system].loaded == 0
+                    || systemData[stellarData[i].system].prepared == 0)
+                    continue;
+                stellarWorth += stellarData[i].tribute;
+            }
+
+            for (i = 0; i < kMaxRanks; i++) {
+                if (rankData[i].active == 0 || rankData[i].loaded == 0)
+                    continue;
+                if (rankData[i].salary == 0)
+                    continue;
+                if (shipData->credits < rankData[i].salaryCap || rankData[i].salaryCap <= 0)
+                    stellarWorth += rankData[i].salary;
+            }
+
+#if NOVA_VER > 10006
+            if (stellarWorth < 0) {
+                escortWorth -= stellarWorth;
+                stellarWorth = 0;
+            }
 #endif
+            if (escortWorth > 0 || stellarWorth > 0) {
+                RGBForeColor(&rgbLightGrey);
+                MoveTo(box.left + 5, box.top + 140);
+                if (escortWorth > stellarWorth) {
+                    DrawIndString(kGameStrList, kStrExpenses);
+                    DrawLiteral("  ");
+                    ForeColor(whiteColor);
+                    DrawCommaNumber(escortWorth - stellarWorth);
+                } else if (escortWorth != 0) {
+                    DrawIndString(kGameStrList, kStrNet);
+                    DrawLiteral(" ");
+                    DrawIndString(kGameStrList, kStrIncome);
+                    DrawLiteral("  ");
+                    ForeColor(whiteColor);
+                    DrawCommaNumber(stellarWorth - escortWorth);
+                } else {
+                    DrawIndString(kGameStrList, kStrIncome);
+                    DrawLiteral("  ");
+                    ForeColor(whiteColor);
+                    DrawCommaNumber(stellarWorth);
+                }
+                DrawLiteral(" ");
+                DrawString(creditsString);
+                RGBForeColor(&rgbLightGrey);
+                DrawLiteral(" ");
+                DrawIndString(kGameStrList, kStrPerDay);
+            }
+        } else if (selPlayerInfoMode == kInfoCargoPage) {
+            if (PlayerHasAnyCargo()) {
+                ForeColor(blackColor);
+                box2 = box;
+                box2.bottom -= 10;
+                box2.right -= 5;
+                box2.left += 5;
+                box2.top += 5;
+                TETextBox(playerInfoText[0], strlen(playerInfoText[0]), &box2, 0);
+                InvertRect(&box2);
+            } else {
+                RGBForeColor(&rgbLightGrey);
+                if (TotalFleetHolds() > ShipTotalHolds())
+                    GetIndString((StringPtr)buf, kGameStrList, kStrNoCargoInFleet);
+                else
+                    GetIndString((StringPtr)buf, kGameStrList, kStrNoCargoInShip);
+#ifdef CEFIX /* F12.67 */
+                DrawCenteredText((StringPtr)buf, box.left, box.right, box.top + CE_Scale(55));
+#else
+                DrawCenteredText((StringPtr)buf, box.left, box.right, box.top + 55);
+#endif
+            }
+        } else if (selPlayerInfoMode == kInfoExtrasPage) {
+            count = 0;
+            for (i = 0; i < kMaxOutfits; i++) {
+                if (shipSystems[i] > 0 && lcOutfitName[i][0] != 0 &&
+                        (outfitSystem[i].flags & kOutfShowInRanks) == 0) {
+                    count++;
+                    break;
+                }
+            }
+            if (count > 0) {
+                ForeColor(blackColor);
+                box2 = box;
+                box2.bottom -= 10;
+                box2.right -= 5;
+                box2.left += 5;
+                box2.top += 5;
+                TETextBox(playerInfoText[1], strlen(playerInfoText[1]), &box2, 0);
+                InvertRect(&box2);
+            } else {
+                RGBForeColor(&rgbLightGrey);
+                GetIndString((StringPtr)buf, kGameStrList, kStrNoExtras);
+#ifdef CEFIX /* F12.67 */
+                DrawCenteredText((StringPtr)buf, box.left, box.right, box.top + CE_Scale(55));
+#else
+                DrawCenteredText((StringPtr)buf, box.left, box.right, box.top + 55);
+#endif
+            }
+        } else if (selPlayerInfoMode == kInfoRanksPage) {
+            count = 0;
+            for (i = 0; i < kMaxRanks; i++) {
+                if (rankData[i].active != 0 && rankData[i].loaded != 0) {
+                    count++;
+                    break;
+                }
+            }
+            for (i = 0; i < kMaxOutfits; i++) {
+                if (shipSystems[i] > 0 && lcOutfitName[i][0] != 0 &&
+                        (outfitSystem[i].flags & kOutfShowInRanks) != 0)
+                    count++;
+            }
+            if (count > 0) {
+                ForeColor(blackColor);
+                box2 = box;
+                box2.bottom -= 10;
+                box2.right -= 5;
+                box2.left += 5;
+                box2.top += 5;
+                TETextBox(playerInfoText[2], strlen(playerInfoText[2]), &box2, 0);
+                InvertRect(&box2);
+            } else {
+                RGBForeColor(&rgbLightGrey);
+                GetIndString((StringPtr)buf, kGameStrList, kStrNoRanks);
+#ifdef CEFIX /* F12.67 */
+                DrawCenteredText((StringPtr)buf, box.left, box.right, box.top + CE_Scale(55));
+#else
+                DrawCenteredText((StringPtr)buf, box.left, box.right, box.top + 55);
+#endif
+            }
         }
     }
 
-blit_back:
     DrawPlayerInfoButtons(selPlayerInfoMode, -1);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(infoDialog);
     ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(infoDialog)),
-             GetDialogPortRect(infoDialog),
-             GetDialogPortRect(infoDialog),
-             0,
-             GetWindowVisRgn(FrontWindow(infoDialog)));
+    CopyLoadPortToDialog(infoDialog, GetWindowVisRgn(FrontWindow(infoDialog)),
+                         DialogPortRect(infoDialog, &box2));
 }
 
-
-#define kStrCargoHeader    0x16a
-#define kStrFreeSpace      0x16c
-#define kStrHold           0x16d
-#define kStrHolds          0x16e
-#define kStrNo             0x150
-#define kStrFree           0x171
-#define kStrA              0x189
-#define kStrAn             0x18a
-#define kStrOutfitHeader   0x110
-#define kStrTradeInValue   0x111
-#define kStrAwardsHeader   0x112
-
-/* SetupPlayerInfoText. STATE: MATCH 100.0% 1304/1304, byte-identical yes. */
 // FUNCTION: EVNOVA 0x0049c050
 // MAC: _SetupPlayerInfoText i386 0x00053cb8 ppc 0x0005c3e4
 void SetupPlayerInfoText(void)
-#ifdef MAC1010
 {
     Boolean rankShown[kMaxRanks];
     short i;
     short shown;
     short count;
+    short numTypes;
+    short numJunk;
     short freeSpace;
-    short n;
+    short space;
     short len;
-    short maxWeight;
-    short found;
+    short highest;
+    short n;
     short type;
-    int32_t credits;
+    int32_t tradeIn;
     short j;
-    short weight;
     char c;
+    short missionCount;
+    short missionTons;
+    short junkTons;
+    Boolean starred;
     short cargoQty[kMaxCargo];
     short outfitQty[kMaxOutfits];
     unsigned char str[256];
     Boolean seen[kMaxCargo];
-    short missionTons;
-    short missionCount;
-    short junkTons;
-    short numTypes;
-    short numJunk;
-    int starred;
 
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < kInfoTexts; i++)
         playerInfoText[i][0] = 0;
+    freeSpace = 0;
+    type = 0;
     missionTons = 0;
     junkTons = 0;
     missionCount = 0;
@@ -7880,13 +6916,13 @@ void SetupPlayerInfoText(void)
     }
 
     for (j = 0; j < kMaxActiveMissions; j++) {
-        if (currentMissionObjectives[j].active != 0 && currentMissions[j].hasCargo != 0 &&
+        if (currentMissionObjectives[j].active != 0 && currentMissions[j].cargoLoaded != 0 &&
             currentMissions[j].cargoType != -1 && currentMissions[j].cargoQty >= 0) {
             if (cargoQty[currentMissions[j].cargoType] < 0)
                 cargoQty[currentMissions[j].cargoType] = 0;
             cargoQty[currentMissions[j].cargoType] += currentMissions[j].cargoQty;
-            missionTons += currentMissions[j].cargoQty;
             missionCount++;
+            missionTons += currentMissions[j].cargoQty;
         }
     }
 
@@ -7903,28 +6939,30 @@ void SetupPlayerInfoText(void)
         }
     }
 
-    StrcatIndCString(playerInfoText[0], kGameStrList, kStrCargoHeader);
+    StrcatIndCString(playerInfoText[0], kGameStrList, kStrCurrentCargo);
     strcat(playerInfoText[0], " ");
     if (TotalFleetHolds() > ShipTotalHolds())
-        StrcatIndCString(playerInfoText[0], kGameStrList, kStrHolds);
+        StrcatIndCString(playerInfoText[0], kGameStrList, kStrInYourFleet);
     else
-        StrcatIndCString(playerInfoText[0], kGameStrList, kStrHold);
+        StrcatIndCString(playerInfoText[0], kGameStrList, kStrInYourShip);
     strcat(playerInfoText[0], ":\r\r");
     len = strlen(playerInfoText[0]);
 
     if (numTypes > 0) {
         shown = 0;
         for (i = 0; i < kMaxCargo; i++) {
-            n = cargoQty[i];
-            if (n >= 0) {
-                starred = lcCargoName[i][1] == '*';
-                if (n > 0 && (Boolean)starred == 0) {
+            if (cargoQty[i] >= 0) {
+                if (lcCargoName[i][1] == '*')
+                    starred = 1;
+                else
+                    starred = 0;
+                if (cargoQty[i] > 0 && !starred) {
                     if (shown == 0)
-                        StrcatOrdinalNumber(n, playerInfoText[0], 1);
+                        StrcatOrdinalNumber(cargoQty[i], playerInfoText[0], 1);
                     else
-                        StrcatOrdinalNumber(n, playerInfoText[0], 0);
+                        StrcatOrdinalNumber(cargoQty[i], playerInfoText[0], 0);
                     strcat(playerInfoText[0], " ");
-                    if (n == 1)
+                    if (cargoQty[i] == 1)
                         pstrcpy(str, tonString);
                     else
                         pstrcpy(str, tonsString);
@@ -7944,7 +6982,7 @@ void SetupPlayerInfoText(void)
                 if (shown < numTypes - 2) {
                     strcat(playerInfoText[0], ", ");
                 } else if (shown == numTypes - 2) {
-                    if ((Boolean)starred != 0) {
+                    if (starred) {
                         strcat(playerInfoText[0], ", ");
                     } else {
                         if (numTypes >= 3)
@@ -7999,482 +7037,13 @@ void SetupPlayerInfoText(void)
 
         freeSpace = TotalFleetHolds() - TotalCargo(shipData);
         if (freeSpace > 0) {
-            if (freeSpace < 0)
+            if (freeSpace < 0) /* unreachable */
                 freeSpace = 0;
             NumToString(freeSpace, str);
             if (TotalFleetHolds() > ShipTotalHolds()) {
-                StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeSpace);
+                StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeCargoSpace);
                 strcat(playerInfoText[0], " ");
-                StrcatIndCString(playerInfoText[0], kGameStrList, kStrHolds);
-                strcat(playerInfoText[0], ":  ");
-                PtoCstr(str);
-                strcat(playerInfoText[0], (char *)str);
-                strcat(playerInfoText[0], " ");
-                if (freeSpace == 1)
-                    pstrcpy(str, tonString);
-                else
-                    pstrcpy(str, tonsString);
-                PtoCstr(str);
-                strcat(playerInfoText[0], (char *)str);
-                n = TotalMissionCargoSpace();
-                if (n < 0)
-                    n = 0;
-                if (n != freeSpace && n > 0) {
-                    strcat(playerInfoText[0], "  (");
-                    NumToString(n, str);
-                    PtoCstr(str);
-                    strcat(playerInfoText[0], (char *)str);
-                    strcat(playerInfoText[0], " ");
-                    if (n == 1)
-                        pstrcpy(str, tonString);
-                    else
-                        pstrcpy(str, tonsString);
-                    PtoCstr(str);
-                    strcat(playerInfoText[0], (char *)str);
-                    strcat(playerInfoText[0], " ");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrFree);
-                    strcat(playerInfoText[0], ")");
-                } else if (n == 0 && freeSpace > 0) {
-                    strcat(playerInfoText[0], "(");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrNo);
-                    strcat(playerInfoText[0], " ");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrFree);
-                    strcat(playerInfoText[0], ")");
-                }
-            } else {
-                StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeSpace);
-                strcat(playerInfoText[0], ": ");
-                PtoCstr(str);
-                strcat(playerInfoText[0], (char *)str);
-                strcat(playerInfoText[0], " ");
-                if (freeSpace == 1)
-                    pstrcpy(str, tonString);
-                else
-                    pstrcpy(str, tonsString);
-                PtoCstr(str);
-                strcat(playerInfoText[0], (char *)str);
-            }
-        }
-    }
-
-    StrcatIndCString(playerInfoText[1], kGameStrList, kStrOutfitHeader);
-    strcat(playerInfoText[1], "\r\r");
-
-    for (i = 0; i < kMaxOutfits; i++)
-        outfitQty[i] = 0;
-
-    count = 0;
-    for (i = 0; i < kMaxOutfits; i++) {
-        missionTons = shipSystems[i];
-        if (missionTons > 0 && lcOutfitName[i][0] != 0 &&
-            (outfitSystem[i].flags & kOutfShowInRanks) == 0) {
-            if (outfitSystem[i].sameNameIndex >= 0 && outfitSystem[i].sameNameIndex < i)
-                type = outfitSystem[i].sameNameIndex;
-            else
-                type = i;
-            if (outfitQty[type] == 0) {
-                if (outfitSystem[type].dispWeight > maxWeight || count == 0)
-                    maxWeight = outfitSystem[type].dispWeight;
-                count++;
-            }
-            outfitQty[type] += missionTons;
-        }
-    }
-
-    shown = 0;
-    len = strlen(playerInfoText[1]);
-    do {
-        freeSpace = 0;
-        n = 0;
-        type = 0;
-        for (i = 0; i < kMaxOutfits; i++) {
-            if (outfitQty[i] > 0 && lcOutfitName[i][0] != 0 &&
-                (outfitSystem[i].flags & kOutfShowInRanks) == 0) {
-                if (maxWeight == (weight = outfitSystem[i].dispWeight)) {
-                    freeSpace++;
-                    if (outfitQty[i] == 1) {
-                        c = tolower(lcOutfitName[i][1]);
-                        if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u')
-                            StrcatIndCString(playerInfoText[1], kGameStrList, kStrAn);
-                        else
-                            StrcatIndCString(playerInfoText[1], kGameStrList, kStrA);
-                    } else if (outfitQty[i] == 2) {
-                        StrcatIndCString(playerInfoText[1], kOrdinalsSTR, kOrdinalsBase + 2);
-                    } else if (outfitQty[i] == 3) {
-                        StrcatIndCString(playerInfoText[1], kOrdinalsSTR, kOrdinalsBase + 3);
-                    } else if (outfitQty[i] > 3) {
-                        NumToString(outfitQty[i], str);
-                        PtoCstr(str);
-                        strcat(playerInfoText[1], (char *)str);
-                    }
-                    strcat(playerInfoText[1], " ");
-                    if (outfitQty[i] <= 3 && len > 0)
-                        playerInfoText[1][len] = toupper(playerInfoText[1][len]);
-                    len = -1;
-                    if (outfitQty[i] > 1)
-                        pstrcpy(str, lcPluralOutfitName[i]);
-                    else
-                        pstrcpy(str, lcOutfitName[i]);
-                    PtoCstr(str);
-                    strcat(playerInfoText[1], (char *)str);
-                    shown++;
-                    if (shown <= count - 1 && count > 2)
-                        strcat(playerInfoText[1], ",");
-                    if (shown < count - 1) {
-                        strcat(playerInfoText[1], " ");
-                    } else if (shown == count - 1) {
-                        strcat(playerInfoText[1], " ");
-                        StrcatIndCString(playerInfoText[1], kGameStrList, kStrAnd);
-                        strcat(playerInfoText[1], " ");
-                    }
-                    outfitQty[i] = 0;
-                } else if (weight < maxWeight) {
-                    if (weight > type || n == 0)
-                        type = weight;
-                }
-                n++;
-            }
-        }
-        maxWeight = type;
-    } while (freeSpace > 0);
-
-    strcat(playerInfoText[1], ".\r\r");
-
-    credits = PlayerShipTradeInPrice();
-    if (credits > 0) {
-        StrcatIndCString(playerInfoText[1], kGameStrList, kStrTradeInValue);
-        strcat(playerInfoText[1], " ");
-        StrcatCommaNumber(credits, playerInfoText[1]);
-        strcat(playerInfoText[1], " ");
-        if (credits == 1)
-            strcat(playerInfoText[1], creditCString);
-        else
-            strcat(playerInfoText[1], creditsCString);
-        strcat(playerInfoText[1], "\r");
-    }
-
-    count = 0;
-    for (i = 0; i < kMaxRanks; i++) {
-        rankShown[i] = 0;
-        if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
-            strlen(rankData[i].name) != 0) {
-            if (rankData[i].priority > maxWeight || count == 0)
-                maxWeight = rankData[i].priority;
-            count++;
-        }
-    }
-
-    for (i = 0; i < kMaxOutfits; i++)
-        outfitQty[i] = 0;
-
-    for (i = 0; i < kMaxOutfits; i++) {
-        j = shipSystems[i];
-        if (j > 0 && lcOutfitName[i][0] != 0 &&
-            (outfitSystem[i].flags & kOutfShowInRanks) != 0) {
-            if (outfitSystem[i].sameNameIndex >= 0 && outfitSystem[i].sameNameIndex < i)
-                type = outfitSystem[i].sameNameIndex;
-            else
-                type = i;
-            outfitQty[type] += j;
-        }
-    }
-
-    for (i = 0; i < kMaxOutfits; i++) {
-        if (outfitQty[i] > 0 && lcOutfitName[i][0] != 0 &&
-            (outfitSystem[i].flags & kOutfShowInRanks) != 0)
-            count++;
-    }
-
-    if (count > 0) {
-        strcpy(playerInfoText[2], "");
-        StrcatIndCString(playerInfoText[2], kGameStrList, kStrAwardsHeader);
-        strcat(playerInfoText[2], "\r\r");
-        shown = 0;
-        do {
-            for (i = 0; i < kMaxRanks; i++) {
-                if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
-                    strlen(rankData[i].name) != 0 &&
-                    rankData[i].priority >= maxWeight && rankShown[i] == 0) {
-                    strcat(playerInfoText[2], rankData[i].name);
-                    shown++;
-                    rankShown[i] = 1;
-                    if (shown <= count - 1)
-                        strcat(playerInfoText[2], ",");
-                    if (shown < count - 1) {
-                        strcat(playerInfoText[2], " ");
-                    } else if (shown == count - 1) {
-                        strcat(playerInfoText[2], " ");
-                        StrcatIndCString(playerInfoText[2], kGameStrList, kStrAnd);
-                        strcat(playerInfoText[2], " ");
-                    }
-                }
-            }
-            found = 0;
-            for (i = 0; i < kMaxRanks; i++) {
-                if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
-                    strlen(rankData[i].name) != 0 && rankShown[i] == 0) {
-                    if (rankData[i].priority > maxWeight || found == 0)
-                        maxWeight = rankData[i].priority;
-                    found++;
-                }
-            }
-        } while (found > 0);
-
-        len = (shown == 0) ? (short)strlen(playerInfoText[2]) : (short)-1;
-
-        for (i = 0; i < kMaxOutfits; i++) {
-            type = outfitQty[i];
-            if (type > 0 && lcOutfitName[i][0] != 0 &&
-                (outfitSystem[i].flags & kOutfShowInRanks) != 0) {
-                if (type == 1) {
-                    c = tolower(lcOutfitName[i][1]);
-                    if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u')
-                        StrcatIndCString(playerInfoText[2], kGameStrList, kStrAn);
-                    else
-                        StrcatIndCString(playerInfoText[2], kGameStrList, kStrA);
-                } else if (type == 2) {
-                    StrcatIndCString(playerInfoText[2], kOrdinalsSTR, kOrdinalsBase + 2);
-                } else if (type == 3) {
-                    StrcatIndCString(playerInfoText[2], kOrdinalsSTR, kOrdinalsBase + 3);
-                } else if (type > 3) {
-                    NumToString(type, str);
-                    PtoCstr(str);
-                    strcat(playerInfoText[2], (char *)str);
-                }
-                strcat(playerInfoText[2], " ");
-                if (type <= 3 && len > 0)
-                    playerInfoText[2][len] = toupper(playerInfoText[2][len]);
-                len = -1;
-                if (type > 1)
-                    pstrcpy(str, lcPluralOutfitName[i]);
-                else
-                    pstrcpy(str, lcOutfitName[i]);
-                PtoCstr(str);
-                strcat(playerInfoText[2], (char *)str);
-                shown++;
-                if (shown <= count - 1)
-                    strcat(playerInfoText[2], ", ");
-            }
-        }
-        strcat(playerInfoText[2], "\r");
-    }
-}
-#else
-{
-#ifdef MACBUILD
-    Boolean rankShown[kMaxRanks];
-    int32_t credits;
-    char c;
-    short shown;
-    short count;
-    short numTypes;
-    short numJunk;
-    short j;
-    short n;
-    short maxWeight;
-    short weight;
-    short found;
-    short freeSpace;
-    short space;
-    short len;
-    short type;
-    short qty;
-    short i;
-    Boolean starred;
-    short cargoQty[kMaxCargo];
-    short outfitQty[kMaxOutfits];
-    unsigned char str[256];
-#else
-    Boolean rankShown[kMaxRanks];
-    int32_t credits;
-    char c;
-    Boolean starred;
-    short found;
-    short nextWeight;
-    short maxWeight;
-    short weight;
-    short slot;
-    short count;
-    short freeSpace;
-    short space;
-    short shown;
-    short len;
-    short numJunk;
-    short numTypes;
-    short type;
-    short qty;
-    short i;
-    short cargoQty[kMaxCargo];
-    short outfitQty[kMaxOutfits];
-    unsigned char str[256];
-#endif
-
-    for (qty = 0; qty < 3; qty++)
-        playerInfoText[qty][0] = 0;
-    numJunk = 0;
-    numTypes = 0;
-#ifdef MACBUILD
-    for (j = 0; j < kMaxCargo; j++)
-        cargoQty[j] = -1;
-
-    for (j = 0; j <= kLastCommodity; j++) {
-        if (shipData->cargo[j] > 0) {
-            if (cargoQty[j] < 0)
-                cargoQty[j] = 0;
-            cargoQty[j] += shipData->cargo[j];
-        }
-    }
-#else
-    for (qty = 0; qty < kMaxCargo; qty++)
-        cargoQty[qty] = -1;
-
-    for (qty = 0; qty <= kLastCommodity; qty++) {
-        if (shipData->cargo[qty] > 0) {
-            if (cargoQty[qty] < 0)
-                cargoQty[qty] = 0;
-            cargoQty[qty] += shipData->cargo[qty];
-        }
-    }
-#endif
-
-    for (i = 0; i < kMaxActiveMissions; i++) {
-        if (currentMissionObjectives[i].active != 0 && currentMissions[i].hasCargo != 0 &&
-            currentMissions[i].cargoType != -1 && currentMissions[i].cargoQty >= 0) {
-            type = currentMissions[i].cargoType;
-            if (cargoQty[type] < 0)
-                cargoQty[type] = 0;
-            cargoQty[type] += currentMissions[i].cargoQty;
-        }
-    }
-
-    for (i = 0; i < kMaxCargo; i++) {
-        if (cargoQty[i] >= 0)
-            numTypes++;
-    }
-
-    for (i = 0; i < kMaxJunks; i++) {
-        if (junkData[i].held > 0) {
-            numJunk++;
-            numTypes++;
-        }
-    }
-
-    StrcatIndCString(playerInfoText[0], kGameStrList, kStrCargoHeader);
-    strcat(playerInfoText[0], " ");
-    if (TotalFleetHolds() > ShipTotalHolds())
-        StrcatIndCString(playerInfoText[0], kGameStrList, kStrHolds);
-    else
-        StrcatIndCString(playerInfoText[0], kGameStrList, kStrHold);
-    strcat(playerInfoText[0], ":\r\r");
-    len = strlen(playerInfoText[0]);
-
-    if (numTypes > 0) {
-        shown = 0;
-        for (i = 0; i < kMaxCargo; i++) {
-#ifdef MACBUILD
-            n = cargoQty[i];
-            if (n >= 0) {
-                starred = (lcCargoName[i][1] == '*') ? 1 : 0;
-                if (n > 0 && starred == 0) {
-                    if (shown == 0)
-                        StrcatOrdinalNumber(n, playerInfoText[0], 1);
-                    else
-                        StrcatOrdinalNumber(n, playerInfoText[0], 0);
-                    strcat(playerInfoText[0], " ");
-                    if (n == 1)
-#else
-            qty = cargoQty[i];
-            if (qty >= 0) {
-                starred = (lcCargoName[i][1] == '*') ? (Boolean)1 : (Boolean)0;
-                if (qty > 0 && starred == 0) {
-                    if (shown == 0)
-                        StrcatOrdinalNumber(qty, playerInfoText[0], 1);
-                    else
-                        StrcatOrdinalNumber(qty, playerInfoText[0], 0);
-                    strcat(playerInfoText[0], " ");
-                    if (qty == 1)
-#endif
-                        pstrcpy(str, tonString);
-                    else
-                        pstrcpy(str, tonsString);
-                    PtoCstr(str);
-                    strcat(playerInfoText[0], (char *)str);
-                    strcat(playerInfoText[0], " ");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrOf);
-                    strcat(playerInfoText[0], " ");
-                }
-                /* BUG: copies 64 bytes of a Pascal name, so a name over 63 characters keeps stale bytes */
-                strncpy((char *)str, (char *)lcCargoName[i], 64);
-                PtoCstr(str);
-                if (lcCargoName[i][1] == '*')
-                    strcat(playerInfoText[0], (char *)&str[1]);
-                else
-                    strcat(playerInfoText[0], (char *)str);
-                if (shown < numTypes - 2) {
-                    strcat(playerInfoText[0], ", ");
-                } else if (shown == numTypes - 2) {
-                    if (starred != 0) {
-                        strcat(playerInfoText[0], ", ");
-                    } else {
-                        if (numTypes >= 3)
-                            strcat(playerInfoText[0], ",");
-                        strcat(playerInfoText[0], " ");
-                        StrcatIndCString(playerInfoText[0], kGameStrList, kStrAnd);
-                        strcat(playerInfoText[0], " ");
-                    }
-                }
-                shown++;
-            }
-        }
-
-        if (numJunk > 0) {
-            for (type = 0; type < kMaxJunks; type++) {
-                if (junkData[type].held > 0) {
-                    if (shown == 0)
-                        StrcatOrdinalNumber(junkData[type].held, playerInfoText[0], 1);
-                    else
-                        StrcatOrdinalNumber(junkData[type].held, playerInfoText[0], 0);
-                    strcat(playerInfoText[0], " ");
-                    if (junkData[type].held == 1)
-                        pstrcpy(str, tonString);
-                    else
-                        pstrcpy(str, tonsString);
-                    PtoCstr(str);
-                    strcat(playerInfoText[0], (char *)str);
-                    strcat(playerInfoText[0], " ");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrOf);
-                    strcat(playerInfoText[0], " ");
-                    /* BUG: a junk name of 64+ characters is left unterminated for the strcat below */
-                    strncpy((char *)str, junkData[type].lcName, 64);
-                    strcat(playerInfoText[0], (char *)str);
-                    if (shown < numTypes - 2)
-                        strcat(playerInfoText[0], ", ");
-                    if (shown == numTypes - 2) {
-                        if (numTypes >= 3)
-                            strcat(playerInfoText[0], ",");
-                        strcat(playerInfoText[0], " ");
-                        StrcatIndCString(playerInfoText[0], kGameStrList, kStrAnd);
-                        strcat(playerInfoText[0], " ");
-                    }
-                    shown++;
-                }
-            }
-        }
-
-        if (len != -1)
-            playerInfoText[0][len] = toupper(playerInfoText[0][len]);
-        strcat(playerInfoText[0], ".");
-        strcat(playerInfoText[0], "\r\r");
-
-        freeSpace = TotalFleetHolds() - TotalCargo(shipData);
-        if (freeSpace > 0) {
-            if (freeSpace < 0)
-                freeSpace = 0;
-            NumToString(freeSpace, str);
-            if (TotalFleetHolds() > ShipTotalHolds()) {
-                StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeSpace);
-                strcat(playerInfoText[0], " ");
-                StrcatIndCString(playerInfoText[0], kGameStrList, kStrHolds);
+                StrcatIndCString(playerInfoText[0], kGameStrList, kStrInYourFleet);
                 strcat(playerInfoText[0], ":  ");
                 PtoCstr(str);
                 strcat(playerInfoText[0], (char *)str);
@@ -8501,17 +7070,17 @@ void SetupPlayerInfoText(void)
                     PtoCstr(str);
                     strcat(playerInfoText[0], (char *)str);
                     strcat(playerInfoText[0], " ");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrFree);
+                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeInYourShip);
                     strcat(playerInfoText[0], ")");
                 } else if (space == 0 && freeSpace > 0) {
                     strcat(playerInfoText[0], "(");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrNo);
+                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrNoneLower);
                     strcat(playerInfoText[0], " ");
-                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrFree);
+                    StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeInYourShip);
                     strcat(playerInfoText[0], ")");
                 }
             } else {
-                StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeSpace);
+                StrcatIndCString(playerInfoText[0], kGameStrList, kStrFreeCargoSpace);
                 strcat(playerInfoText[0], ": ");
                 PtoCstr(str);
                 strcat(playerInfoText[0], (char *)str);
@@ -8526,7 +7095,7 @@ void SetupPlayerInfoText(void)
         }
     }
 
-    StrcatIndCString(playerInfoText[1], kGameStrList, kStrOutfitHeader);
+    StrcatIndCString(playerInfoText[1], kGameStrList, kStrCurrentExtras);
     strcat(playerInfoText[1], "\r\r");
 
     for (i = 0; i < kMaxOutfits; i++)
@@ -8534,56 +7103,59 @@ void SetupPlayerInfoText(void)
 
     count = 0;
     for (i = 0; i < kMaxOutfits; i++) {
-        qty = shipSystems[i];
-        if (qty > 0 && lcOutfitName[i][0] != 0 &&
+        if (shipSystems[i] > 0 && lcOutfitName[i][0] != 0 &&
             (outfitSystem[i].flags & kOutfShowInRanks) == 0) {
-            if (outfitSystem[i].sameNameIndex < 0 || outfitSystem[i].sameNameIndex >= i)
-                type = i;
-            else
+            if (outfitSystem[i].sameNameIndex >= 0 && outfitSystem[i].sameNameIndex < i)
                 type = outfitSystem[i].sameNameIndex;
+            else
+                type = i;
+#if NOVA_VER > 10000
             if (outfitQty[type] == 0) {
-                if (outfitSystem[type].dispWeight > maxWeight || count == 0)
-                    maxWeight = outfitSystem[type].dispWeight;
+                if (outfitSystem[type].dispWeight > highest || count == 0)
+                    highest = outfitSystem[type].dispWeight;
                 count++;
             }
-            outfitQty[type] += qty;
+            outfitQty[type] += shipSystems[i];
+#else
+            if (outfitSystem[type].dispWeight > highest || count == 0)
+                highest = outfitSystem[type].dispWeight;
+            outfitQty[type] += shipSystems[i];
+            count++;
+#endif
         }
     }
 
-#ifdef MACBUILD
     shown = 0;
     len = strlen(playerInfoText[1]);
     do {
-        j = 0;
-        type = 0;
+        freeSpace = 0;
+        space = 0;
         n = 0;
         for (i = 0; i < kMaxOutfits; i++) {
-            qty = outfitQty[i];
-            if (qty > 0 && lcOutfitName[i][0] != 0 &&
+            if (outfitQty[i] > 0 && lcOutfitName[i][0] != 0 &&
                 (outfitSystem[i].flags & kOutfShowInRanks) == 0) {
-                weight = outfitSystem[i].dispWeight;
-                if (maxWeight == weight) {
-                    j++;
-                    if (qty == 1) {
+                if (highest == outfitSystem[i].dispWeight) {
+                    freeSpace++;
+                    if (outfitQty[i] == 1) {
                         c = tolower(lcOutfitName[i][1]);
                         if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u')
                             StrcatIndCString(playerInfoText[1], kGameStrList, kStrAn);
                         else
                             StrcatIndCString(playerInfoText[1], kGameStrList, kStrA);
-                    } else if (qty == 2) {
-                        StrcatIndCString(playerInfoText[1], kOrdinalsSTR, kOrdinalsBase + 2);
-                    } else if (qty == 3) {
-                        StrcatIndCString(playerInfoText[1], kOrdinalsSTR, kOrdinalsBase + 3);
-                    } else if (qty > 3) {
-                        NumToString(qty, str);
+                    } else if (outfitQty[i] == 2) {
+                        StrcatNumberWord(playerInfoText[1], 2);
+                    } else if (outfitQty[i] == 3) {
+                        StrcatNumberWord(playerInfoText[1], 3);
+                    } else if (outfitQty[i] > 3) {
+                        NumToString(outfitQty[i], str);
                         PtoCstr(str);
                         strcat(playerInfoText[1], (char *)str);
                     }
                     strcat(playerInfoText[1], " ");
-                    if (qty <= 3 && len > 0)
+                    if (outfitQty[i] <= 3 && len > 0)
                         playerInfoText[1][len] = toupper(playerInfoText[1][len]);
                     len = -1;
-                    if (qty > 1)
+                    if (outfitQty[i] > 1)
                         pstrcpy(str, lcPluralOutfitName[i]);
                     else
                         pstrcpy(str, lcOutfitName[i]);
@@ -8600,85 +7172,25 @@ void SetupPlayerInfoText(void)
                         strcat(playerInfoText[1], " ");
                     }
                     outfitQty[i] = 0;
-                } else if (weight < maxWeight) {
-                    if (weight > n || type == 0)
-                        n = weight;
+                } else if (outfitSystem[i].dispWeight < highest) {
+                    if (outfitSystem[i].dispWeight > n || space == 0)
+                        n = outfitSystem[i].dispWeight;
                 }
-                type++;
+                space++;
             }
         }
-        maxWeight = n;
-    } while (j > 0);
-#else
-    numTypes = 0;
-    len = strlen(playerInfoText[1]);
-    do {
-        found = 0;
-        type = 0;
-        nextWeight = 0;
-        for (i = 0; i < kMaxOutfits; i++) {
-            qty = outfitQty[i];
-            if (qty > 0 && lcOutfitName[i][0] != 0 &&
-                (outfitSystem[i].flags & kOutfShowInRanks) == 0) {
-                weight = outfitSystem[i].dispWeight;
-                if (maxWeight == weight) {
-                    found++;
-                    if (qty == 1) {
-                        c = tolower(lcOutfitName[i][1]);
-                        if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u')
-                            StrcatIndCString(playerInfoText[1], kGameStrList, kStrAn);
-                        else
-                            StrcatIndCString(playerInfoText[1], kGameStrList, kStrA);
-                    } else if (qty == 2) {
-                        StrcatIndCString(playerInfoText[1], kOrdinalsSTR, kOrdinalsBase + 2);
-                    } else if (qty == 3) {
-                        StrcatIndCString(playerInfoText[1], kOrdinalsSTR, kOrdinalsBase + 3);
-                    } else if (qty > 3) {
-                        NumToString(qty, str);
-                        PtoCstr(str);
-                        strcat(playerInfoText[1], (char *)str);
-                    }
-                    strcat(playerInfoText[1], " ");
-                    if (qty <= 3 && len > 0)
-                        playerInfoText[1][len] = toupper(playerInfoText[1][len]);
-                    len = -1;
-                    if (qty > 1)
-                        pstrcpy(str, lcPluralOutfitName[i]);
-                    else
-                        pstrcpy(str, lcOutfitName[i]);
-                    PtoCstr(str);
-                    strcat(playerInfoText[1], (char *)str);
-                    numTypes++;
-                    if (numTypes <= count - 1 && count > 2)
-                        strcat(playerInfoText[1], ",");
-                    if (numTypes < count - 1) {
-                        strcat(playerInfoText[1], " ");
-                    } else if (numTypes == count - 1) {
-                        strcat(playerInfoText[1], " ");
-                        StrcatIndCString(playerInfoText[1], kGameStrList, kStrAnd);
-                        strcat(playerInfoText[1], " ");
-                    }
-                    outfitQty[i] = 0;
-                } else if (weight < maxWeight) {
-                    if (weight > nextWeight || type == 0)
-                        nextWeight = weight;
-                }
-                type++;
-            }
-        }
-        maxWeight = nextWeight;
-    } while (found > 0);
-#endif
+        highest = n;
+    } while (freeSpace > 0);
 
     strcat(playerInfoText[1], ".\r\r");
 
-    credits = PlayerShipTradeInPrice();
-    if (credits > 0) {
+    tradeIn = PlayerShipTradeInPrice();
+    if (tradeIn > 0) {
         StrcatIndCString(playerInfoText[1], kGameStrList, kStrTradeInValue);
         strcat(playerInfoText[1], " ");
-        StrcatCommaNumber(credits, playerInfoText[1]);
+        StrcatCommaNumber(tradeIn, playerInfoText[1]);
         strcat(playerInfoText[1], " ");
-        if (credits == 1)
+        if (tradeIn == 1)
             strcat(playerInfoText[1], creditCString);
         else
             strcat(playerInfoText[1], creditsCString);
@@ -8690,8 +7202,8 @@ void SetupPlayerInfoText(void)
         rankShown[i] = 0;
         if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
             strlen(rankData[i].name) != 0) {
-            if (rankData[i].priority > maxWeight || count == 0)
-                maxWeight = rankData[i].priority;
+            if (rankData[i].priority > highest || count == 0)
+                highest = rankData[i].priority;
             count++;
         }
     }
@@ -8700,26 +7212,14 @@ void SetupPlayerInfoText(void)
         outfitQty[i] = 0;
 
     for (i = 0; i < kMaxOutfits; i++) {
-#ifdef MACBUILD
-        j = shipSystems[i];
-        if (j > 0 && lcOutfitName[i][0] != 0 &&
+        if (shipSystems[i] > 0 && lcOutfitName[i][0] != 0 &&
             (outfitSystem[i].flags & kOutfShowInRanks) != 0) {
-            if (outfitSystem[i].sameNameIndex < 0 || outfitSystem[i].sameNameIndex >= i)
-                type = i;
-            else
+            if (outfitSystem[i].sameNameIndex >= 0 && outfitSystem[i].sameNameIndex < i)
                 type = outfitSystem[i].sameNameIndex;
-            outfitQty[type] += j;
+            else
+                type = i;
+            outfitQty[type] += shipSystems[i];
         }
-#else
-        qty = shipSystems[i];
-        if (qty > 0 && lcOutfitName[i][0] != 0 &&
-            (outfitSystem[i].flags & kOutfShowInRanks) != 0) {
-            slot = outfitSystem[i].sameNameIndex;
-            if (slot < 0 || slot >= i)
-                slot = i;
-            outfitQty[slot] += qty;
-        }
-#endif
     }
 
     for (i = 0; i < kMaxOutfits; i++) {
@@ -8730,14 +7230,14 @@ void SetupPlayerInfoText(void)
 
     if (count > 0) {
         strcpy(playerInfoText[2], "");
-        StrcatIndCString(playerInfoText[2], kGameStrList, kStrAwardsHeader);
+        StrcatIndCString(playerInfoText[2], kGameStrList, kStrRanksAndHonors);
         strcat(playerInfoText[2], "\r\r");
         shown = 0;
         do {
             for (i = 0; i < kMaxRanks; i++) {
                 if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
                     strlen(rankData[i].name) != 0 &&
-                    rankData[i].priority >= maxWeight && rankShown[i] == 0) {
+                    rankData[i].priority >= highest && rankShown[i] == 0) {
                     strcat(playerInfoText[2], rankData[i].name);
                     shown++;
                     rankShown[i] = 1;
@@ -8752,46 +7252,45 @@ void SetupPlayerInfoText(void)
                     }
                 }
             }
-            found = 0;
+            type = 0;
             for (i = 0; i < kMaxRanks; i++) {
                 if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
                     strlen(rankData[i].name) != 0 && rankShown[i] == 0) {
-                    if (rankData[i].priority > maxWeight || found == 0)
-                        maxWeight = rankData[i].priority;
-                    found++;
+                    if (rankData[i].priority > highest || type == 0)
+                        highest = rankData[i].priority;
+                    type++;
                 }
             }
-        } while (found > 0);
+        } while (type > 0);
 
-        if (shown != 0)
-            len = -1;
-        else
+        if (shown == 0)
             len = strlen(playerInfoText[2]);
+        else
+            len = -1;
 
         for (i = 0; i < kMaxOutfits; i++) {
-            qty = outfitQty[i];
-            if (qty > 0 && lcOutfitName[i][0] != 0 &&
+            if (outfitQty[i] > 0 && lcOutfitName[i][0] != 0 &&
                 (outfitSystem[i].flags & kOutfShowInRanks) != 0) {
-                if (qty == 1) {
+                if (outfitQty[i] == 1) {
                     c = tolower(lcOutfitName[i][1]);
                     if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u')
                         StrcatIndCString(playerInfoText[2], kGameStrList, kStrAn);
                     else
                         StrcatIndCString(playerInfoText[2], kGameStrList, kStrA);
-                } else if (qty == 2) {
-                    StrcatIndCString(playerInfoText[2], kOrdinalsSTR, kOrdinalsBase + 2);
-                } else if (qty == 3) {
-                    StrcatIndCString(playerInfoText[2], kOrdinalsSTR, kOrdinalsBase + 3);
-                } else if (qty > 3) {
-                    NumToString(qty, str);
+                } else if (outfitQty[i] == 2) {
+                    StrcatNumberWord(playerInfoText[2], 2);
+                } else if (outfitQty[i] == 3) {
+                    StrcatNumberWord(playerInfoText[2], 3);
+                } else if (outfitQty[i] > 3) {
+                    NumToString(outfitQty[i], str);
                     PtoCstr(str);
                     strcat(playerInfoText[2], (char *)str);
                 }
                 strcat(playerInfoText[2], " ");
-                if (qty <= 3 && len > 0)
+                if (outfitQty[i] <= 3 && len > 0)
                     playerInfoText[2][len] = toupper(playerInfoText[2][len]);
                 len = -1;
-                if (qty > 1)
+                if (outfitQty[i] > 1)
                     pstrcpy(str, lcPluralOutfitName[i]);
                 else
                     pstrcpy(str, lcOutfitName[i]);
@@ -8805,38 +7304,41 @@ void SetupPlayerInfoText(void)
         strcat(playerInfoText[2], "\r");
     }
 }
-#endif
 
-/* FrameDefaultButton (mac _FrameDefaultButton). STATE: MATCH, byte-identical. OPEN: none */
+/* empty on Windows */
 // FUNCTION: EVNOVA 0x0049d630
 // MAC: _FrameDefaultButton i386 0x00055200 ppc 0x0005d578
-void FrameDefaultButton(void *dlg, short flag)
+#if TARGET_OS_MAC || NOVA_VER > 10006
+void FrameDefaultButton(DialogPtr dlg, short itemNo)
 {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     short itemType;
     Handle item;
     Rect box;
 
     if (gSystemVersion < kMacOSXSystemVersion) {
         SetPort((GrafPtr)GetDialogPort(dlg));
-        GetDialogItem(dlg, flag, &itemType, &item, &box);
+        GetDialogItem(dlg, itemNo, &itemType, &item, &box);
         PenSize(3, 3);
         InsetRect(&box, -4, -4);
         FrameRoundRect(&box, 16, 16);
     }
 #endif
 }
+#endif
 
-/* ApplyPriceAndTechnologyFlux. STATE: MATCH 100.0%, exe 114 / obj 114, byte-identical yes. OPEN: none */
+/* the price at a port: lower where the port's technology is above the item's, rounded */
 // FUNCTION: EVNOVA 0x0049d640
 // MAC: _ApplyPriceAndTechnologyFlux i386 0x0004e6cd ppc 0x000572e4
 int32_t ApplyPriceAndTechnologyFlux(int32_t cost, float multiplier, short itemTech, short portTech)
 {
     int32_t price;
 
+#if NOVA_VER > 10000
     if (cost <= 0)
         return 0;
 
+#endif
     price = cost;
     if (itemTech <= 5 && portTech <= 5 && itemTech < portTech && price >= 100)
         price *= (100 - (portTech - itemTech) * 3) * kPortPriceScale;
@@ -8844,14 +7346,14 @@ int32_t ApplyPriceAndTechnologyFlux(int32_t cost, float multiplier, short itemTe
     price *= multiplier;
 
     if (price > 100000) {
-        price = price / 1000;
-        price = price * 1000;
+        price /= 1000;
+        price *= 1000;
     } else if (price > 10000) {
-        price = price / 100;
-        price = price * 100;
+        price /= 100;
+        price *= 100;
     } else if (price > 100) {
-        price = price / 10;
-        price = price * 10;
+        price /= 10;
+        price *= 10;
     }
 
     if (cost > 0 && price <= 0)
@@ -8860,71 +7362,141 @@ int32_t ApplyPriceAndTechnologyFlux(int32_t cost, float multiplier, short itemTe
     return price;
 }
 
-#ifdef MAC1010
-void HideTheMenuBar(void)
-{
-    if (!settings.windowed)
-        HideMenuBar();
-}
-
-void ShowTheMenuBar(void)
-{
-    if (!settings.windowed)
-        ShowMenuBar();
-}
-#elif defined(MACBUILD)
-/* ShowTheMenuBar (mac _ShowTheMenuBar). STATE: mac MATCH i386 and ppc. OPEN: none */
-// MAC: _ShowTheMenuBar i386 0x0005588b ppc 0x0005dac4
-void ShowTheMenuBar(void)
-{
-#if V111
-    if (!settings.windowed)
-        SetSystemUIMode(kUIModeNormal, 0);
-#endif
-}
-
-/* HideTheMenuBar. STATE: mac MATCH i386 and ppc. OPEN: none */
+// FUNCTION: EVNOVA 0x0049d7a0
 // MAC: _HideTheMenuBar i386 0x000558b2 ppc 0x0005dae4
 void HideTheMenuBar(void)
 {
-#if V111
+#if TARGET_OS_MAC
     if (!settings.windowed)
+#if NOVA_VER > 10010
         SetSystemUIMode(kUIModeAllHidden, kUIOptionAutoShowMenuBar);
+#else
+        HideMenuBar();
+#endif
 #endif
 }
-#else
-/* HideTheMenuBar. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x0049d7a0
-void HideTheMenuBar(void)
-{
-}
 
-/* ShowTheMenuBar (mac _ShowTheMenuBar). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0049d7b0
+// MAC: _ShowTheMenuBar i386 0x0005588b ppc 0x0005dac4
 void ShowTheMenuBar(void)
 {
+#if TARGET_OS_MAC
+    if (!settings.windowed)
+#if NOVA_VER > 10010
+        SetSystemUIMode(kUIModeNormal, 0);
+#else
+        ShowMenuBar();
+#endif
+#endif
 }
+
+#if !TARGET_OS_MAC
+#define hintsLoop      2
+#define loopTimeBase   1
+#define VideoMediaType 0x76696465   /* 'vide' */
 #endif
 
-
-/* StartLoopingMovie. STATE: MATCH. OPEN: none */
 // FUNCTION: EVNOVA 0x0049d7c0
 // MAC: _StartLoopingMovie i386 0x00060266 ppc 0x00067fb8
 void StartLoopingMovie(const unsigned char *name, void *window, Rect *box)
-#ifdef MAC1010
 {
-    short resID;
+#if !TARGET_OS_MAC
+    short err;
+    CGrafPtr port;
+    void *timeBase;
+    int32_t flags;
+    char nameBuf[256];
+    char pathBuf[256];
+    FSSpec spec;
+    short movieResId = 0;
+    DialogPtr dialog = (DialogPtr)window;
+#if NOVA_VER <= 10006
+    Rect movieBox;
+#endif
+#elif NOVA_VER <= 10010
+    short movieResId;
     short vRefNum;
     int32_t dirID;
     FSSpec spec;
-    TimeBase timeBase;
+#if NOVA_VER > 10001
+    TimeBase timeBase = NULL;
+#endif
     OSErr err;
+#if NOVA_VER > 10001
     int32_t flags;
+#endif
+#else
+    HFSUniStr255 uniName;
+    FSRef ref;
+    Handle dataRef;
+    OSType dataRefType;
+    TimeBase timeBase;
+    int32_t flags;
+    short movieResId = -1;
+#endif
 
+#if NOVA_VER > 10010
+    introMusicMovie = NULL; /* already so: the intro's music is long over */
+#endif
     if (settings.noMovies != 0)
         return;
     if (loopingMovie != NULL)
         EndLoopingMovie();
+
+#if !TARGET_OS_MAC
+#if NOVA_VER <= 10006
+    movieBox.left = box->left;
+    movieBox.right = box->right;
+    movieBox.top = box->top;
+    movieBox.bottom = box->bottom;
+#else
+    gMovieBox.left = box->left;
+    gMovieBox.right = box->right;
+    gMovieBox.top = box->top;
+    gMovieBox.bottom = box->bottom;
+#endif
+    port = dialog->gwc.world;
+#ifdef CEFIX /* F33.03 */
+    QTNewGWorldFromPtr(&gMovieBoxGWorld, k16LE555PixelFormat, &gMovieBox, 0, 0, 0,
+                       port->pix.image.ImagePtr + box->top * port->pix.image.RowBytes
+                           + box->left * (CurrentGrafPort->pix.pixelSize / 8),
+                       port->pix.image.RowBytes);
+#elif NOVA_VER <= 10006
+    QTNewGWorldFromPtr(&gMovieBoxGWorld, k16BE555PixelFormat, &movieBox, 0, 0, 0,
+                       port->pix.image.ImagePtr, port->pix.image.RowBytes);
+#else
+    QTNewGWorldFromPtr(&gMovieBoxGWorld, k16BE555PixelFormat, &gMovieBox, 0, 0, 0,
+                       port->pix.image.ImagePtr, port->pix.image.RowBytes);
+#endif
+
+    PStr2CStr(nameBuf, name);
+    sprintf(pathBuf, "9:Nova Plug-ins:%s", nameBuf);
+#ifdef CEFIX /* F07.01 */
+    CE_ExpandPlugInsPath(pathBuf, pathBuf);
+#else
+    ExpandAPathToBufferNative(pathBuf, pathBuf);
+#endif
+    CStr2PStr(pathBuf, pathBuf);
+    err = FSMakeFSSpec(0, 0, (StringPtr)pathBuf, &spec);
+    if (err == noErr)
+        err = OpenMovieFile(&spec, &loopingMovieResRefNum, fsRdPerm);
+    if (err != noErr) {
+        PStr2CStr(nameBuf, name);
+        sprintf(pathBuf, "9:Nova Files:%s", nameBuf);
+#ifdef CEFIX /* F07.02 */
+        CE_ExpandFilesPath(pathBuf, pathBuf);
+#else
+        ExpandAPathToBufferNative(pathBuf, pathBuf);
+#endif
+        CStr2PStr(pathBuf, pathBuf);
+        err = FSMakeFSSpec(0, 0, (StringPtr)pathBuf, &spec);
+        if (err == noErr)
+            err = OpenMovieFile(&spec, &loopingMovieResRefNum, fsRdPerm);
+        if (err != noErr)
+            return;
+    }
+    err = NewMovieFromFile(&loopingMovie, loopingMovieResRefNum, &movieResId, NULL, newMovieActive, NULL);
+#elif NOVA_VER <= 10010
     err = GetPluginSubfolder(gARef, "\pNova Plug-Ins", &dirID, &vRefNum);
     if (err != noErr) {
         err = GetPluginSubfolder(gARef, "\pNova Files", &dirID, &vRefNum);
@@ -8942,158 +7514,88 @@ void StartLoopingMovie(const unsigned char *name, void *window, Rect *box)
         if (err != noErr)
             return;
     }
-    resID = 0;
-    NewMovieFromFile((Movie *)&loopingMovie, loopingMovieResRefNum, &resID, NULL, newMovieActive, NULL);
+    movieResId = 0;
+    /* BUG: the result is not kept, so the test below reads the open's */
+    NewMovieFromFile(&loopingMovie, loopingMovieResRefNum, &movieResId, NULL, newMovieActive, NULL);
+#endif
+#if NOVA_VER <= 10010
     CloseMovieFile(loopingMovieResRefNum);
     if (err != noErr) {
         loopingMovie = NULL;
         return;
     }
-#if TARGET_API_MAC_CARBON
+#else
+    HFSNameGetUnicodeName(name, kTextEncodingUnknown, &uniName);
+    if ((FSMakeFSRefUnicode(&pluginsFolder, uniName.length, uniName.unicode,
+                            kTextEncodingUnknown, &ref) == noErr
+         || FSMakeFSRefUnicode(&novaFilesFolder, uniName.length, uniName.unicode,
+                               kTextEncodingUnknown, &ref) == noErr)
+        && QTNewDataReferenceFromFSRef(&ref, 0, &dataRef, &dataRefType) == noErr
+        && NewMovieFromDataRef(&loopingMovie, newMovieActive, &movieResId, dataRef, dataRefType) == noErr) {
+#endif
+
+#if !TARGET_OS_MAC
+    SetMovieGWorld(loopingMovie, gMovieBoxGWorld, 0);
+#elif NOVA_VER > 10002 && TARGET_API_MAC_CARBON
     SetMovieGWorld(loopingMovie, GetCWindowGrafPort(window), 0);
 #else
     SetMovieGWorld(loopingMovie, window, 0);
 #endif
+#if TARGET_OS_MAC
     SetMovieBox(loopingMovie, box);
+#elif NOVA_VER <= 10006
+    SetMovieBox(loopingMovie, &movieBox);
+#else
+    SetMovieBox(loopingMovie, &gMovieBox);
+#endif
+#if NOVA_VER > 10001
     SetMoviePlayHints(loopingMovie, hintsLoop, hintsLoop);
     timeBase = GetMovieTimeBase(loopingMovie);
     flags = GetTimeBaseFlags(timeBase);
-    SetTimeBaseFlags(timeBase, flags | loopTimeBase);
+    flags |= loopTimeBase;
+    SetTimeBaseFlags(timeBase, flags);
+#endif
     GoToBeginningOfMovie(loopingMovie);
     SetMovieRate(loopingMovie, 0x10000);
     StartMovie(loopingMovie);
-}
-#elif defined(MACBUILD)
-{
-    HFSUniStr255 uniName;
-    FSRef ref;
-    Handle dataRef;
-    OSType dataRefType;
-    void *timeBase;
-    short movieResId = -1;
-
-    introMusicMovie = NULL;
-    if (settings.noMovies != 0)
-        return;
-    EndLoopingMovie();
-    HFSNameGetUnicodeName(name, kTextEncodingUnknown, &uniName);
-    if (FSMakeFSRefUnicode(&pluginsFolder, uniName.length, uniName.unicode,
-                           kTextEncodingUnknown, &ref) != noErr
-        && FSMakeFSRefUnicode(&novaFilesFolder, uniName.length, uniName.unicode,
-                              kTextEncodingUnknown, &ref) != noErr)
-        goto fail;
-    if (QTNewDataReferenceFromFSRef(&ref, 0, &dataRef, &dataRefType) != noErr)
-        goto fail;
-    if (NewMovieFromDataRef(&loopingMovie, newMovieActive, &movieResId, dataRef,
-                            dataRefType) != noErr)
-        goto fail;
-    SetMovieGWorld(loopingMovie, GetCWindowGrafPort(window), 0);
-    SetMovieBox(loopingMovie, box);
-    SetMoviePlayHints(loopingMovie, hintsLoop, hintsLoop);
-    timeBase = GetMovieTimeBase(loopingMovie);
-    SetTimeBaseFlags(timeBase, GetTimeBaseFlags(timeBase) | loopTimeBase);
-    GoToBeginningOfMovie(loopingMovie);
-    SetMovieRate(loopingMovie, 0x10000);
-    StartMovie(loopingMovie);
-    return;
-fail:
-    loopingMovie = NULL;
-}
-#else
-{
-    short found;
-    CGrafPtr port;
-    void *timeBase;
-    char cname[0x100];
-    char path[0x100];
-    char scratch[0x108];
-    short movieResId = 0;
-    CGrafPtr *windowPort = (CGrafPtr *)window;
-
-    if (settings.noMovies != 0)
-        return;
-
-    if (loopingMovie != NULL)
-        EndLoopingMovie();
-
-    gMovieBox.left = box->left;
-    gMovieBox.right = box->right;
-    gMovieBox.top = box->top;
-    gMovieBox.bottom = box->bottom;
-
-    port = *windowPort;
-    QTNewGWorldFromPtr(&gIntroMovieData, k16BE555PixelFormat, &gMovieBox, 0, 0, 0,
-                       (int32_t)port->pix.baseAddr, port->pix.rowBytes);
-
-    PStr2CStr(cname, name);
-
-    sprintf(path, "9:Nova Plug-ins:%s", cname);
-#ifdef CEFIX /* F07.01 */
-    CE_ExpandPlugInsPath(path, path);
-#else
-    ExpandAPathToBufferNative(path, path);
-#endif
-    CStr2PStr(path, path);
-    found = FSMakeFSSpec(0, 0, path, scratch);
-    if ((int)found == 0)
-        found = OpenMovieFile(scratch, &loopingMovieResRefNum, 1);
-    if ((int)found != 0) {
-        PStr2CStr(cname, name);
-        sprintf(path, "9:Nova Files:%s", cname);
-#ifdef CEFIX /* F07.02 */
-        CE_ExpandFilesPath(path, path);
-#else
-        ExpandAPathToBufferNative(path, path);
-#endif
-        CStr2PStr(path, path);
-        found = FSMakeFSSpec(0, 0, path, scratch);
-        if ((int)found == 0)
-            found = OpenMovieFile(scratch, &loopingMovieResRefNum, 1);
-        if ((int)found != 0)
-            return;
-    }
-
-    found = NewMovieFromFile(&loopingMovie, loopingMovieResRefNum, &movieResId, 0, 1, 0);
-    CloseMovieFile(loopingMovieResRefNum);
-    if ((int)found != 0) {
+#if NOVA_VER > 10010
+    } else
         loopingMovie = NULL;
-        return;
-    }
-
-    SetMovieGWorld(loopingMovie, gIntroMovieData, 0);
-    SetMovieBox(loopingMovie, &gMovieBox);
-    SetMoviePlayHints(loopingMovie, 2, 2);
-    timeBase = GetMovieTimeBase(loopingMovie);
-    SetTimeBaseFlags(timeBase, GetTimeBaseFlags(timeBase) | 1);
-    GoToBeginningOfMovie(loopingMovie);
-    SetMovieRate(loopingMovie, 0x10000);
-    StartMovie(loopingMovie);
-}
 #endif
+}
 
-/* LoopingMovieIdle. STATE: MATCH, byte-identical. OPEN: none */
+/* to be called often while such a movie runs */
 // FUNCTION: EVNOVA 0x0049da80
 // MAC: _LoopingMovieIdle i386 0x000558d9 ppc 0x0005db04
 void LoopingMovieIdle(void)
 {
-#if V111
+#if NOVA_VER > 10010
     EventRecord ev;
 
 #endif
     if (loopingMovie != NULL) {
+#if NOVA_VER <= 10001
+        if (IsMovieDone(loopingMovie)) {
+            GoToBeginningOfMovie(loopingMovie);
+            StartMovie(loopingMovie);
+        }
+#endif
+#ifdef CEFIX /* F33.04 */
+        /* the dialog loop asks for a redraw every 15 ticks to blink a text cursor, and there is none */
+        shipyardDialog->needsUpdate = 0;
+#endif
         MoviesTask(loopingMovie, 0);
-#ifdef MACBUILD
-#if V111
-        WaitNextEvent(0, &ev, gameLoaded && inBackground ? 30 : 0, NULL);
+#if TARGET_OS_MAC
+#if NOVA_VER > 10010
+        WaitNextEvent(0, &ev, gameLoaded && inBackground ? kBackgroundSleep : 0, NULL);
 #endif
 #else
-        nv_UpdateDialogWindow(0);
+        UpdateDialogWindow(0);
         ScreenEndScene();
 #endif
     }
 }
 
-/* EndLoopingMovie. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0049dab0
 // MAC: _EndLoopingMovie i386 0x00055934 ppc 0x0005db80
 void EndLoopingMovie(void)
@@ -9101,54 +7603,55 @@ void EndLoopingMovie(void)
     if (loopingMovie != NULL) {
         DisposeMovie(loopingMovie);
         loopingMovie = NULL;
-#ifndef MACBUILD
-        FUN_004fc310(gIntroMovieData);
-        gIntroMovieData = NULL;
+#if !TARGET_OS_MAC
+        QTDisposeGWorld(gMovieBoxGWorld);
+        gMovieBoxGWorld = NULL;
 #endif
     }
 }
 
-/* the movie's idle callback; taken by address at 0x0049deb1 */
-#ifndef MACBUILD
-/* IntroMovieIdleProc. STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC
 // FUNCTION: EVNOVA 0x0049daf0
-short IntroMovieIdleProc(void)
+OSErr IntroMovieIdleProc(void *track, int32_t refCon)
 {
     ScreenEndScene();
     return 0;
 }
 #endif
 
-#pragma options align=packed
-typedef struct FileSpec {
-    short vRefNum;
-    int32_t parID;
-    char name[256];
-} FileSpec;
-#pragma options align=reset
-
-
-#define SC_SPACE        0x39
-#define SC_RETURN       0x1c
-#define SC_KEYPADENTER  0x6a
-
-/* PlayQTMovie. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0049db00
 // MAC: _PlayQTMovie i386 0x00055957 ppc 0x0005dbc4
 void PlayQTMovie(unsigned char *name, unsigned char doubled, unsigned char fade)
-#ifdef MACBUILD
 {
-#ifdef MAC1010
+#if !TARGET_OS_MAC
+    char nameBuf[256];
+#endif
+    short dw;
+    short dh;
+    short w;
+    short h;
+#if NOVA_VER <= 10010
     FSSpec spec;
     Rect box;
     Rect r;
     Rect scaled;
     Movie movie;
-    int32_t dirID;
     short fileRef;
     short movieResId;
+#if TARGET_OS_MAC
     short vRefNum;
-    int32_t savedPaintWhite;
+    int32_t dirID;
+    short savedPaintWhite;
+    WindowRef win;
+#else
+    Rect screen;
+#if NOVA_VER <= 10006
+    Rect centered;
+#endif
+    char pathBuf[2048];
+    void *track;
+    CGrafPtr port;
+#endif
 #else
     HFSUniStr255 uniName;
     FSRef ref;
@@ -9159,29 +7662,62 @@ void PlayQTMovie(unsigned char *name, unsigned char doubled, unsigned char fade)
     Rect scaled;
     Rect r;
     Rect box;
-#endif
     WindowRef win;
-    short dw, dh, w, h;
+#endif
     float ratio;
+#if TARGET_OS_MAC
     uint32_t last;
     EventRecord ev;
+#endif
     OSErr err;
 
     if (settings.noMovies != 0)
         return;
-#ifdef MAC1010
-    if (GetPluginSubfolder(gARef, "\pNova Plug-Ins", &dirID, &vRefNum) != noErr)
+#if !TARGET_OS_MAC
+    PStr2CStr(nameBuf, name);
+    sprintf(pathBuf, "9:Nova Plug-ins:%s", nameBuf);
+#ifdef CEFIX /* F07.03 */
+    CE_ExpandPlugInsPath(pathBuf, pathBuf);
+#else
+    ExpandAPathToBufferNative(pathBuf, pathBuf);
+#endif
+    CStr2PStr(pathBuf, pathBuf);
+    err = FSMakeFSSpec(0, 0, (StringPtr)pathBuf, &spec);
+    if (err == noErr)
+        err = OpenMovieFile(&spec, &fileRef, fsRdPerm);
+    if (err != noErr) {
+        PStr2CStr(nameBuf, name);
+        sprintf(pathBuf, "9:Nova Files:%s", nameBuf);
+#ifdef CEFIX /* F07.04 */
+        CE_ExpandFilesPath(pathBuf, pathBuf);
+#else
+        ExpandAPathToBufferNative(pathBuf, pathBuf);
+#endif
+        CStr2PStr(pathBuf, pathBuf);
+        err = FSMakeFSSpec(0, 0, (StringPtr)pathBuf, &spec);
+        if (err == noErr)
+            err = OpenMovieFile(&spec, &fileRef, fsRdPerm);
+        if (err != noErr)
+            return;
+    }
+#elif NOVA_VER <= 10010
+    err = GetPluginSubfolder(gARef, "\pNova Plug-Ins", &dirID, &vRefNum);
+    if (err != noErr)
         return;
     FSMakeFSSpec(vRefNum, dirID, name, &spec);
     err = OpenMovieFile(&spec, &fileRef, fsRdPerm);
     if (err != noErr) {
-        if (GetPluginSubfolder(gARef, "\pNova Files", &dirID, &vRefNum) != noErr)
+        err = GetPluginSubfolder(gARef, "\pNova Files", &dirID, &vRefNum);
+        if (err != noErr)
             return;
         FSMakeFSSpec(vRefNum, dirID, name, &spec);
         err = OpenMovieFile(&spec, &fileRef, fsRdPerm);
         if (err != noErr)
             return;
     }
+#endif
+#if NOVA_VER <= 10010
+    /* BUG: the result is not kept, so the test below reads the open's */
     movieResId = 0;
     NewMovieFromFile(&movie, fileRef, &movieResId, NULL, newMovieActive, NULL);
     CloseMovieFile(fileRef);
@@ -9200,12 +7736,28 @@ void PlayQTMovie(unsigned char *name, unsigned char doubled, unsigned char fade)
                             dataRefType) != noErr)
         return;
 #endif
+
     if (fade != 0) {
         FadeScreenOut();
         HideTheCursor();
     }
+#if TARGET_OS_MAC
     GetMovieBox(movie, &box);
     OffsetRect(&box, -box.left, -box.top);
+#elif NOVA_VER <= 10006
+    GetMovieBox(movie, &box);
+    box.right -= box.left;
+    box.left = 0;
+    box.bottom -= box.top;
+    box.top = 0;
+#else
+    GetMovieBox(movie, &gMovieBox);
+    box.left = gMovieBox.left;
+    box.top = gMovieBox.top;
+    box.right = gMovieBox.right;
+    box.bottom = gMovieBox.bottom;
+    OffsetRect(&box, -box.left, -box.top);
+#endif
     if (doubled != 0) {
         scaled.left = 0;
         scaled.top = 0;
@@ -9213,24 +7765,45 @@ void PlayQTMovie(unsigned char *name, unsigned char doubled, unsigned char fade)
         scaled.bottom = (box.bottom - box.top) * 2;
         scaled.right++;
         scaled.bottom++;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        scaled.right -= scaled.left;
+        scaled.left = 0;
+        scaled.bottom -= scaled.top;
+        scaled.top = 0;
+#else
         OffsetRect(&scaled, -scaled.left, -scaled.top);
+#endif
         box = scaled;
     }
+#if !TARGET_OS_MAC && NOVA_VER > 10006
+    gMovieBox.left = box.left;
+    gMovieBox.top = box.top;
+    gMovieBox.right = box.right;
+    gMovieBox.bottom = box.bottom;
+    SetMovieBox(movie, &gMovieBox);
+#else
     SetMovieBox(movie, &box);
+#endif
+
     if (fade != 0)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        r = GetCWindowGrafPort(gWind)->pix.bounds;
+#else
         r = *GetCWindowPortRect((WindowRef)gWind);
+#endif
     else
         r = box;
+#if TARGET_OS_MAC
     win = NewCWindow(NULL, &r, "\p", false, plainDBox, NULL, true, -1);
     CenterWindow(win, gWind);
     ShowWindowNoFlash(win);
     SetPort((GrafPtr)GetWindowPort(win));
     ForeColor(blackColor);
     PaintRect(GetWindowPortRect(win));
-#ifndef MAC1010
+#if NOVA_VER > 10010
     QDFlushPortBuffer(GetWindowPort(win), NULL);
 #endif
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
     savedPaintWhite = LMGetPaintWhite();
     LMSetPaintWhite(0);
 #endif
@@ -9238,250 +7811,171 @@ void PlayQTMovie(unsigned char *name, unsigned char doubled, unsigned char fade)
     BringToFront(win);
     ForeColor(blackColor);
     PaintRect(GetWindowPortRect(win));
-#ifndef MAC1010
+#if NOVA_VER > 10010
     QDFlushPortBuffer(GetWindowPort(win), NULL);
 #endif
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON || NOVA_VER <= 10002
     SetMovieGWorld(movie, GetWindowPort(win), 0);
 #else
     SetMovieGWorld(movie, GetCWindowGrafPort(win), 0);
 #endif
     w = GetWindowPortRect(win)->right - GetWindowPortRect(win)->left;
     h = GetWindowPortRect(win)->bottom - GetWindowPortRect(win)->top;
+#else
+#if NOVA_VER > 10006
+    screen.top = 0;
+    screen.left = 0;
+    screen.bottom = ScreenHeight;
+    screen.right = ScreenWidth;
+    CenterRect(&box, &screen);
+    gMovieBox.left = box.left;
+    gMovieBox.top = box.top;
+    gMovieBox.right = box.right;
+    gMovieBox.bottom = box.bottom;
+    SetMovieBox(movie, &gMovieBox);
+    port = GetCWindowGrafPort(gWind);
+    QTNewGWorldFromPtr(&gMovieBoxGWorld, k16LE555PixelFormat, &gMovieBox, 0, 0, 0,
+                       port->pix.image.ImagePtr + box.top * port->pix.image.RowBytes
+                           + (port->pix.pixelSize >> 3) * box.left,
+                       port->pix.image.RowBytes);
+    SetMovieGWorld(movie, gMovieBoxGWorld, 0);
+    track = GetMovieIndTrackType(movie, 1, VideoMediaType, 1);
+    SetTrackGWorld(track, gMovieBoxGWorld, 0, IntroMovieIdleProc, 0);
+#endif
+    w = ScreenWidth;
+    h = ScreenHeight;
+#endif
     dw = box.right - box.left;
     dh = box.bottom - box.top;
     /* BUG: both letterbox fits compute the new bottom from box.left, not box.top */
     if (dw > w) {
-        ratio = (float)w / dw;
+        ratio = (float)w / (float)dw;
         box.right = box.left + dw * ratio;
         box.bottom = box.left + dh * ratio;
     }
     dw = box.right - box.left;
     dh = box.bottom - box.top;
     if (dh > h) {
-        ratio = (float)h / dh;
+        ratio = (float)h / (float)dh;
         box.right = box.left + dw * ratio;
         box.bottom = box.left + dh * ratio;
     }
+#if TARGET_OS_MAC
     CenterRect(&box, GetWindowPortRect(win));
     SetMovieBox(movie, &box);
+#elif NOVA_VER <= 10006
+    centered.left = box.left;
+    centered.right = box.right;
+    centered.top = box.top;
+    centered.bottom = box.bottom;
+    screen.top = 0;
+    screen.left = 0;
+    screen.bottom = ScreenHeight;
+    screen.right = ScreenWidth;
+    CenterRect(&centered, &screen);
+    box.left = centered.left;
+    box.right = centered.right;
+    box.top = centered.top;
+    box.bottom = centered.bottom;
+    SetMovieBox(movie, &box);
+    port = GetCWindowGrafPort(gWind);
+    QTNewGWorldFromPtr(&gMovieBoxGWorld, k16LE555PixelFormat, &box, 0, 0, 0,
+                       port->pix.image.ImagePtr + box.top * port->pix.image.RowBytes
+                           + (port->pix.pixelSize >> 3) * box.left,
+                       port->pix.image.RowBytes);
+    SetMovieGWorld(movie, gMovieBoxGWorld, 0);
+    track = GetMovieIndTrackType(movie, 1, VideoMediaType, 1);
+    SetTrackGWorld(track, gMovieBoxGWorld, 0, IntroMovieIdleProc, 0);
+#else
+    InsetRect(&box, -1, -1);
+    FrameRect(&box);
+#endif
+
     GoToBeginningOfMovie(movie);
     LoadMovieIntoRam(movie, 0, GetMovieDuration(movie), 0);
     if (fade != 0)
         FadeScreenIn();
+#if TARGET_OS_MAC
     last = 0;
+#endif
     StartMovie(movie);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    InsetRect(&centered, -1, -1);
+    FrameRect(&centered);
+#endif
     while (!IsMovieDone(movie)) {
+#if TARGET_OS_MAC
         if (TickCount() > last + 6) {
             last = TickCount();
             MoviesTask(movie, 0);
-#ifdef MAC1010
+#if NOVA_VER <= 10010
             BusyIdle();
 #else
-            WaitNextEvent(0, &ev, (gameLoaded != 0 && inBackground != 0) ? 30 : 0, NULL);
+            WaitNextEvent(0, &ev, (gameLoaded != 0 && inBackground != 0) ? kBackgroundSleep : 0, NULL);
 #endif
         }
-        if (Button() || KeyCheck(MacKey(0x31)) || KeyCheck(MacKey(0x24)) || KeyCheck(MacKey(0x4c))) {
-            FlushEvents(0xf, 0);
+        if (Button() || KeyCheck(SC_SPACE) || KeyCheck(SC_RETURN) || KeyCheck(SC_KEYPADENTER)) {
+            FlushEvents(kClickAndKeyEvents, 0);
             break;
         }
+#else
+        MoviesTask(movie, 0);
+        KeyboardKbhit();
+        if (MouseReadButtons() || KeyboardIsPressed(SC_SPACE) || KeyboardIsPressed(SC_RETURN)
+            || KeyboardIsPressed(SC_KEYPADENTER)) {
+            FlushEvents(kClickAndKeyEvents, 0);
+            break;
+        }
+        LastTick = ReadTick();
+        WaitTicks(2);
+#endif
     }
     StopMovie(movie);
     if (fade != 0) {
         FadeScreenOut();
         ShowTheCursor();
     }
+#if TARGET_OS_MAC
     HideWindow(win);
     DisposeWindow(win);
-#ifdef MAC1010
 #if !TARGET_API_MAC_CARBON
     LMSetPaintWhite(savedPaintWhite);
-#endif
-#else
+#elif NOVA_VER > 10010
     if (fade != 0)
         FadeScreenIn();
 #endif
+#endif
     DisposeMovie(movie);
+#if !TARGET_OS_MAC
+    QTDisposeGWorld(gMovieBoxGWorld);
+    gMovieBoxGWorld = NULL;
+#endif
     SWSetPortToWindow(gSpriteWorld);
     ForeColor(blackColor);
+#if !TARGET_OS_MAC
+    RedrawDialogs(1);
+#endif
 }
-#else
-{
-    char nameBuf[256];
-    FileSpec spec;
-    short dw, dh;
-    short w, h;
-    int32_t err;
-    short r;
-    short refNum;
-    short resId;
-    Rect movieBox;
-    char pathBuf[2048];
-    Rect scaled;
-    Rect box;
-    Movie movie;
-    void *track;
-    CGrafPtr port;
-    float ratio;
 
-    if (settings.noMovies == 0) {
-        PStr2CStr(nameBuf, name);
-        sprintf(pathBuf, "9:Nova Plug-ins:%s", nameBuf);
-#ifdef CEFIX /* F07.03 */
-        CE_ExpandPlugInsPath(pathBuf, pathBuf);
-#else
-        ExpandAPathToBufferNative(pathBuf, pathBuf);
-#endif
-        CStr2PStr(pathBuf, pathBuf);
-        r = FSMakeFSSpec(0, 0, pathBuf, &spec);
-        if ((int32_t)r == 0)
-            r = OpenMovieFile(&spec, &refNum, 1);
-        err = r;
-        if (err == 0)
-            goto found;
-        PStr2CStr(nameBuf, name);
-        sprintf(pathBuf, "9:Nova Files:%s", nameBuf);
-#ifdef CEFIX /* F07.04 */
-        CE_ExpandFilesPath(pathBuf, pathBuf);
-#else
-        ExpandAPathToBufferNative(pathBuf, pathBuf);
-#endif
-        CStr2PStr(pathBuf, pathBuf);
-        r = FSMakeFSSpec(0, 0, pathBuf, &spec);
-        if ((int32_t)r == 0)
-            r = OpenMovieFile(&spec, &refNum, 1);
-        err = r;
-        if (err == 0)
-            goto found;
-        return;
-found:
-        resId = 0;
-        NewMovieFromFile(&movie, refNum, &resId, 0, 1, 0);
-        CloseMovieFile(refNum);
-        if (err != 0)
-            return;
-        if (fade != 0) {
-            FadeScreenOut();
-            HideTheCursor();
-        }
-        GetMovieBox(movie, &gMovieBox);
-        box.left = gMovieBox.left;
-        box.top = gMovieBox.top;
-        box.right = gMovieBox.right;
-        box.bottom = gMovieBox.bottom;
-        OffsetRect(&box, -box.left, -box.top);
-        if (doubled != 0) {
-            scaled.top = 0;
-            scaled.right = ((box.right - box.left) * 2);
-            scaled.bottom = ((box.bottom - box.top) * 2);
-            scaled.right += 1;
-            scaled.bottom += 1;
-            scaled.left = 0;
-            OffsetRect(&scaled, -scaled.left, -scaled.top);
-            box.top = scaled.top;
-            box.left = scaled.left;
-            box.bottom = scaled.bottom;
-            box.right = scaled.right;
-        }
-        gMovieBox.left = box.left;
-        gMovieBox.top = box.top;
-        gMovieBox.right = box.right;
-        gMovieBox.bottom = box.bottom;
-        SetMovieBox(movie, &gMovieBox);
-        if (fade != 0)
-            GetCWindowPortRect(gWind);
-        movieBox.bottom = gVideoHeight;
-        movieBox.right = gVideoWidth;
-        movieBox.top = 0;
-        movieBox.left = 0;
-        CenterRect(&box, &movieBox);
-        gMovieBox.left = box.left;
-        gMovieBox.top = box.top;
-        gMovieBox.right = box.right;
-        gMovieBox.bottom = box.bottom;
-        SetMovieBox(movie, &gMovieBox);
-        port = GetCWindowGrafPort(gWind);
-        QTNewGWorldFromPtr(&gIntroMovieData, k16LE555PixelFormat, &gMovieBox, 0, 0, 0,
-                           (int32_t)port->pix.baseAddr +
-                           box.top * port->pix.rowBytes +
-                           (port->pix.pixelSize >> 3) * box.left,
-                           port->pix.rowBytes);
-        SetMovieGWorld(movie, gIntroMovieData, 0);
-        track = GetMovieIndTrackType(movie, 1, 0x76696465, 1);
-        SetTrackGWorld(track, gIntroMovieData, 0, IntroMovieIdleProc, 0);
-        w = gVideoWidth;
-        h = gVideoHeight;
-        dw = box.right - box.left;
-        dh = box.bottom - box.top;
-        /* BUG: both letterbox fits compute the new bottom from box.left, not box.top */
-        if (dw > w) {
-            ratio = w / (float)dw;
-            box.right = (box.left + dw * ratio);
-            box.bottom = (box.left + dh * ratio);
-        }
-        dw = box.right - box.left;
-        dh = box.bottom - box.top;
-        if (dh > h) {
-            ratio = h / (float)dh;
-            box.right = (box.left + dw * ratio);
-            box.bottom = (box.left + dh * ratio);
-        }
-        InsetRect(&box, -1, -1);
-        FrameRect(&box);
-        GoToBeginningOfMovie(movie);
-        LoadMovieIntoRam(movie, 0, GetMovieDuration(movie), 0);
-        if (fade != 0)
-            FadeScreenIn();
-        StartMovie(movie);
-        while (IsMovieDone(movie) == 0) {
-            MoviesTask(movie, 0);
-            KeyboardKbhit();
-            if (MouseReadButtons() != 0 || KeyIsDown(SC_SPACE) != 0 ||
-                KeyIsDown(SC_RETURN) != 0 || KeyIsDown(SC_KEYPADENTER) != 0) {
-                FlushEvents(0xf, 0);
-                break;
-            }
-            LastTick = ReadTick();
-            WaitTicks(2);
-        }
-        StopMovie(movie);
-        if (fade != 0) {
-            FadeScreenOut();
-            ShowTheCursor();
-        }
-        DisposeMovie(movie);
-        FUN_004fc310(gIntroMovieData);
-        gIntroMovieData = NULL;
-        SWSetPortToWindow(gSpriteWorld);
-        ForeColor(blackColor);
-        RedrawDialogs(1);
-        return;
-    }
-}
-#endif
-
-/* PlayQTMovieFromDesc. STATE: MATCH, byte-identical. OPEN: none */
+/* the movie that a description names, if any */
 // FUNCTION: EVNOVA 0x0049e3c0
 // MAC: _PlayQTMovieFromDesc i386 0x00055f11 ppc 0x0005e194
 void PlayQTMovieFromDesc(short id)
 {
-    extern char *strcpy(char *, const char *);   /* MSL, CALLED not inlined */
-
-    strcpy(descTextPtr, "");
+    strcpy(descTextPtr, (char *)"");
     LoadDescription(descTextPtr, id);
     if (descMovieName[0] != 0)
-        PlayQTMovie(descMovieName, (descFlags & kDescMovieDoubled),
-                    (descFlags & kDescMovieFade));
+        PlayQTMovie(descMovieName, descFlags & kDescMovieDoubled, descFlags & kDescMovieFade);
 }
 
-#ifdef MACBUILD
-#define kSoundDoneMsg  1
+#if TARGET_OS_MAC
+#define kSoundDoneMsg 1
 
-OSErr DummyAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon);
-OSErr PrefAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon);
-OSErr QuitAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon);
+pascal OSErr DummyAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon);
+pascal OSErr PrefAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon);
+pascal OSErr QuitAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon);
 
-/* PlanetSoundCallback (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
+/* unused */
 // MAC: _PlanetSoundCallback i386 0x00055f5d ppc 0x0005e210
 void PlanetSoundCallback(int32_t message)
 {
@@ -9489,15 +7983,17 @@ void PlanetSoundCallback(int32_t message)
         PlaySound(planetSnd, 10, gSoundVolume, gSoundVolume);
 }
 
-/* InitAEVTHandlers (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
 // MAC: _InitAEVTHandlers i386 0x00055fa3 ppc 0x0005e25c
 void InitAEVTHandlers(void)
 {
     OSErr err;
     int32_t response;
 
-    OAPPHandlerUPP = NewAEEventHandlerUPP((AEEventHandlerProcPtr)DummyAEVTHandler);
-    err = AEInstallEventHandler(kCoreEventClass, kAEOpenApplication, OAPPHandlerUPP, 0, false);
+    err = noErr;
+    if (err == noErr) {
+        OAPPHandlerUPP = NewAEEventHandlerUPP((AEEventHandlerProcPtr)DummyAEVTHandler);
+        err = AEInstallEventHandler(kCoreEventClass, kAEOpenApplication, OAPPHandlerUPP, 0, false);
+    }
     if (err == noErr) {
         ODOCHandlerUPP = NewAEEventHandlerUPP((AEEventHandlerProcPtr)DummyAEVTHandler);
         err = AEInstallEventHandler(kCoreEventClass, kAEOpenDocuments, ODOCHandlerUPP, 0, false);
@@ -9511,7 +8007,7 @@ void InitAEVTHandlers(void)
         err = AEInstallEventHandler(kCoreEventClass, kAEQuitApplication, QUITHandlerUPP, 0, false);
     }
     if (err == noErr) {
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
         PREFHandlerUPP = NULL;
 #else
         Gestalt(gestaltMenuMgrAttr, &response);
@@ -9525,7 +8021,7 @@ void InitAEVTHandlers(void)
     }
 }
 
-/* GotRequiredAEVTParams (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
+/* unused */
 // MAC: _GotRequiredAEVTParams i386 0x0005611d ppc 0x0005e3f4
 OSErr GotRequiredAEVTParams(const AppleEvent *ev)
 {
@@ -9545,16 +8041,14 @@ OSErr GotRequiredAEVTParams(const AppleEvent *ev)
     return result;
 }
 
-/* DummyAEVTHandler (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
 // MAC: _DummyAEVTHandler i386 0x00056174 ppc 0x0005e454
-OSErr DummyAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
+pascal OSErr DummyAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
 {
     return noErr;
 }
 
-/* PrefAEVTHandler (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
 // MAC: _PrefAEVTHandler i386 0x0005617b ppc 0x0005e45c
-OSErr PrefAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
+pascal OSErr PrefAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
 {
     DoPrefsDialog();
     AdjustSoundVolume();
@@ -9563,27 +8057,32 @@ OSErr PrefAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
     return noErr;
 }
 
-/* QuitAEVTHandler (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
 // MAC: _QuitAEVTHandler i386 0x0005619e ppc 0x0005e49c
-OSErr QuitAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
+pascal OSErr QuitAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
 {
-#if TARGET_API_MAC_CARBON
+#if NOVA_VER > 10000 && TARGET_API_MAC_CARBON
     Str255 text;
 
     crashlog("got quit Apple event");
     if (gPause) {
         gQuit = 1;
     } else {
+#if NOVA_VER > 10001
         SetRetainedWindow(gWind, false);
+#if NOVA_VER > 10008
         if (gameLoaded && gameInProgress && !gPause)
+#endif
             RefreshSAT();
-        GetIndString(text, kAlertStrList, 10);
+#endif
+        GetIndString(text, kRuntimeErrorStrList, kQuitQuestion);
         if (EVYesNoDialog(text)) {
             gQuit = 1;
         } else {
             InvalWindowRect(gWind, GetWindowPortRect(gWind));
+#if NOVA_VER > 10001
             SetRetainedWindow(gWind, true);
             RefreshSAT();
+#endif
         }
     }
 #else
@@ -9594,41 +8093,35 @@ OSErr QuitAEVTHandler(const AppleEvent *ev, AppleEvent *reply, int32_t refCon)
 }
 #endif
 
-
-#ifndef MACBUILD
-/* FUN_0049e420. STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC
+/* empty on Windows */
 // FUNCTION: EVNOVA 0x0049e420
-void FUN_0049e420(void)
+void InitAEVTHandlers(void)
 {
 }
 #endif
 
-/* DrawEscortMenuInFrame (mac _DrawEscortMenuInFrame). STATE: MATCH 100.0%, exe
-   305 / obj 305, reloc 57 with 0 hidden, byte-identical. The `(long)status'
-   casts hold the exe's 32-bit sign-extended compares; a plain `long status'
-   scores 98.0% because a named 32-bit local is coloured out of the temp ring.
-   OPEN: none. see notes */
+#define kEscortMenuTextInset 7
+#define kEscortMenuTextBase  40 /* of the first line */
+
 // FUNCTION: EVNOVA 0x0049e430
 // MAC: _DrawEscortMenuInFrame i386 0x00056268 ppc 0x0005e590
-void DrawEscortMenuInFrame()
+void DrawEscortMenuInFrame(void)
 {
     Rect bar;
     Rect box;
-    Rect *frame;
-    Boolean flags[4];
+    Boolean present[kEscortTypes];
     Str255 str;
     short i;
-    short category;
 
     SWSetPortToFrame(floatingEscortMenuFrame);
-    frame = &floatingEscortMenuFrame->frameRect;
-    box = *frame;
+    box = floatingEscortMenuFrame->frameRect;
 
     ForeColor(blackColor);
     PaintRect(&box);
 
-    for (i = 0; i < 4; i++)
-        flags[i] = 0;
+    for (i = 0; i < kEscortTypes; i++)
+        present[i] = 0;
 
     RGBForeColor(&floatingBorderColor);
     FrameRect(&box);
@@ -9637,11 +8130,11 @@ void DrawEscortMenuInFrame()
     TextFont(smallTextFont);
     TextSize(smallTextSize);
 
-    GetIndString(str, kGameStrList, 0x85);
+    GetIndString(str, kGameStrList, kStrEscortCommands);
 #ifdef CEFIX /* F12.68 */
-    CE_SetPen((box.left + box.right) / 2 - StringWidth(str) / 2, CE_Scale(box.top + 0xf));
+    CE_SetPen((box.left + box.right) / 2 - StringWidth(str) / 2, CE_Scale(box.top + 15));
 #else
-    MoveTo((box.left + box.right) / 2 - StringWidth(str) / 2, box.top + 0xf);
+    MoveTo((box.left + box.right) / 2 - StringWidth(str) / 2, box.top + 15);
 #endif
     DrawString(str);
 
@@ -9650,18 +8143,17 @@ void DrawEscortMenuInFrame()
             continue;
         if (shipData[i].parentShip != 0)
             continue;
-        category = shipClass[shipData[i].type].escortType;
-        if (category < 0 || category > 3)
+        if (shipClass[shipData[i].type].escortType < 0 || shipClass[shipData[i].type].escortType > kEscortFreighter)
             continue;
-        flags[category] = 1;
+        present[shipClass[shipData[i].type].escortType] = 1;
     }
 
-    for (i = -1; i < 4; i++) {
+    for (i = -1; i < kEscortTypes; i++) {
         if (selEscortGroup == i) {
-            bar.left = box.left + 4;
-            bar.right = box.right - 4;
-            bar.top = box.top + 0x1e + (i + 1) * 18;
-            bar.bottom = box.top + 0x2b + (i + 1) * 18;
+            bar.left = box.left + kEscortMenuBarInset;
+            bar.right = box.right - kEscortMenuBarInset;
+            bar.top = box.top + kEscortMenuBarTop + (i + 1) * kEscortMenuStepHigh;
+            bar.bottom = box.top + kEscortMenuBarBottom + (i + 1) * kEscortMenuStepHigh;
             RGBForeColor(&escortMenuColor);
 #ifdef CEFIX /* F12.71 */
             bar.top = CE_Scale(bar.top);
@@ -9674,48 +8166,51 @@ void DrawEscortMenuInFrame()
 
         if (i == -1)
             ForeColor(whiteColor);
-        else if (flags[i] != 0)
+        else if (present[i] != 0)
             ForeColor(whiteColor);
         else
             RGBForeColor(&rgbDarkGrey);
 
 #ifdef CEFIX /* F12.69 */
-        CE_SetPen(box.left + 7, CE_Scale(box.top + 0x28 + (i + 1) * 18));
+        CE_SetPen(box.left + kEscortMenuTextInset,
+                  CE_Scale(box.top + kEscortMenuTextBase + (i + 1) * kEscortMenuStepHigh));
 #else
-        MoveTo(box.left + 7, box.top + 0x28 + (i + 1) * 18);
+        MoveTo(box.left + kEscortMenuTextInset, box.top + kEscortMenuTextBase + (i + 1) * kEscortMenuStepHigh);
 #endif
         NumToString(i + 2, str);
         DrawString(str);
-        DrawString("\p) ");
+        DrawLiteral(") ");
 
         if (i == -1)
-            DrawIndString(kGameStrList, 0x90);
-        else if (i == 0)
-            DrawIndString(kGameStrList, 0x8c);
-        else if (i == 1)
-            DrawIndString(kGameStrList, 0x8d);
-        else if (i == 2)
-            DrawIndString(kGameStrList, 0x8e);
-        else if (i == 3)
-            DrawIndString(kGameStrList, 0x8f);
+            DrawIndString(kGameStrList, kStrMenuAllShips);
+        else if (i == kEscortFighter)
+            DrawIndString(kGameStrList, kStrMenuFighters);
+        else if (i == kEscortMediumShip)
+            DrawIndString(kGameStrList, kStrMenuMediumShips);
+        else if (i == kEscortWarship)
+            DrawIndString(kGameStrList, kStrMenuWarships);
+        else if (i == kEscortFreighter)
+            DrawIndString(kGameStrList, kStrMenuFreighters);
 
-        if (i != -1 && flags[i] != 0) {
+        if (i != -1 && present[i] != 0) {
             strcpy((char *)str, "");
-            if ((int32_t)playerEscortOrders[i] == 1)
-                GetIndString(str, kGameStrList, 0x91);
-            else if ((int32_t)playerEscortOrders[i] == 2)
-                GetIndString(str, kGameStrList, 0x92);
-            else if ((int32_t)playerEscortOrders[i] == 4)
-                GetIndString(str, kGameStrList, 0x93);
-            else if ((int32_t)playerEscortOrders[i] == 3)
-                GetIndString(str, kGameStrList, 0x94);
+            if (playerEscortOrders[i] == kOrderDefend)
+                GetIndString(str, kGameStrList, kStrMenuDefend);
+            else if (playerEscortOrders[i] == kOrderAttack)
+                GetIndString(str, kGameStrList, kStrMenuAttack);
+            else if (playerEscortOrders[i] == kOrderHold)
+                GetIndString(str, kGameStrList, kStrMenuHoldPosition);
+            else if (playerEscortOrders[i] == kOrderRegroup)
+                GetIndString(str, kGameStrList, kStrMenuReturnToHangar);
             else
-                GetIndString(str, kGameStrList, 0x95);
+                GetIndString(str, kGameStrList, kStrMenuFormation);
             ForeColor(whiteColor);
 #ifdef CEFIX /* F12.70 */
-            CE_SetPen(box.right - StringWidth(str) - 7, CE_Scale(box.top + 0x28 + (i + 1) * 18));
+            CE_SetPen(box.right - StringWidth(str) - kEscortMenuTextInset,
+                      CE_Scale(box.top + kEscortMenuTextBase + (i + 1) * kEscortMenuStepHigh));
 #else
-            MoveTo(box.right - StringWidth(str) - 7, box.top + 0x28 + (i + 1) * 18);
+            MoveTo(box.right - StringWidth(str) - kEscortMenuTextInset,
+                   box.top + kEscortMenuTextBase + (i + 1) * kEscortMenuStepHigh);
 #endif
             DrawString(str);
         }
@@ -9725,30 +8220,27 @@ void DrawEscortMenuInFrame()
     SWSetPortToWindow(gSpriteWorld);
 }
 
-#define kDefaultMapZoom 0x20
+#define kEscortMenuFadeFrames 32
 
-/* ShowEscortMenu. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0049e8d0
 // MAC: _ShowEscortMenu i386 0x0005664a ppc 0x0005e980
 void ShowEscortMenu(void)
 {
-    escortMenuOnscreen = kDefaultMapZoom;
+    escortMenuOnscreen = kEscortMenuFadeFrames;
     DrawEscortMenuInFrame();
 }
 
-#ifdef MACBUILD
-/* GetWindowDragBounds (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
+#if TARGET_OS_MAC
+/* how far the user may move the game's window */
 // MAC: _GetWindowDragBounds i386 0x0005665d ppc 0x0005e994
 void GetWindowDragBounds(Rect *bounds, Point where)
 {
     Point origin;
     Rect portRect;
-    GDHandle device;
 
     bounds->left = bounds->right = bounds->top = bounds->bottom = 0;
     if (useLegacyRenderingPipeline && gSpriteWorld != NULL && gSpriteWorld->mainSWGDH != NULL) {
-        device = gSpriteWorld->mainSWGDH;
-        *bounds = (*device)->gdRect;
+        *bounds = (*gSpriteWorld->mainSWGDH)->gdRect;
         SWSetPortToWindow(gSpriteWorld);
         origin.v = 0;
         origin.h = 0;
@@ -9763,22 +8255,16 @@ void GetWindowDragBounds(Rect *bounds, Point where)
     }
 }
 
-/* ForceWindowOnscreen (mac only). STATE: mac MATCH i386 and ppc. OPEN: none */
 // MAC: _ForceWindowOnscreen i386 0x0005677b ppc 0x0005eae4
 void ForceWindowOnscreen(void)
 {
     Rect bounds;
+    Point newPt;
     Rect screen;
-    short h;
-    short v;
-    short left;
-    short top;
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
     Point pt;
-#endif
 
     if (useLegacyRenderingPipeline) {
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
         bounds = *GetCWindowPortRect((WindowRef)gWind);
         OffsetRect(&bounds, -bounds.left, -bounds.top);
         pt.v = 0;
@@ -9786,76 +8272,58 @@ void ForceWindowOnscreen(void)
         SetPort((GrafPtr)gWind);
         LocalToGlobal(&pt);
         OffsetRect(&bounds, pt.h, pt.v);
-        screen = (*GetMainDevice())->gdRect;
-        h = left = pt.h;
-        v = top = pt.v;
 #else
         GetWindowBounds(gWind, kWindowContentRgn, &bounds);
-        left = bounds.left;
-        top = bounds.top;
-        screen = (*GetMainDevice())->gdRect;
-        h = left;
-        v = top;
+        pt.h = bounds.left;
+        pt.v = bounds.top;
 #endif
+        screen = (*GetMainDevice())->gdRect;
+        newPt.h = pt.h;
+        newPt.v = pt.v;
         if (bounds.left < screen.left)
-            h = left + (screen.left - bounds.left);
+            newPt.h += screen.left - bounds.left;
         if (bounds.top < screen.top)
-            v += screen.top - bounds.top;
+            newPt.v += screen.top - bounds.top;
         if (bounds.right > screen.right)
-            h -= bounds.right - screen.right;
+            newPt.h -= bounds.right - screen.right;
         if (bounds.bottom > screen.bottom)
-            v -= bounds.bottom - screen.bottom;
-        if (h == left) {
-            if (v == top)
-                return;
-        }
-        MoveWindow((WindowRef)gWind, h, v, false);
+            newPt.v -= bounds.bottom - screen.bottom;
+        if (newPt.h != pt.h || newPt.v != pt.v)
+            MoveWindow((WindowRef)gWind, newPt.h, newPt.v, false);
     }
 }
 #endif
 
+#define kQtyDlogID 1003
 
-#define kQtyDlogID 0x3eb
-#define kQtyPromptItem 1
-#define kQtyMaxItem 2
-#define kQtyTextItem 3
+#define kQtyOKItem     1
+#define kQtyPromptItem 2
+#define kQtyTextItem   3
+#define kQtyCancelItem 4
 
-/* DoQuantityDialog (mac _DoQuantityDialog). STATE: MATCH 100.0%, exe 286 / obj 286,
-   reloc 57 with 0 hidden, byte-identical. The digit filter reads `text[i + 1]' at
-   each of its three sites: a named `ch' is coloured out of the temp ring and costs
-   the whole eax<->ebx exchange. Both `(long)' casts are load-bearing -- without them
-   the compares narrow and flip to unsigned. OPEN: none. see notes */
 // FUNCTION: EVNOVA 0x0049e8e0
 // MAC: _DoQuantityDialog i386 0x00056d5b ppc 0x0005f1e4
 int32_t DoQuantityDialog(int32_t maxCount, short mode)
 {
-#if V111 || defined(MAC1010)
     int32_t value;
     short itemHit;
-    Boolean done;
-    Rect box;
     Handle item;
     short itemType;
     Str255 text;
-#else
-    Handle item;
-    short itemHit;
-    int32_t value;
-    Boolean done;
-    short i;
-    Rect box;
-    short itemType;
-    Str255 text;
-#endif
     Str255 digits;
-    Boolean allDigits;
-#if V111 || defined(MAC1010)
-    short i;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    char buf[256];
 #endif
+    Rect box;
+    Boolean done;
+    Boolean allDigits;
+    short i;
     short destIdx;
     int32_t result;
 
+#if TARGET_OS_MAC || NOVA_VER > 10006
     qtyDialog = NULL;
+#endif
     qtyDialog = GetNewDialog(kQtyDlogID, NULL, NULL);
     if (qtyDialog == NULL)
         return 0;
@@ -9864,37 +8332,67 @@ int32_t DoQuantityDialog(int32_t maxCount, short mode)
     ShowMacWindow(FrontWindow(qtyDialog));
     SelectWindow(FrontWindow(qtyDialog));
     SetDialogGWorld(qtyDialog);
-    FrameDefaultButton(qtyDialog, 1);
+    FrameDefaultButton(qtyDialog, kQtyOKItem);
     SelectDialogItemText(qtyDialog, kQtyTextItem, 0, 0x7fff);
 
-    GetDialogItem(qtyDialog, kQtyPromptItem, &itemType, &item, &box);
-    if (mode == 1)
-        SetControlTitle((ControlRef)item,buttonLabel[kSellButtonLabel]);
-    else if (mode == 2)
-        SetControlTitle((ControlRef)item,buttonLabel[kBetButtonLabel]);
+    GetDialogItemHandle(qtyDialog, kQtyOKItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    if (mode == kQtySell) {
+        PStr2CStr(buf, buttonLabel[kSellButtonLabel]);
+        SetControlTitle((ControlRef)item, (unsigned char *)buf);
+    } else if (mode == kQtyBet) {
+        PStr2CStr(buf, buttonLabel[kBetButtonLabel]);
+        SetControlTitle((ControlRef)item, (unsigned char *)buf);
+    } else {
+        PStr2CStr(buf, buttonLabel[kBuyButtonLabel]);
+        SetControlTitle((ControlRef)item, (unsigned char *)buf);
+    }
+#else
+    if (mode == kQtySell)
+        SetControlTitle((ControlRef)item, buttonLabel[kSellButtonLabel]);
+    else if (mode == kQtyBet)
+        SetControlTitle((ControlRef)item, buttonLabel[kBetButtonLabel]);
     else
-        SetControlTitle((ControlRef)item,buttonLabel[kBuyButtonLabel]);
-    if (mode == 2)
-        GetIndString(text, kGameStrList, 0x174);
+        SetControlTitle((ControlRef)item, buttonLabel[kBuyButtonLabel]);
+#endif
+    if (mode == kQtyBet)
+        GetIndString(text, kGameStrList, kStrAmountToBet);
     else
-        GetIndString(text, kGameStrList, 0x173);
+        GetIndString(text, kGameStrList, kStrEnterQuantity);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    PStr2CStr(buf, text);
+#endif
 
-    GetDialogItem(qtyDialog, kQtyMaxItem, &itemType, &item, &box);
-    SetDialogItemText((Handle)item,text);
+    GetDialogItemHandle(qtyDialog, kQtyPromptItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    SetControlText((ControlPtr)item, buf);
+#else
+    SetDialogItemText(item, text);
+#endif
 
-    GetDialogItem(qtyDialog, kQtyTextItem, &itemType, &item, &box);
+    GetDialogItemHandle(qtyDialog, kQtyTextItem, &itemType, &item, &box);
     NumToString(maxCount, text);
-    SetDialogItemText((Handle)item,text);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    PStr2CStr(buf, text);
+    SetControlText((ControlPtr)item, buf);
+#else
+    SetDialogItemText(item, text);
+#endif
 
     done = 0;
     result = 0;
     do {
         ModalDialog(0, &itemHit);
-        if (itemHit == 4) {
+        if (itemHit == kQtyCancelItem) {
             done = 1;
-        } else if (itemHit == 1) {
-            GetDialogItem(qtyDialog, kQtyTextItem, &itemType, &item, &box);
-            GetDialogItemText((Handle)item,text);
+        } else if (itemHit == kQtyOKItem) {
+            GetDialogItemHandle(qtyDialog, kQtyTextItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            GetControlText((ControlPtr)item, buf);
+            CStr2PStr((char *)text, buf);
+#else
+            GetDialogItemText(item, text);
+#endif
             if (text[0] != 0) {
                 allDigits = 1;
                 digits[0] = 0;
@@ -9919,18 +8417,33 @@ int32_t DoQuantityDialog(int32_t maxCount, short mode)
                             NumToString(0, text);
                         else
                             NumToString(maxCount, text);
-                        SetDialogItemText((Handle)item,text);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                        PStr2CStr(buf, text);
+                        SetControlText((ControlPtr)item, buf);
+#else
+                        SetDialogItemText(item, text);
+#endif
                         SelectDialogItemText(qtyDialog, kQtyTextItem, 0, 0x7fff);
                     }
                 } else {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                    PStr2CStr(buf, digits);
                     SysBeep(0);
-                    SetDialogItemText((Handle)item,digits);
+                    SetControlText((ControlPtr)item, buf);
+#else
+                    SysBeep(0);
+                    SetDialogItemText(item, digits);
+#endif
                     SelectDialogItemText(qtyDialog, kQtyTextItem, 0, 0x7fff);
                 }
             } else {
                 SysBeep(0);
-                SetDialogItemText((Handle)item,(const unsigned char *)"\p");
-#if !defined(MACBUILD) && !V111
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                SetControlText((ControlPtr)item, "");
+#else
+                SetDialogItemText(item, (const unsigned char *)"\p");
+#endif
+#if !TARGET_OS_MAC && NOVA_VER > 10006
                 SelectDialogItemText(qtyDialog, kQtyTextItem, 0, 0x7fff);
 #endif
             }
@@ -9942,10 +8455,8 @@ int32_t DoQuantityDialog(int32_t maxCount, short mode)
     return result;
 }
 
-#define kMapWorldWide 4096
-#define kMapWorldHigh 32
+#define kMenuIconStripWide (kPictCacheSlots * kMenuIconSize)
 
-/* SetupDialogs. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0049ed00
 // MAC: _SetupDialogs i386 0x0005715d ppc 0x0005f500
 void SetupDialogs(void)
@@ -9954,12 +8465,16 @@ void SetupDialogs(void)
     short i;
 
     alertDialog = NULL;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     depthDialog = NULL;
     loadingDialog = NULL;
+#endif
     tradeDialog = NULL;
     portDialog = NULL;
     outfitDialog = NULL;
+#if TARGET_OS_MAC || NOVA_VER > 10006
     outfitDescDialog = NULL;
+#endif
     shipyardDialog = NULL;
     shipDescDialog = NULL;
     infoDialog = NULL;
@@ -9976,30 +8491,29 @@ void SetupDialogs(void)
         iconCache[i].picID = -1;
         iconCache[i].stamp = 0;
     }
+#if TARGET_OS_MAC || NOVA_VER > 10006
     nagCount = 0;
+#endif
 #ifdef CEFIX /* F12.72 */
-    SetRect(&r, 0, 0, ceGridThumbSize * 128, ceGridThumbSize);
+    SetRect(&r, 0, 0, ceGridThumbSize * kPictCacheSlots, ceGridThumbSize);
 #else
-    SetRect(&r, 0, 0, kMapWorldWide, kMapWorldHigh);
+    SetRect(&r, 0, 0, kMenuIconStripWide, kMenuIconSize);
 #endif
-#ifdef MACBUILD
-    CreateGWorldContainer(&iconsPort, GetMainDevice(), 0, &r);
-#else
-    CreateGWorldContainer(&iconsPort, 0, 0, &r);
-#endif
+    CreateGWorldContainer(&iconsPort, kOffscreenDevice, 0, &r);
 }
 
-/* DisposeDialogs. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0049eec0
 // MAC: _DisposeDialogs i386 0x000572b0 ppc 0x0005f668
 void DisposeDialogs(void)
 {
+#if TARGET_OS_MAC || NOVA_VER > 10006
     if (iconsPort.world != NULL)
+#endif
         DisposeGWorldContainer(&iconsPort);
 }
 
-#ifndef MACBUILD
-/* CrtInitHook5. STATE: MATCH, byte-identical. OPEN: none */
+#ifdef __cplusplus
+/* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x0049eee0
 void CrtInitHook5(void)
 {
@@ -10007,10 +8521,3 @@ void CrtInitHook5(void)
 #endif
 
 EXTERN_C_END
-
-/* The exe ends this object with a C++ static initializer, reached through .CRT$XCU; its body
-   is the function above.  An empty constructor makes the compiler emit the hook. */
-#ifndef MACBUILD
-struct CrtHook { CrtHook() {} };
-static CrtHook crtHook;
-#endif

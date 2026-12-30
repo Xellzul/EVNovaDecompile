@@ -1,23 +1,34 @@
-/* atsnddrvmac.c -- 1.0.10: the sound tool's driver on the Sound Manager's double buffers, where win's atsnddrv.c has DirectSound. Notes: Research/notes/maclibs.md */
+/* the sound tool's driver on the Sound Manager's double buffers */
 #include "burgertypes.h"
 #include "burger.h"
+#include "aterrors.h"
 #include "burgerchan.h"
+#if !TARGET_CPU_68K
+#include "memorymac.h"
+#endif
+#include "atplatform.h"
+#include "atplatmac.h"
 
-#if !TARGET_API_MAC_CARBON
-#define kChannelBytesMac    0x424
-#define kVolumeMax          0x100
-#define kNoSoundDevice      -7400
-#define kNoSampleRate       -7402   /* a rate for an old Sound Manager */
-#define kNoSysVolume        -7403
-#define kSoundManager3      0x03100000
-#define kDefaultRate        0x56ee8ba3
+#if !TARGET_API_MAC_CARBON || NOVA_VER <= 10008
+#if TARGET_API_MAC_CARBON
+#include "CarbonSndPlayDB.h"
+#define kMinVolume          24 /* quieter than this Mac OS X mutes the output */
+#define kBufferHead         0x14 /* sizeof(SndDoubleBuffer) as Apple's sample declares it, PowerPC alignment */
+#else
+#define kBufferHead         sizeof(SndDoubleBuffer)
+#endif
+#define kVolumeMax          256
+#define kSoundManager3      0x03000000
+#define kSoundManager31     0x03100000
+#define kLevelMax           7 /* the loudest of the older Sound Manager's levels */
 
-extern ULong gSampleBits;
-extern ULong gNumChannels;
-extern int32_t gSamplesPerBuffer;
-extern ULong gBytesPerBuffer;
-extern ULong gSampleRate;
-extern ULong gSoundManagerVersion;
+#if TARGET_CPU_68K
+/* the older Sound Manager's calls, gone from Sound.h */
+#pragma parameter GetSoundVol(__A0)
+extern pascal void GetSoundVol(short *level) = { 0x4218, 0x10b8, 0x0260 };
+#pragma parameter SetSoundVol(__D0)
+extern pascal void SetSoundVol(short level) = { 0x11c0, 0x0260 };
+#endif
 
 SndDoubleBufferHeader gDoubleHeader;
 SndChannelPtr gSoundChannel;
@@ -38,28 +49,23 @@ int32_t _ST_CreateSoundPump(void)
     gDoubleHeader.dbhCompressionID = 0;
     gDoubleHeader.dbhPacketSize = 0;
     gDoubleHeader.dbhSampleRate = gSampleRate;
-    if ((gDoubleHeader.dbhBufferPtr[0] = _ST_NewBuffer(gSamplesPerBuffer, gBytesPerBuffer)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if ((gDoubleHeader.dbhBufferPtr[1] = _ST_NewBuffer(gSamplesPerBuffer, gBytesPerBuffer)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if ((gDoubleHeader.dbhDoubleBack = NewRoutineDescriptor((ProcPtr)_ST_DoubleBack, 0x3c0, kPowerPCISA)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if ((gSoundChannel = _ST_NewChannel()) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (SndNewChannel(&gSoundChannel, sampledSynth, gNumChannels == 1 ? initMono : initStereo, 0) != 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (SndPlayDoubleBuffer(gSoundChannel, &gDoubleHeader) != 0)
-        err = kNoSoundDevice;
+    THROW_IF((gDoubleHeader.dbhBufferPtr[0] = _ST_NewBuffer(gSamplesPerBuffer, gBytesPerBuffer)) == 0,
+             kATErrNoMemory);
+    THROW_IF((gDoubleHeader.dbhBufferPtr[1] = _ST_NewBuffer(gSamplesPerBuffer, gBytesPerBuffer)) == 0,
+             kATErrNoMemory);
+#if TARGET_API_MAC_CARBON
+    gDoubleHeader.dbhDoubleBack = (SndDoubleBackUPP)_ST_DoubleBack;
+#else
+    THROW_IF((gDoubleHeader.dbhDoubleBack = NewSndDoubleBackUPP(_ST_DoubleBack)) == 0, kATErrNoMemory);
+#endif
+    THROW_IF((gSoundChannel = _ST_NewChannel()) == 0, kATErrNoMemory);
+    THROW_ERR_AS(SndNewChannel(&gSoundChannel, sampledSynth, gNumChannels == 1 ? initMono : initStereo, 0),
+             kATErrNoMemory);
+#if TARGET_API_MAC_CARBON
+    THROW_ERR_AS(CarbonSndPlayDoubleBuffer(gSoundChannel, &gDoubleHeader), kSTErrUnexpected);
+#else
+    THROW_ERR_AS(SndPlayDoubleBuffer(gSoundChannel, &gDoubleHeader), kSTErrUnexpected);
+#endif
 done:
     if (err != 0)
         _ST_DisposeSoundPump();
@@ -89,14 +95,15 @@ int32_t _ST_GetCurrentSampleRate(ULong *rate)
 
     err = 0;
     channel = 0;
-    *rate = kDefaultRate;
-    if (gSoundManagerVersion >= kSoundManager3) {
-        if (SndNewChannel(&channel, sampledSynth, gNumChannels == 1 ? initMono : initStereo, 0) != 0) {
-            err = kNoSampleRate;
-            goto done;
-        }
-        if (SndGetInfo(channel, 'srat', rate) != 0)
-            err = kNoSoundDevice;
+    *rate = rate22khz;
+    if (gSndMgrVersion >= kSoundManager31) {
+#if NOVA_VER <= 10006
+        THROW_ERR_AS(SndNewChannel(&channel, sampledSynth, 0, 0), kSTErrNoDriver);
+#else
+        THROW_ERR_AS(SndNewChannel(&channel, sampledSynth, gNumChannels == 1 ? initMono : initStereo, 0),
+                 kSTErrNoDriver);
+#endif
+        THROW_ERR_AS(SndGetInfo(channel, 'srat', rate), kSTErrUnexpected);
     }
 done:
     if (channel != 0)
@@ -107,6 +114,9 @@ done:
 int32_t _ST_GetSystemVolume(ULong *left, ULong *right, ULong *max)
 {
     int32_t err;
+#if TARGET_CPU_68K
+    short level;
+#endif
     int32_t volume;
 
     err = 0;
@@ -114,14 +124,22 @@ int32_t _ST_GetSystemVolume(ULong *left, ULong *right, ULong *max)
     *right = 0;
     if (max != 0)
         *max = 0;
-    if (GetDefaultOutputVolume(&volume) != 0) {
-        err = kNoSysVolume;
-        goto done;
+#if TARGET_CPU_68K
+    if (gSndMgrVersion < kSoundManager3) {
+        GetSoundVol(&level);
+        *left = level;
+        *right = level;
+        if (max != 0)
+            *max = kLevelMax;
+    } else
+#endif
+    {
+        THROW_ERR_AS(GetDefaultOutputVolume(&volume), kSTErrVolumeFailed);
+        *left = volume & 0xffff;
+        *right = (ULong)volume >> 16 & 0xffff;
+        if (max != 0)
+            *max = kVolumeMax;
     }
-    *left = volume & 0xffff;
-    *right = (ULong)volume >> 16;
-    if (max != 0)
-        *max = kVolumeMax;
 done:
     return err;
 }
@@ -136,12 +154,30 @@ int32_t _ST_SetSystemVolume(ULong left, ULong right)
     int32_t err;
 
     err = 0;
-    if (left > 0xffff)
-        left = kVolumeMax;
-    if (right > 0xffff)
-        right = kVolumeMax;
-    if (SetDefaultOutputVolume(left | (right << 16)) != 0)
-        err = kNoSysVolume;
+#if TARGET_CPU_68K
+    if (gSndMgrVersion < kSoundManager3) {
+        ULong level = (left + right) / 2;
+
+        if (level > kLevelMax)
+            level = kLevelMax;
+        SetSoundVol(level);
+    } else
+#endif
+    {
+        if (left > 0xffff)
+            left = kVolumeMax;
+        if (right > 0xffff)
+            right = kVolumeMax;
+#if TARGET_API_MAC_CARBON
+        if (SystemMacOSXOrLater() && (left != 0 || right != 0)) {
+            if (left < kMinVolume)
+                left = kMinVolume;
+            if (right < kMinVolume)
+                right = kMinVolume;
+        }
+#endif
+        TRACE_ERR_AS(SetDefaultOutputVolume(left | (right << 16)), kSTErrVolumeFailed);
+    }
     return err;
 }
 
@@ -149,7 +185,7 @@ static SndChannelPtr _ST_NewChannel(void)
 {
     SndChannelPtr channel;
 
-    channel = MemoryAllocate(kChannelBytesMac);
+    channel = MemoryAllocate(sizeof(SndChannel));
     if (channel != 0)
         channel->qLength = stdQLength;
     return channel;
@@ -159,12 +195,16 @@ static SndDoubleBufferPtr _ST_NewBuffer(int32_t frames, ULong bytes)
 {
     SndDoubleBufferPtr buffer;
 
-    buffer = MemoryAllocate(bytes + 0x12);
+    buffer = MemoryAllocate(bytes + kBufferHead);
     if (buffer != 0) {
         buffer->dbNumFrames = frames;
         buffer->dbUserInfo[0] = 0;
+#if TARGET_CPU_68K
+        buffer->dbUserInfo[0] = (int32_t)LMGetCurrentA5();
+#else
         buffer->dbUserInfo[0] = 0;
-        if (gSampleBits == 0x10)
+#endif
+        if (gSampleBits == 16)
             MemoryClear(buffer->dbSoundData, bytes);
         else
             MemoryFill(buffer->dbSoundData, (char)0x80, bytes);
@@ -175,189 +215,179 @@ static SndDoubleBufferPtr _ST_NewBuffer(int32_t frames, ULong bytes)
 
 static pascal void _ST_DoubleBack(SndChannelPtr channel, SndDoubleBufferPtr buffer)
 {
+#if TARGET_CPU_68K
+    int32_t a5 = SetA5(buffer->dbUserInfo[0]);
+
+#endif
     SystemEnterCallback(0);
     _ST_MixerDispatch(buffer->dbSoundData, buffer->dbNumFrames);
     buffer->dbFlags = dbBufferReady;
     SystemLeaveCallback(0);
+#if TARGET_CPU_68K
+    SetA5(a5);
+#endif
 }
 #else
 /* Carbon: an AudioUnit's render callback, CoreAudio and AudioUnit found by name at run time */
 #include <Components.h>
 #include <CFString.h>
 
-#define kDriverNoLoad       -7402
-#define kDriverNoUnit       -7401
-#define kDriverFailed       -7400
-#define kDriverNoVolume     -7403
-#define kNoSymbol           -7003
-#define kPumpBytes          0x2000
-#define kDefaultRate        44100
-#define kUnknownProperty    'who?'
+#define kPumpBytes          8192
+#define kDefaultRate        44100 /* Hz */
 #define kVolumeScale        256.0
-#define kVolumeMax          0x100
-#define kFormatSize         0x28
-#define kSetRenderCallback  0x17
-#define kStreamFormat       8
-#define kInputScope         1
-#define kOutputScope        2
-#define kOutputVolume       14
+#define kVolumeMax          256
 
-typedef struct StreamFormat {
-    double sampleRate;
-    ULong formatID;
-    ULong formatFlags;
-    ULong bytesPerPacket;
-    ULong framesPerPacket;
-    ULong bytesPerFrame;
-    ULong channelsPerFrame;
-    ULong bitsPerChannel;
-    ULong reserved;
-} StreamFormat;
+/* CoreAudio's and AudioUnit's names, later than these Interfaces */
+#define kAudioFormatLinearPCM               'lpcm'
+#define kAudioFormatFlagIsBigEndian         0x2
+#define kAudioFormatFlagIsSignedInteger     0x4
+#define kAudioFormatFlagIsPacked            0x8
+#define kAudioHardwareUnknownPropertyError  'who?'
+#define kAudioHardwarePropertyDefaultOutputDevice 'dOut'
+#define kAudioDevicePropertyPreferredChannelsForStereo 'dch2'
+#define kAudioDevicePropertyVolumeScalar    'volm'
+#define kAudioUnitType_Output               'auou'
+#define kAudioUnitSubType_DefaultOutput     'def '
+#define kAudioUnitManufacturer_Apple        'appl'
+#define kAudioUnitProperty_StreamFormat     8
+#define kAudioUnitProperty_SetRenderCallback 23
+#define kAudioUnitScope_Input               1
+#define kAudioUnitScope_Output              2
+#define kHALOutputParam_Volume              14
+
+typedef struct AudioStreamBasicDescription {
+    double mSampleRate;
+    ULong mFormatID;
+    ULong mFormatFlags;
+    ULong mBytesPerPacket;
+    ULong mFramesPerPacket;
+    ULong mBytesPerFrame;
+    ULong mChannelsPerFrame;
+    ULong mBitsPerChannel;
+    ULong mReserved;
+} AudioStreamBasicDescription;
+
+typedef struct AudioBuffer {
+    ULong mNumberChannels;
+    ULong mDataByteSize;
+    void *mData;
+} AudioBuffer;
+
+typedef struct AudioBufferList {
+    ULong mNumberBuffers;
+    AudioBuffer mBuffers[1];
+} AudioBufferList;
+
+typedef struct AURenderCallbackStruct {
+    void *inputProc;
+    void *inputProcRefCon;
+} AURenderCallbackStruct;
 
 typedef struct SoundPump {
-    StreamFormat format;
+    AudioStreamBasicDescription format;
     ULong used;
     ULong size;
-    ULong spare[2];
+    ULong spare[2]; /* stand-in: only the size and the place are known */
     void *data;
 } SoundPump;
 
-typedef struct RenderBuffers {
-    ULong count;
-    ULong channels;
-    ULong size;
-    void *data;
-} RenderBuffers;
-
-typedef struct RenderCallback {
-    void *proc;
-    void *refcon;
-} RenderCallback;
-
-extern unsigned char _PlatformIsThreaded(void);
-extern void *_PlatformFindBundleSymbol(CFStringRef bundleName, CFStringRef symbolName);
-extern void *_MachOForCFM(void *function);
-extern void _SystemUnpatchTraps(void);
-extern int32_t _SystemPatchTraps(void);
-extern ULong UInt32_To_UFix32(ULong value);
-extern void *MemoryAllocate(ULong size);
-extern void MemoryDeallocate(void *p);
-extern ULong gSampleRate;
-extern void _ST_MixerDispatch(short *buffer, ULong frames);
-
-ComponentInstance gSoundUnit;
-SoundPump gPumpIn;
-SoundPump gPumpOut;
-unsigned char gSoundOpen;
+ComponentInstance gOutputUnit;
+SoundPump gMixerBuffer;
+SoundPump gOutputBuffer;
+unsigned char gPumpCreated;
 int32_t (*gAudioUnitInitialize)(ComponentInstance unit);
 int32_t (*gAudioUnitUninitialize)(ComponentInstance unit);
-int32_t (*gAudioUnitGetPropertyInfo)(ComponentInstance unit, ULong id, ULong scope, ULong element, ULong *size, unsigned char *writable);
-int32_t (*gAudioUnitGetProperty)(ComponentInstance unit, ULong id, ULong scope, ULong element, void *data, ULong *size);
-int32_t (*gAudioUnitSetProperty)(ComponentInstance unit, ULong id, ULong scope, ULong element, const void *data, ULong size);
+int32_t (*gAudioUnitGetPropertyInfo)(ComponentInstance unit, ULong id, ULong scope, ULong element,
+                                     ULong *size, unsigned char *writable);
+int32_t (*gAudioUnitGetProperty)(ComponentInstance unit, ULong id, ULong scope, ULong element, void *data,
+                                 ULong *size);
+int32_t (*gAudioUnitSetProperty)(ComponentInstance unit, ULong id, ULong scope, ULong element,
+                                 const void *data, ULong size);
 int32_t (*gAudioOutputUnitStart)(ComponentInstance unit);
 int32_t (*gAudioOutputUnitStop)(ComponentInstance unit);
 int32_t (*gAudioUnitGetParameter)(ComponentInstance unit, ULong id, ULong scope, ULong element, float *value);
-int32_t (*gAudioUnitSetParameter)(ComponentInstance unit, ULong id, ULong scope, ULong element, float value, ULong offset);
+int32_t (*gAudioUnitSetParameter)(ComponentInstance unit, ULong id, ULong scope, ULong element, float value,
+                                  ULong offset);
 int32_t (*gAudioHardwareGetProperty)(ULong id, ULong *size, void *data);
-int32_t (*gAudioDeviceGetProperty)(ULong device, ULong channel, unsigned char input, ULong id, ULong *size, void *data);
-int32_t (*gAudioDeviceSetProperty)(ULong device, const void *when, ULong channel, unsigned char input, ULong id, ULong size, const void *data);
-int32_t (*gAudioDeviceGetPropertyInfo)(ULong device, ULong channel, unsigned char input, ULong id, ULong *size, unsigned char *writable);
+int32_t (*gAudioDeviceGetProperty)(ULong device, ULong channel, unsigned char input, ULong id, ULong *size,
+                                   void *data);
+int32_t (*gAudioDeviceSetProperty)(ULong device, const void *when, ULong channel, unsigned char input,
+                                   ULong id, ULong size, const void *data);
+int32_t (*gAudioDeviceGetPropertyInfo)(ULong device, ULong channel, unsigned char input, ULong id,
+                                       ULong *size, unsigned char *writable);
 
 void _ST_DisposeSoundPump(void);
-int32_t _ST_LoadCoreAudio(void);
-int32_t _ST_OpenUnit(ComponentInstance *unit);
-int32_t _ST_GetUnitFormat(ComponentInstance *unit, StreamFormat *format, void *spare);
-int32_t _ST_SetRenderProc(ComponentInstance *unit, void *proc, void *refcon, ULong element);
-int32_t _ST_RenderProc(void *refcon, void *flags, void *when, ULong bus, ULong frames, RenderBuffers *buffers);
+int32_t _ST_LoadMachOSymbols(void);
+int32_t _ST_GetDefaultAU(ComponentInstance *unit);
+int32_t _ST_MatchAUFormats(ComponentInstance *unit, AudioStreamBasicDescription *format, ULong element);
+int32_t _ST_SetCallback(ComponentInstance *unit, void *proc, void *refcon, ULong element);
+int32_t _ST_CoreBufferCallBack(void *refcon, void *flags, void *when, ULong bus, ULong frames,
+                               AudioBufferList *buffers);
 
 int32_t _ST_CreateSoundPump(void)
 {
     int32_t err;
     ULong size;
-    StreamFormat format;
+    AudioStreamBasicDescription format;
 
     err = 0;
     size = 0;
-    format.sampleRate = gSampleRate != 0 ? gSampleRate / 65536.0 : kDefaultRate;
-    format.formatFlags = 0xc;
-    format.formatID = 'lpcm';
-    format.formatFlags = 0xe;
-    format.bytesPerPacket = 4;
-    format.framesPerPacket = 1;
-    format.bytesPerFrame = 4;
-    format.channelsPerFrame = 2;
-    format.bitsPerChannel = 0x10;
-    format.reserved = 0;
-    if (_ST_LoadCoreAudio() != 0) {
-        err = kDriverNoLoad;
-        goto done;
+    format.mSampleRate = gSampleRate != 0 ? gSampleRate / 65536.0 : kDefaultRate;
+#if NOVA_VER > 10009
+    format.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+#endif
+    format.mFormatID = kAudioFormatLinearPCM;
+    format.mFormatFlags = kAudioFormatFlagIsBigEndian | kAudioFormatFlagIsSignedInteger
+                          | kAudioFormatFlagIsPacked;
+    format.mBytesPerPacket = 4;
+    format.mFramesPerPacket = 1;
+    format.mBytesPerFrame = 4;
+    format.mChannelsPerFrame = 2;
+    format.mBitsPerChannel = 16;
+    format.mReserved = 0;
+    THROW_IF(_ST_LoadMachOSymbols() != 0, kSTErrNoDriver);
+    THROW_IF(_ST_GetDefaultAU(&gOutputUnit) != 0, kSTErrNoDevice);
+    THROW_IF(_ST_MatchAUFormats(&gOutputUnit, &gOutputBuffer.format, 0) != 0, kSTErrUnexpected);
+    THROW_IF(gAudioUnitSetProperty(gOutputUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
+                                   &format, sizeof(format)) != 0, kSTErrUnexpected);
+    size = sizeof(format);
+    THROW_IF(gAudioUnitGetProperty(gOutputUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
+                                   &format, &size) != 0, kSTErrUnexpected);
+    gOutputBuffer.format = format;
+    gMixerBuffer.data = MemoryAllocate(kPumpBytes);
+    gMixerBuffer.size = kPumpBytes;
+    gMixerBuffer.used = 0;
+    gOutputBuffer.data = MemoryAllocate(kPumpBytes);
+    gOutputBuffer.size = kPumpBytes;
+    gOutputBuffer.used = 0;
+    THROW_IF(gAudioUnitInitialize(gOutputUnit) != 0, kSTErrUnexpected);
+    THROW_IF(_ST_SetCallback(&gOutputUnit, _MacOSCreateMachOWrapper(_ST_CoreBufferCallBack), 0, 0) != 0,
+             kSTErrUnexpected);
+    THROW_IF(gAudioOutputUnitStart(gOutputUnit) != 0, kSTErrUnexpected);
+    if (SystemMacOSXOrLater()) {
+        _MacOSRemovePatches();
+        THROW_ERR(_MacOSInstallPatches());
     }
-    if (_ST_OpenUnit(&gSoundUnit) != 0) {
-        err = kDriverNoUnit;
-        goto done;
-    }
-    if (_ST_GetUnitFormat(&gSoundUnit, &gPumpOut.format, 0) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    if (gAudioUnitSetProperty(gSoundUnit, kStreamFormat, kInputScope, 0, &format, kFormatSize) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    size = kFormatSize;
-    if (gAudioUnitGetProperty(gSoundUnit, kStreamFormat, kInputScope, 0, &format, &size) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    gPumpOut.format = format;
-    gPumpIn.data = MemoryAllocate(kPumpBytes);
-    gPumpIn.size = kPumpBytes;
-    gPumpIn.used = 0;
-    gPumpOut.data = MemoryAllocate(kPumpBytes);
-    gPumpOut.size = kPumpBytes;
-    gPumpOut.used = 0;
-    if (gAudioUnitInitialize(gSoundUnit) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    if (_ST_SetRenderProc(&gSoundUnit, _MachOForCFM(_ST_RenderProc), 0, 0) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    if (gAudioOutputUnitStart(gSoundUnit) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    if (_PlatformIsThreaded()) {
-        int32_t e;
-
-        _SystemUnpatchTraps();
-        e = _SystemPatchTraps();
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-    }
-    gSoundOpen = 1;
+    gPumpCreated = 1;
 done:
     if (err != 0)
-        _ST_DisposeSoundPump();
+        _ST_DisposeSoundPump(); /* BUG: also when nothing is open: calls through 0 */
     return err;
 }
 
 void _ST_DisposeSoundPump(void)
 {
-    gAudioOutputUnitStop(gSoundUnit);
-    gAudioUnitUninitialize(gSoundUnit);
-    CloseComponent(gSoundUnit);
-    MemoryDeallocate(gPumpIn.data);
-    MemoryDeallocate(gPumpOut.data);
+    gAudioOutputUnitStop(gOutputUnit);
+    gAudioUnitUninitialize(gOutputUnit);
+    CloseComponent(gOutputUnit);
+    MemoryDeallocate(gMixerBuffer.data);
+    MemoryDeallocate(gOutputBuffer.data);
 }
 
 int32_t _ST_GetCurrentSampleRate(ULong *rate)
 {
-    if (gSoundOpen)
-        *rate = UInt32_To_UFix32(gPumpOut.format.sampleRate);
+    if (gPumpCreated)
+        *rate = UInt32_To_UFix32(gOutputBuffer.format.mSampleRate);
     else
         *rate = UInt32_To_UFix32(kDefaultRate);
     return 0;
@@ -372,11 +402,10 @@ int32_t _ST_GetAppVolume(ULong *left, ULong *right, ULong *max)
     err = 0;
     leftVolume = 0.0f;
     rightVolume = 0.0f;
-    if (gAudioUnitGetParameter(gSoundUnit, kOutputVolume, kOutputScope, 0, &leftVolume) != 0 ||
-        gAudioUnitGetParameter(gSoundUnit, kOutputVolume, kOutputScope, 1, &rightVolume) != 0) {
-        err = kDriverNoVolume;
-        goto done;
-    }
+    THROW_IF(gAudioUnitGetParameter(gOutputUnit, kHALOutputParam_Volume, kAudioUnitScope_Output, 0,
+                                    &leftVolume) != 0, kSTErrVolumeFailed);
+    THROW_IF(gAudioUnitGetParameter(gOutputUnit, kHALOutputParam_Volume, kAudioUnitScope_Output, 1,
+                                    &rightVolume) != 0, kSTErrVolumeFailed);
     *left = kVolumeScale * leftVolume;
     *right = kVolumeScale * rightVolume;
     if (max != 0)
@@ -396,9 +425,11 @@ int32_t _ST_SetAppVolume(ULong left, ULong right)
     rightVolume = right;
     leftVolume = leftVolume / kVolumeScale;
     rightVolume = rightVolume / kVolumeScale;
-    if (gAudioUnitSetParameter(gSoundUnit, kOutputVolume, kOutputScope, 0, leftVolume, 0) != 0 ||
-        gAudioUnitSetParameter(gSoundUnit, kOutputVolume, kOutputScope, 1, rightVolume, 0) != 0)
-        err = kDriverNoVolume;
+    THROW_IF(gAudioUnitSetParameter(gOutputUnit, kHALOutputParam_Volume, kAudioUnitScope_Output, 0,
+                                    leftVolume, 0) != 0, kSTErrVolumeFailed);
+    THROW_IF(gAudioUnitSetParameter(gOutputUnit, kHALOutputParam_Volume, kAudioUnitScope_Output, 1,
+                                    rightVolume, 0) != 0, kSTErrVolumeFailed);
+done:
     return err;
 }
 
@@ -412,42 +443,27 @@ unsigned char _ST_SupportsSystemVolume(void)
     ULong channels[2] = { 0 };
 
     err = 0;
-    if (_ST_LoadCoreAudio() != 0) {
-        err = kDriverNoLoad;
-        goto done;
-    }
+    THROW_IF(_ST_LoadMachOSymbols() != 0, kSTErrNoDriver);
     size = sizeof(device);
-    if (gAudioHardwareGetProperty('dOut', &size, &device) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
+    THROW_IF(gAudioHardwareGetProperty(kAudioHardwarePropertyDefaultOutputDevice, &size, &device) != 0,
+             kSTErrUnexpected);
     size = sizeof(channels);
-    e = gAudioDeviceGetProperty(device, 0, 0, 'dch2', &size, channels);
-    if (e != 0)
-        err = e;
+    TRACE_ERR(gAudioDeviceGetProperty(device, 0, 0, kAudioDevicePropertyPreferredChannelsForStereo, &size,
+                                      channels));
     if (err != 0)
         BlockZero(channels, sizeof(channels));
-    e = gAudioDeviceGetPropertyInfo(device, channels[0], 0, 'volm', 0, &writable);
-    if (e != kUnknownProperty && e != 0) {
-        err = kDriverNoVolume;
-        goto done;
-    }
-    err = gAudioDeviceGetPropertyInfo(device, channels[1], 0, 'volm', 0, &writable);
-    if (err != kUnknownProperty) {
-        if (err != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+    e = gAudioDeviceGetPropertyInfo(device, channels[0], 0, kAudioDevicePropertyVolumeScalar, 0, &writable);
+    THROW_IF(e != kAudioHardwareUnknownPropertyError && e != 0, kSTErrVolumeFailed);
+    err = gAudioDeviceGetPropertyInfo(device, channels[1], 0, kAudioDevicePropertyVolumeScalar, 0, &writable);
+    if (err != kAudioHardwareUnknownPropertyError) {
+        THROW_IF(err != 0, kSTErrVolumeFailed);
     } else {
         size = sizeof(ULong);
         err = 0;
-        if (gAudioDeviceGetPropertyInfo(device, 0, 0, 'volm', 0, &writable) != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+        THROW_IF(gAudioDeviceGetPropertyInfo(device, 0, 0, kAudioDevicePropertyVolumeScalar, 0,
+                                             &writable) != 0, kSTErrVolumeFailed);
     }
-    if (!writable)
-        err = kDriverNoVolume;
+    THROW_IF(!writable, kSTErrVolumeFailed);
 done:
     return err == 0;
 }
@@ -466,44 +482,32 @@ int32_t _ST_GetSystemVolume(ULong *left, ULong *right, ULong *max)
     leftVolume = 0.0f;
     rightVolume = 0.0f;
     size = sizeof(device);
-    if (gAudioHardwareGetProperty('dOut', &size, &device) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
+    THROW_IF(gAudioHardwareGetProperty(kAudioHardwarePropertyDefaultOutputDevice, &size, &device) != 0,
+             kSTErrUnexpected);
     size = sizeof(channels);
-    e = gAudioDeviceGetProperty(device, 0, 0, 'dch2', &size, channels);
-    if (e != 0)
-        err = e;
+    TRACE_ERR(gAudioDeviceGetProperty(device, 0, 0, kAudioDevicePropertyPreferredChannelsForStereo, &size,
+                                      channels));
     if (err != 0)
         BlockZero(channels, sizeof(channels));
     size = sizeof(float);
-    e = gAudioDeviceGetProperty(device, channels[0], 0, 'volm', &size, &leftVolume);
-    if (e != kUnknownProperty) {
-        if (e != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+    e = gAudioDeviceGetProperty(device, channels[0], 0, kAudioDevicePropertyVolumeScalar, &size, &leftVolume);
+    if (e != kAudioHardwareUnknownPropertyError) {
+        THROW_IF(e != 0, kSTErrVolumeFailed);
     } else {
         size = sizeof(float);
-        if (gAudioDeviceGetProperty(device, 0, 0, 'volm', &size, &leftVolume) != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+        THROW_IF(gAudioDeviceGetProperty(device, 0, 0, kAudioDevicePropertyVolumeScalar, &size,
+                                         &leftVolume) != 0, kSTErrVolumeFailed);
     }
     size = sizeof(float);
-    err = gAudioDeviceGetProperty(device, channels[1], 0, 'volm', &size, &rightVolume);
-    if (err != kUnknownProperty) {
-        if (err != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+    err = gAudioDeviceGetProperty(device, channels[1], 0, kAudioDevicePropertyVolumeScalar, &size,
+                                  &rightVolume);
+    if (err != kAudioHardwareUnknownPropertyError) {
+        THROW_IF(err != 0, kSTErrVolumeFailed);
     } else {
         size = sizeof(float);
         err = 0;
-        if (gAudioDeviceGetProperty(device, 0, 0, 'volm', &size, &rightVolume) != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+        THROW_IF(gAudioDeviceGetProperty(device, 0, 0, kAudioDevicePropertyVolumeScalar, &size,
+                                         &rightVolume) != 0, kSTErrVolumeFailed);
     }
     *left = kVolumeScale * leftVolume;
     *right = kVolumeScale * rightVolume;
@@ -525,140 +529,112 @@ int32_t _ST_SetSystemVolume(ULong left, ULong right)
     ULong channels[2] = { 0 };
 
     err = 0;
-    if (_ST_LoadCoreAudio() != 0) {
-        err = kDriverNoLoad;
-        goto done;
-    }
+    THROW_IF(_ST_LoadMachOSymbols() != 0, kSTErrNoDriver);
     leftVolume = left;
     rightVolume = right;
     size = sizeof(device);
     leftVolume = leftVolume / kVolumeScale;
     rightVolume = rightVolume / kVolumeScale;
-    if (gAudioHardwareGetProperty('dOut', &size, &device) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
+    THROW_IF(gAudioHardwareGetProperty(kAudioHardwarePropertyDefaultOutputDevice, &size, &device) != 0,
+             kSTErrUnexpected);
     size = sizeof(channels);
-    e = gAudioDeviceGetProperty(device, 0, 0, 'dch2', &size, channels);
-    if (e != 0)
-        err = e;
+    TRACE_ERR(gAudioDeviceGetProperty(device, 0, 0, kAudioDevicePropertyPreferredChannelsForStereo, &size,
+                                      channels));
     if (err != 0)
         BlockZero(channels, sizeof(channels));
-    e = gAudioDeviceGetPropertyInfo(device, channels[0], 0, 'volm', 0, &writable);
-    if (e != kUnknownProperty) {
-        if (e != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+    e = gAudioDeviceGetPropertyInfo(device, channels[0], 0, kAudioDevicePropertyVolumeScalar, 0, &writable);
+    if (e != kAudioHardwareUnknownPropertyError) {
+        THROW_IF(e != 0, kSTErrVolumeFailed);
     } else {
         size = sizeof(float);
-        if (gAudioDeviceGetPropertyInfo(device, 0, 0, 'volm', 0, &writable) != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+        THROW_IF(gAudioDeviceGetPropertyInfo(device, 0, 0, kAudioDevicePropertyVolumeScalar, 0,
+                                             &writable) != 0, kSTErrVolumeFailed);
     }
-    if (!writable) {
-        err = kDriverNoVolume;
-        goto done;
-    }
-    e = gAudioDeviceSetProperty(device, 0, channels[0], 0, 'volm', sizeof(float), &leftVolume);
-    if (e != kUnknownProperty) {
-        if (e != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+    THROW_IF(!writable, kSTErrVolumeFailed);
+    e = gAudioDeviceSetProperty(device, 0, channels[0], 0, kAudioDevicePropertyVolumeScalar, sizeof(float),
+                                &leftVolume);
+    if (e != kAudioHardwareUnknownPropertyError) {
+        THROW_IF(e != 0, kSTErrVolumeFailed);
     } else {
-        if (gAudioDeviceSetProperty(device, 0, 0, 0, 'volm', sizeof(float), &leftVolume) != 0) {
-            err = kDriverNoVolume;
-            goto done;
-        }
+        THROW_IF(gAudioDeviceSetProperty(device, 0, 0, 0, kAudioDevicePropertyVolumeScalar, sizeof(float),
+                                         &leftVolume) != 0, kSTErrVolumeFailed);
     }
-    err = gAudioDeviceSetProperty(device, 0, channels[1], 0, 'volm', sizeof(float), &rightVolume);
-    if (err != kUnknownProperty) {
-        if (err != 0)
-            err = kDriverNoVolume;
+    err = gAudioDeviceSetProperty(device, 0, channels[1], 0, kAudioDevicePropertyVolumeScalar,
+                                  sizeof(float), &rightVolume);
+    if (err != kAudioHardwareUnknownPropertyError) {
+        THROW_IF(err != 0, kSTErrVolumeFailed);
     } else {
-        /* BUG: a retry on the master channel that succeeds still returns kUnknownProperty */
-        if (gAudioDeviceSetProperty(device, 0, 0, 0, 'volm', sizeof(float), &rightVolume) != 0)
-            err = kDriverNoVolume;
+        /* BUG: a retry on the master channel that succeeds still returns 'who?' */
+        THROW_IF(gAudioDeviceSetProperty(device, 0, 0, 0, kAudioDevicePropertyVolumeScalar, sizeof(float),
+                                         &rightVolume) != 0, kSTErrVolumeFailed);
     }
 done:
     return err;
 }
 
-int32_t _ST_RenderProc(void *refcon, void *flags, void *when, ULong bus, ULong frames, RenderBuffers *buffers)
+int32_t _ST_CoreBufferCallBack(void *refcon, void *flags, void *when, ULong bus, ULong frames,
+                               AudioBufferList *buffers)
 {
-    _ST_MixerDispatch(buffers->data, frames);
-    buffers->count = 1;
-    buffers->channels = 2;
+    _ST_MixerDispatch(buffers->mBuffers[0].mData, frames);
+    buffers->mNumberBuffers = 1;
+    buffers->mBuffers[0].mNumberChannels = 2;
     return 0;
 }
 
-int32_t _ST_OpenUnit(ComponentInstance *unit)
+int32_t _ST_GetDefaultAU(ComponentInstance *unit)
 {
     int32_t err = 0;
     ComponentDescription description;
     Component component;
 
-    description.componentType = 'auou';
-    description.componentSubType = 'def ';
-    description.componentManufacturer = 'appl';
+    description.componentType = kAudioUnitType_Output;
+    description.componentSubType = kAudioUnitSubType_DefaultOutput;
+    description.componentManufacturer = kAudioUnitManufacturer_Apple;
     description.componentFlags = 0;
     description.componentFlagsMask = 0;
     component = FindNextComponent(0, &description);
-    if (component == 0) {
-        err = kDriverNoUnit;
-        goto done;
-    }
-    if (OpenAComponent(component, unit) != 0)
-        err = kDriverNoUnit;
+    THROW_IF(component == 0, kSTErrNoDevice);
+    THROW_IF(OpenAComponent(component, unit) != 0, kSTErrNoDevice);
 done:
     return err;
 }
 
-int32_t _ST_GetUnitFormat(ComponentInstance *unit, StreamFormat *format, void *spare)
+int32_t _ST_MatchAUFormats(ComponentInstance *unit, AudioStreamBasicDescription *format, ULong element)
 {
     int32_t err = 0;
     ULong size;
     unsigned char writable;
 
-    if (gAudioUnitGetPropertyInfo(*unit, kStreamFormat, kOutputScope, 0, &size, &writable) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    if (gAudioUnitGetProperty(*unit, kStreamFormat, kOutputScope, 0, format, &size) != 0) {
-        err = kDriverFailed;
-        goto done;
-    }
-    if (gAudioUnitSetProperty(*unit, kStreamFormat, kInputScope, (ULong)spare, format, size) != 0)
-        err = kDriverFailed;
+    THROW_IF(gAudioUnitGetPropertyInfo(*unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0,
+                                       &size, &writable) != 0, kSTErrUnexpected);
+    THROW_IF(gAudioUnitGetProperty(*unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0,
+                                   format, &size) != 0, kSTErrUnexpected);
+    THROW_IF(gAudioUnitSetProperty(*unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, element,
+                                   format, size) != 0, kSTErrUnexpected);
 done:
     return err;
 }
 
-int32_t _ST_SetRenderProc(ComponentInstance *unit, void *proc, void *refcon, ULong element)
+int32_t _ST_SetCallback(ComponentInstance *unit, void *proc, void *refcon, ULong element)
 {
     int32_t err = 0;
-    RenderCallback callback;
+    AURenderCallbackStruct callback;
 
     BlockZero(&callback, sizeof(callback));
-    callback.proc = proc;
-    callback.refcon = refcon;
-    if (gAudioUnitSetProperty(*unit, kSetRenderCallback, kInputScope, element, &callback, sizeof(callback)) != 0)
-        err = kDriverFailed;
+    callback.inputProc = proc;
+    callback.inputProcRefCon = refcon;
+    TRACE_IF(gAudioUnitSetProperty(*unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input,
+                                   element, &callback, sizeof(callback)) != 0, kSTErrUnexpected);
     return err;
 }
 
-#define LOAD_SYMBOL(pointer, framework, name)                                   \
-    if (pointer == 0) {                                                         \
-        *(void **)&pointer = _PlatformFindBundleSymbol(CFSTR(framework), CFSTR(name)); \
-        if (pointer == 0) {                                                     \
-            err = kNoSymbol;                                                    \
-            goto done;                                                          \
-        }                                                                       \
+#define LOAD_SYMBOL(pointer, framework, name)                                      \
+    if (pointer == 0) {                                                            \
+        *(void **)&pointer = _MacOSLoadMachOSymbol(CFSTR(framework), CFSTR(name)); \
+        THROW_IF(pointer == 0, kATErrUnsupported);                                 \
     }
 
-int32_t _ST_LoadCoreAudio(void)
+int32_t _ST_LoadMachOSymbols(void)
 {
     int32_t err = 0;
 

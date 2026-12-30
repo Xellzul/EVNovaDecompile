@@ -1,40 +1,29 @@
-/* itindexmac.c -- 1.0.10 Carbon: index.iml, a window's table of interface files by language. Notes: Research/notes/maclibs.md */
+/* Carbon: index.iml, a window's table of interface files by language */
 #include "burgertypes.h"
 #include "burgerplat.h"
 #include "burger.h"
 #include "ambrosia.h"
 #include "ittoolkit.h"
 
-#if TARGET_API_MAC_CARBON
+#ifdef IT_UNICODE
 
-#define IsTag(e) ((e)->tag == 1 || (e)->tag == 2)
-#define kInfoFolder 2
-#define kInfoAlias 4
-#define kChunkMax 0x32000
-#define kFileNotFound -7203
+#define IsTag(e) ((e)->tag == kTagElement || (e)->tag == kTagEnd)
+#define CompareName(e, wide) UnicodeCompare((unsigned short *)(e)->name, wide)
 
-extern int32_t FT_DirGetEntry(int32_t folder, ULong index, FTFileInfo *info, unsigned char flags);
-extern int32_t IndirectNormalizeUnicode(void **handle, const char *charset);
-#define IndirectNormalizeEncoding IndirectNormalizeUnicode
-
-extern ITElement *PT_ParseTreeGetNext(ITElement *root, ITElement *element);
-extern ITElement *PT_ParseTreeGetParent(ITElement *root, ITElement *element);
+extern int32_t FT_FileIndex(int32_t where, ULong index, FTFileInfo *info, unsigned char flags);
 
 #define kPopupW L"POPUP"
 #define kLanguageW L"LANGUAGE"
 #define kInterfaceW L"INTERFACE"
 #define kStringTableW L"STRINGTABLE"
-#define kNameW L"NAME"
 #define kIsoW L"ISO_639_1"
 #define kHrefW L"HREF"
 #define kSrcW L"SRC"
 #define kSourceW L"SOURCE"
 #define kTitleW L"TITLE"
-#define kIndexFile "index.iml"
 #define kFourSpacesW L"    "
 #define kCarriageW L"\r"
 #define kSpaceW L" "
-#define kEmptyW L""
 #define kPW L"P"
 #define kNewlineW L"\n"
 #define kBlankLineW L"\n\n"
@@ -49,13 +38,7 @@ extern ITElement *PT_ParseTreeGetParent(ITElement *root, ITElement *element);
 #define kStringA "STRING"
 #define kNameA "NAME"
 
-extern unsigned short *C2UStringAppendSafe(unsigned short *dst, const char *src, ULong size, ULong count);
-extern unsigned short *UnicodeAppendSafe(unsigned short *dst, const unsigned short *src, ULong size, ULong count);
-extern unsigned char HashRemoveUnicode(struct HashTable *t, const unsigned short *key);
-extern int32_t HashAppendUnicode(struct HashTable *t, const unsigned short *key, const unsigned short *value);
-
-
-unsigned char IT_IndexIsPlain(ITElement *root)
+unsigned char _PT_LocalizationIsEmpty(ITElement *root)
 {
     ITElement *e;
     const unsigned short *popup = kPopupW;
@@ -63,8 +46,8 @@ unsigned char IT_IndexIsPlain(ITElement *root)
 
     for (e = root; e != 0; e = PT_ParseTreeGetNext(root, e)) {
         if (IsTag(e)) {
-            if (UnicodeCompare((unsigned short *)e->name, popup) != 0) {
-                if (UnicodeCompare((unsigned short *)e->name, language) == 0)
+            if (CompareName(e, popup) != 0) {
+                if (CompareName(e, language) == 0)
                     break;
                 if (HashLookupUnicode(e->attributes, language, 0) != 0)
                     break;
@@ -74,30 +57,28 @@ unsigned char IT_IndexIsPlain(ITElement *root)
     return AsByte(e == 0);
 }
 
-void IT_IndexUpperNames(ITElement *root)
+void _PT_LocalizationPrepare(ITElement *root)
 {
     ITElement *e;
     unsigned short *v;
 
     for (e = root; e != 0; e = PT_ParseTreeGetNext(root, e)) {
-        if (IsTag(e) && (UnicodeCompare((unsigned short *)e->name, kLanguageW) == 0 ||
-                         UnicodeCompare((unsigned short *)e->name, kInterfaceW) == 0 ||
-                         UnicodeCompare((unsigned short *)e->name, kStringTableW) == 0)) {
-            if ((v = (unsigned short *)HashLookupUnicode(e->attributes, kNameW, 0)) != 0)
+        if (IsTag(e) && (CompareName(e, kLanguageW) == 0 || CompareName(e, kInterfaceW) == 0 ||
+                         CompareName(e, kStringTableW) == 0)) {
+            if ((v = HashLookupUnicode(e->attributes, kNameW, 0)) != 0)
                 Unicode2UpperCopySafe(v, v, -1, -1);
-            if ((v = (unsigned short *)HashLookupUnicode(e->attributes, kLanguageW, 0)) != 0)
+            if ((v = HashLookupUnicode(e->attributes, kLanguageW, 0)) != 0)
                 Unicode2UpperCopySafe(v, v, -1, -1);
-            if ((v = (unsigned short *)HashLookupUnicode(e->attributes, kIsoW, 0)) != 0)
+            if ((v = HashLookupUnicode(e->attributes, kIsoW, 0)) != 0)
                 Unicode2UpperCopySafe(v, v, -1, -1);
         }
     }
 }
 
-int32_t IT_IndexMakeLinks(ITElement *root, const char *prefix)
+int32_t _PT_LocalizationSetPath(ITElement *root, const char *prefix)
 {
     ITElement *e;
     int32_t err;
-    int32_t r;
     unsigned short *attr;
     unsigned short *v;
     unsigned short buffer[256];
@@ -106,17 +87,11 @@ int32_t IT_IndexMakeLinks(ITElement *root, const char *prefix)
     for (e = root; e != 0; e = PT_ParseTreeGetNext(root, e)) {
         if (!IsTag(e))
             continue;
-        attr = kHrefW;
-        if ((v = (unsigned short *)HashLookupUnicode(e->attributes, attr, 0)) != 0)
-            goto have;
-        attr = kSrcW;
-        if ((v = (unsigned short *)HashLookupUnicode(e->attributes, attr, 0)) != 0)
-            goto have;
-        attr = kSourceW;
-        if ((v = (unsigned short *)HashLookupUnicode(e->attributes, attr, 0)) != 0) {
-have:
+        if ((v = HashLookupUnicode(e->attributes, attr = kHrefW, 0)) != 0
+            || (v = HashLookupUnicode(e->attributes, attr = kSrcW, 0)) != 0
+            || (v = HashLookupUnicode(e->attributes, attr = kSourceW, 0)) != 0) {
             if (*prefix != 0) {
-                C2UStringCopySafe(buffer, (const unsigned char *)prefix, sizeof(buffer), (ULong)-1);
+                C2UStringCopySafe(buffer, prefix, sizeof(buffer), -1);
                 C2UStringAppendSafe(buffer, "/", sizeof(buffer), -1);
             } else {
                 buffer[0] = 0;
@@ -126,41 +101,33 @@ have:
             UnicodeAppendSafe(buffer, v, sizeof(buffer), -1);
             while (HashRemoveUnicode(e->attributes, attr))
                 ;
-            r = HashAppendUnicode(e->attributes, attr, buffer);
-            if (r != 0) {
-                err = r;
-                break;
-            }
-        } else if (UnicodeCompare((unsigned short *)e->name, kInterfaceW) == 0 ||
-                   UnicodeCompare((unsigned short *)e->name, kStringTableW) == 0) {
+            THROW_ERR(HashAppendUnicode(e->attributes, attr, buffer));
+        } else if (CompareName(e, kInterfaceW) == 0 || CompareName(e, kStringTableW) == 0) {
             if (*prefix != 0) {
-                C2UStringCopySafe(buffer, (const unsigned char *)prefix, sizeof(buffer), (ULong)-1);
+                C2UStringCopySafe(buffer, prefix, sizeof(buffer), -1);
                 C2UStringAppendSafe(buffer, "/", sizeof(buffer), -1);
             } else {
                 buffer[0] = 0;
             }
             C2UStringAppendSafe(buffer, kIndexFile, sizeof(buffer), -1);
-            v = (unsigned short *)HashLookupUnicode(e->attributes, kNameW, 0);
+            v = HashLookupUnicode(e->attributes, kNameW, 0);
             if (v != 0) {
                 C2UStringAppendSafe(buffer, "#", sizeof(buffer), -1);
                 UnicodeAppendSafe(buffer, v, sizeof(buffer), -1);
             }
-            r = HashAppendUnicode(e->attributes, kHrefW, buffer);
-            if (r != 0) {
-                err = r;
-                break;
-            }
+            THROW_ERR(HashAppendUnicode(e->attributes, kHrefW, buffer));
         }
     }
+done:
     return err;
 }
 
-ITElement *IT_IndexGetLanguage(ITElement *root, ITElement *e)
+ITElement *_PT_LocalizationLanguage(ITElement *root, ITElement *e)
 {
     if (HashLookupUnicode(e->attributes, kLanguageW, 0) == 0) {
         do {
             if (e->tag > 0 && !AsByte(e->tag > 2 && e->tag < 0x7f) && e->name != 0 &&
-                UnicodeCompare((unsigned short *)e->name, kLanguageW) == 0 &&
+                CompareName(e, kLanguageW) == 0 &&
                 HashLookupUnicode(e->attributes, kNameW, 0) != 0)
                 break;
         } while ((e = PT_ParseTreeGetParent(root, e)) != 0);
@@ -168,36 +135,36 @@ ITElement *IT_IndexGetLanguage(ITElement *root, ITElement *e)
     return e;
 }
 
-int32_t IT_IndexCountTag(ITElement *root, const char *tag, const char *language)
+int32_t _PT_LocalizationCount(ITElement *root, const char *tag, const char *name)
 {
     ITElement *e;
     unsigned char found;
     int32_t count;
     unsigned short *v;
     unsigned short wideTag[256];
-    unsigned short wideLanguage[256];
+    unsigned short wideName[256];
 
     count = 0;
-    C2UStringCopySafe(wideTag, (const unsigned char *)tag, sizeof(wideTag), (ULong)-1);
-    C2UStringCopySafe(wideLanguage, (const unsigned char *)language, sizeof(wideLanguage), (ULong)-1);
-    Unicode2UpperCopySafe(wideLanguage, wideLanguage, -1, -1);
-    for (e = root; e != 0; ) {
+    C2UStringCopySafe(wideTag, tag, sizeof(wideTag), -1);
+    C2UStringCopySafe(wideName, name, sizeof(wideName), -1);
+    Unicode2UpperCopySafe(wideName, wideName, -1, -1);
+    for (e = root; e != 0; e = found ? e->next : PT_ParseTreeGetNext(root, e)) {
         found = 0;
-        if (IsTag(e) && UnicodeCompare((unsigned short *)e->name, wideTag) == 0) {
-            v = (unsigned short *)HashLookupUnicode(e->attributes, kNameW, 0);
+        if (IsTag(e) && CompareName(e, wideTag) == 0) {
+            v = HashLookupUnicode(e->attributes, kNameW, 0);
             if (v == 0)
                 v = kEmptyW;
-            if (wideLanguage[0] == 0 || UnicodeCompare(v, wideLanguage) == 0) {
+            if (wideName[0] == 0 || UnicodeCompare(v, wideName) == 0) {
                 found = 1;
                 count++;
             }
         }
-        e = found ? e->next : PT_ParseTreeGetNext(root, e);
     }
     return count;
 }
 
-int32_t IT_IndexFindNth(ITElement *root, const char *tag, const char *language, ULong n, char *a, char *b, char *c, unsigned short *d)
+int32_t _PT_LocalizationIndex(ITElement *root, const char *tag, const char *name, ULong n, char *href,
+                              char *language, char *iso, unsigned short *title)
 {
     int32_t err;
     ITElement *e;
@@ -207,73 +174,76 @@ int32_t IT_IndexFindNth(ITElement *root, const char *tag, const char *language, 
     struct HashTable *other;
     ITElement *parent;
     unsigned short wideTag[256];
-    unsigned short wideLanguage[256];
+    unsigned short wideName[256];
 
     err = 0;
-    if (a != 0)
-        *a = 0;
-    if (b != 0)
-        *b = 0;
-    if (c != 0)
-        *c = 0;
-    if (d != 0)
-        *d = 0;
-    C2UStringCopySafe(wideTag, (const unsigned char *)tag, sizeof(wideTag), (ULong)-1);
-    C2UStringCopySafe(wideLanguage, (const unsigned char *)language, sizeof(wideLanguage), (ULong)-1);
-    Unicode2UpperCopySafe(wideLanguage, wideLanguage, -1, -1);
-    for (e = root; e != 0; ) {
+    if (href != 0)
+        *href = 0;
+    if (language != 0)
+        *language = 0;
+    if (iso != 0)
+        *iso = 0;
+    if (title != 0)
+        *title = 0;
+    C2UStringCopySafe(wideTag, tag, sizeof(wideTag), -1);
+    C2UStringCopySafe(wideName, name, sizeof(wideName), -1);
+    Unicode2UpperCopySafe(wideName, wideName, -1, -1);
+    for (e = root; e != 0; e = found ? e->next : PT_ParseTreeGetNext(root, e)) {
         found = 0;
-        if (IsTag(e) && UnicodeCompare((unsigned short *)e->name, wideTag) == 0) {
-            v = (unsigned short *)HashLookupUnicode(e->attributes, kNameW, 0);
+        if (IsTag(e) && CompareName(e, wideTag) == 0) {
+            v = HashLookupUnicode(e->attributes, kNameW, 0);
             if (v == 0)
                 v = kEmptyW;
-            if (wideLanguage[0] == 0 || UnicodeCompare(v, wideLanguage) == 0) {
+            if (wideName[0] == 0 || UnicodeCompare(v, wideName) == 0) {
                 if (n == 0)
                     break;
                 found = 1;
                 n--;
             }
         }
-        e = found ? e->next : PT_ParseTreeGetNext(root, e);
     }
     if (e != 0) {
-        HashGetFlags(e->attributes);
-        parent = IT_IndexGetLanguage(root, e);
+        ASSERT_STATE(HashGetFlags(e->attributes) & kKindUTF16);
+        parent = _PT_LocalizationLanguage(root, e);
         attrs = e->attributes;
         other = parent != 0 ? parent->attributes : attrs;
-        if (a != 0) {
-            v = (unsigned short *)HashLookupUnicode(attrs, kHrefW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(other, kHrefW, 0)) != 0)
-                U2CStringCopySafe((unsigned char *)a, v, 0x100, (ULong)-1);
+        if (href != 0) {
+            v = HashLookupUnicode(attrs, kHrefW, 0);
+            if (v != 0 || (v = HashLookupUnicode(other, kHrefW, 0)) != 0)
+                U2CStringCopySafe(href, v, 256, -1);
         }
-        if (b != 0) {
-            v = (unsigned short *)HashLookupUnicode(attrs, kLanguageW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(other, kNameW, 0)) != 0)
-                U2CStringCopySafe((unsigned char *)b, v, 0x100, (ULong)-1);
+        if (language != 0) {
+            v = HashLookupUnicode(attrs, kLanguageW, 0);
+            if (v != 0 || (v = HashLookupUnicode(other, kNameW, 0)) != 0)
+                U2CStringCopySafe(language, v, 256, -1);
         }
-        if (c != 0) {
-            v = (unsigned short *)HashLookupUnicode(attrs, kIsoW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(other, kIsoW, 0)) != 0)
-                U2CStringCopySafe((unsigned char *)c, v, 0x100, (ULong)-1);
+        if (iso != 0) {
+            v = HashLookupUnicode(attrs, kIsoW, 0);
+            if (v != 0 || (v = HashLookupUnicode(other, kIsoW, 0)) != 0)
+                U2CStringCopySafe(iso, v, 256, -1);
         }
-        if (d != 0) {
-            v = (unsigned short *)HashLookupUnicode(other, kTitleW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(attrs, kTitleW, 0)) != 0)
-                UnicodeCopySafe(d, v, 0x100, -1);
+        if (title != 0) {
+            v = HashLookupUnicode(other, kTitleW, 0);
+            if (v != 0 || (v = HashLookupUnicode(attrs, kTitleW, 0)) != 0)
+                UnicodeCopySafe(title, v, 256, -1);
         }
     } else if (n != 0) {
-        err = kNotFound;
+        THROW(kATErrNotFound);
     } else {
-        err = kNotFound;
+        THROW(kATErrNotFound);
     }
+done:
     return err;
 }
 
-int32_t IT_IndexFindPath(ITElement *root, const char *tag, const char *language, const char *path, char *a, char *b, char *c, unsigned short *d, ITElement **result, int32_t *number)
+int32_t _PT_LocalizationLookup(ITElement *root, const char *tag, const char *name, const char *languages,
+                               char *href, char *language, char *iso, unsigned short *title, ITElement **result,
+                               int32_t *number)
 {
     int32_t err;
     int32_t index;
     ITElement *e;
+    unsigned char found;
     const char *p;
     const char *comma;
     unsigned short *v;
@@ -283,104 +253,104 @@ int32_t IT_IndexFindPath(ITElement *root, const char *tag, const char *language,
     ULong length;
     char one[256];
     unsigned short wideTag[256];
-    unsigned short wideLanguage[256];
-    unsigned short widePath[256];
+    unsigned short wideName[256];
+    unsigned short wideLanguages[256];
 
     err = 0;
     index = -1;
-    if (a != 0)
-        *a = 0;
-    if (b != 0)
-        *b = 0;
-    if (c != 0)
-        *c = 0;
-    if (d != 0)
-        *d = 0;
+    if (href != 0)
+        *href = 0;
+    if (language != 0)
+        *language = 0;
+    if (iso != 0)
+        *iso = 0;
+    if (title != 0)
+        *title = 0;
     if (result != 0)
         *result = 0;
     if (number != 0)
         *number = -1;
-    for (p = path; p != 0 && *p == ' '; p++)
+    for (p = languages; p != 0 && *p == ' '; p++)
         ;
     while (p != 0 && (comma = StringFindDelimiter(p, ",")) != 0) {
-        StringCopySafe(one, p, (length = comma - p + 1) > 0x100 ? 0x100 : length);
+        StringCopySafe(one, p, (length = comma - p + 1) > sizeof(one) ? sizeof(one) : length);
         for (p = comma + 1; *p == ' '; p++)
             ;
-        err = IT_IndexFindPath(root, tag, language, one, a, b, c, d, result, number);
+        err = _PT_LocalizationLookup(root, tag, name, one, href, language, iso, title, result, number);
         if (err == 0)
             goto done;
     }
-    C2UStringCopySafe(wideTag, (const unsigned char *)tag, sizeof(wideTag), (ULong)-1);
-    C2UStringCopySafe(wideLanguage, (const unsigned char *)language, sizeof(wideLanguage), (ULong)-1);
-    Unicode2UpperCopySafe(wideLanguage, wideLanguage, -1, -1);
-    C2UStringCopySafe(widePath, (const unsigned char *)p, sizeof(widePath), (ULong)-1);
-    Unicode2UpperCopySafe(widePath, widePath, -1, -1);
-    for (e = root; e != 0; parent = PT_ParseTreeGetNext(root, e), e = parent) {    /* 1.0.10 pad: a second copy of the next element, the exe's colours of root, a and b */
-        if (!IsTag(e) || UnicodeCompare((unsigned short *)e->name, wideTag) != 0)
+    C2UStringCopySafe(wideTag, tag, sizeof(wideTag), -1);
+    C2UStringCopySafe(wideName, name, sizeof(wideName), -1);
+    Unicode2UpperCopySafe(wideName, wideName, -1, -1);
+    C2UStringCopySafe(wideLanguages, p, sizeof(wideLanguages), -1);
+    Unicode2UpperCopySafe(wideLanguages, wideLanguages, -1, -1);
+    for (e = root; e != 0; e = found ? e->next : PT_ParseTreeGetNext(root, e)) {
+        found = 0; /* and stays 0: here an entry inside an entry counts too */
+        if (!IsTag(e) || CompareName(e, wideTag) != 0)
             continue;
         index++;
-        v = (unsigned short *)HashLookupUnicode(e->attributes, kNameW, 0);
+        v = HashLookupUnicode(e->attributes, kNameW, 0);
         if (v == 0)
             v = kEmptyW;
-        if (wideLanguage[0] != 0 && UnicodeCompare(v, wideLanguage) != 0)
+        if (wideName[0] != 0 && UnicodeCompare(v, wideName) != 0)
             continue;
-        if ((v = (unsigned short *)HashLookupUnicode(e->attributes, kIsoW, 0)) != 0 &&
-            (widePath[0] == 0 || UnicodeCompare(v, widePath) == 0))
+        if ((v = HashLookupUnicode(e->attributes, kIsoW, 0)) != 0 &&
+            (wideLanguages[0] == 0 || UnicodeCompare(v, wideLanguages) == 0))
             break;
-        if ((v = (unsigned short *)HashLookupUnicode(e->attributes, kLanguageW, 0)) != 0) {
-            if (widePath[0] != 0 && UnicodeCompare(v, widePath) != 0)
+        if ((v = HashLookupUnicode(e->attributes, kLanguageW, 0)) != 0) {
+            if (wideLanguages[0] != 0 && UnicodeCompare(v, wideLanguages) != 0)
                 continue;
             break;
         }
-        if ((parent = IT_IndexGetLanguage(root, e)) == 0)
+        if ((parent = _PT_LocalizationLanguage(root, e)) == 0)
             continue;
-        if ((v = (unsigned short *)HashLookupUnicode(parent->attributes, kIsoW, 0)) != 0 &&
-            (widePath[0] == 0 || UnicodeCompare(v, widePath) == 0))
+        if ((v = HashLookupUnicode(parent->attributes, kIsoW, 0)) != 0 &&
+            (wideLanguages[0] == 0 || UnicodeCompare(v, wideLanguages) == 0))
             break;
-        if ((v = (unsigned short *)HashLookupUnicode(parent->attributes, kNameW, 0)) != 0 &&
-            (widePath[0] == 0 || UnicodeCompare(v, widePath) == 0))
+        if ((v = HashLookupUnicode(parent->attributes, kNameW, 0)) != 0 &&
+            (wideLanguages[0] == 0 || UnicodeCompare(v, wideLanguages) == 0))
             break;
     }
     if (e != 0) {
-        HashGetFlags(e->attributes);
-        parent = IT_IndexGetLanguage(root, e);
+        ASSERT_STATE(HashGetFlags(e->attributes) & kKindUTF16);
+        parent = _PT_LocalizationLanguage(root, e);
         attrs = e->attributes;
         other = parent != 0 ? parent->attributes : attrs;
-        if (a != 0) {
-            v = (unsigned short *)HashLookupUnicode(attrs, kHrefW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(other, kHrefW, 0)) != 0)
-                U2CStringCopySafe((unsigned char *)a, v, 0x100, (ULong)-1);
+        if (href != 0) {
+            v = HashLookupUnicode(attrs, kHrefW, 0);
+            if (v != 0 || (v = HashLookupUnicode(other, kHrefW, 0)) != 0)
+                U2CStringCopySafe(href, v, 256, -1);
         }
-        if (b != 0) {
-            v = (unsigned short *)HashLookupUnicode(attrs, kLanguageW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(other, kNameW, 0)) != 0)
-                U2CStringCopySafe((unsigned char *)b, v, 0x100, (ULong)-1);
+        if (language != 0) {
+            v = HashLookupUnicode(attrs, kLanguageW, 0);
+            if (v != 0 || (v = HashLookupUnicode(other, kNameW, 0)) != 0)
+                U2CStringCopySafe(language, v, 256, -1);
         }
-        if (c != 0) {
-            v = (unsigned short *)HashLookupUnicode(attrs, kIsoW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(other, kIsoW, 0)) != 0)
-                U2CStringCopySafe((unsigned char *)c, v, 0x100, (ULong)-1);
+        if (iso != 0) {
+            v = HashLookupUnicode(attrs, kIsoW, 0);
+            if (v != 0 || (v = HashLookupUnicode(other, kIsoW, 0)) != 0)
+                U2CStringCopySafe(iso, v, 256, -1);
         }
-        if (d != 0) {
-            v = (unsigned short *)HashLookupUnicode(other, kTitleW, 0);
-            if (v != 0 || (v = (unsigned short *)HashLookupUnicode(attrs, kTitleW, 0)) != 0)
-                UnicodeCopySafe(d, v, 0x100, -1);
+        if (title != 0) {
+            v = HashLookupUnicode(other, kTitleW, 0);
+            if (v != 0 || (v = HashLookupUnicode(attrs, kTitleW, 0)) != 0)
+                UnicodeCopySafe(title, v, 256, -1);
         }
         if (result != 0)
             *result = e;
         if (number != 0)
             *number = index;
     } else {
-        err = kNotFound;
+        THROW(kATErrNotFound);
     }
 done:
     return err;
 }
 
-int32_t IT_IndexLoad(int32_t where, const char *file, ITElement **index, ITElement **root)
+int32_t PT_LocalizationLoad(int32_t where, const char *file, ITElement **index, ITElement **root)
 {
     int32_t err;
-    int32_t e;
     struct FolderSpec **folder;
     ITElement *tree;
     ITElement *sub;
@@ -397,73 +367,46 @@ int32_t IT_IndexLoad(int32_t where, const char *file, ITElement **index, ITEleme
     *index = 0;
     if (root != 0)
         *root = 0;
-    e = FT_FileGetFlags(where, file, &info, 1);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    if (!info.flags[kInfoFolder]) {
-        e = FT_FileLoad(where, file, kChunkMax, 1, &data);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = IndirectNormalizeEncoding(data, 0);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = PT_ParseTreeLoad(data, "SCRIPT", "LI BR P", 0, &tree);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+    THROW_ERR(FT_FileGetFlags(where, file, &info, 1));
+    if (!info.flags[kFTInfoFolder]) {
+        THROW_ERR(FT_FileLoad(where, file, kChunkMax, 1, &data));
+        THROW_ERR(IndirectNormalizeEncoding(data, 0));
+        THROW_ERR(PT_ParseTreeLoad(data, "SCRIPT", "LI BR P", 0, &tree));
         IndirectDeallocate(data);
         data = 0;
     } else {
-        e = FT_PathCreate((struct FolderSpec **)where, file, &folder);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(FT_PathCreate((void *)where, file, &folder));
         err = FT_FileGetFlags((int32_t)folder, kIndexFile, &inner, 1);
-        if (err == 0 && !inner.flags[kInfoFolder]) {
-            if (IT_IndexLoad((int32_t)folder, kIndexFile, &tree, root) == 0 && tree != 0)
-                IT_IndexMakeLinks(tree, "");
-        } else if (!info.flags[kInfoAlias]) {
-            for (i = 0; FT_DirGetEntry((int32_t)folder, i, &info, 1) == 0; i++) {
-                if (info.flags[kInfoFolder] && IT_IndexLoad(where, info.name, &sub, 0) == 0 && sub != 0) {
-                    IT_IndexMakeLinks(sub, info.name);
+        if (err == 0 && !inner.flags[kFTInfoFolder]) {
+            if (PT_LocalizationLoad((int32_t)folder, kIndexFile, &tree, root) == 0 && tree != 0)
+                _PT_LocalizationSetPath(tree, "");
+        } else if (!info.flags[kFTInfoArchive]) {
+            for (i = 0; FT_FileIndex((int32_t)folder, i, &info, 1) == 0; i++) {
+                if (info.flags[kFTInfoFolder] && PT_LocalizationLoad(where, info.name, &sub, 0) == 0 && sub != 0) { /* BUG: folder is meant */
+                    _PT_LocalizationSetPath(sub, info.name);
                     if (tree == 0) {
                         tree = sub;
                         sub = 0;
                     } else {
-                        if (PT_ParseTreeInsertNode(tree, tree, sub, 0) == 0) {
-                            err = kOutOfMemory;
-                            goto done;
-                        }
+                        THROW_IF(PT_ParseTreeInsertNode(tree, tree, sub, 0) == 0, kATErrNoMemory);
                         sub = 0;
                     }
                 }
             }
         }
     }
-    if (tree == 0) {
-        if (root == 0 || *root == 0) {
-            err = kFileNotFound;
-            goto done;
-        }
-    }
+    if (tree == 0)
+        THROW_IF(root == 0 || *root == 0, kFTErrFileNotFound);
     if (tree != 0) {
-        if (tree->wide && IT_IndexIsPlain(tree) == 0) {
-            IT_IndexUpperNames(tree);
+        if (tree->wide && _PT_LocalizationIsEmpty(tree) == 0) {
+            _PT_LocalizationPrepare(tree);
             *index = tree;
             tree = 0;
         } else if (root != 0) {
             *root = tree;
             tree = 0;
         } else {
-            err = kNotFound;
+            THROW(kATErrNotFound);
         }
     }
 done:
@@ -478,30 +421,31 @@ done:
     return err;
 }
 
-void IT_IndexDispose(ITElement *index)
+void PT_LocalizationDispose(ITElement *index)
 {
     PT_ParseTreeDispose(index);
 }
 
-int32_t IT_IndexCount(ITElement *index, const char *language)
+int32_t PT_InterfaceCount(ITElement *index, const char *name)
 {
-    return IT_IndexCountTag(index, "INTERFACE", language);
+    return _PT_LocalizationCount(index, "INTERFACE", name);
 }
 
-int32_t IT_IndexFind(ITElement *index, const char *language, ULong n, char *a, char *b, char *c, unsigned short *d)
+int32_t PT_InterfaceIndex(ITElement *index, const char *name, ULong n, char *href, char *language, char *iso,
+                          unsigned short *title)
 {
-    return IT_IndexFindNth(index, "INTERFACE", language, n, a, b, c, d);
+    return _PT_LocalizationIndex(index, "INTERFACE", name, n, href, language, iso, title);
 }
 
-int32_t IT_IndexLookup(ITElement *index, const char *language, const char *path, char *a, char *b, char *c, unsigned short *d, int32_t *f)
+int32_t PT_InterfaceLookup(ITElement *index, const char *name, const char *languages, char *href,
+                           char *language, char *iso, unsigned short *title, int32_t *number)
 {
-    return IT_IndexFindPath(index, "INTERFACE", language, path, a, b, c, d, 0, f);
+    return _PT_LocalizationLookup(index, "INTERFACE", name, languages, href, language, iso, title, 0, number);
 }
 
-int32_t IT_TextAppendNormal(void **handle, const unsigned short *text, unsigned char squeeze, unsigned char keepEdge)
+int32_t _PT_StringPretty(void **handle, const unsigned short *text, unsigned char squeeze, unsigned char atEdge)
 {
     int32_t err;
-    int32_t e;
     const unsigned short *from;
     const unsigned short *start;
     unsigned char space;
@@ -515,27 +459,27 @@ int32_t IT_TextAppendNormal(void **handle, const unsigned short *text, unsigned 
         from = start;
         space = 0;
         UnicodeAdvancePtr(&text, &c);
-        size = 2;
+        size = 2; /* BUG: half of a surrogate pair */
         if (c == 0)
             break;
         switch (c) {
-        case 9:
+        case '\t':
             if (squeeze)
                 space = 1;
             else
                 from = kFourSpacesW;
             break;
-        case 13:
-            if (UnicodeGetCharByIndex(text, 0) == 10)
+        case '\r':
+            if (UnicodeGetCharByIndex(text, 0) == '\n')
                 continue;
             /* fall through */
-        case 10:
+        case '\n':
             if (squeeze)
                 space = 1;
             else
                 from = kCarriageW;
             break;
-        case 0x20:
+        case ' ':
             if (squeeze)
                 space = 1;
             break;
@@ -544,38 +488,25 @@ int32_t IT_TextAppendNormal(void **handle, const unsigned short *text, unsigned 
             n = IndirectGetSize(handle);
             if (n != 0) {
                 c = UnicodeGetCharByIndex(*handle, UnicodeGetCharCountFromBytes(*handle, n) - 1);
-                if (c == 0x20)
+                if (c == ' ')
                     continue;
-            } else if (keepEdge) {
+            } else if (atEdge) {
                 continue;
             }
             from = kSpaceW;
         }
         if (from != start)
             size = UnicodeGetByteCount(from);
-        e = IndirectAppendData(handle, from, size);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(IndirectAppendData(handle, from, size));
     } while (c != 0);
-    e = IndirectAppendData(handle, kEmptyW, 2);
-    if (e != 0)
-        err = e;
+    THROW_ERR(IndirectAppendData(handle, kEmptyW, 2));
 done:
     return err;
 }
 
-#define kNodeSpecial    -3
-#define kNodeText       -1
-#define kNodeRoot       0
-#define kNodeOpen       1
-#define kNodeEmpty      2
-
-static void **IT_TextFromNodes(ITElement *root)
+static void **_PT_StringLoad(ITElement *root)
 {
     int32_t err;
-    int32_t e;
     void **text;
     void **piece;
     ITElement *node;
@@ -589,43 +520,37 @@ static void **IT_TextFromNodes(ITElement *root)
     piece = 0;
     raw = 0;
     edge = 1;
-    if ((text = IndirectAllocate(0)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if ((piece = IndirectAllocate(0)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
+    THROW_IF((text = IndirectAllocate(0)) == 0, kATErrNoMemory);
+    THROW_IF((piece = IndirectAllocate(0)) == 0, kATErrNoMemory);
     for (node = root; node != 0; node = PT_ParseTreeGetNext(root, node)) {
         switch (node->tag) {
-        case kNodeSpecial:
+        case kTagComment:
             from = 0;
             raw = 0;
             break;
-        case kNodeText:
-            from = (const unsigned short *)node->attributes;
+        case kTagText:
+            from = (const unsigned short *)node->text;
             raw = 0;
             break;
-        case kNodeRoot:
+        case kTagRoot:
             from = 0;
             raw = 0;
             break;
-        case kNodeOpen:
-        case kNodeEmpty:
-            if (UnicodeCompare((unsigned short *)node->name, kPW) == 0) {
+        case kTagElement:
+        case kTagEnd:
+            if (CompareName(node, kPW) == 0) { /* BUG: a narrow tree is read as wide */
                 from = kBlankLineW;
                 raw = 1;
-            } else if (UnicodeCompare((unsigned short *)node->name, kBrW) == 0) {
+            } else if (CompareName(node, kBrW) == 0) {
                 from = kNewlineW;
                 raw = 1;
-            } else if (UnicodeCompare((unsigned short *)node->name, kLiW) == 0) {
+            } else if (CompareName(node, kLiW) == 0) {
                 from = kBulletW;
                 raw = 1;
-            } else if (UnicodeCompare((unsigned short *)node->name, kDtW) == 0) {
+            } else if (CompareName(node, kDtW) == 0) {
                 from = kNewlineW;
                 raw = 1;
-            } else if (UnicodeCompare((unsigned short *)node->name, kDdW) == 0) {
+            } else if (CompareName(node, kDdW) == 0) {
                 from = kNewlineW;
                 raw = 1;
             } else {
@@ -640,27 +565,17 @@ static void **IT_TextFromNodes(ITElement *root)
         if (from != 0) {
             IndirectSetLock(piece, 0);
             IndirectSetSize(piece, 0);
-            e = IT_TextAppendNormal(piece, from, AsByte(raw == 0), edge);
-            if (e != 0) {
-                err = e;
-                goto done;
-            }
+            THROW_ERR(_PT_StringPretty(piece, from, AsByte(raw == 0), edge));
             IndirectSetLock(piece, 1);
             from = *piece;
         }
         if (from != 0 && (size = UnicodeGetByteCount(from)) != 0) {
-            e = IndirectAppendData(text, from, size);
-            if (e != 0) {
-                err = e;
-                goto done;
-            }
-            c = UnicodeGetCharByIndex(from, size - 1);
-            edge = AsByte(c == 9 || c == 10 || c == 13 || c == 0x20);
+            THROW_ERR(IndirectAppendData(text, from, size));
+            c = UnicodeGetCharByIndex(from, size - 1); /* BUG: size is in bytes: past the last character */
+            edge = AsByte(c == '\t' || c == '\n' || c == '\r' || c == ' ');
         }
     }
-    e = IndirectAppendData(text, kEmptyW, 2);
-    if (e != 0)
-        err = e;
+    THROW_ERR(IndirectAppendData(text, kEmptyW, 2));
 done:
     if (piece != 0)
         IndirectDeallocate(piece);
@@ -671,7 +586,7 @@ done:
     return text;
 }
 
-int32_t IT_StringTableLoad(ITElement *root, unsigned char keepWide, struct HashTable **out)
+int32_t PT_StringTableLoad(ITElement *root, unsigned char asChars, struct HashTable **out)
 {
     void **text;
     char *narrow;
@@ -681,7 +596,6 @@ int32_t IT_StringTableLoad(ITElement *root, unsigned char keepWide, struct HashT
     ITElement *top;
     const void *name;
     int32_t err;
-    int32_t e;
     unsigned char handled;
     char key[256];
 
@@ -689,16 +603,13 @@ int32_t IT_StringTableLoad(ITElement *root, unsigned char keepWide, struct HashT
     narrow = 0;
     text = 0;
     *out = 0;
-    table = HashCreate((!root->wide || keepWide) ? 0 : 0x01000000);
-    if (table == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
+    table = HashCreate((!root->wide || asChars) ? 0 : kKindUTF16);
+    THROW_IF(table == 0, kATErrNoMemory);
     for (e1 = root; e1 != 0; e1 = PT_ParseTreeGetNext(root, e1)) {
         if (IsTag(e1)) {
             if (!root->wide && StringCompare(e1->name, kStringTableA) == 0)
                 break;
-            if (root->wide && UnicodeCompare((unsigned short *)e1->name, kStringTableW) == 0)
+            if (root->wide && CompareName(e1, kStringTableW) == 0)
                 break;
         }
     }
@@ -709,7 +620,7 @@ int32_t IT_StringTableLoad(ITElement *root, unsigned char keepWide, struct HashT
             continue;
         if (!top->wide && StringCompare(node->name, kStringA) != 0)
             continue;
-        if (top->wide && UnicodeCompare((unsigned short *)node->name, kStringW) != 0)
+        if (top->wide && CompareName(node, kStringW) != 0)
             continue;
         if (!top->wide) {
             name = HashLookup(node->attributes, kNameA, 0);
@@ -720,37 +631,19 @@ int32_t IT_StringTableLoad(ITElement *root, unsigned char keepWide, struct HashT
             if (name == 0)
                 name = kEmptyW;
         }
-        text = IT_TextFromNodes(node->child);
-        if (text == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        text = _PT_StringLoad(node->child);
+        THROW_IF(text == 0, kATErrNoMemory);
         IndirectSetLock(text, 1);
         if (!top->wide) {
-            e = HashAppend(table, name, *text);
-            if (e != 0) {
-                err = e;
-                goto done;
-            }
-        } else if (!keepWide) {
-            e = HashAppendUnicode(table, name, *text);
-            if (e != 0) {
-                err = e;
-                goto done;
-            }
+            THROW_ERR(HashAppend(table, name, *text));
+        } else if (!asChars) {
+            THROW_ERR(HashAppendUnicode(table, name, *text));
         } else {
             narrow = MemoryAllocate(UnicodeGetCharCount(*text) + 1);
-            if (narrow == 0) {
-                err = kOutOfMemory;
-                goto done;
-            }
-            U2CStringCopySafe((unsigned char *)key, name, sizeof(key), -1);
-            U2CStringCopySafe((unsigned char *)narrow, *text, -1, -1);
-            e = HashAppend(table, key, narrow);
-            if (e != 0) {
-                err = e;
-                goto done;
-            }
+            THROW_IF(narrow == 0, kATErrNoMemory);
+            U2CStringCopySafe(key, name, sizeof(key), -1);
+            U2CStringCopySafe(narrow, *text, -1, -1);
+            THROW_ERR(HashAppend(table, key, narrow));
             MemoryDeallocate(narrow);
             narrow = 0;
         }

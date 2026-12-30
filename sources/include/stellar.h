@@ -1,4 +1,4 @@
-/* stellar.h -- systems, stellar objects, governments and the map. Notes: Research/notes/stellar.md */
+/* systems, stellar objects, governments and the map */
 #ifndef STELLAR_H
 #define STELLAR_H
 #include "gametypes.h"
@@ -33,26 +33,50 @@ extern void ColorCodeSystem(short sys, RGBColor *color);
 #pragma cplusplus on
 EXTERN_CPP_BEGIN
 extern short nagCount;
-extern void *mapCursorSwitchRgn;
+extern RgnHandle mapCursorSwitchRgn;
 EXTERN_CPP_END
 #pragma cplusplus reset
-extern void DisplayMessage(short id);
+extern void DisplayMessage(short index);
 extern void DisposeDialogs(void);
 extern void DoSystemMap(void);
-#ifdef MACBUILD
+#if TARGET_OS_MAC || NOVA_VER <= 10006
 extern void DrawEscortMenuInFrame();
 #else
 extern void DrawEscortMenuInFrame(void);
 #endif
-extern void DrawMap(Rect r);
-extern void DrawMapInfluence(Rect r);
-extern short EscapeStellarSearch(short system);
+/* the bar behind the selected line of the escort menu */
+#define kEscortMenuBarInset  4
+#define kEscortMenuBarTop    30
+#define kEscortMenuBarBottom 43
+#define kEscortMenuStepHigh  18
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+/* the old port passes the address of a copy, made field by field */
+typedef const Rect *RectArg;
+#define RectOf(arg) (*(arg))
+#define CallWithRectCopy(func, rect) \
+    do { \
+        Rect copy; \
+        copy.top = (rect).top; \
+        copy.left = (rect).left; \
+        copy.bottom = (rect).bottom; \
+        copy.right = (rect).right; \
+        (func)(&copy); \
+    } while (0)
+#define DrawMap(rect) CallWithRectCopy(DrawMap, rect)
+#define DrawMapInfluence(rect) CallWithRectCopy(DrawMapInfluence, rect)
+#else
+typedef Rect RectArg;
+#define RectOf(arg) (arg)
+#endif
+extern void (DrawMap)(RectArg box);
+extern void (DrawMapInfluence)(RectArg bounds);
+extern short EscapeStellarSearch(short sys);
 extern void FadeScreenIn(void);
 extern void FadeScreenOut(void);
 extern short FindActiveCoLocatedSystem(short sys);
 extern short FindNearestStellar(ShipObj *ship);
 extern short FindNearestThreatToPlayer(void);
-extern int32_t FixedMultiply(int32_t a, int32_t b);
+extern int32_t IMFixMul(int32_t a, int32_t b);
 extern void HandleStatus(void);
 extern void HandleStellarSystemVisibility(void);
 extern void SetupDialogs(void);
@@ -61,8 +85,7 @@ extern void MapDialogUpdate(void);
 extern float RandomSkillLevel(short type);
 extern uint32_t ReadTickMilliseconds(void);
 extern void RecalcAllMapInfluence(Rect *r);
-extern void RecalcMapInfluence(int32_t left, int32_t top, int32_t right, int32_t bottom,
-                               Rect *r);
+extern void RecalcMapInfluence(short left, short top, short right, short bottom, Rect *r);
 extern void RecalcMissionSystsForMap(void);
 void RecursiveAutoExplore(short sys, short depth, short level);
 short RecursiveEscapeStellarSearch(short sys);
@@ -70,23 +93,35 @@ extern void ShowEscortMenu(void);
 extern void RestoreOrigClut(void);
 extern void SetSystemBackgroundBackColor(void);
 extern void SetSystemBackgroundColor(void);
-extern Boolean SetupPortAvailableItems(SpobRecord *spob);
+extern Boolean SetupPortAvailableItems(SpobRecord *port);
 extern void SetupPortAvailableShipTypes(SpobRecord *port);
 extern void ShowFloatingMap(void);
 extern Boolean StellarsAreDistant(short a, short b);
 extern Boolean StellarsAreIdentical(short a, short b);
+#define kServiceTrade     0
+#define kServiceOutfitter 1
+#define kServiceShipyard  2
+#define kServices         3
 extern Boolean SystemHasService(short sysID, short kind);
-extern Boolean SystemIsInhabited(short sys);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+extern Bool SystemIsInhabited(int sys);
+#else
+extern Bool SystemIsInhabited(short sys);
+#endif
 extern Boolean SystemTradesGoods(short sysID, short commodity);
-extern Boolean ValidAuxShipSystem(short sys, short mission);
+extern Boolean ValidAuxShipSystem(short sys, short slot);
 #pragma cplusplus on
 EXTERN_CPP_BEGIN
 extern Boolean canZoomIn;
 extern Boolean canZoomOut;
-#ifndef MACBUILD
+#if !TARGET_OS_MAC
 EXTERN_CPP_END
 #pragma cplusplus reset
 extern RGBColor *cyanColor;
+#if NOVA_VER <= 10006
+extern RGBColor rgbCyan;
+#define cyanColor (&rgbCyan)
+#endif
 #endif
 #pragma cplusplus on
 EXTERN_CPP_BEGIN
@@ -98,18 +133,18 @@ extern Boolean partialMapDialogUpdate;
 extern short hypergateMapModeStellar;
 extern Boolean influenceCoordsCached;
 #ifdef CEFIX
-extern unsigned char influenceOwner[kCEBordersWidth][kCEBordersHeight][4];
+extern unsigned char influenceOwner[kCEBordersWidth][kCEBordersHeight][kInfluenceLayers];
 #else
-extern unsigned char influenceOwner[256][256][4];
+extern unsigned char influenceOwner[kInfluenceGridSize][kInfluenceGridSize][kInfluenceLayers];
 #endif
 extern short influenceStepSize;
 #ifdef CEFIX
-extern unsigned char influenceValue[kCEBordersWidth][kCEBordersHeight][4];
+extern unsigned char influenceValue[kCEBordersWidth][kCEBordersHeight][kInfluenceLayers];
 #else
-extern unsigned char influenceValue[256][256][4];
+extern unsigned char influenceValue[kInfluenceGridSize][kInfluenceGridSize][kInfluenceLayers];
 #endif
 extern PicHandle mapBackgroundPic;
-extern PicHandle nebulaPic[32][7];
+extern PicHandle nebulaPic[kMaxNebulae][kNebulaPicFrames];
 extern Boolean doneFlag[];
 EXTERN_CPP_END
 #pragma cplusplus reset
@@ -118,14 +153,10 @@ extern double mapZoom;
 EXTERN_CPP_BEGIN
 extern short missionSyst[];
 extern short nextInfluenceSyst;
-extern PictCacheSlot iconCache[128];
+extern PictCacheSlot iconCache[kPictCacheSlots];
 extern short selSystem;
 extern Boolean showClearRouteButton;
-EXTERN_CPP_END
-#pragma cplusplus reset
 
-#pragma cplusplus on
-EXTERN_CPP_BEGIN
 extern DialogPtr shipDescDialog;
 extern DialogPtr newsDialog;
 EXTERN_CPP_END

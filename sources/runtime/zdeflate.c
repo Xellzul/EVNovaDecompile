@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: zlib 1.2.1 on libjpeg's line and compiler (-align 8 is object-inert on all ten zlib TUs, Research/flag-census.md); build 335 has no -proc switch, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* zdeflate.c -- zlib 1.2.1 deflate.c, Copyright (C) 1995-2003 Jean-loup Gailly; zlib licence in zlib.h; altered: comments and DEBUG/FASTEST/ASMV/UNALIGNED_OK removed (the five unlinked entry points stay, unmarked). Notes: Research/notes/zdeflate.md */
+// COMPILE-WHY: zlib's line
+/* zlib 1.2.1 deflate.c, Copyright (C) 1995-2003 Jean-loup Gailly; zlib licence in zlib.h; altered:
+   comments and DEBUG/FASTEST/ASMV/UNALIGNED_OK removed (five entry points stay that are not in the exe) */
 
 #include "deflate.h"
 
@@ -70,7 +71,6 @@ struct static_tree_desc_s {int dummy;};
     s->head[s->hash_size-1] = NIL; \
     zmemzero((Bytef *)s->head, (unsigned)(s->hash_size-1)*sizeof(*s->head));
 
-/* deflateInit_. STATE: MATCH 100%, exe 11 / obj 11, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052ec18
 int ZEXPORT deflateInit_(strm, level, version, stream_size)
     z_streamp strm;
@@ -82,7 +82,6 @@ int ZEXPORT deflateInit_(strm, level, version, stream_size)
                          Z_DEFAULT_STRATEGY, version, stream_size);
 }
 
-/* deflateInit2_. STATE: MATCH 100%, exe 175 / obj 175, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052e9f9
 int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
                   version, stream_size)
@@ -172,7 +171,7 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
     return deflateReset(strm);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT deflateSetDictionary (strm, dictionary, dictLength)
     z_streamp strm;
     const Bytef *dictionary;
@@ -210,8 +209,7 @@ int ZEXPORT deflateSetDictionary (strm, dictionary, dictLength)
     return Z_OK;
 }
 
-/* deflateReset (lm_init inlined in the exe). STATE: MATCH 100%, exe 103 / obj 103,
-   byte-identical. OPEN: none. */
+/* lm_init inlined in the exe */
 // FUNCTION: EVNOVA 0x0052e8bc
 int ZEXPORT deflateReset (strm)
     z_streamp strm;
@@ -246,7 +244,7 @@ int ZEXPORT deflateReset (strm)
     return Z_OK;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT deflatePrime (strm, bits, value)
     z_streamp strm;
     int bits;
@@ -258,7 +256,7 @@ int ZEXPORT deflatePrime (strm, bits, value)
     return Z_OK;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT deflateParams(strm, level, strategy)
     z_streamp strm;
     int level;
@@ -291,7 +289,7 @@ int ZEXPORT deflateParams(strm, level, strategy)
     return err;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 uLong ZEXPORT deflateBound(strm, sourceLen)
     z_streamp strm;
     uLong sourceLen;
@@ -339,8 +337,7 @@ local void flush_pending(strm)
     }
 }
 
-/* deflate (putShortMSB, flush_pending inlined in the exe). STATE: MATCH 100%, exe 463 / obj
-   463, byte-identical. OPEN: none. */
+/* putShortMSB, flush_pending inlined in the exe */
 // FUNCTION: EVNOVA 0x0052e358
 int ZEXPORT deflate (strm, flush)
     z_streamp strm;
@@ -484,7 +481,6 @@ int ZEXPORT deflate (strm, flush)
     return s->pending != 0 ? Z_OK : Z_STREAM_END;
 }
 
-/* deflateEnd. STATE: MATCH 100%, exe 68 / obj 68, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052e2bf
 int ZEXPORT deflateEnd (strm)
     z_streamp strm;
@@ -510,7 +506,7 @@ int ZEXPORT deflateEnd (strm)
     return status == BUSY_STATE ? Z_DATA_ERROR : Z_OK;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT deflateCopy (dest, source)
     z_streamp dest;
     z_streamp source;
@@ -606,7 +602,6 @@ local void lm_init (s)
     s->ins_h = 0;
 }
 
-/* longest_match. STATE: MATCH 100%, exe 139 / obj 139, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052e137
 local uInt longest_match(s, cur_match)
     deflate_state *s;
@@ -668,7 +663,6 @@ local uInt longest_match(s, cur_match)
     return s->lookahead;
 }
 
-/* longest_match_fast. STATE: MATCH 100%, exe 78 / obj 78, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052e09b
 local uInt longest_match_fast(s, cur_match)
     deflate_state *s;
@@ -702,8 +696,7 @@ local uInt longest_match_fast(s, cur_match)
 
 #define check_match(s, start, match, length)
 
-/* fill_window (read_buf inlined in the exe). STATE: MATCH 100%, exe 130 / obj 130,
-   byte-identical. OPEN: none. */
+/* read_buf inlined in the exe */
 // FUNCTION: EVNOVA 0x0052df3d
 local void fill_window(s)
     deflate_state *s;
@@ -775,7 +768,6 @@ local void fill_window(s)
    if (s->strm->avail_out == 0) return (eof) ? finish_started : need_more; \
 }
 
-/* deflate_stored. STATE: MATCH 100%, exe 203 / obj 203, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052dd1a
 local block_state deflate_stored(s, flush)
     deflate_state *s;
@@ -814,7 +806,6 @@ local block_state deflate_stored(s, flush)
     return flush == Z_FINISH ? finish_done : block_done;
 }
 
-/* deflate_fast. STATE: MATCH 100%, exe 291 / obj 291, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052d9a6
 local block_state deflate_fast(s, flush)
     deflate_state *s;
@@ -877,7 +868,6 @@ local block_state deflate_fast(s, flush)
     return flush == Z_FINISH ? finish_done : block_done;
 }
 
-/* deflate_slow. STATE: MATCH 100%, exe 378 / obj 378, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052d50e
 local block_state deflate_slow(s, flush)
     deflate_state *s;

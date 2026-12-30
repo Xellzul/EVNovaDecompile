@@ -1,24 +1,17 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixierleparsepixels.c -- BlitPixieRLEParsePixels (win 0x00472510). Notes: Research/notes/blitpixierleparsepixels.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* makes the RLE form of a frame out of its pixels and mask */
 #include "macport.h"
 #include "shipobj.h"
 #include "burger.h"
 
 EXTERN_C_BEGIN
 
-#define kParamErr       -50
-#define kMemFullErr     -108
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define kMemFullErr     notOpenErr  /* BUG: memFullErr is meant */
+#else
+#define kMemFullErr     memFullErr
+#endif
 
-#define RLE_ROW         0x1000000
-#define RLE_LITERAL     0x2000000
-#define RLE_TRANSPARENT 0x3000000
-#define RLE_FILL        0x4000000
-
-#ifdef MACBUILD
-#define kTokenShift 24
-#define kSingleColorToken 4
-typedef uint32_t TokenDataType;
-#define ALIGN_PTR(p) ( (-((int32_t) p)) & 3)
 #define kMinimumFillRun 32
 #define BLITPIXIE_USE_DRAW_SPANS 0
 enum RunFlags
@@ -28,12 +21,9 @@ enum RunFlags
 	kRunDraw,
 	kRunFill
 };
-#endif
 
-/* BlitPixieRLEParsePixels (mac _BlitPixieRLEParsePixels). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00472510
 // MAC: _BlitPixieRLEParsePixels i386 0x000c2875 ppc 0x000cec48
-#ifdef MACBUILD
 OSErr BlitPixieRLEParsePixels(
 	unsigned char *srcStartAddrP,
 	unsigned char *maskStartAddrP,
@@ -41,11 +31,24 @@ OSErr BlitPixieRLEParsePixels(
 	unsigned short numBytesPerRow,
 	unsigned short numberOfScanLines,
 	unsigned short depth,
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+	void **newPixCode,
+	int32_t *newPixCodeSize)
+#else
 	void ***newPixCode)
+#endif
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+	int			err = noErr;
+#else
 	OSErr			err = noErr;
+#endif
 	uint32_t	newSize;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+	unsigned char	*tempPixCodeP;
+#else
 	Handle			tempPixCodeH;
+#endif
 
 	unsigned char	runFlag;
 
@@ -78,16 +81,23 @@ OSErr BlitPixieRLEParsePixels(
 	if ( numBytesPerRow <= 0 || numberOfScanLines <= 0 )
 		return paramErr;
 
-	newSize = 2 * sizeof(TokenDataType) * (  numberOfScanLines * (int32_t) numBytesPerRow) +
+	newSize = 2 * sizeof(TokenDataType) * (  (int32_t) numberOfScanLines * (int32_t) numBytesPerRow) +
 		 sizeof(TokenDataType) * numberOfScanLines + sizeof(TokenDataType);
 
 	advance = depth >> 3;
 
-	tempPixCodeH = NewHandle(newSize);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+	tempPixCodeP = AllocAPointer(newSize);
+	if (tempPixCodeP != NULL)
+	{
+		dataPtr = tempPixCodeP;
+#else
+	tempPixCodeH = (Handle)AllocAHandle2(newSize, 0);
 	if (tempPixCodeH != NULL)
 	{
-		HLock ( tempPixCodeH);
+		LockAHandle(tempPixCodeH);
 		dataPtr = (unsigned char *) ( *tempPixCodeH );
+#endif
 
 		sourceStartPtr =  srcStartAddrP;
 		maskStartPtr =  maskStartAddrP;
@@ -108,9 +118,15 @@ OSErr BlitPixieRLEParsePixels(
 			{
 				switch ( depth )
 				{
-					case 8:		maskPixel = *( maskPtr);	break;
-					case 16:	maskPixel = *((unsigned short *) maskPtr);	break;
-					case 32:	maskPixel = *((uint32_t  *) maskPtr);	break;
+					case 8:
+						maskPixel = *maskPtr;
+						break;
+					case 16:
+						maskPixel = *((unsigned short *) maskPtr);
+						break;
+					case 32:
+						maskPixel = *((uint32_t *) maskPtr);
+						break;
 				}
 
 				if ( maskPixel != 0)
@@ -161,9 +177,15 @@ OSErr BlitPixieRLEParsePixels(
 				{
 					switch ( depth )
 					{
-						case 8:		thisPixel = *( sourcePtr);	break;
-						case 16:	thisPixel = *((unsigned short *) sourcePtr);	break;
-						case 32:	thisPixel = *((uint32_t  *) sourcePtr);	break;
+						case 8:
+							thisPixel = *sourcePtr;
+							break;
+						case 16:
+							thisPixel = *((unsigned short *) sourcePtr);
+							break;
+						case 32:
+							thisPixel = *((uint32_t *) sourcePtr);
+							break;
 					}
 
 					if ( useDrawSpans && (thisPixel == lastPixel) && (sameCounter + advance >= kMinimumFillRun) )
@@ -177,7 +199,7 @@ OSErr BlitPixieRLEParsePixels(
 							case kRunDraw:
 								if ( runCounter > sameCounter )
 								{
-									*( runTokenPtr) =
+									*((TokenDataType *) runTokenPtr) =
 										( kDrawPixelsToken << kTokenShift ) + (runCounter - sameCounter);
 
 									dataPtr -= sameCounter;
@@ -243,9 +265,18 @@ OSErr BlitPixieRLEParsePixels(
 
 						switch ( depth )
 						{
-							case 8:		*( dataPtr) = thisPixel;	dataPtr += 1; break;
-							case 16:	*((unsigned short *) dataPtr) = thisPixel;	dataPtr += 2; break;
-							case 32:	*((uint32_t  *) dataPtr) = thisPixel;	dataPtr += 4; break;
+							case 8:
+								*dataPtr = thisPixel;
+								dataPtr += 1;
+								break;
+							case 16:
+								*((unsigned short *) dataPtr) = thisPixel;
+								dataPtr += 2;
+								break;
+							case 32:
+								*((uint32_t *) dataPtr) = thisPixel;
+								dataPtr += 4;
+								break;
 						}
 
 						lastPixel = thisPixel;
@@ -289,257 +320,38 @@ OSErr BlitPixieRLEParsePixels(
 		*( ( TokenDataType * )dataPtr ) = kEndShapeToken << kTokenShift;
 		dataPtr += sizeof(TokenDataType);
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+		newSize = dataPtr - tempPixCodeP;
+
+		tempPixCodeP = ResizeAPointer(tempPixCodeP, newSize);
+		if (tempPixCodeP == NULL)
+			err = kMemFullErr;
+
+		if (err == noErr)
+		{
+			*newPixCode = tempPixCodeP;
+			*newPixCodeSize = newSize;
+		}
+#else
 		newSize = dataPtr - (unsigned char *) (*tempPixCodeH );
 
-		HUnlock(  tempPixCodeH );
+		UnlockAHandle(  tempPixCodeH );
 
-		SetHandleSize(  tempPixCodeH, newSize );
+		ResizeAHandle(  tempPixCodeH, newSize );
 		err = MemError();
 
 		if (err == noErr)
 		{
 			*newPixCode = (void **) tempPixCodeH;
 		}
+#endif
 	}
 	else
 	{
-		err = memFullErr;
+		err = kMemFullErr;
 	}
 
 	return err;
 }
-#else
-short BlitPixieRLEParsePixels(unsigned char *srcPixels, unsigned char *maskPixels,
-        uint32_t rowBytes, unsigned short byteWidth, unsigned short numRows,
-        unsigned short depth, void ***frameData)
-{
-    void **frameHandle;
-    int32_t *rowHeader;
-    unsigned char *srcRow;
-    unsigned char *maskRow;
-    unsigned char *srcPixel;
-    unsigned char *maskPixel;
-    uint32_t row;
-    int32_t *runToken;
-    int32_t runCount;
-    int32_t bytesPerPixel;
-    int32_t sameCount;
-    int32_t depthL;
-    uint32_t lastPixel;
-    uint32_t maskValue;
-    uint32_t pixelValue;
-    uint32_t width;
-    uint32_t rows;
-    unsigned char *tokens;
-    uint32_t x;
-    unsigned char state;
-    int32_t size;
-    short err;
-
-    *frameData = 0;
-
-    if (depth != 8 && depth != 16 && depth != 32)
-        return kParamErr;
-
-    if (byteWidth == 0 || numRows == 0)
-        return kParamErr;
-
-    rows = numRows;
-    depthL = depth;
-    bytesPerPixel = depthL >> 3;
-
-    frameHandle = (void **)AllocAHandle2(
-            numRows * byteWidth * 8 + rows * 4 + 4, 0);
-    if (frameHandle != 0) {
-        LockAHandle((Handle)frameHandle);
-        tokens = (unsigned char *)*frameHandle;
-
-        srcRow = srcPixels;
-        maskRow = maskPixels;
-
-        row = 0;
-        if (row < rows) {
-            width = byteWidth;
-            do {
-                srcPixel = srcRow;
-
-            rowHeader = (int32_t *)tokens;
-            tokens += 4;
-
-            runCount = 0;
-            state = 0;
-            sameCount = 0;
-            maskPixel = maskRow;
-
-            for (x = 0; x < width; x += bytesPerPixel) {
-                switch (depthL) {
-                case 8:
-                    maskValue = *maskPixel;
-                    break;
-                case 16:
-                    maskValue = *(unsigned short *)maskPixel;
-                    break;
-                case 32:
-                    maskValue = *(uint32_t *)maskPixel;
-                    break;
-                }
-
-                if (maskValue != 0) {
-                    sameCount = 0;
-
-                    switch (state) {
-                    case 1:
-                        runCount += bytesPerPixel;
-                        break;
-
-                    case 2:
-                        *runToken = runCount + RLE_LITERAL;
-                        tokens += (-(int32_t)tokens) & 3;
-                        runToken = (int32_t *)tokens;
-                        tokens += 4;
-                        state = 1;
-                        runCount = bytesPerPixel;
-                        break;
-
-                    case 3:
-                        *runToken = runCount + RLE_FILL;
-                        if (depth < 16)
-                            lastPixel |= lastPixel << 8;
-                        if (depth < 32)
-                            lastPixel |= lastPixel << 16;
-                        runToken[1] = lastPixel;
-                        runToken = (int32_t *)tokens;
-                        tokens += 4;
-                        state = 1;
-                        runCount = bytesPerPixel;
-                        break;
-
-                    case 0:
-                        runToken = (int32_t *)tokens;
-                        tokens += 4;
-                        state = 1;
-                        runCount = bytesPerPixel;
-                        break;
-                    }
-                } else {
-                    switch (depthL) {
-                    case 8:
-                        pixelValue = *srcPixel;
-                        break;
-                    case 16:
-                        pixelValue = *(unsigned short *)srcPixel;
-                        break;
-                    case 32:
-                        pixelValue = *(uint32_t *)srcPixel;
-                        break;
-                    }
-
-                    if (sameCount != 0 && pixelValue == lastPixel)
-                        sameCount += bytesPerPixel;
-                    else
-                        sameCount = bytesPerPixel;
-
-                    switch (state) {
-                    case 2:
-                        runCount += bytesPerPixel;
-                        break;
-
-                    case 3:
-                        *runToken = runCount + RLE_FILL;
-                        if (depth < 16)
-                            lastPixel |= lastPixel << 8;
-                        if (depth < 32)
-                            lastPixel |= lastPixel << 16;
-                        runToken[1] = lastPixel;
-                        runToken = (int32_t *)tokens;
-                        tokens += 4;
-                        state = 2;
-                        runCount = bytesPerPixel;
-                        break;
-
-                    case 1:
-                        *runToken = runCount + RLE_TRANSPARENT;
-                        runToken = (int32_t *)tokens;
-                        tokens += 4;
-                        state = 2;
-                        runCount = bytesPerPixel;
-                        break;
-
-                    case 0:
-                        runToken = (int32_t *)tokens;
-                        tokens += 4;
-                        state = 2;
-                        runCount = bytesPerPixel;
-                        break;
-                    }
-
-                    switch (depthL) {
-                    case 8:
-                        *tokens = pixelValue;
-                        tokens += 1;
-                        break;
-                    case 16:
-                        *(unsigned short *)tokens = pixelValue;
-                        tokens += 2;
-                        break;
-                    case 32:
-                        *(uint32_t *)tokens = pixelValue;
-                        tokens += 4;
-                        break;
-                    }
-
-                    lastPixel = pixelValue;
-                }
-
-                srcPixel += bytesPerPixel;
-                maskPixel += bytesPerPixel;
-            }
-
-            switch (state) {
-            case 1:
-                tokens = (unsigned char *)runToken;
-                break;
-
-            case 2:
-                *runToken = runCount + RLE_LITERAL;
-                tokens += (-(int32_t)tokens) & 3;
-                break;
-
-            case 3:
-                *runToken = runCount + RLE_FILL;
-                if (depth < 16)
-                    lastPixel |= lastPixel << 8;
-                if (depth < 32)
-                    lastPixel |= lastPixel << 16;
-                runToken[1] = lastPixel;
-                runToken += 2;
-                break;
-            }
-
-            *rowHeader = (int32_t)(tokens - 4) + RLE_ROW - (int32_t)rowHeader;
-
-            srcRow += rowBytes;
-            maskRow += rowBytes;
-            row++;
-        } while (row < rows);
-        }
-
-        *(int32_t *)tokens = 0;
-
-        size = (tokens + 4) - *frameHandle;
-
-        UnlockAHandle((Handle)frameHandle);
-        ResizeAHandle((Handle)frameHandle, size);
-
-        err = MemError();
-        if ((int)err == noErr)
-            *frameData = frameHandle;
-    } else {
-        err = kMemFullErr;
-    }
-
-    return err;
-}
-#endif
 
 EXTERN_C_END

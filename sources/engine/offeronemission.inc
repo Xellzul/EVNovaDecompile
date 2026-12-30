@@ -1,85 +1,45 @@
-/* body of OfferOneMission: the head is in mission.c at both of its positions */
+/* OfferOneMission's body, for mission.c, which has the function at two places */
 {
-#ifdef MAC1010
     Rect box;
-    int32_t missionResID;
-    short refuseDescID;
-    Handle itemHandle;
-    Point pt;
     short itemHit;
-    short itemType;
+    DialogItemType itemType;
+    Handle item;
+    short refuseDescID;
     char setString[255];
     short i;
+    short extent;
     short shift;
     short widest;
-    short otherWidth;
     short savedTarget;
-    short savedRoute;
+    short savedTargetKind;
     short shown;
+#if TARGET_OS_MAC
+    short textHeight;
+#endif
     Boolean savedUp;
     Boolean savedDown;
+#if NOVA_VER > 10000
     Boolean refused;
+#endif
     Boolean accepted;
     Boolean done;
-    unsigned char labelChar;
-#define itemHeight savedRoute
-#define savedScroll otherWidth
-#elif defined(MACBUILD)
+#if TARGET_OS_MAC
     Point pt;
-    Rect box;
-    int32_t missionResID;
-    short refuseDescID;
-    Handle itemHandle;
-    short itemType;
-    short itemHit;
-    char setString[255];
-    short i;
-    short itemHeight;
-    short shift;
-    short widest;
-    short otherWidth;
-    short savedTarget;
-    short savedRoute;
-    short shown;
-    short savedScroll;
-    Boolean savedUp;
-    Boolean savedDown;
-    Boolean refused;
-    Boolean accepted;
-    Boolean done;
-    unsigned char labelChar;
-#else
-    Rect box;
-    short refuseDescID;
-    Boolean refused;
-    Boolean done;
-    int32_t missionResID;
-    void *itemHandle;
-    short itemType;
-    short itemHit;
-    char setString[256];
-    Rect *wr;
-    short i;
-    short itemHeight;
-    short shift;
-    short floatZero;
-    short widest;
-    short otherWidth;
-    short savedTarget;
-    short savedRoute;
-    short shown;
-    short savedScroll;
-    unsigned char labelChar;
-    Boolean accepted;
-    Boolean savedUp;
-    Boolean savedDown;
+    FontInfo fontInfo;
 #endif
 
+#if NOVA_VER > 10000
     refused = 0;
+#endif
     accepted = 0;
     done = 0;
+#if NOVA_VER <= 10000
+    if (mission < 0 || mission >= kMaxMissions)
+        return; /* BUG: no result */
+#else
     if (mission < 0 || mission >= kMaxMissions)
         return 0;
+#endif
 
     if ((missionAvailData[mission].flags & kMissionCantRefuse) != 0)
         canRefuseMission = 0;
@@ -89,8 +49,7 @@
     crashlog_print("offering mission ");
     crashlog_print_pstr(missionName[mission]);
     crashlog_print(" (");
-    missionResID = mission + kFirstResourceID;
-    crashlog_print_num(missionResID);
+    crashlog_print_num(mission + kFirstResourceID);
     crashlog_print(")\n");
 
     strncpy(briefingTextPtr, "", 3);
@@ -110,16 +69,21 @@
     }
 
     if (canRefuseMission == 0 && strlen(briefingTextPtr) == 0) {
+#if NOVA_VER <= 10000
         accepted = DoMissionAccept(mission);
-        if (accepted != 0)
+        return accepted;
+#else
+        accepted = DoMissionAccept(mission);
+        if (accepted)
             return 1;
         return -1;
+#endif
     }
 
     strcat(briefingTextPtr, "\r");
 
     missionDialog = NULL;
-    if (descResourcePictId >= 128)
+    if (descResourcePictId >= kFirstResourceID)
         missionDialog = GetNewDialog(kWideDlogID, SingleMissionDialogUpdate,
                                      SingleMissionFilter);
     else
@@ -128,12 +92,12 @@
     if (missionDialog == NULL)
         return 0;
 
-    if (descResourcePictId >= 128) {
+    if (descResourcePictId >= kFirstResourceID) {
         missionBackgroundPic[0] = GetPicture(kWidePictID);
         missionBackgroundPic[1] = NULL;
         missionBackgroundPic[2] = NULL;
     } else {
-        for (i = 0; i < kMissionPictCount; i++)
+        for (i = 0; i < kBackdropPicts; i++)
             missionBackgroundPic[i] = GetPicture(kNarrowPictBase + i);
     }
 
@@ -141,79 +105,83 @@
     MungeBriefing(1, mission);
     SetDialogGWorld(missionDialog);
 
-    GetDialogItem(missionDialog, kItemBriefText, &itemType, (Handle *)&itemHandle, &box);
+    GetDialogItemHandle(missionDialog, kItemBriefText, &itemType, &item, &box);
     offerTextHandle = TENew(&box, &box);
     if (offerTextHandle != NULL) {
         (*offerTextHandle)->txFont = smallTextFont;
         (*offerTextHandle)->txSize = smallTextSize;
         TextFont((*offerTextHandle)->txFont);
         TextSize((*offerTextHandle)->txSize);
-        TESetLineMetrics(offerTextHandle);
+#if TARGET_OS_MAC
+        GetFontInfo(&fontInfo);
+        (*offerTextHandle)->fontAscent = fontInfo.ascent;
+        (*offerTextHandle)->lineHeight = fontInfo.ascent + fontInfo.descent + fontInfo.leading;
+#endif
         TESetText(briefingTextPtr, strlen(briefingTextPtr), offerTextHandle);
 
         shown = TETextHeight(offerTextHandle);
-        itemHeight = box.bottom - box.top;
-        if (shown < itemHeight) {
-            if (descResourcePictId < 128) {
-#ifdef MACBUILD
+        extent = box.bottom - box.top;
+        if (shown < extent) {
+            if (descResourcePictId < kFirstResourceID) {
+#if TARGET_OS_MAC
                 if (shown >= kMinTextHeight)
-                    shift = shown;
+                    textHeight = shown;
                 else
-                    shift = kMinTextHeight;
+                    textHeight = kMinTextHeight;
                 box = *GetDialogPortRect(missionDialog);
-                shift = itemHeight - shift - kTextMargin;
+                shift = extent - textHeight - kTextMargin;
+#else
+#if NOVA_VER <= 10006
+                Point pt;
+#else
+                short dv;
+#endif
+
+                shown = shown < kMinTextHeight
+                             ? (short)kMinTextHeight : shown;
+#if NOVA_VER <= 10006
+                GetDialogPortRect(missionDialog, &box);
+#else
+                CopyRect(&box, GetDialogPortRect(missionDialog));
+#endif
+                shift = extent - shown - kTextMargin;
+#endif
                 box.bottom -= shift;
-                SizeWindow(FrontWindow(missionDialog), box.right - box.left,
-                           box.bottom - box.top, true);
+                SizeDialogWindow(missionDialog, box.right - box.left,
+                             box.bottom - box.top, true);
+#if TARGET_OS_MAC
                 pt.h = pt.v = 0;
                 LocalToGlobal(&pt);
                 pt.v += shift * 0.3;
                 MoveWindow(FrontWindow(missionDialog), pt.h, pt.v, true);
+#elif NOVA_VER <= 10006
+                pt.h = pt.v = 0;
+                pt.v += shift * 0.3;
+                OffsetDialogWindow(missionDialog, pt.h, pt.v, 1);
 #else
-                shown = shown < kMinTextHeight
-                             ? (short)kMinTextHeight : shown;
-                wr = GetDialogPortRect(missionDialog);
-                box.top = wr->top;
-                box.left = wr->left;
-                box.bottom = wr->bottom;
-                box.right = wr->right;
-                shift = itemHeight - shown - kTextMargin;
-                box.bottom -= shift;
-                SizeDialogWindow(missionDialog, box.right - box.left,
-                             box.bottom - box.top, 1);
-                floatZero = 0;
-                floatZero += shift * 0.3;
-                OffsetDialogWindow(missionDialog, 0, floatZero, 1);
+                dv = 0;
+                dv += shift * 0.3;
+                OffsetDialogWindow(missionDialog, 0, dv, 1);
 #endif
 
-                GetDialogItem(missionDialog, kItemAccept, &itemType,
-                              (Handle *)&itemHandle, &box);
+                GetDialogItem(missionDialog, kItemAccept, &itemType, &item, &box);
                 OffsetRect(&box, 0, -shift);
-                SetDialogItem(missionDialog, kItemAccept, itemType,
-                              itemHandle, &box);
+                SetDialogItem(missionDialog, kItemAccept, itemType, item, &box);
 
-                GetDialogItem(missionDialog, kItemRefuse, &itemType,
-                              (Handle *)&itemHandle, &box);
+                GetDialogItem(missionDialog, kItemRefuse, &itemType, &item, &box);
                 OffsetRect(&box, 0, -shift);
-                SetDialogItem(missionDialog, kItemRefuse, itemType,
-                              itemHandle, &box);
+                SetDialogItem(missionDialog, kItemRefuse, itemType, item, &box);
 
-                GetDialogItem(missionDialog, kItemDivider, &itemType,
-                              (Handle *)&itemHandle, &box);
+                GetDialogItem(missionDialog, kItemDivider, &itemType, &item, &box);
                 OffsetRect(&box, 0, -shift);
-                SetDialogItem(missionDialog, kItemDivider, itemType,
-                              itemHandle, &box);
+                SetDialogItem(missionDialog, kItemDivider, itemType, item, &box);
 
-                GetDialogItem(missionDialog, kItemBriefText, &itemType,
-                              (Handle *)&itemHandle, &box);
+                GetDialogItem(missionDialog, kItemBriefText, &itemType, &item, &box);
                 box.bottom -= shift;
-                SetDialogItem(missionDialog, kItemBriefText, itemType,
-                              itemHandle, &box);
+                SetDialogItem(missionDialog, kItemBriefText, itemType, item, &box);
             }
-            GetDialogItem(missionDialog, kItemBriefText, &itemType,
-                          (Handle *)&itemHandle, &(*offerTextHandle)->destRect);
-            GetDialogItem(missionDialog, kItemBriefText, &itemType,
-                          (Handle *)&itemHandle, &(*offerTextHandle)->viewRect);
+            GetDialogItemRect(missionDialog, kItemBriefText, &itemType, &item, &(*offerTextHandle)->destRect);
+            GetDialogItemRect(missionDialog, kItemBriefText, &itemType, &item, &(*offerTextHandle)->viewRect);
             TECalText(offerTextHandle);
         }
     }
@@ -222,19 +190,17 @@
     strcpy((char *)missionButtonLabel[1], "");
 
     missionFileHand = NULL;
-    missionFileHand = GetResource(kMisnType, mission + kFirstResourceID);
+    missionFileHand = (MisnRes **)GetResource(kMisnType, mission + kFirstResourceID);
     if (missionFileHand != NULL) {
-        strcpy((char *)missionButtonLabel[0], ((MisnRes *)*missionFileHand)->acceptButton);
-        strcpy((char *)missionButtonLabel[1], ((MisnRes *)*missionFileHand)->refuseButton);
+        strcpy((char *)missionButtonLabel[0], (*missionFileHand)->acceptButton);
+        strcpy((char *)missionButtonLabel[1], (*missionFileHand)->refuseButton);
         for (i = 0; i <= kMissionButtonLabelCount - 1; i++) {
-            labelChar = missionButtonLabel[i][0];
-            if (tolower(HeldChar(labelChar, missionButtonLabel[i][0])) < 'a'
-                    || tolower(HeldChar(labelChar, missionButtonLabel[i][0])) > 'z')
+            if (tolower(missionButtonLabel[i][0]) < 'a' || tolower(missionButtonLabel[i][0]) > 'z')
                 strcpy((char *)missionButtonLabel[i], "");
         }
-        refuseDescID = ((MisnRes *)*missionFileHand)->refuseText;
-        strcpy(setString, ((MisnRes *)*missionFileHand)->onRefuse);
-        ReleaseResource(missionFileHand);
+        refuseDescID = (*missionFileHand)->refuseText;
+        strcpy(setString, (*missionFileHand)->onRefuse);
+        ReleaseResource((Handle)missionFileHand);
     } else {
         refuseDescID = -1;
         strcpy(setString, "");
@@ -259,32 +225,33 @@
     TextFont(0);
     TextSize(12);
     widest = StringWidth(missionButtonLabel[0]);
-    otherWidth = StringWidth(missionButtonLabel[1]);
-    if (widest > otherWidth)
-        otherWidth = widest;
-    otherWidth += kButtonPadding;
-    if (otherWidth < kMinButtonWidth)
-        otherWidth = kMinButtonWidth;
+    extent = StringWidth(missionButtonLabel[1]);
+    if (widest > extent)
+        extent = widest;
+    extent += kButtonPadding;
+    if (extent < kMinButtonWidth)
+        extent = kMinButtonWidth;
 
-    GetDialogItem(missionDialog, kItemAccept, &itemType, (Handle *)&itemHandle, &box);
-    box.right = box.left + otherWidth;
-    SetDialogItem(missionDialog, kItemAccept, itemType, itemHandle, &box);
+    GetDialogItem(missionDialog, kItemAccept, &itemType, &item, &box);
+    box.right = box.left + extent;
+    SetDialogItem(missionDialog, kItemAccept, itemType, item, &box);
 
-    GetDialogItem(missionDialog, kItemRefuse, &itemType, (Handle *)&itemHandle, &box);
-    box.left = box.right - otherWidth;
-    SetDialogItem(missionDialog, kItemRefuse, itemType, itemHandle, &box);
+    GetDialogItem(missionDialog, kItemRefuse, &itemType, &item, &box);
+    box.left = box.right - extent;
+    SetDialogItem(missionDialog, kItemRefuse, itemType, item, &box);
 
-    GetDialogItem(missionDialog, kItemDivider, &itemType, (Handle *)&itemHandle, &box);
-    box.left = box.right = (box.left + box.right) / 2;
-    InsetRect(&box, -otherWidth / 2, 0);
-    SetDialogItem(missionDialog, kItemDivider, itemType, itemHandle, &box);
+    GetDialogItem(missionDialog, kItemDivider, &itemType, &item, &box);
+    widest = (box.left + box.right) / 2;
+    box.left = box.right = widest;
+    InsetRect(&box, -extent / 2, 0);
+    SetDialogItem(missionDialog, kItemDivider, itemType, item, &box);
 
     lastTextScrollTime = ReadTick();
     canScrollTextUp = 0;
     canScrollTextDown = 1;
-    savedScroll = (*offerTextHandle)->destRect.bottom;
+    extent = (*offerTextHandle)->destRect.bottom;
     TEPinScroll(0, -1, offerTextHandle);
-    if ((*offerTextHandle)->destRect.bottom == savedScroll)
+    if ((*offerTextHandle)->destRect.bottom == extent)
         canScrollTextDown = 0;
     TEPinScroll(0, 1, offerTextHandle);
     savedUp = canScrollTextUp;
@@ -305,50 +272,46 @@
         MyModalDialog(missionDialog, SingleMissionFilter, &itemHit, 0);
         if (canRefuseMission != 0) {
             if (itemHit == kItemAccept) {
-                FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-                FlushEvents(5, 0);
-                FlushEvents(1, 0);
-                FlushEvents(2, 0);
+                FlushInput();
                 SetDialogVisible(missionDialog, 0);
-#ifdef MACBUILD
-                RefreshSAT();
-#endif
+                RefreshBehindDialog();
                 accepted = DoMissionAccept(mission);
                 SingleMissionDialogUpdate();
                 LoadDescription(briefingTextPtr, mission + kMissionDescBase);
                 MungeBriefing(1, mission);
-#ifdef MACBUILD
-                RefreshSAT();
+#if NOVA_VER <= 10000
+                box = *GetCWindowPortRect((WindowRef)gWind);
+                box.right -= kStatusBarWidth;
 #endif
+                RefreshBehindDialog();
                 SetDialogGWorld(missionDialog);
                 done = 1;
             }
             if (itemHit == kItemRefuse) {
                 if (refuseDescID != -1) {
                     SetDialogVisible(missionDialog, 0);
-#ifdef MACBUILD
-                    RefreshSAT();
-#endif
+                    RefreshBehindDialog();
                     strncpy(briefingTextPtr, "", 3);
                     LoadDescription(briefingTextPtr, refuseDescID);
+#if NOVA_VER <= 10006
+                    MungeBriefing(0, mission); /* BUG: reads currentMissions with a mission index */
+#else
                     MungeBriefing(0, -1);
+#endif
                     strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
                     ShowTextDialog(0, 0, 1);
-#ifdef MACBUILD
-                    RefreshSAT();
-#endif
+                    RefreshBehindDialog();
                 }
                 crashlog_mission_bit_set("refusing mission", NULL, 0,
                                          mission + kFirstResourceID, setString);
                 EvalMissionBitSetString(setString);
+#if NOVA_VER > 10000
                 refused = 1;
+#endif
                 done = 1;
             }
         } else if (itemHit == kItemAccept || itemHit == kItemRefuse) {
-            FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-            FlushEvents(5, 0);
-            FlushEvents(1, 0);
-            FlushEvents(2, 0);
+            FlushInput();
             accepted = DoMissionAccept(mission);
             LoadDescription(briefingTextPtr, mission + kMissionDescBase);
             MungeBriefing(1, mission);
@@ -356,10 +319,7 @@
             done = 1;
         }
         if (itemHit == kBriefItemMap) {
-            FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-            FlushEvents(5, 0);
-            FlushEvents(1, 0);
-            FlushEvents(2, 0);
+            FlushInput();
             greenMissionSyst = -1;
             multiArrowsOnSingleSystem = 1;
             if ((missionAvailData[mission].flags & kMissionBriefingArrow) != 0) {
@@ -373,13 +333,17 @@
                 }
             }
             savedTarget = shipData->targetStellar;
-            savedRoute = shipData->navTargetKind;
+            savedTargetKind = shipData->navTargetKind;
             hypergateMapMode = 0;
             DoSystemMap();
             shipData->targetStellar = savedTarget;
-            shipData->navTargetKind = savedRoute;
+            shipData->navTargetKind = savedTargetKind;
             greenMissionSyst = -1;
+#if NOVA_VER <= 10000
+            if (offeringFromShip == 0) {
+#else
             if (offeringFromShip == 0 && playerIsLanded != 0) {
+#endif
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
                 PortDialogUpdate();
@@ -388,12 +352,13 @@
             RedrawDialog(missionDialog);
         }
         if (itemHit == kBriefItemPlayerInfo) {
-            FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-            FlushEvents(5, 0);
-            FlushEvents(1, 0);
-            FlushEvents(2, 0);
+            FlushInput();
             DoPlayerInfoDialog();
+#if NOVA_VER <= 10000
+            if (offeringFromShip == 0) {
+#else
             if (offeringFromShip == 0 && playerIsLanded != 0) {
+#endif
                 SetDialogGWorld(portDialog);
                 RedrawDialog(portDialog);
                 PortDialogUpdate();
@@ -410,14 +375,15 @@
                 }
             }
             if (widest > 0) {
-                FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-                FlushEvents(5, 0);
-                FlushEvents(1, 0);
-                FlushEvents(2, 0);
+                FlushInput();
                 DoMissionInfoDialog();
                 LoadDescription(briefingTextPtr, mission + kMissionDescBase);
                 MungeBriefing(1, mission);
+#if NOVA_VER <= 10000
+                if (offeringFromShip == 0) {
+#else
                 if (offeringFromShip == 0 && playerIsLanded != 0) {
+#endif
                     SetDialogGWorld(portDialog);
                     RedrawDialog(portDialog);
                     PortDialogUpdate();
@@ -437,31 +403,21 @@
                                  -kBriefScrollStep, 1);
         }
         if (canScrollTextUp != savedUp) {
-#ifdef MACBUILD
-            GetDialogItem(missionDialog, kItemScrollUp, &itemType, &itemHandle, &box);
-            InvalWindowRect(FrontWindow(missionDialog), &box);
-#else
             InvalDialogItem(missionDialog, kItemScrollUp);
-#endif
             savedUp = canScrollTextUp;
         }
         if (canScrollTextDown != savedDown) {
-#ifdef MACBUILD
-            GetDialogItem(missionDialog, kItemScrollDown, &itemType, &itemHandle, &box);
-            InvalWindowRect(FrontWindow(missionDialog), &box);
-#else
             InvalDialogItem(missionDialog, kItemScrollDown);
-#endif
             savedDown = canScrollTextDown;
         }
-    } while (done == 0);
+    } while (!done);
 
     if (descMovieName[0] != 0 && settings.noMovies == 0
         && (descFlags & kDescMovieAfter) != 0)
         PlayQTMovie(descMovieName, descFlags & kDescMovieDoubled,
                     descFlags & kDescMovieFade);
 
-    for (i = 0; i < kMissionPictCount; i++) {
+    for (i = 0; i < kBackdropPicts; i++) {
         if (missionBackgroundPic[i] != NULL) {
             QDReleaseResource(missionBackgroundPic[i]);
             missionBackgroundPic[i] = NULL;
@@ -475,25 +431,23 @@
     DisposeDialogNoFlash(missionDialog);
     missionDialog = NULL;
     if (screenFaded != 0) {
+#if NOVA_VER > 10000
         if (playerIsLanded != 0)
-            UpdateAllPortDialogs();
-#ifdef MACBUILD
-        RefreshSAT();
 #endif
+            UpdateAllPortDialogs();
+        RefreshBehindDialog();
         RedrawStatus(1);
         FadeScreenIn();
     }
-#ifdef MACBUILD
-    RefreshSAT();
-#endif
-    FlushEvents(7, 0);
-    if (refused != 0)
+    RefreshBehindDialog();
+    FlushEvents(kClickEvents, 0);
+#if NOVA_VER <= 10000
+    return accepted;
+#else
+    if (refused)
         return 0;
-    if (accepted != 0)
+    if (accepted)
         return 1;
     return -1;
-}
-#ifdef MAC1010
-#undef itemHeight
-#undef savedScroll
 #endif
+}

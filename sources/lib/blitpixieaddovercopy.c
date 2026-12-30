@@ -1,38 +1,42 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixieaddovercopy.c -- BlitPixieAddOverCopy (win 0x00473b60), inside the un-anchored BlitPixie block. Notes: Research/notes/blitpixieaddovercopy.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* a row added over what is there, by OR: 16 and 32 bits */
 #include "macport.h"
 #include "shipobj.h"
 
 EXTERN_C_BEGIN
 
-/* BlitPixieAddOverCopy (mac _BlitPixieAddOverCopy). STATE: MATCH 100.0%, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x00473b60
 // MAC: _BlitPixieAddOverCopy i386 0x000c177d ppc 0x000cd7d4
-void BlitPixieAddOverCopy(unsigned char *dstPixels, unsigned char *srcPixels,
-                  int32_t byteWidth)
+void BlitPixieAddOverCopy(unsigned char *dst, unsigned char *src,
+                  int bytes)
 {
-    int32_t i;
-    uint32_t *sp;
-    uint32_t *dp;
+    int i;
+    uint32_t *srcTemp;
+    uint32_t *dstTemp;
 
-    sp = (uint32_t *)srcPixels;
-    dp = (uint32_t *)dstPixels;
-    for (i = 0; i < (byteWidth >> 2); i++) {
-        *dp |= *sp++;
-        dp++;
+    srcTemp = (uint32_t *)src;
+    dstTemp = (uint32_t *)dst;
+    for (i = 0; i < (bytes >> 2); i++) {
+        *dstTemp++ = *dstTemp | *srcTemp++;
     }
 
-    srcPixels = (unsigned char *)sp;
-    dstPixels = (unsigned char *)dp;
+    src = (unsigned char *)srcTemp;
+    dst = (unsigned char *)dstTemp;
 
-    if (byteWidth & 2) {
-        unsigned short *wordDst = (unsigned short *)dstPixels;
-        *wordDst = *wordDst | *(unsigned short *)srcPixels;
+    if (bytes & 2) {
+        unsigned short *wordSrc = (unsigned short *)src,
+                       *wordDst = (unsigned short *)dst;
+
+        *wordDst++ = *wordDst | *wordSrc++;
     }
 
-    /* BUG: the tails never advance srcPixels and dstPixels, so a width of 4n+3 re-ORs the short's low byte */
-    if (byteWidth & 1)
-        *dstPixels = *dstPixels | *srcPixels;
+    /* BUG: src and dst stand before the short still, so a width of 4n+3 re-ORs its low byte */
+    if (bytes & 1) {
+        unsigned char *byteSrc = (unsigned char *)src,
+                      *byteDst = (unsigned char *)dst;
+
+        *byteDst++ = *byteDst | *byteSrc++;
+    }
 }
 
 EXTERN_C_END

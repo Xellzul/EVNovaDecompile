@@ -1,20 +1,16 @@
 // COMPILE: -opt level=2,intrinsics,space -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (mac AmbrosiaTools.framework) is one library on its own compiler: its parts inline memset (rep stos in the exe), so ,intrinsics; -enum min -align 8 are the library's struct layout; these functions lose under REGGIE's -g; build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atnetinfo.c -- the network layer's socket accessors (kind, state, event proc, the four packet lists), the last socket error, and dotted-address text. Notes: Research/notes/atnetinfo.md */
+// COMPILE-WHY: AmbrosiaTools' line
+/* a socket's properties, its last error, and an address from text */
 
 #include "burgertypes.h"
 #include "burger.h"
+#include "ambrosia.h"
 #include "burgerplat.h"
-#ifndef MAC1010
+#if !TARGET_OS_MAC
 #include "win32.h"
 #endif
 
-char DAT_00577a80[256] = "*";                      /* 0x00577a80 nothing reads it */
-char DAT_00577b80[256] = "*";                      /* 0x00577b80 nothing reads it */
-
-/* EndpointGetElem (a socket's list kind). STATE: MATCH 100%, exe 6 / obj 6, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004f339b
 unsigned short EndpointGetElem(void *ref)
 {
@@ -23,11 +19,10 @@ unsigned short EndpointGetElem(void *ref)
 
     err = 0;
     s = ref;
+    ASSERT(ref != 0);
     return s->kind;
 }
 
-/* EndpointGetStack (a socket's +0x06 word). STATE: MATCH 100%, exe 6 / obj 6, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004f33aa
 unsigned short EndpointGetStack(void *ref)
 {
@@ -36,11 +31,10 @@ unsigned short EndpointGetStack(void *ref)
 
     err = 0;
     s = ref;
-    return s->unk6;
+    ASSERT(ref != 0);
+    return s->stack;
 }
 
-/* EndpointGetStatus (a socket's state as its owner sees it). STATE: MATCH 100%, exe 11 / obj 11,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f33b9
 unsigned short EndpointGetStatus(void *ref)
 {
@@ -49,62 +43,59 @@ unsigned short EndpointGetStatus(void *ref)
 
     err = 0;
     s = ref;
+    ASSERT(ref != 0);
     return BufferedStreamStatus(ref, s->state);
 }
 
-/* EndpointGetCallback (a socket's event proc and reference, under the lock). STATE: MATCH 100%, exe
-   26 / obj 26, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f33d1
-void EndpointGetCallback(void *handle, NetProc *proc, void **ref)
+void EndpointGetCallback(void *handle, NetProc *proc, void **refcon)
 {
-    char token[16];
+    LockData token;
     NetSocket *s;
     int32_t err;
 
     err = 0;
     s = handle;
+    ASSERT(handle != 0);
     AtomicEnterCritical(token);
     *proc = s->proc;
-    *ref = s->ref;
+    *refcon = s->refcon;
     AtomicLeaveCritical(token);
 }
 
-/* _EndpointGetError (the socket's last error). STATE: MATCH 100%, exe 5 / obj 5, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004f340c
-int32_t _EndpointGetError(NetSocket *sock)
+#if !TARGET_OS_MAC
+int32_t _EndpointGetError(void *ref)
 {
     int32_t err;
-    NetStream *s;
+    NetSocket *s;
 
     err = 0;
-    s = (NetStream *)sock;
+    s = ref;
+    ASSERT(ref != 0);
     err = WSAGetLastError();
     return err;
 }
+#endif
 
 #define kOctetDigits    3
 #define kPortDigits     5
 #define kMaxOctet       0xff
 #define kMaxPort        0xffff
 
-/* Step past the previous field and its separator, and read the next octet's digits.
+/* steps over the last field and its separator, and reads the next octet
    BUG: the no-digit test can never be true, so an empty field reads as 0 */
-#define ReadOctet() \
+#define ReadNumber() \
     text = text + n + 1; \
     n = 0; \
-    i = i + 1U; \
+    i++; \
     if (*text < '0' && *text > '9') \
         valid = 0; \
     else \
-        while ((c = text[n]) >= '0' && c <= '9') { \
-            value[i] = value[i] * 10 + (c - '0'); \
-            n++; \
-        }
+        for (; text[n] >= '0' && text[n] <= '9'; value[i] = value[i] * 10 + (text[n] - '0'), n++) \
+            ;
 
-/* _AddressFromString (a dotted IPv4 address with an optional ":port", " port" or ",port"; the
-   address is cleared when the text is not one). STATE: MATCH 100%, exe 236 / obj 236,
-   byte-identical yes. OPEN: none */
+/* "a.b.c.d", then perhaps ":port", ",port" or " port"; any other text gives the empty address */
 // FUNCTION: EVNOVA 0x004f341a
 unsigned char _AddressFromString(NetAddress *address, const char *text)
 {
@@ -115,57 +106,44 @@ unsigned char _AddressFromString(NetAddress *address, const char *text)
     int32_t i;
     ULong n;
     unsigned short port;
-    char c;
     char sep;
-    int32_t j;
 
     err = 0;
     valid = 1;
     sep = 0;
+    ASSERT(text != 0);
+    ASSERT(*text != 0);
+    ASSERT(address != 0);
     value[0] = value[1] = value[2] = value[3] = value[4] = 0;
-    n = i = err = -1;
+    n = i = -1;
     if (valid) {
-        ReadOctet();
+        ReadNumber();
         if (n > kOctetDigits || text[n] != '.' || value[i] > kMaxOctet)
             valid = 0;
     }
     if (valid) {
-        ReadOctet();
+        ReadNumber();
         if (n > kOctetDigits || text[n] != '.' || value[i] > kMaxOctet)
             valid = 0;
     }
     if (valid) {
-        ReadOctet();
+        ReadNumber();
         if (n > kOctetDigits || text[n] != '.' || value[i] > kMaxOctet)
             valid = 0;
     }
     if (valid) {
-        ReadOctet();
+        ReadNumber();
         if (n > kOctetDigits || value[i] > kMaxOctet)
             valid = 0;
-        c = text[n];
-        if (c != 0 && c != ':' && c != ',' && c != ' ')
+        if (text[n] != 0 && text[n] != ':' && text[n] != ',' && text[n] != ' ')
             valid = 0;
     }
-    if (valid) {
-        c = text[n];
-        if (c == ':' || c == ',' || c == ' ') {
-            text = text + n + 1;
-            n = 0;
-            if (*text < '0' && *text > '9')
-                valid = 0;
-            else
-                while ((c = text[n]) >= '0' && c <= '9') {
-                    j = i;
-                    j++;
-                    value[j] = value[j] * 10 + (c - '0');
-                    n++;
-                }
-            if (n > kPortDigits || value[++i] > kMaxPort)
-                valid = 0;
-            if (text[n] != 0)
-                valid = 0;
-        }
+    if (valid && (text[n] == ':' || text[n] == ',' || text[n] == ' ')) {
+        ReadNumber();
+        if (n > kPortDigits || value[i] > kMaxPort)
+            valid = 0;
+        if (text[n] != 0)
+            valid = 0;
     }
     if (!valid) {
         AddressComposeEmpty(address);
@@ -175,49 +153,49 @@ unsigned char _AddressFromString(NetAddress *address, const char *text)
         ip[2] = value[2];
         ip[3] = value[3];
         port = value[4];
-        AddressComposeTCPIP(address, (long long)Swap16(port), *(ULong *)ip);
+        AddressComposeTCPIP(address, ATFromBE16(port), *(ULong *)ip);
     }
     return valid;
 }
 
-/* DatagramGetQueues (a UDP socket's four lists, each wanted one filled). STATE: MATCH 100%, exe 32
-   / obj 32, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f36c3
 void DatagramGetQueues(void *ref, MutexList **sentList, MutexList **freeList,
-                  MutexList **recvList, MutexList **recvList2)
+                  MutexList **recvList, MutexList **expeditedList)
 {
     NetSocket *s;
     int32_t err;
 
     s = ref;
     err = 0;
+    ASSERT(ref != 0);
+    ASSERT_STATE(s->kind == kListDatagram);
     if (sentList != 0)
         *sentList = s->sentList;
     if (freeList != 0)
         *freeList = s->freeList;
     if (recvList != 0)
         *recvList = s->recvList;
-    if (recvList2 != 0)
-        *recvList2 = s->recvList2;
+    if (expeditedList != 0)
+        *expeditedList = s->expeditedList;
 }
 
-/* StreamGetQueues (a TCP socket's four lists, each wanted one filled). STATE: MATCH 100%, exe 32
-   / obj 32, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f3709
 void StreamGetQueues(void *ref, MutexList **sentList, MutexList **freeList,
-                  MutexList **recvList, MutexList **recvList2)
+                  MutexList **recvList, MutexList **expeditedList)
 {
     NetStream *s;
     int32_t err;
 
     s = ref;
     err = 0;
+    ASSERT(ref != 0);
+    ASSERT_STATE(s->kind == kListStream);
     if (sentList != 0)
         *sentList = s->sentList;
     if (freeList != 0)
         *freeList = s->freeList;
     if (recvList != 0)
         *recvList = s->recvList;
-    if (recvList2 != 0)
-        *recvList2 = s->recvList2;
+    if (expeditedList != 0)
+        *expeditedList = s->expeditedList;
 }

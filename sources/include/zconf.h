@@ -1,6 +1,6 @@
-/* zconf.h -- zlib 1.2.1 configuration, Copyright (C) 1995-2003 Jean-loup Gailly; zlib
+/* zlib 1.2.1 configuration, Copyright (C) 1995-2003 Jean-loup Gailly; zlib
    licence in zlib.h. Altered: reduced to the Win32 STDC static-library path the exe was
-   built with. Notes: Research/notes/zdeflate.md */
+   built with */
 
 #ifndef ZCONF_H
 #define ZCONF_H

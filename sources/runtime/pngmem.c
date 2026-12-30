@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -g -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libpng 1.2.7's one line, compiler and headers (zlib's compiler, built with debug information on, against the 2.4-era MSL). -g moves jump threading and register choice; the 2.4-era math_x87.h makes fabs an asm inline; build 335 has no -proc generic, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* pngmem.c -- libpng 1.2.7 pngmem.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/png.md */
+// COMPILE-WHY: libpng's line
+/* libpng 1.2.7 pngmem.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger,
+   (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and
+   other builds' #if branches removed (functions that the linker drops stay, marked so) */
 
 #define PNG_INTERNAL
 #include "png.h"
@@ -12,8 +14,6 @@ png_create_struct(int type)
    return (png_create_struct_2(type, png_malloc_ptr_NULL, png_voidp_NULL));
 }
 
-/* png_create_struct_2. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005400df
 png_voidp
 png_create_struct_2(int type, png_malloc_ptr malloc_fn, png_voidp mem_ptr)
@@ -52,8 +52,6 @@ png_destroy_struct(png_voidp struct_ptr)
    png_destroy_struct_2(struct_ptr, png_free_ptr_NULL, png_voidp_NULL);
 }
 
-/* png_destroy_struct_2. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00540094
 void
 png_destroy_struct_2(png_voidp struct_ptr, png_free_ptr free_fn,
@@ -73,8 +71,6 @@ png_destroy_struct_2(png_voidp struct_ptr, png_free_ptr free_fn,
    }
 }
 
-/* png_malloc. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00540037
 png_voidp PNGAPI
 png_malloc(png_structp png_ptr, png_uint_32 size)
@@ -109,8 +105,6 @@ png_malloc_default(png_structp png_ptr, png_uint_32 size)
    return (ret);
 }
 
-/* png_free. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00540001
 void PNGAPI
 png_free(png_structp png_ptr, png_voidp ptr)
@@ -134,8 +128,6 @@ png_free_default(png_structp png_ptr, png_voidp ptr)
    free(ptr);
 }
 
-/* png_malloc_warn. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053ff95
 png_voidp PNGAPI
 png_malloc_warn(png_structp png_ptr, png_uint_32 size)
@@ -149,8 +141,6 @@ png_malloc_warn(png_structp png_ptr, png_uint_32 size)
    return(ptr);
 }
 
-/* png_memcpy_check. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053ff67
 png_voidp PNGAPI
 png_memcpy_check (png_structp png_ptr, png_voidp s1, png_voidp s2,
@@ -165,8 +155,6 @@ png_memcpy_check (png_structp png_ptr, png_voidp s1, png_voidp s2,
    return(png_memcpy (s1, s2, size));
 }
 
-/* png_memset_check. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053ff39
 png_voidp PNGAPI
 png_memset_check (png_structp png_ptr, png_voidp s1, int value,
@@ -182,8 +170,6 @@ png_memset_check (png_structp png_ptr, png_voidp s1, int value,
 
 }
 
-/* png_set_mem_fn. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053ff16
 void PNGAPI
 png_set_mem_fn(png_structp png_ptr, png_voidp mem_ptr, png_malloc_ptr
@@ -194,7 +180,7 @@ png_set_mem_fn(png_structp png_ptr, png_voidp mem_ptr, png_malloc_ptr
    png_ptr->free_fn = free_fn;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_voidp PNGAPI
 png_get_mem_ptr(png_structp png_ptr)
 {

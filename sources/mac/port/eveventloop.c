@@ -1,5 +1,5 @@
-/* eveventloop.c -- the mac application entry: main, the Apple Event and Carbon event handlers, the Ambrosia bridge bundle loaders, and MoreAppleEvents' four helpers; the mac 1.1.1 EVEventLoop.o (mac only). Notes: Research/notes/eveventloop.md */
-#if V111
+/* 1.1.1's Carbon event loop: main, the open and quit Apple events, the menu commands, Ambrosia's bundles */
+#if NOVA_VER > 10010
 #include <assert.h>
 #include <stddef.h>
 
@@ -8,6 +8,7 @@
 #include "burger.h"
 #include "gameutil.h"
 #include "render.h"
+#include "resources.h"
 
 static void (*_ASWSparkleApplicationDidFinishLaunching)(void);
 static void (*_ASWSparkleScheduleCheck)(void);
@@ -17,19 +18,15 @@ static CFBundleRef _aswSparkle;
 #include "../include/carbonstatics.h"
 #include "game.h"
 
-/* <assert.h>'s assert as EVEventLoop.c expands it: the build machine's __FILE__, the source's line */
+/* assert() with the original's file and line */
 #define MoreAssertQ(e, line) \
     ((__builtin_expect(!(e), 0) ? __assert(#e, kEngineSourceDir "EVEventLoop.c", line) : 0))
 
-/* this TU's own declarations: EVYesNoDialog, meetsMinimumRequirements and checkForUpdates are
-   called without a prototype (int), RT3_Open and EVPlatformInit are read as OSErr */
+/* dialogs.h is left out: EVYesNoDialog, meetsMinimumRequirements and checkForUpdates (a BOOL) return the int of an undeclared call here */
 extern Boolean gQuit;
 extern Boolean screenFaded;
 extern void DoPrefsDialog(void);
-extern void RunPrefsDialog(void);
-extern void InitCocoa(void);
 extern int checkForUpdates(void);
-extern int EVPlatformInit(void);
 
 #define kCmdAbout 'abou'
 #define kCmdPrefs 'pref'
@@ -42,7 +39,7 @@ extern int EVPlatformInit(void);
 #include "../include/ASWAboutBoxCarbonAPI.h"
 #include "../include/ASWRegistrationCarbonAPI.h"
 
-/* MoreAENullDesc (mac _MoreAENullDesc, Apple's MoreAppleEvents). STATE: see the mac gate. */
+/* the four MoreAE functions are from Apple's MoreAppleEvents.c */
 // MAC: _MoreAENullDesc i386 0x000cc5b5 ppc 0x000d81a8
 void MoreAENullDesc(AEDesc *desc)
 {
@@ -52,7 +49,6 @@ void MoreAENullDesc(AEDesc *desc)
     desc->dataHandle = NULL;
 }
 
-/* MoreAEDisposeDesc (mac _MoreAEDisposeDesc, Apple's MoreAppleEvents). STATE: see the mac gate. */
 // MAC: _MoreAEDisposeDesc i386 0x000ccd2a ppc 0x000d8a1c
 void MoreAEDisposeDesc(AEDesc *desc)
 {
@@ -66,7 +62,6 @@ void MoreAEDisposeDesc(AEDesc *desc)
     MoreAENullDesc(desc);
 }
 
-/* MoreAECreateAppleEventProcessTarget (mac _MoreAECreateAppleEventProcessTarget, Apple's MoreAppleEvents). STATE: see the mac gate. */
 // MAC: _MoreAECreateAppleEventProcessTarget i386 0x000ccd8e ppc 0x000d8aa4
 OSStatus MoreAECreateAppleEventProcessTarget(const ProcessSerialNumberPtr psnPtr,
                                              AEEventClass pAEEventClass,
@@ -88,7 +83,6 @@ OSStatus MoreAECreateAppleEventProcessTarget(const ProcessSerialNumberPtr psnPtr
     return anErr;
 }
 
-/* MoreAECreateAppleEventSelfTarget (mac _MoreAECreateAppleEventSelfTarget, Apple's MoreAppleEvents). STATE: see the mac gate. */
 // MAC: _MoreAECreateAppleEventSelfTarget i386 0x000cce0f ppc 0x000d8b3c
 OSStatus MoreAECreateAppleEventSelfTarget(AEEventClass pAEEventClass,
                                           AEEventID pAEEventID,
@@ -103,7 +97,6 @@ OSStatus MoreAECreateAppleEventSelfTarget(AEEventClass pAEEventClass,
     return anErr;
 }
 
-/* RegisterHelpBook (mac _RegisterHelpBook, mac-only). STATE: see the mac gate. */
 // MAC: _RegisterHelpBook i386 0x000cc5f5 ppc 0x000d8200
 void RegisterHelpBook(void)
 {
@@ -125,7 +118,6 @@ static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent
 static pascal OSErr quitApplicationAEHandler(const AppleEvent *event, AppleEvent *reply, int32_t refcon);
 static pascal OSStatus AppEventHandler(EventHandlerCallRef nextHandler, EventRef event, void *userData);
 
-/* openApplicationAEHandler (mac _openApplicationAEHandler, mac-only). STATE: see the mac gate. */
 // MAC: _openApplicationAEHandler i386 0x000cc643 ppc 0x000d825c
 static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent *reply, int32_t refcon)
 {
@@ -152,13 +144,14 @@ static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent
         result = AEInstallEventHandler(kCoreEventClass, kAEQuitApplication, gQuitAppAEHandler, 0, false);
         if (result == noErr) {
             gAppEventHandler = NewEventHandlerUPP(AppEventHandler);
-            InstallEventHandler(GetApplicationEventTarget(), gAppEventHandler, 3, specs, NULL, NULL);
+            InstallEventHandler(GetApplicationEventTarget(), gAppEventHandler, GetEventTypeCount(specs), specs,
+                                NULL, NULL);
             result = EVPlatformInit();
         }
         if (result == noErr) {
-            result = RT3_Open(1, 3, "EV Nova", "EV Nova");
+            result = RT3_Open(true, kCodeVersion3, "EV Nova", "EV Nova");
             if (result != noErr)
-                FatalStartupError(26);
+                FatalStartupError(kAlertRegOpen);
         }
         if (result != noErr) {
             DisposeAEEventHandlerUPP(gOpenAppAEHandler);
@@ -176,24 +169,30 @@ static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent
         }
         if (!RT3_IsRegistered())
             ASWReg_ShowDialogWithOptions(true, true);
-        regNoticeShown = 1;
+        regNoticeShown = true;
 
         if (_aswSparkle == NULL)
             ASWSparkleLoadPrivateFrameworkBundle(CFSTR("ASWCarbonSparkleBridge.bundle"), NULL, &_aswSparkle);
         if (_aswSparkle != NULL) {
             _ASWSparkleInit = CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("_frameworkInit"));
-            _ASWSparkleCheckForUpdates = CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("checkForUpdatesAndNotify"));
-            _ASWSparkleScheduleCheck = CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("scheduleCheckWithInterval"));
-            _ASWSparkleApplicationDidFinishLaunching = CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("applicationDidFinishLaunching"));
+            _ASWSparkleCheckForUpdates = CFBundleGetFunctionPointerForName(_aswSparkle,
+                                                                           CFSTR("checkForUpdatesAndNotify"));
+            _ASWSparkleScheduleCheck = CFBundleGetFunctionPointerForName(_aswSparkle,
+                                                                         CFSTR("scheduleCheckWithInterval"));
+            _ASWSparkleApplicationDidFinishLaunching =
+                CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("applicationDidFinishLaunching"));
             if (_ASWSparkleInit != NULL)
                 _ASWSparkleInit();
         }
         if (NetworkStackGetActive(0) && checkForUpdates()) {
             if (_aswSparkle == NULL)
-                ASWSparkleLoadPrivateFrameworkBundle(CFSTR("ASWCarbonSparkleBridge.bundle"), NULL, &_aswSparkle);
+                ASWSparkleLoadPrivateFrameworkBundle(CFSTR("ASWCarbonSparkleBridge.bundle"), NULL,
+                                                     &_aswSparkle);
             if (_aswSparkle != NULL) {
                 if (_ASWSparkleApplicationDidFinishLaunching == NULL)
-                    _ASWSparkleApplicationDidFinishLaunching = CFBundleGetFunctionPointerForName(_aswSparkle, CFSTR("applicationDidFinishLaunching"));
+                    _ASWSparkleApplicationDidFinishLaunching =
+                        CFBundleGetFunctionPointerForName(_aswSparkle,
+                                                          CFSTR("applicationDidFinishLaunching"));
                 if (_ASWSparkleApplicationDidFinishLaunching != NULL)
                     _ASWSparkleApplicationDidFinishLaunching();
             }
@@ -204,7 +203,8 @@ static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent
         firstItem = -1;
         result = HMGetHelpMenu(&helpMenu, &firstItem);
         if (result == noErr)
-            InsertMenuItemTextWithCFString(helpMenu, CFSTR("Read the Preambles"), firstItem, 0, kCmdPreambles);
+            InsertMenuItemTextWithCFString(helpMenu, CFSTR("Read the Preambles"), firstItem, 0,
+                                           kCmdPreambles);
 
         InitEVNova();
         err = noErr;
@@ -212,7 +212,6 @@ static pascal OSErr openApplicationAEHandler(const AppleEvent *event, AppleEvent
     return err;
 }
 
-/* HandleQuitEvent (mac _HandleQuitEvent, mac-only). STATE: see the mac gate. */
 // MAC: _HandleQuitEvent i386 0x000cc958 ppc 0x000d85ac
 OSErr HandleQuitEvent(void)
 {
@@ -221,16 +220,16 @@ OSErr HandleQuitEvent(void)
 
     if (gameInProgress && gameLoaded && !gPause) {
         result = eventNotHandledErr;
-        PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
         ShowTheCursor();
         HideCursorSprite();
         RefreshSAT();
         if (!screenFaded) {
-            GetIndString(prompt, 0x8c, 10);
+            GetIndString(prompt, kRuntimeErrorStrList, kStrQuitConfirm);
             result = noErr;
             if (!EVYesNoDialog(prompt)) {
                 result = eventNotHandledErr;
-                RedrawStatus(1);
+                RedrawStatus(true);
             }
         }
         RefreshSAT();
@@ -238,7 +237,6 @@ OSErr HandleQuitEvent(void)
     return result;
 }
 
-/* quitApplicationAEHandler (mac _quitApplicationAEHandler, mac-only). STATE: see the mac gate. */
 // MAC: _quitApplicationAEHandler i386 0x000cca24 ppc 0x000d8698
 static pascal OSErr quitApplicationAEHandler(const AppleEvent *event, AppleEvent *reply, int32_t refcon)
 {
@@ -256,7 +254,7 @@ static pascal OSErr quitApplicationAEHandler(const AppleEvent *event, AppleEvent
                 goto done;
         }
         if (gQuit || err == noErr) {
-            gQuit = 1;
+            gQuit = true;
             RT3_Close();
             ExitToShell();
         }
@@ -266,24 +264,19 @@ static pascal OSErr quitApplicationAEHandler(const AppleEvent *event, AppleEvent
     return err;
 }
 
-/* main (mac _main, mac-only). STATE: see the mac gate. */
 // MAC: _main i386 0x000ccab1 ppc 0x000d8738
 int main(void)
 {
     OSStatus err;
     OSErr aeErr;
 
-#if V111
-    useLegacyRenderingPipeline = 0;
+    useLegacyRenderingPipeline = false;
     if (!meetsMinimumRequirements())
-        useLegacyRenderingPipeline = 1;
+        useLegacyRenderingPipeline = true;
     InitCocoa();
     err = CreateNibReference(CFSTR("main"), &sNibRef);
     if (err == noErr)
         err = SetMenuBarFromNib(sNibRef, CFSTR("MenuBar"));
-#else
-    err = noErr;
-#endif
     if (err == noErr) {
         gOpenAppAEHandler = NewAEEventHandlerUPP(openApplicationAEHandler);
         aeErr = AEInstallEventHandler(kCoreEventClass, kAEOpenApplication, gOpenAppAEHandler, 0, false);
@@ -299,14 +292,12 @@ int main(void)
     return 0;
 }
 
-/* CERunPrefsDialog (mac _CERunPrefsDialog, mac-only). STATE: see the mac gate. */
 // MAC: _CERunPrefsDialog i386 0x000ccb7a ppc 0x000d8830
 void CERunPrefsDialog(void)
 {
     RunPrefsDialog();
 }
 
-/* AppEventHandler (mac _AppEventHandler, mac-only). STATE: see the mac gate. */
 // MAC: _AppEventHandler i386 0x000ccb83 ppc 0x000d8834
 static pascal OSStatus AppEventHandler(EventHandlerCallRef nextHandler, EventRef event, void *userData)
 {
@@ -319,19 +310,21 @@ static pascal OSStatus AppEventHandler(EventHandlerCallRef nextHandler, EventRef
     case kEventClassApplication:
         switch (GetEventKind(event)) {
         case kEventAppActivated:
-            MainScreenActivate(1);
+            MainScreenActivate(true);
             break;
         case kEventAppDeactivated:
-            MainScreenActivate(0);
+            MainScreenActivate(false);
             break;
         }
         break;
     case kEventClassCommand:
-        GetEventParameter(event, kEventParamDirectObject, typeHICommand, NULL, sizeof(HICommand), NULL, &command);
+        GetEventParameter(event, kEventParamDirectObject, typeHICommand, NULL, sizeof(HICommand), NULL,
+                          &command);
         if (GetEventKind(event) == kEventCommandProcess) {
             switch (command.commandID) {
             case kCmdPreambles:
-                url = CFBundleCopyResourceURL(CFBundleGetMainBundle(), CFSTR("EV Nova Preambles.pdf"), NULL, NULL);
+                url = CFBundleCopyResourceURL(CFBundleGetMainBundle(), CFSTR("EV Nova Preambles.pdf"), NULL,
+                                              NULL);
                 if (url != NULL) {
                     LSOpenCFURLRef(url, NULL);
                     CFRelease(url);

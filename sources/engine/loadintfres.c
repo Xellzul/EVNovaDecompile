@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* loadintfres.c -- LoadIntfResource (win 0x004cda50), the status-bar-panel loader called once from EnterGameFromMainScreen. Notes: Research/notes/loadintfres.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the interface resource: the looks of the status bar for the player's government */
 #include <stddef.h>
 #include <string.h>
 
@@ -11,150 +11,121 @@
 #include "burger.h"
 #include "cefix.h"
 
+#define SetStatusColor(i, color) \
+    { \
+        statusColor[i].blue = ((color) & 0xff) * 256; \
+        statusColor[i].green = ((color) >> 8 & 0xff) * 256; \
+        statusColor[i].red = ((color) >> 16 & 0xff) * 256; \
+    }
 
-#define kIntfRec ((IntfRec *)*intfFileHand)
-
-#define GovtInterfaceID(g) \
-    if (govtData[g].interfaceID >= kFirstResourceID) \
-        id = govtData[g].interfaceID
-
-#define CopyStatusRect(n, area) \
-    p = &((IntfRec *)*rec)->area; \
-    statusOffRect[n] = *p
-
-/* LoadIntfResource (mac _LoadIntfResource). STATE: MATCH 100.0% (269 exact, 94
-   reloc-equivalent), 363/363, byte-identical yes, relocregcheck 0 of 94. OPEN: none. */
 // FUNCTION: EVNOVA 0x004cda50
 // MAC: _LoadIntfResource i386 0x000735f2 ppc 0x0007c470
 void LoadIntfResource(void)
 {
-    short type;
     short id;
     short picID;
     PicHandle pict;
-    Rect *p;
-    Handle rec;
-    IntfRec **rec2;
     Rect pictRect;
     char fontName[256];
 
     id = kFirstResourceID;
-    type = shipData->type;
-    if (type >= 0 && type < kMaxShipTypes) {
-        if (shipClass[type].inherentGovtB != -1) {
-            GovtInterfaceID(shipClass[type].inherentGovtB);
-        } else if (shipClass[type].inherentGovt != -1) {
-            GovtInterfaceID(shipClass[type].inherentGovt);
+    if (shipData->type >= 0 && shipData->type < kMaxShipTypes) {
+        if (shipClass[shipData->type].inherentGovtB != -1) {
+            if (govtData[shipClass[shipData->type].inherentGovtB].interfaceID >= kFirstResourceID)
+                id = govtData[shipClass[shipData->type].inherentGovtB].interfaceID;
+        } else if (shipClass[shipData->type].inherentGovt != -1) {
+            if (govtData[shipClass[shipData->type].inherentGovt].interfaceID >= kFirstResourceID)
+                id = govtData[shipClass[shipData->type].inherentGovt].interfaceID;
         }
     }
     if (id != lastIntfResourceID) {
-    intfFileHand = GetResource(kIntfType, id);
-    if (intfFileHand != NULL) {
-        LockAHandle(intfFileHand);
+        intfFileHand = (IntfRes **)GetResource(kIntfType, id);
+        if (intfFileHand != NULL) {
+            LockAHandle((Handle)intfFileHand);
 
-        statusColor[0].blue = (kIntfRec->brightText.rgb & 0xff) * 256;
-        statusColor[0].green = (kIntfRec->brightText.rgb >> 8 & 0xff) * 256;
-        statusColor[0].red = (kIntfRec->brightText.rgb >> 16 & 0xff) * 256;
-        statusColor[1].blue = (kIntfRec->dimText.rgb & 0xff) * 256;
-        statusColor[1].green = (kIntfRec->dimText.rgb >> 8 & 0xff) * 256;
-        statusColor[1].red = (kIntfRec->dimText.rgb >> 16 & 0xff) * 256;
-        statusColor[2].blue = (kIntfRec->brightRadar.rgb & 0xff) * 256;
-        statusColor[2].green = (kIntfRec->brightRadar.rgb >> 8 & 0xff) * 256;
-        statusColor[2].red = (kIntfRec->brightRadar.rgb >> 16 & 0xff) * 256;
-        statusColor[3].blue = (kIntfRec->dimRadar.rgb & 0xff) * 256;
-        statusColor[3].green = (kIntfRec->dimRadar.rgb >> 8 & 0xff) * 256;
-        statusColor[3].red = (kIntfRec->dimRadar.rgb >> 16 & 0xff) * 256;
-        statusColor[4].blue = (kIntfRec->shieldColor.rgb & 0xff) * 256;
-        statusColor[4].green = (kIntfRec->shieldColor.rgb >> 8 & 0xff) * 256;
-        statusColor[4].red = (kIntfRec->shieldColor.rgb >> 16 & 0xff) * 256;
-        statusColor[5].blue = (kIntfRec->armorColor.rgb & 0xff) * 256;
-        statusColor[5].green = (kIntfRec->armorColor.rgb >> 8 & 0xff) * 256;
-        statusColor[5].red = (kIntfRec->armorColor.rgb >> 16 & 0xff) * 256;
-        statusColor[6].blue = (kIntfRec->fuelFull.rgb & 0xff) * 256;
-        statusColor[6].green = (kIntfRec->fuelFull.rgb >> 8 & 0xff) * 256;
-        statusColor[6].red = (kIntfRec->fuelFull.rgb >> 16 & 0xff) * 256;
-        statusColor[7].blue = (kIntfRec->fuelPartial.rgb & 0xff) * 256;
-        statusColor[7].green = (kIntfRec->fuelPartial.rgb >> 8 & 0xff) * 256;
-        statusColor[7].red = (kIntfRec->fuelPartial.rgb >> 16 & 0xff) * 256;
+            SetStatusColor(kBrightTextColor, (*intfFileHand)->brightText);
+            SetStatusColor(kDimTextColor, (*intfFileHand)->dimText);
+            SetStatusColor(kBrightRadarColor, (*intfFileHand)->brightRadar);
+            SetStatusColor(kDimRadarColor, (*intfFileHand)->dimRadar);
+            SetStatusColor(kShieldColor, (*intfFileHand)->shieldColor);
+            SetStatusColor(kArmorColor, (*intfFileHand)->armorColor);
+            SetStatusColor(kFuelFullColor, (*intfFileHand)->fuelFull);
+            SetStatusColor(kFuelPartialColor, (*intfFileHand)->fuelPartial);
 
-        rec = intfFileHand;
-        CopyStatusRect(0, radarArea);
-        CopyStatusRect(1, shieldArea);
-        CopyStatusRect(2, armorArea);
-        CopyStatusRect(3, fuelArea);
-        CopyStatusRect(4, navArea);
-        CopyStatusRect(5, weapArea);
-        CopyStatusRect(6, targArea);
-        CopyStatusRect(7, cargoArea);
+            statusOffRect[kRadarRect] = (*intfFileHand)->radarArea;
+            statusOffRect[kShieldRect] = (*intfFileHand)->shieldArea;
+            statusOffRect[kArmorRect] = (*intfFileHand)->armorArea;
+            statusOffRect[kFuelRect] = (*intfFileHand)->fuelArea;
+            statusOffRect[kNavRect] = (*intfFileHand)->navArea;
+            statusOffRect[kWeapRect] = (*intfFileHand)->weapArea;
+            statusOffRect[kTargRect] = (*intfFileHand)->targArea;
+            statusOffRect[kCargoRect] = (*intfFileHand)->cargoArea;
 
-        strcpy(fontName, ((IntfRec *)*rec)->statusFont);
-        CtoPstr(fontName);
-        GetFNum((StringPtr)fontName, &statusFontID);
+            strcpy(fontName, (*intfFileHand)->statusFont);
+            CtoPstr(fontName);
+            GetFNum((StringPtr)fontName, &statusFontID);
 
-        rec2 = (IntfRec **)intfFileHand;
-        statusFontSize[0] = (*rec2)->statFontSize[0];
-        statusFontSize[1] = (*rec2)->statFontSize[1];
+            statusFontSize[0] = (*intfFileHand)->statFontSize[0];
+            statusFontSize[1] = (*intfFileHand)->statFontSize[1];
 
-        picID = (*rec2)->statusBkgnd;
-        if (picID < kFirstResourceID)
-            picID = kFirstResourceID;
+            picID = (*intfFileHand)->statusBkgnd;
+            if (picID < kFirstResourceID)
+                picID = kFirstResourceID;
 
 #ifdef CEFIX /* F12.84 */
-        CE_ScaleStatusRects();
+            CE_ScaleStatusRects();
 #endif
-#ifdef MACBUILD
-        HUnlock((Handle)rec2);
+#if TARGET_OS_MAC
+            HUnlock((Handle)intfFileHand);
+            HPurge((Handle)intfFileHand);
 #else
-        UnlockAHandle(intfFileHand);
+            UnlockAHandle((Handle)intfFileHand);
 #endif
-#ifdef MACBUILD
-        HPurge(intfFileHand);
-#endif
-        ReleaseResource(intfFileHand);
-    } else {
-        picID = kFirstResourceID;
-    }
+            ReleaseResource((Handle)intfFileHand);
+        } else {
+            picID = kFirstResourceID;
+        }
 
-    pict = GetPicture(picID);
-    if (pict != NULL) {
-        SetGWorldContainer(&statusOffPort);
-#ifdef MACBUILD
-        ForeColor(blackColor);
+        pict = GetPicture(picID);
+        if (pict != NULL) {
+            SetGWorldContainer(&statusOffPort);
+#if TARGET_OS_MAC
+            ForeColor(blackColor);
 #else
-        RGBForeColor(&rgbBlack);
+            RGBForeColor(&rgbBlack);
 #endif
-        PaintRect(&statusOffPort.bounds);
-        QDGetPictureBounds(pict, &pictRect);
-        OffsetRect(&pictRect, -pictRect.left, -pictRect.top);
+            PaintRect(&statusOffPort.bounds);
+            QDGetPictureBounds(pict, &pictRect);
+            OffsetRect(&pictRect, -pictRect.left, -pictRect.top);
 #ifdef CEFIX /* F12.85 */
-        CE_ScaleOffsetRect(&pictRect, -statusOffPort.bounds.left, -statusOffPort.bounds.top);
+            CE_ScaleOffsetRect(&pictRect, -statusOffPort.bounds.left, -statusOffPort.bounds.top);
 #else
-        OffsetRect(&pictRect, -statusOffPort.bounds.left, -statusOffPort.bounds.top);
+            OffsetRect(&pictRect, -statusOffPort.bounds.left, -statusOffPort.bounds.top);
 #endif
-        DrawPicHandle(pict, &pictRect);
-#ifdef MACBUILD
-        HPurge((Handle)pict);
+            DrawPicHandle(pict, &pictRect);
+#if TARGET_OS_MAC
+            HPurge((Handle)pict);
 #endif
-        QDReleaseResource(pict);
-        UnsetGWorldContainer(&statusOffPort);
-        RedrawStatus(1);
-    }
-    lastIntfResourceID = id;
+            QDReleaseResource(pict);
+            UnsetGWorldContainer(&statusOffPort);
+            RedrawStatus(1);
+        }
+        lastIntfResourceID = id;
     }
 }
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 void DumpPilotLog(void)
 #include "../engine/dumppilotlog.inc"
 
-/* ColorSearchProc (mac _ColorSearchProc): mac only. */
 // MAC: _ColorSearchProc i386 0x000767b4 ppc 0x0007f604
-Boolean ColorSearchProc(RGBColor *rgb, int32_t *position)
+pascal Boolean ColorSearchProc(RGBColor *rgb, int32_t *position)
 {
     CTabHandle ctab = GetCTable(40);
     Rect bounds = { 0, 0, 10, 10 };
     GWorldPtr world;
     GWorldPtr savedWorld;
+
     GetGWorld(&savedWorld, NULL);
     (NewGWorld)(&world, 16, &bounds, ctab, NULL, kNativeEndianPixMap);
     SetGWorld(world, NULL);

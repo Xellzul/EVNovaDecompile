@@ -1,8 +1,11 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -g -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libpng 1.2.7's one line, compiler and headers, as every libpng TU (Research/runtime-compiler-ceiling.md)
+// COMPILE-WHY: libpng's line
 // LINK: after pngrutil; data EVNOVA 0x00586e68
-/* pngwutil.c -- libpng 1.2.7 pngwutil.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; not linked: dead-stripped in the exe; kept for the TU's data; altered: comments and the #if branches this build does not take removed. Notes: Research/notes/png.md */
+/* libpng 1.2.7 pngwutil.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997
+   Andreas Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in
+   png.h; the exe has only its data; altered: comments and other builds' #if branches
+   removed */
 
 #define PNG_INTERNAL
 #include "png.h"

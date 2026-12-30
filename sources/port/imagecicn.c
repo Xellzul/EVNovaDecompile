@@ -1,59 +1,45 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* imagecicn.c -- BurgerLib's ImageParseCicn (win 0x004d2bd0), the cicn decoder GetCIcon feeds a raw resource. Notes: Research/notes/imagecicn.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* BurgerLib's reader of 'cicn' resources, under GetCIcon */
 #include "macport.h"
-/* Image_t is pinned by vendor-obsolete/burgerlib/Burger_2004_period.h: ImagePtr +0, PalettePtr
-   +4, AlphaPtr +8, Width +0xc, Height +0x10, RowBytes +0x14, DataType +0x18. Index 0's
-   colour is relocated to a free slot so 0 can mean black/transparent. */
-
 #include "burgertypes.h"
-
 #include "burgerplat.h"
 #include "burger.h"
 
-/* same shape as endianswap.c's helper - `static __inline` is the only
-   spelling that inlines an asm block in C */
-static __inline unsigned short SwapUShort(const unsigned short *p)
-{
-    register unsigned short t;
+#include "endianswap.h"
 
-    t = *p;
-    asm { ror t, 8 }
-    return t;
-}
-
-/* ImageParseCicn. STATE: MATCH, exe 396 / obj 396, byte-identical yes (1427 bytes).
-   OPEN: none */
+/* index 0's colour moves to a free slot, so that 0 can mean transparent */
 // FUNCTION: EVNOVA 0x004d2bd0
-int ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
+Word ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
 {
-    Word8 *WorkPtr;       /* walks the resource: header, mask, bitmap, color table */
     Word8 *dst;
-    Word16 *sp;
+    const short *sp;
     Word8 *maskRBPtr;     /* &iconMask.rowBytes */
     Word8 *maskPtr;       /* the 1-bit mask data */
     Word8 used[256];
     int32_t depth;
     Word8 *DataPtr;       /* walks the color table, then the pixels */
     int32_t rowFlags;
+    Word8 *WorkPtr;       /* walks the resource: header, mask, bitmap, color table */
     Word8 *bmapRBPtr;
     int32_t y;
     Word count;
+    Word8 *pal;
 
     WorkPtr = (Word8 *)InputPtr;
-    FastMemSet(Output, 0, 0x1c);
-    sp = (Word16 *)WorkPtr;
-    Output->Width = (short)SwapUShort(sp + 6)
-                  - (short)SwapUShort(sp + 4);
-    Output->Height = (short)SwapUShort(sp + 5)
-                   - (short)SwapUShort(sp + 3);
-    rowFlags = SwapUShort(sp + 2);
+    FastMemSet(Output, 0, sizeof(Image_t));
+    sp = (const short *)WorkPtr;
+    Output->Width = (short)SwapShort(sp[6])
+                  - (short)SwapShort(sp[4]);
+    Output->Height = (short)SwapShort(sp[5])
+                   - (short)SwapShort(sp[3]);
+    rowFlags = SwapShort(sp[2]);
     if (sp[7] != 0 || sp[8] != 0
         || (rowFlags & 0xe000) != 0x8000) {
         NonFatal("Invalid / unsupported cicn header header\n");
         goto Abort;
     }
-    depth = (short)SwapUShort(sp + 0x10);
-    if (!(depth == 1 || depth == 2 || depth == 4 || depth == 8)) {
+    depth = (short)SwapShort(sp[16]);
+    if (depth != 1 && depth != 2 && depth != 4 && depth != 8) {
         NonFatal("Cicn's must be 2, 4 or 8 bits per pixel!\n");
         goto Abort;
     }
@@ -71,38 +57,34 @@ int ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
     if (dst == 0)
         goto Abort;
     Output->ImagePtr = dst;
-    maskRBPtr = WorkPtr + 0x36;
-    bmapRBPtr = WorkPtr + 0x44;
-    WorkPtr += 0x52;
+    maskRBPtr = WorkPtr + 54;
+    bmapRBPtr = WorkPtr + 68;
+    WorkPtr += 82;
     maskPtr = WorkPtr;
-    WorkPtr += SwapUShort((Word16 *)maskRBPtr) * Output->Height;
-    WorkPtr += SwapUShort((Word16 *)bmapRBPtr) * Output->Height;
-    FastMemSet(used, 0, 0x100);
+    WorkPtr += SwapShort(*(short *)maskRBPtr) * Output->Height;
+    WorkPtr += SwapShort(*(short *)bmapRBPtr) * Output->Height;
+    FastMemSet(used, 0, 256);
     used[0] = 0xff;
-    count = SwapUShort((Word16 *)(WorkPtr + 6)) + 1;
-    {
-        Word8 *pal;
+    count = SwapUShort(*(Word16 *)(WorkPtr + 6)) + 1;
+    pal = (Word8 *)AllocAPointerClear(256 * 3);
+    if (pal == 0)
+        goto Abort;
+    Output->PalettePtr = pal;
+    DataPtr = WorkPtr + 8;
+    do {
+        Word index;
+        Word8 *dp;
 
-        pal = (Word8 *)AllocAPointerClear(0x300);
-        if (pal == 0)
-            goto Abort;
-        Output->PalettePtr = pal;
-        DataPtr = WorkPtr + 8;
-        do {
-            Word index;
-            Word8 *dp;
-
-            index = SwapUShort((Word16 *)DataPtr);
-            if (index < 0x100) {
-                used[index] = index;
-                dp = pal + index * 3;
-                dp[0] = DataPtr[2];
-                dp[1] = DataPtr[4];
-                dp[2] = DataPtr[6];
-            }
-            DataPtr += 8;
-        } while (--count);
-    }
+        index = SwapUShort(*(Word16 *)DataPtr);
+        if (index < 256) {
+            used[index] = index;
+            dp = pal + index * 3;
+            dp[0] = DataPtr[2];
+            dp[1] = DataPtr[4];
+            dp[2] = DataPtr[6];
+        }
+        DataPtr += 8;
+    } while (--count);
     y = Output->Height;
     dst = Output->ImagePtr;
     if (depth == 8) {
@@ -128,10 +110,10 @@ int ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
                 Word c;
 
                 c = *src++;
-                *dst++ = (c >> 4);
+                *dst++ = c >> 4;
                 if (--x == 0)
                     break;
-                *dst++ = (c & 0xf);
+                *dst++ = c & 0xf;
             } while (--x);
             DataPtr += rb;
         } while (--y);
@@ -149,16 +131,16 @@ int ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
                 Word c;
 
                 c = *src++;
-                *dst++ = (c >> 6);
+                *dst++ = c >> 6;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 4) & 3);
+                *dst++ = (c >> 4) & 3;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 2) & 3);
+                *dst++ = (c >> 2) & 3;
                 if (--x == 0)
                     break;
-                *dst++ = (c & 3);
+                *dst++ = c & 3;
             } while (--x);
             DataPtr += rb;
         } while (--y);
@@ -176,34 +158,33 @@ int ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
                 Word c;
 
                 c = *src++;
-                *dst++ = ((c >> 7) & 1);
+                *dst++ = (c >> 7) & 1;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 6) & 1);
+                *dst++ = (c >> 6) & 1;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 5) & 1);
+                *dst++ = (c >> 5) & 1;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 4) & 1);
+                *dst++ = (c >> 4) & 1;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 3) & 1);
+                *dst++ = (c >> 3) & 1;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 2) & 1);
+                *dst++ = (c >> 2) & 1;
                 if (--x == 0)
                     break;
-                *dst++ = ((c >> 1) & 1);
+                *dst++ = (c >> 1) & 1;
                 if (--x == 0)
                     break;
-                *dst++ = (c & 1);
+                *dst++ = c & 1;
             } while (--x);
             DataPtr += rb;
         } while (--y);
     }
     if (used[0] != 0xff) {
-        Word8 *pal;
         Word i;
 
         pal = Output->PalettePtr;
@@ -221,7 +202,7 @@ int ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
             }
         } while (++i < 0xff);
         /* BUG: the scan stops at 0xff, so this never runs and a full palette loses index 0's colour */
-        if (i >= 0x100)
+        if (i >= 256)
             used[0] = PaletteFindColorIndex(pal + 3, pal[0], pal[1],
                                             pal[2], 0xfe) + 1;
         pal[0] = 0;
@@ -230,14 +211,14 @@ int ImageParseCicn(Image_t *Output, const Word8 *InputPtr)
         ImageRemapIndexed(Output, used);
     }
     {
-        int32_t rb;
-        Word c;
         int32_t row;
+        int32_t rb;
         int32_t x;
-        Word bit;
         Word8 *src;
+        Word bit;
+        Word c;
 
-        rb = SwapUShort((Word16 *)maskRBPtr) & 0x1fff;
+        rb = SwapUShort(*(Word16 *)maskRBPtr) & 0x1fff;
         row = Output->Height;
         dst = Output->ImagePtr;
         do {

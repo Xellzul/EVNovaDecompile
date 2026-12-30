@@ -1,37 +1,33 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* swcreateemptysprite.c -- SWCreateEmptySprite (win 0x00474720). Notes: Research/notes/swcreateemptysprite.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* a sprite that gets its picture later */
 #include "macport.h"
 #include "burger.h"
 #include "spriteworld.h"
 
-
-
-
-/* SWCreateEmptySprite (mac _SWCreateEmptySprite). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00474720
 // MAC: _SWCreateEmptySprite i386 0x000a8df4 ppc 0x000b3d40
-short SWCreateEmptySprite(SpritePtr *newSpriteP, void *spriteStorageP)
+SW_FUNC OSErr SWCreateEmptySprite(SpritePtr *newSpriteP, void *spriteStorageP)
 {
-    short err = 0;
+    OSErr err = noErr;
     SpritePtr tempSpriteP;
 
-    *newSpriteP = 0;
+    *newSpriteP = NULL;
 
-    tempSpriteP = (spriteStorageP == 0) ? (SpritePtr)AllocAPointer(sizeof(SpriteRec))
+    tempSpriteP = (spriteStorageP == NULL) ? (SpritePtr)AllocAPointer(sizeof(SpriteRec))
                                         : (SpritePtr)spriteStorageP;
 
-    if (tempSpriteP != 0) {
-        tempSpriteP->frameArray = 0;
+    if (tempSpriteP != NULL) {
+        tempSpriteP->frameArray = NULL;
 
-        tempSpriteP->parentSpriteLayerP = 0;
-        tempSpriteP->nextSpriteP = 0;
-        tempSpriteP->prevSpriteP = 0;
+        tempSpriteP->parentSpriteLayerP = NULL;
+        tempSpriteP->nextSpriteP = NULL;
+        tempSpriteP->prevSpriteP = NULL;
 
         tempSpriteP->isVisible = 1;
-        tempSpriteP->needsToBeDrawn = 1;
-        tempSpriteP->needsToBeErased = 0;
-        tempSpriteP->justBecameVisible = 0;
-        tempSpriteP->onTop = 0;
+        tempSpriteP->needsToBeDrawn = true;
+        tempSpriteP->needsToBeErased = false;
+        tempSpriteP->justBecameVisible = false;
+        tempSpriteP->onTop = false;
         tempSpriteP->destFrameRect.left = 0;
         tempSpriteP->destFrameRect.top = 0;
         tempSpriteP->destFrameRect.right = 0;
@@ -51,9 +47,9 @@ short SWCreateEmptySprite(SpritePtr *newSpriteP, void *spriteStorageP)
         tempSpriteP->destOffscreenRect.top = 0;
         tempSpriteP->destOffscreenRect.right = 0;
         tempSpriteP->destOffscreenRect.bottom = 0;
-        tempSpriteP->oldRectIsVisible = 0;
+        tempSpriteP->oldRectIsVisible = false;
 
-        tempSpriteP->curFrameP = 0;
+        tempSpriteP->curFrameP = NULL;
         tempSpriteP->numFrames = 0;
         tempSpriteP->maxFrames = 0;
         tempSpriteP->frameTimeInterval = -1;
@@ -62,7 +58,7 @@ short SWCreateEmptySprite(SpritePtr *newSpriteP, void *spriteStorageP)
         tempSpriteP->curFrameIndex = 0;
         tempSpriteP->firstFrameIndex = 0;
         tempSpriteP->lastFrameIndex = 0;
-        tempSpriteP->frameChangeProc = 0;
+        tempSpriteP->frameChangeProc = NULL;
 
         tempSpriteP->moveTimeInterval = 0;
         tempSpriteP->timeOfLastMove = 0;
@@ -73,12 +69,12 @@ short SWCreateEmptySprite(SpritePtr *newSpriteP, void *spriteStorageP)
         tempSpriteP->moveBoundsRect.right = 0;
         tempSpriteP->moveBoundsRect.bottom = 0;
         tempSpriteP->spriteMoveProc = SWTempSpriteMoveProc;
-        tempSpriteP->realSpriteMoveProc = 0;
+        tempSpriteP->realSpriteMoveProc = NULL;
 
-        tempSpriteP->spriteCollideProc = 0;
+        tempSpriteP->spriteCollideProc = NULL;
 
-        tempSpriteP->sharedPictGWorld = 0;
-        tempSpriteP->sharedMaskGWorld = 0;
+        tempSpriteP->sharedPictGWorld = NULL;
+        tempSpriteP->sharedMaskGWorld = NULL;
         tempSpriteP->spriteRemoval = kSWDontRemoveSprite;
         tempSpriteP->frameAdvanceMode = kSWWrapAroundMode;
 
@@ -90,8 +86,8 @@ short SWCreateEmptySprite(SpritePtr *newSpriteP, void *spriteStorageP)
         tempSpriteP->colorRGB.blue = 0;
         tempSpriteP->colorValue = 0;
 
-        tempSpriteP->flippedHorizontal = 0;
-        tempSpriteP->flippedVertical = 0;
+        tempSpriteP->flippedHorizontal = false;
+        tempSpriteP->flippedVertical = false;
 
         tempSpriteP->userData = 0;
 
@@ -100,14 +96,14 @@ short SWCreateEmptySprite(SpritePtr *newSpriteP, void *spriteStorageP)
         tempSpriteP->tintGreen = 0;
         tempSpriteP->tintBlue = 0;
 
-        tempSpriteP->rleDataH = 0;
-        tempSpriteP->collisionsDisabled = 0;
-        tempSpriteP->ownsRLEData = 0;
-        tempSpriteP->isEmptySprite = 1;
+        tempSpriteP->rleDataH = NULL;
+        tempSpriteP->collisionsDisabled = false;
+        tempSpriteP->ownsRLEData = false;
+        tempSpriteP->isEmptySprite = true;
 
         *newSpriteP = tempSpriteP;
     } else {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         err = MemError();
 #else
         err = memFullErr;

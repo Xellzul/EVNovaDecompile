@@ -1,4 +1,7 @@
-/* os_types.h -- libogg 1.0rc3 include/ogg/os_types.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in ogg.h. BurgerLib's copy: the allocator routed to its memory manager, a C library header first so that MSL's prefix defines __int32/__int64 for a TU whose first include is codec.h; altered: comments and the #if branches this build does not take removed. Notes: Research/notes/burgervorbis.md */
+/* libogg 1.0rc3 include/ogg/os_types.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence
+   in ogg.h. BurgerLib's copy: the allocator routed to its memory manager, a C library header first
+   so that MSL's prefix defines __int32/__int64 for a file whose first include is codec.h; altered:
+   comments and other builds' #if branches removed */
 #ifndef _OS_TYPES_H
 #define _OS_TYPES_H
 

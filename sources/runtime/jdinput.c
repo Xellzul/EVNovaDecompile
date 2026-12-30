@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdinput.c -- IJG libjpeg 6b jdinput.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdinput.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -17,8 +18,6 @@ typedef my_input_controller * my_inputctl_ptr;
 
 METHODDEF(int) consume_markers JPP((j_decompress_ptr cinfo));
 
-/* initial_setup. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054ec68
 LOCAL(void)
 initial_setup (j_decompress_ptr cinfo)
@@ -86,8 +85,6 @@ initial_setup (j_decompress_ptr cinfo)
     cinfo->inputctl->has_multiple_scans = FALSE;
 }
 
-/* per_scan_setup. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054eae6
 LOCAL(void)
 per_scan_setup (j_decompress_ptr cinfo)
@@ -157,8 +154,6 @@ per_scan_setup (j_decompress_ptr cinfo)
   }
 }
 
-/* latch_quant_tables. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054ea54
 LOCAL(void)
 latch_quant_tables (j_decompress_ptr cinfo)
@@ -186,8 +181,6 @@ latch_quant_tables (j_decompress_ptr cinfo)
   }
 }
 
-/* start_input_pass. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054ea18
 METHODDEF(void)
 start_input_pass (j_decompress_ptr cinfo)
@@ -199,8 +192,6 @@ start_input_pass (j_decompress_ptr cinfo)
   cinfo->inputctl->consume_input = cinfo->coef->consume_data;
 }
 
-/* finish_input_pass. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054ea07
 METHODDEF(void)
 finish_input_pass (j_decompress_ptr cinfo)
@@ -208,8 +199,6 @@ finish_input_pass (j_decompress_ptr cinfo)
   cinfo->inputctl->consume_input = consume_markers;
 }
 
-/* consume_markers. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054e92c
 METHODDEF(int)
 consume_markers (j_decompress_ptr cinfo)
@@ -252,8 +241,6 @@ consume_markers (j_decompress_ptr cinfo)
   return val;
 }
 
-/* reset_input_controller. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054e8f0
 METHODDEF(void)
 reset_input_controller (j_decompress_ptr cinfo)
@@ -271,8 +258,6 @@ reset_input_controller (j_decompress_ptr cinfo)
   cinfo->coef_bits = NULL;
 }
 
-/* jinit_input_controller. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054e8ab
 GLOBAL(void)
 jinit_input_controller (j_decompress_ptr cinfo)

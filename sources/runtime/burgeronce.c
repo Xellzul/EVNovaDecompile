@@ -1,13 +1,17 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgeronce.c -- BurgerLib W9Win95Code: the single-instance guard, the active flag and the DirectSound volume table. Notes: Research/notes/burgeronce.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib W9Win95Code: the single-instance guard, the active flag and the DirectSound volume table */
 
 #include <stdlib.h>
 #include "burgertypes.h"
 #include "burger.h"
 #include "win32.h"
 
-void *Burger::Win32::m_pInstance;                /* 0x008676a8 */
+#if NOVA_VER <= 10006
+void *Win95Instance;
+#else
+HINSTANCE Burger::Win32::m_pInstance;            /* 0x008676a8 */
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,14 +49,46 @@ short Win95DirectSoundVolumes[256] = {
     -34, -28, -22, -17, -11, 0
 };
 
-static void *InstanceLock;                       /* 0x008676ac, mapping */
-static int32_t Once;                                /* 0x008676b0, registered */
+static HANDLE InstanceLock;                      /* 0x008676ac, mapping */
+static int32_t Once;                             /* 0x008676b0, registered */
 
-#define kMappingProtect     2                    /* PAGE_READONLY   */
-#define kMappingSize        0x20
-#define kAlreadyExists      0xb7                 /* ERROR_ALREADY_EXISTS */
+#define kMappingSize   0x20
 
-/* UnlockMe. STATE: MATCH 100%, exe 8 / obj 8 instrs, byte-identical yes. OPEN: none */
+#if NOVA_VER <= 10006
+
+/* the game's full screen window; 1 on failure */
+Word InitWin95Window(const char *Title, void *Instance, WNDPROC Proc)
+{
+    WNDCLASSA wc;
+
+    Win95Instance = Instance;
+    wc.style = CS_DBLCLKS;
+    wc.lpfnWndProc = Proc;
+    wc.cbClsExtra = 0;
+    wc.cbWndExtra = 0;
+    wc.hInstance = (HINSTANCE)Instance;
+    wc.hIcon = 0;
+    wc.hCursor = 0;
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    wc.lpszMenuName = 0;
+    wc.lpszClassName = "WinGameClass";
+    if (!RegisterClassA(&wc)) {
+        NonFatal("Can't register my game class");
+        return 1;
+    }
+    Win95MainWindow = CreateWindowExA(WS_EX_APPWINDOW, "WinGameClass", Title,
+                                      WS_POPUP | WS_VISIBLE, 0, 0, GetSystemMetrics(SM_CXSCREEN),
+                                      GetSystemMetrics(SM_CYSCREEN), 0, 0, (HINSTANCE)Instance, 0);
+    if (!Win95MainWindow) {
+        NonFatal("Can't allocate my window");
+        return 1;
+    }
+    UpdateWindow((HWND)Win95MainWindow);
+    SetFocus((HWND)Win95MainWindow);
+    return 0;
+}
+#endif
+
 // FUNCTION: EVNOVA 0x004f9bd0
 void UnlockMe(void)
 {
@@ -62,13 +98,12 @@ void UnlockMe(void)
     }
 }
 
-/* Win95Allow1Instance. STATE: MATCH 100%, exe 27 / obj 27 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f9c00
-int32_t Win95Allow1Instance(const char *name)
+Word Win95Allow1Instance(const char *LockName)
 {
-    InstanceLock = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, kMappingProtect, 0,
-                                      kMappingSize, name);
-    if (InstanceLock != 0 && GetLastError() != kAlreadyExists) {
+    InstanceLock = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, PAGE_READONLY, 0,
+                                      kMappingSize, LockName);
+    if (InstanceLock != 0 && GetLastError() != ERROR_ALREADY_EXISTS) {
         if (Once == 0) {
             atexit(UnlockMe);
             Once = 1;

@@ -1,6 +1,7 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; dropping -inline auto or -align 4 loses MATCHes here; inlined: ilog2); Research/notes/burgervorbis.md
-/* mapping0.c -- libvorbis 1.0rc3 lib/mapping0.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (oggpack_read1 for 1-bit reads, FastMemSet); altered: comments removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/mapping0.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (oggpack_read1 for 1-bit reads, FastMemSet); altered: comments removed */
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -36,8 +37,6 @@ typedef struct vorbis_look_mapping{
 
 } vorbis_look_mapping0;
 
-/* mapping0_copy_info. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00559d90
 static vorbis_info_mapping *mapping0_copy_info(vorbis_info_mapping *vm){
   vorbis_info_mapping0 *info=(vorbis_info_mapping0 *)vm;
@@ -46,8 +45,6 @@ static vorbis_info_mapping *mapping0_copy_info(vorbis_info_mapping *vm){
   return(ret);
 }
 
-/* mapping0_free_info. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00559de0
 static void mapping0_free_info(vorbis_info_mapping *i){
   vorbis_info_mapping0 *info=(vorbis_info_mapping0 *)i;
@@ -57,8 +54,7 @@ static void mapping0_free_info(vorbis_info_mapping *i){
   }
 }
 
-/* mapping0_free_look. STATE: MATCH, byte-identical (319 B); BurgerLib uses the
-   parameter itself, no cast copy. OPEN: none. */
+/* BurgerLib uses the parameter itself, no cast copy */
 // FUNCTION: EVNOVA 0x00559e20
 static void mapping0_free_look(vorbis_look_mapping *l){
   int i;
@@ -89,8 +85,6 @@ static void mapping0_free_look(vorbis_look_mapping *l){
   }
 }
 
-/* mapping0_look. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00559f60
 static vorbis_look_mapping *mapping0_look(vorbis_dsp_state *vd,vorbis_info_mode *vm,
 			  vorbis_info_mapping *m){
@@ -165,8 +159,6 @@ static int ilog2(unsigned int v){
   return(ret);
 }
 
-/* mapping0_pack. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0055a2d0
 static void mapping0_pack(vorbis_info *vi,vorbis_info_mapping *vm,
 			  oggpack_buffer *opb){
@@ -203,8 +195,6 @@ static void mapping0_pack(vorbis_info *vi,vorbis_info_mapping *vm,
   }
 }
 
-/* mapping0_unpack. STATE: BurgerLib's libvorbis 1.0rc3, MATCH.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0055a550
 static vorbis_info_mapping *mapping0_unpack(vorbis_info *vi,oggpack_buffer *opb){
   int i;
@@ -265,8 +255,6 @@ static vorbis_info_mapping *mapping0_unpack(vorbis_info *vi,oggpack_buffer *opb)
 #include "scales.h"
 
 static int32_t seq=0;
-/* mapping0_forward. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0055a860
 static int mapping0_forward(vorbis_block *vb,vorbis_look_mapping *l){
   vorbis_dsp_state      *vd=vb->vd;
@@ -474,8 +462,6 @@ static int mapping0_forward(vorbis_block *vb,vorbis_look_mapping *l){
   return(0);
 }
 
-/* mapping0_inverse. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0055b700
 static int mapping0_inverse(vorbis_block *vb,vorbis_look_mapping *l){
   vorbis_dsp_state     *vd=vb->vd;

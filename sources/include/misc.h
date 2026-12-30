@@ -1,4 +1,5 @@
-/* misc.h -- libvorbis 1.0rc3 lib/misc.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. altered: comments and the DEBUG_LEAKS branch (not built) removed. Notes: Research/notes/burgervorbis.md */
+/* libvorbis 1.0rc3 lib/misc.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   altered: comments and the DEBUG_LEAKS branch (not built) removed */
 #ifndef _V_RANDOM_H_
 #define _V_RANDOM_H_
 #include "codec.h"

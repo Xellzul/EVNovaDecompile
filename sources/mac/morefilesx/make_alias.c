@@ -1,10 +1,10 @@
-/* make_alias.c -- FSSpec/POSIX path conversion and the relative alias file writer, the mac 1.1.1 make_alias.o (mac only). The first two are Apple's Kerberos FSpUtils.c (MIT licence). Notes: Research/notes/morefilesx.md */
-#if V111
+/* FSSpec/POSIX path conversion and the relative alias file writer, the mac 1.1.1 make_alias.o (mac only).
+   The first two are Apple's Kerberos FSpUtils.c (MIT licence) */
+#if NOVA_VER > 10010
 #include "int32.h"
 
 #define dprintf(...)
 
-/* FSSpecToPOSIXPath (mac _FSSpecToPOSIXPath, Kerberos FSpUtils.c). STATE: see the mac gate. */
 // MAC: _FSSpecToPOSIXPath i386 0x000cce45 ppc 0x000d8b88
 OSStatus FSSpecToPOSIXPath(const FSSpec *inSpec, char *ioPath, uint32_t inPathLength)
 {
@@ -84,7 +84,6 @@ OSStatus FSSpecToPOSIXPath(const FSSpec *inSpec, char *ioPath, uint32_t inPathLe
     return err;
 }
 
-/* POSIXPathToFSSpec (mac _POSIXPathToFSSpec, Kerberos FSpUtils.c). STATE: see the mac gate. */
 // MAC: _POSIXPathToFSSpec i386 0x000cd03c ppc 0x000d8da0
 OSStatus POSIXPathToFSSpec(const char *inPath, FSSpec *outSpec)
 {
@@ -169,7 +168,6 @@ OSStatus POSIXPathToFSSpec(const char *inPath, FSSpec *outSpec)
     return err;
 }
 
-/* MakeRelativeAliasFile (mac _MakeRelativeAliasFile, mac-only). STATE: see the mac gate. */
 // MAC: _MakeRelativeAliasFile i386 0x000cd296 ppc 0x000d8fe4
 OSErr MakeRelativeAliasFile(const FSSpec *fileSpec, const FSSpec *aliasSpec)
 {
@@ -182,8 +180,8 @@ OSErr MakeRelativeAliasFile(const FSSpec *fileSpec, const FSSpec *aliasSpec)
     if (err != noErr)
         goto bail;
     if (fndrInfo.fdType == 'APPL')
-        fndrInfo.fdType = 'adrp';
-    fndrInfo.fdFlags = 0x8000;
+        fndrInfo.fdType = kApplicationAliasType;
+    fndrInfo.fdFlags = kIsAlias;
     FSpCreateResFile(aliasSpec, 'TEMP', 'TEMP', smSystemScript);
     err = ResError();
     if (err != noErr)

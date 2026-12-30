@@ -1,4 +1,4 @@
-/* ld64shim.h -- force-included host plumbing for the Linux build of ld64-97.17 (tools/mac/build_ld64.sh).
+/* included before every file of ld64-97.17, to build it on Linux.
    Nothing here decides linker output: BSD string helpers, Mach timing stubs. */
 #ifndef LD64SHIM_H
 #define LD64SHIM_H

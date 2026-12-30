@@ -1,8 +1,6 @@
-/* swgameutilsdepth.c -- SWGameUtils.o: the screen-depth queries (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 
-/* GetDepthFromGlobalRect (mac _GetDepthFromGlobalRect, mac-only). STATE: see the mac gate. */
 // MAC: _GetDepthFromGlobalRect i386 0x000c95db ppc 0x000d55e0
 short GetDepthFromGlobalRect( Rect* globalRect )
 {
@@ -24,7 +22,6 @@ short GetDepthFromGlobalRect( Rect* globalRect )
 	return depth;
 }
 
-/* GetDepthFromWindow (mac _GetDepthFromWindow, mac-only). STATE: see the mac gate. */
 // MAC: _GetDepthFromWindow i386 0x000c963d ppc 0x000d5668
 short GetDepthFromWindow( WindowPtr theWindow )
 {

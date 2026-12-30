@@ -1,5 +1,4 @@
-/* privcrt.h -- the character-class bits of the private C runtime that crt4.c, jpegcrt.c, pngcrt.c and
-   zlibcrt.c each carry a copy of. */
+/* the character-class bits of the private C runtime the libraries each carry a copy of */
 #ifndef PRIVCRT_H
 #define PRIVCRT_H
 
@@ -10,4 +9,4 @@
 #define CT_LXDIG  16    /* a-f */
 #define CT_LOWER  32    /* g-z */
 
-#endif /* PRIVCRT_H */
+#endif

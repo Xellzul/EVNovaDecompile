@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; no veto here, so the library's one line); Research/notes/burgervorbis.md
-/* mdct.c -- libvorbis 1.0rc3 lib/mdct.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (mdct_forward's work buffer from the heap, unconditional frees, FastMemSet); altered: comments removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/mdct.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (mdct_forward's work buffer from the heap, unconditional frees, FastMemSet); altered:
+   comments removed */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,8 +12,6 @@
 #include "mdct.h"
 #include "os.h"
 
-/* mdct_init. STATE: BurgerLib's libvorbis 1.0rc3 (.5f), MATCH, byte-identical (955 B).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00545b80
 void mdct_init(mdct_lookup *lookup,int n){
   int   *bitrev=(int *)_ogg_malloc(sizeof(*bitrev)*(n/4));
@@ -26,13 +26,13 @@ void mdct_init(mdct_lookup *lookup,int n){
 
   for(i=0;i<n/4;i++){
     T[i*2]=FLOAT_CONV(cos((M_PI/n)*(4*i)));
-    T[i*2+1]=FLOAT_CONV(-sin((M_PI/n)*(4*i)));
+    T[i*2+1]=FLOAT_CONV(-(float)sin((M_PI/n)*(4*i)));
     T[n2+i*2]=FLOAT_CONV(cos((M_PI/(2*n))*(2*i+1)));
     T[n2+i*2+1]=FLOAT_CONV(sin((M_PI/(2*n))*(2*i+1)));
   }
   for(i=0;i<n/8;i++){
-    T[n+i*2]=FLOAT_CONV(cos((M_PI/n)*(4*i+2))*.5f);
-    T[n+i*2+1]=FLOAT_CONV(-sin((M_PI/n)*(4*i+2))*.5f);
+    T[n+i*2]=FLOAT_CONV((float)cos((M_PI/n)*(4*i+2))*.5f);
+    T[n+i*2+1]=FLOAT_CONV(-(float)sin((M_PI/n)*(4*i+2))*.5f);
   }
 
   {
@@ -49,8 +49,6 @@ void mdct_init(mdct_lookup *lookup,int n){
   lookup->scale=FLOAT_CONV(4.f/n);
 }
 
-/* mdct_butterfly_8. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005468e0
 STIN void mdct_butterfly_8(DATA_TYPE *x){
   REG_TYPE r0   = x[6] + x[2];
@@ -113,8 +111,7 @@ STIN void mdct_butterfly_16(DATA_TYPE *x){
 	   mdct_butterfly_8(x+8);
 }
 
-/* mdct_butterfly_32 (mdct_butterfly_16 inlined). STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
+/* mdct_butterfly_16 inlined */
 // FUNCTION: EVNOVA 0x005464d0
 STIN void mdct_butterfly_32(DATA_TYPE *x){
   REG_TYPE r0     = x[30] - x[14];
@@ -178,8 +175,6 @@ STIN void mdct_butterfly_32(DATA_TYPE *x){
 	   mdct_butterfly_16(x+16);
 }
 
-/* mdct_butterfly_first. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00546ae0
 STIN void mdct_butterfly_first(DATA_TYPE *T,
 					DATA_TYPE *x,
@@ -226,8 +221,6 @@ STIN void mdct_butterfly_first(DATA_TYPE *T,
   }while(x2>=x);
 }
 
-/* mdct_butterfly_generic. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00546980
 STIN void mdct_butterfly_generic(DATA_TYPE *T,
 					  DATA_TYPE *x,
@@ -302,8 +295,6 @@ STIN void mdct_butterflies(mdct_lookup *init,
     mdct_butterfly_32(x+j);
 }
 
-/* mdct_clear. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00545f40
 void mdct_clear(mdct_lookup *l){
   if(l){
@@ -363,8 +354,6 @@ STIN void mdct_bitreverse(mdct_lookup *init,
   }while(w0<w1);
 }
 
-/* mdct_backward. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00545f90
 void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
   int n=init->n;
@@ -458,9 +447,7 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
   }
 }
 
-/* mdct_forward. STATE: BurgerLib's libvorbis 1.0rc3, MATCH, byte-identical (2253 B). rc3's alloca
-   became _ogg_malloc and _ogg_free.
-   OPEN: none. */
+/* rc3's alloca became _ogg_malloc and _ogg_free */
 // FUNCTION: EVNOVA 0x00546c30
 void mdct_forward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
   int n=init->n;

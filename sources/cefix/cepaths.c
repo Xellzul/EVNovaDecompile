@@ -1,12 +1,12 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* cepaths.c -- EV Nova CE: data, plug-in, movie and music paths relative to the current
-   directory, and unencrypted pilot files (CEFIX only). Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* data, plug-in, movie and music paths relative to the current directory, and unencrypted pilot files */
 #ifdef CEFIX
 
 #include <stddef.h>
 #include "macport.h"
 #include "gameconst.h"
 #include "burger.h"
+#include "gameutil.h"
 #include "player.h"
 #include "cefix.h"
 
@@ -17,8 +17,8 @@
 static unsigned char ceNovaFilesFallback;   /* Nova Files was found beside the exe */
 static unsigned char cePlugInsFallback;     /* the plug-ins folder is "Plug-Ins" */
 
-/* CE saves pilots plain. The first word of a plain record is a stellar index, which is
-   below kMaxStellars; anything else is still encrypted. */
+/* F02: pilot files are plain; those of 1.0.10 are encrypted. The first word of a plain record is a
+   stellar's index, below kMaxStellars; a greater one shows an encrypted record. */
 int32_t CE_DecryptIfNecessary(void *buf, uint32_t len, uint32_t key)
 {
     if (*(unsigned short *)buf >= kMaxStellars)
@@ -26,16 +26,15 @@ int32_t CE_DecryptIfNecessary(void *buf, uint32_t len, uint32_t key)
     return 0;
 }
 
-/* No Nova Files in the current directory: the one beside the exe, instead of creating
-   an empty folder here. */
+/* F07: the current folder has no Nova Files: opens the one beside the exe */
 short CE_OpenNovaFilesFallback(const char *path, const char *ext, evn_FILE *log)
 {
     ceNovaFilesFallback = 1;
     return OpenEVPlugins(kExeFolder kNovaFilesFolder, ext, log);
 }
 
-/* No Nova Plug-Ins in the current directory: try the Mac name before the game creates
-   an empty folder. */
+/* F07: opens Nova Plug-Ins in the current folder or, failing that, Plug-Ins, the Mac's name. The
+   game creates an empty folder after both have failed. */
 short CE_OpenPlugInsFallback(const char *path, const char *ext, evn_FILE *log)
 {
     short err;
@@ -48,8 +47,19 @@ short CE_OpenPlugInsFallback(const char *path, const char *ext, evn_FILE *log)
     return err;
 }
 
-/* The movie and music code asks for "9:Nova Files:<name>"; look where OpenDataFiles
-   found Nova Files. */
+/* F07: decides whether the start screen says that it opens the plug-ins */
+short CE_CountPlugIns(const char *path, const char *ext, evn_FILE *log)
+{
+    short count;
+
+    count = CountEVPlugins(path, ext, log);
+    if (count == 0)
+        count = CountEVPlugins(path + sizeof(kNovaPrefix) - 1, ext, log);
+    return count;
+}
+
+/* F07: movies and music are asked for as "9:Nova Files:<name>"; they are where OpenDataFiles
+   found Nova Files */
 void CE_ExpandFilesPath(char *dst, const char *path)
 {
     if (!ceNovaFilesFallback)
@@ -57,7 +67,7 @@ void CE_ExpandFilesPath(char *dst, const char *path)
     ExpandAPathToBufferNative(dst, path);
 }
 
-/* ... and "9:Nova Plug-ins:<name>", where OpenDataFiles found the plug-ins. */
+/* F07: ... and as "9:Nova Plug-ins:<name>", where OpenDataFiles found the plug-ins */
 void CE_ExpandPlugInsPath(char *dst, const char *path)
 {
     if (cePlugInsFallback)
@@ -67,4 +77,4 @@ void CE_ExpandPlugInsPath(char *dst, const char *path)
     ExpandAPathToBufferNative(dst, path);
 }
 
-#endif /* CEFIX */
+#endif

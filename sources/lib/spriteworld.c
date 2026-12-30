@@ -1,5 +1,12 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* spriteworld.c -- SpriteWorld's SpriteWorld.c, tu-map object O17: the sprite world, its update and animation. Notes: Research/notes/spriteworld.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* SpriteWorld's SpriteWorld.c: draws all layers offscreen, then what has changed to the screen */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SW_LINEWIN(n) \
+    ((n) < 500 ? (n) - 129 : (n) < 650 ? (n) - 233 : (n) < 750 ? (n) - 266 : \
+    (n) < 800 ? (n) - 298 : (n) < 1000 ? (n) - 303 : (n) < 1400 ? (n) - 672 : \
+    (n) < 1500 ? (n) - 723 : (n) < 1900 ? (n) - 745 : (n) < 2000 ? (n) - 923 : \
+    (n) < 2800 ? (n) - 1109 : (n) - 1197)
+#endif
 #include <stddef.h>
 
 #include "macport.h"
@@ -10,34 +17,57 @@
 #include "render.h"
 #include "game.h"
 
+#ifndef SW_FILE
+#define SW_FILE "SpriteWorld.c"
+#endif
+
 EXTERN_C_BEGIN
 
-/* SWCreateSpriteWorldFromWindow (mac _SWCreateSpriteWorldFromWindow). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477910
 // MAC: _SWCreateSpriteWorldFromWindow i386 0x000b6e56 ppc 0x000c2954
-#ifdef MACBUILD
-short SWCreateSpriteWorldFromWindow(SpriteWorldPtr *spriteWorldP, CWindowPtr srcWindowP,
+SW_FUNC OSErr SWCreateSpriteWorldFromWindow(SpriteWorldPtr *spriteWorldP, CWindowPtr srcWindowP,
                                     Rect *worldRectP, Rect *offscreenRectP, short maxDepth)
 {
     OSErr err = noErr;
     FramePtr windowFrameP, backFrameP, workFrameP;
     Rect tempRect, globalRect, windRect;
     GDHandle mainGDH;
+#if TARGET_OS_MAC
     PixMapHandle basePixMap;
+#endif
     short depth;
 
     *spriteWorldP = NULL;
     windowFrameP = backFrameP = workFrameP = NULL;
 
+#if !TARGET_OS_MAC && NOVA_VER > 10006
+    SetPortWindowPort(srcWindowP);
+#else
     SetPort((GrafPtr)GetCWindowGrafPort((WindowRef)srcWindowP));
+#endif
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    if (worldRectP == NULL) {
+        CopyRect(&windRect, GetCWindowPortRect(srcWindowP));
+    } else {
+        windRect = *worldRectP;
+    }
+#else
     windRect = (worldRectP == NULL) ? *GetCWindowPortRect((WindowRef)srcWindowP) : *worldRectP;
+#endif
 
+#if TARGET_OS_MAC
     globalRect = windRect;
     LocalToGlobal((Point *)&globalRect.top);
     LocalToGlobal((Point *)&globalRect.bottom);
+#endif
 
+#if TARGET_OS_MAC || NOVA_VER > 10006
     mainGDH = GetMainDevice();
+#else
+    mainGDH = NULL;
+#endif
+#if TARGET_OS_MAC
     if (useLegacyRenderingPipeline) {
         basePixMap = (**mainGDH).gdPMap;
         if (maxDepth == 0 || (**basePixMap).pixelSize <= maxDepth) {
@@ -49,8 +79,11 @@ short SWCreateSpriteWorldFromWindow(SpriteWorldPtr *spriteWorldP, CWindowPtr src
         depth = 16;
         basePixMap = GetPortPixMap(GetCWindowGrafPort((WindowRef)srcWindowP));
     }
+#else
+    depth = 16;
+#endif
 
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
     if (srcWindowP->portVersion < (short)0xC000)
         err = kNotCWindowErr;
 #endif
@@ -96,71 +129,10 @@ short SWCreateSpriteWorldFromWindow(SpriteWorldPtr *spriteWorldP, CWindowPtr src
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWCreateSpriteWorldFromWindow(SpriteWorldPtr *spriteWorldP, CWindowPtr srcWindowP,
-                                    Rect *worldRectP, Rect *offscreenRectP, short maxDepth)
-{
-    short err = noErr;
-    SWFrameRec *windowFrameP, *backFrameP, *workFrameP;
-    Rect tempRect, windRect;
-    void *mainGDH;
-    Rect *srcRectP;
 
-    *spriteWorldP = 0;
-    windowFrameP = backFrameP = workFrameP = 0;
-
-    SetPortWindowPort(srcWindowP);
-
-    if (worldRectP == 0)
-        srcRectP = GetCWindowPortRect(srcWindowP);
-    else
-        srcRectP = worldRectP;
-
-    windRect = *srcRectP;
-
-    mainGDH = (void *)GetMainDevice();
-
-    if (offscreenRectP == 0) {
-        tempRect = windRect;
-    } else {
-        tempRect = *offscreenRectP;
-    }
-
-    OffsetRect(&tempRect, -tempRect.left, -tempRect.top);
-
-    err = SWCreateWindowFrame(srcWindowP, &windowFrameP, &windRect, tempRect.bottom);
-
-    if ((int)err == noErr)
-        err = SWCreateFrame(mainGDH, &backFrameP, &tempRect, 16, kCreateGWorld);
-
-    if ((int)err == noErr)
-        err = SWCreateFrame(mainGDH, &workFrameP, &tempRect, 16, kCreateGWorld);
-
-    if ((int)err == noErr)
-        err = SWCreateSpriteWorld(mainGDH, spriteWorldP, windowFrameP,
-                                  backFrameP, workFrameP, maxDepth);
-
-    if ((int)err != noErr) {
-        if (windowFrameP != 0)
-            SWDisposeWindowFrame(&windowFrameP);
-
-        if (backFrameP != 0)
-            SWDisposeFrame(&backFrameP);
-
-        if (workFrameP != 0)
-            SWDisposeFrame(&workFrameP);
-    }
-
-    SWSetStickyIfError(err);
-
-    return err;
-}
-#endif
-
-#ifdef MACBUILD
-/* SWDisposeSpriteWorld (mac _SWDisposeSpriteWorld, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWDisposeSpriteWorld i386 0x000b94d1 ppc 0x000c541c
-void SWDisposeSpriteWorld(SpriteWorldPtr *spriteWorldPP)
+SW_FUNC void SWDisposeSpriteWorld(SpriteWorldPtr *spriteWorldPP)
 {
     SpriteWorldPtr spriteWorldP = *spriteWorldPP;
     SpriteLayerPtr curLayerP;
@@ -197,11 +169,10 @@ void SWDisposeSpriteWorld(SpriteWorldPtr *spriteWorldPP)
 }
 #endif
 
-/* SWExitSpriteWorld (mac _SWExitSpriteWorld). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477af0
 // MAC: _SWExitSpriteWorld i386 0x000b70b2 ppc 0x000c2b8c
-#ifdef MACBUILD
-void SWExitSpriteWorld(void)
+#if TARGET_OS_MAC
+SW_FUNC void SWExitSpriteWorld(void)
 {
     if (gSWCollisionSectRgn != NULL)
         DisposeRgn(gSWCollisionSectRgn);
@@ -212,20 +183,18 @@ void SWExitSpriteWorld(void)
     gSWCollisionSpareRgn = NULL;
 }
 #else
-void SWExitSpriteWorld(void)
+SW_FUNC void SWExitSpriteWorld(void)
 {
 }
 #endif
 
-/* SWAddSpriteLayer. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477b00
 // MAC: _SWAddSpriteLayer i386 0x000b71b0 ppc 0x000c2cf4
-void SWAddSpriteLayer(SpriteWorldRec *spriteWorldP, SpriteLayerRec *newSpriteLayerP)
+SW_FUNC void SWAddSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr newSpriteLayerP)
 {
-    SpriteLayerRec *tailSpriteLayerP = spriteWorldP->tailSpriteLayerP;
+    SpriteLayerPtr tailSpriteLayerP = spriteWorldP->tailSpriteLayerP;
 
-    if (spriteWorldP == NULL)
-        SW_ASSERT_FAIL("SpriteWorld.c", 459, 444);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(459, 444));
     if (tailSpriteLayerP != NULL)
         tailSpriteLayerP->nextSpriteLayerP = newSpriteLayerP;
     else
@@ -235,13 +204,11 @@ void SWAddSpriteLayer(SpriteWorldRec *spriteWorldP, SpriteLayerRec *newSpriteLay
     spriteWorldP->tailSpriteLayerP = newSpriteLayerP;
 }
 
-/* SWRemoveSpriteLayer. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477b50
 // MAC: _SWRemoveSpriteLayer i386 0x000b7140 ppc 0x000c2c48
-void SWRemoveSpriteLayer(SpriteWorldRec *spriteWorldP, SpriteLayerRec *oldSpriteLayerP)
+SW_FUNC void SWRemoveSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr oldSpriteLayerP)
 {
-    if (spriteWorldP == NULL)
-        SW_ASSERT_FAIL("SpriteWorld.c", 482, 467);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(482, 467));
     if (oldSpriteLayerP->nextSpriteLayerP != NULL)
         oldSpriteLayerP->nextSpriteLayerP->prevSpriteLayerP = oldSpriteLayerP->prevSpriteLayerP;
     else
@@ -252,10 +219,9 @@ void SWRemoveSpriteLayer(SpriteWorldRec *spriteWorldP, SpriteLayerRec *oldSprite
         spriteWorldP->headSpriteLayerP = oldSpriteLayerP->nextSpriteLayerP;
 }
 
-#ifdef MACBUILD
-/* SWSwapSpriteLayer (mac _SWSwapSpriteLayer, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSwapSpriteLayer i386 0x000b71e0 ppc 0x000c2d34
-void SWSwapSpriteLayer(
+SW_FUNC void SWSwapSpriteLayer(
     SpriteWorldPtr spriteWorldP,
     SpriteLayerPtr srcSpriteLayerP,
     SpriteLayerPtr dstSpriteLayerP)
@@ -325,9 +291,8 @@ void SWSwapSpriteLayer(
     }
 }
 
-/* SWGetNextSpriteLayer (mac _SWGetNextSpriteLayer, mac-only). STATE: see the mac gate. */
 // MAC: _SWGetNextSpriteLayer i386 0x000b70f0 ppc 0x000c2bf0
-SpriteLayerPtr SWGetNextSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteLayerP)
+SW_FUNC SpriteLayerPtr SWGetNextSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteLayerP)
 {
     SW_ASSERT(spriteWorldP != NULL, 592);
 
@@ -337,15 +302,13 @@ SpriteLayerPtr SWGetNextSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr 
 }
 #endif
 
-/* SWLockSpriteWorld. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477ba0
 // MAC: _SWLockSpriteWorld i386 0x000b734d ppc 0x000c2ef4
-void SWLockSpriteWorld(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWLockSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
     SpriteLayerPtr curSpriteLayerP;
 
-    if (spriteWorldP == NULL)
-        SW_ASSERT_FAIL("SpriteWorld.c", 624, 609);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(624, 609));
 
     SWLockWindowFrame(spriteWorldP->windowFrameP);
     SWLockFrame(spriteWorldP->workFrameP);
@@ -353,7 +316,7 @@ void SWLockSpriteWorld(SpriteWorldPtr spriteWorldP)
     if (spriteWorldP->extraBackFrameP != NULL)
         SWLockFrame(spriteWorldP->extraBackFrameP);
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     SWLockTiles(spriteWorldP);
 
 #endif
@@ -366,10 +329,9 @@ void SWLockSpriteWorld(SpriteWorldPtr spriteWorldP)
     }
 }
 
-#ifdef MACBUILD
-/* SWUnlockSpriteWorld (mac _SWUnlockSpriteWorld, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWUnlockSpriteWorld i386 0x000b73ca ppc 0x000c2f84
-void SWUnlockSpriteWorld(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWUnlockSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
     SpriteLayerPtr curSpriteLayerP;
 
@@ -393,51 +355,46 @@ void SWUnlockSpriteWorld(SpriteWorldPtr spriteWorldP)
 }
 #endif
 
-/* SWSetPortToBackground. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477c10
 // MAC: _SWSetPortToBackground i386 0x000b744a ppc 0x000c3014
-void SWSetPortToBackground(SpriteWorldPtr spriteWorld)
+SW_FUNC void SWSetPortToBackground(SpriteWorldPtr spriteWorldP)
 {
-    if (spriteWorld == NULL)
-        SW_ASSERT_FAIL("SpriteWorld.c", 687, 668);
-    SWSetPortToFrame(spriteWorld->backFrameP);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(687, 668));
+    SWSetPortToFrame(spriteWorldP->backFrameP);
 }
 
-/* SWSetPortToWorkArea. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477c40
 // MAC: _SWSetPortToWorkArea i386 0x000b7494 ppc 0x000c3058
-void SWSetPortToWorkArea(SpriteWorldPtr spriteWorld)
+SW_FUNC void SWSetPortToWorkArea(SpriteWorldPtr spriteWorldP)
 {
-    if (spriteWorld == NULL) {
-        SW_ASSERT_FAIL("SpriteWorld.c", 700, 681);
-    }
-    SWSetPortToFrame(spriteWorld->workFrameP);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(700, 681));
+    SWSetPortToFrame(spriteWorldP->workFrameP);
 }
 
-/* SWSetPortToWindow (mac _SWSetPortToWindow). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477c70
 // MAC: _SWSetPortToWindow i386 0x000b74e4 ppc 0x000c3098
-void SWSetPortToWindow(SpriteWorldPtr spriteWorld)
+SW_FUNC void SWSetPortToWindow(SpriteWorldPtr spriteWorldP)
 {
-    if (spriteWorld != NULL) {
-        SWSetPortToFrame(spriteWorld->windowFrameP);
+    if (spriteWorldP == NULL)
         return;
-    }
+
+    SWSetPortToFrame(spriteWorldP->windowFrameP);
 }
 
-#ifdef MACBUILD
-/* SWSetSpriteWorldOffscreenDrawProc (mac _SWSetSpriteWorldOffscreenDrawProc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSetSpriteWorldOffscreenDrawProc i386 0x000b7502 ppc 0x000c30a8
-OSErr SWSetSpriteWorldOffscreenDrawProc(SpriteWorldPtr spriteWorldP, DrawProcPtr drawProc)
+SW_FUNC OSErr SWSetSpriteWorldOffscreenDrawProc(SpriteWorldPtr spriteWorldP, DrawProcPtr drawProc)
 {
     OSErr err = noErr;
 
     SW_ASSERT(spriteWorldP != NULL, 713);
     SW_ASSERT(drawProc != NULL, 714);
 
+#if !SW_68K
     if (drawProc == BlitPixieAllBitRectDrawProc)
         err = k68kOnlyErr;
 
+#endif
     if (spriteWorldP->pixelDepth < 8) {
         if (drawProc == BlitPixieRectDrawProc)
             err = kWrongDepthErr;
@@ -451,21 +408,22 @@ OSErr SWSetSpriteWorldOffscreenDrawProc(SpriteWorldPtr spriteWorldP, DrawProcPtr
 }
 #endif
 
-/* SWSetSpriteWorldScreenDrawProc. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477c90
 // MAC: _SWSetSpriteWorldScreenDrawProc i386 0x000b7599 ppc 0x000c3170
-#ifdef MACBUILD
-OSErr SWSetSpriteWorldScreenDrawProc(SpriteWorldPtr spriteWorldP, DrawProcPtr drawProc)
+SW_FUNC OSErr SWSetSpriteWorldScreenDrawProc(SpriteWorldPtr spriteWorldP, DrawProcPtr drawProc)
 {
     OSErr err = noErr;
 
-    SW_ASSERT(spriteWorldP != NULL, 745);
-    SW_ASSERT(drawProc != NULL, 746);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(764, 745));
+    SW_ASSERT(drawProc != NULL, SW_LINES(765, 746));
 
+#if TARGET_OS_MAC
+#if !SW_68K
     if (drawProc == BlitPixieAllBitRectDrawProc)
         err = k68kOnlyErr;
 
-#ifdef MAC1010
+#endif
+#if NOVA_VER <= 10010
     if ((*GetPortPixMap(spriteWorldP->windowFrameP->framePort))->pixelSize < 8 ||
         (*GetPortPixMap(spriteWorldP->windowFrameP->framePort))->pixelSize !=
         spriteWorldP->pixelDepth) {
@@ -487,6 +445,7 @@ OSErr SWSetSpriteWorldScreenDrawProc(SpriteWorldPtr spriteWorldP, DrawProcPtr dr
         }
     }
 #endif
+#endif
 
     if (err == noErr)
         spriteWorldP->screenDrawProc = drawProc;
@@ -494,72 +453,50 @@ OSErr SWSetSpriteWorldScreenDrawProc(SpriteWorldPtr spriteWorldP, DrawProcPtr dr
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWSetSpriteWorldScreenDrawProc(SpriteWorldPtr spriteWorld, DrawProcPtr proc)
-{
-    if (spriteWorld == NULL) {
-        SWAssertFail("SpriteWorld.c", 0x2fc);
-    }
-    if (proc == NULL) {
-        SWAssertFail("SpriteWorld.c", 0x2fd);
-    }
-    spriteWorld->screenDrawProc = proc;
-    SWSetStickyIfError(0);
-    return 0;
-}
-#endif
 
-/* SWSetPostEraseCallBack. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477ce0
 // MAC: _SWSetPostEraseCallBack i386 0x000b76a8 ppc 0x000c32a0
-void SWSetPostEraseCallBack(SpriteWorldPtr spriteWorld, WorldProcPtr proc)
+SW_FUNC void SWSetPostEraseCallBack(SpriteWorldPtr spriteWorldP, CallBackPtr callBack)
 {
-    spriteWorld->postEraseCallBack = proc;
+    spriteWorldP->postEraseCallBack = callBack;
 }
 
-/* SWSetPostDrawCallBack. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477cf0
 // MAC: _SWSetPostDrawCallBack i386 0x000b76b6 ppc 0x000c32a8
-void SWSetPostDrawCallBack(SpriteWorldPtr spriteWorld, WorldProcPtr proc)
+SW_FUNC void SWSetPostDrawCallBack(SpriteWorldPtr spriteWorldP, CallBackPtr callBack)
 {
-    spriteWorld->postDrawCallBack = proc;
+    spriteWorldP->postDrawCallBack = callBack;
 }
 
-/* SWSetSpriteWorldMaxFPS. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477d00
 // MAC: _SWSetSpriteWorldMaxFPS i386 0x000b76c4 ppc 0x000c32b0
-void SWSetSpriteWorldMaxFPS(SpriteWorldPtr spriteWorldP, short framesPerSec)
+SW_FUNC void SWSetSpriteWorldMaxFPS(SpriteWorldPtr spriteWorldP, short framesPerSec)
 {
-    if (spriteWorldP == NULL)
-        SW_ASSERT_FAIL("SpriteWorld.c", 822, 811);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(822, 811));
 
     if (framesPerSec > 0 && framesPerSec <= 1000) {
-        spriteWorldP->frameInterval = 1000/framesPerSec;
+        spriteWorldP->fpsTimeInterval = 1000/framesPerSec;
     }
 
     else {
-        spriteWorldP->frameInterval = 0;
+        spriteWorldP->fpsTimeInterval = 0;
     }
 }
 
-/* SWSetBackgroundColor (mac _SWSetBackgroundColor). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477d60
 // MAC: _SWSetBackgroundColor i386 0x000b7737 ppc 0x000c3324
-void SWSetBackgroundColor(SpriteWorldPtr spriteWorldP, RGBColor *color)
+SW_FUNC void SWSetBackgroundColor(SpriteWorldPtr spriteWorldP, RGBColor *color)
 {
-    if (spriteWorldP == NULL)
-        SW_ASSERT_FAIL("SpriteWorld.c", 845, 834);
-    if (spriteWorldP->workFrameP == NULL)
-        SW_ASSERT_FAIL("SpriteWorld.c", 846, 835);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(845, 834));
+    SW_ASSERT(spriteWorldP->workFrameP != NULL, SW_LINES(846, 835));
 
     spriteWorldP->backgroundColor = *color;
     spriteWorldP->backgroundValue = SWGetValueFromColor(spriteWorldP->workFrameP, color);
 }
 
-#ifdef MACBUILD
-/* SWStdWorldClearDrawProc (mac _SWStdWorldClearDrawProc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWStdWorldClearDrawProc i386 0x000b77bc ppc 0x000c33a4
-void SWStdWorldClearDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
+SW_FUNC void SWStdWorldClearDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
 {
     Rect dstCopyBitsRect = *dstRect;
 
@@ -592,10 +529,9 @@ void SWStdWorldClearDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRe
 }
 #endif
 
-/* SWStdWorldDrawProc (mac _SWStdWorldDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477de0
 // MAC: _SWStdWorldDrawProc i386 0x000b788a ppc 0x000c34bc
-void SWStdWorldDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
+SW_FUNC void SWStdWorldDrawProc(FramePtr srcFrameP, FramePtr dstFrameP,
                         Rect *srcRect, Rect *dstRect)
 {
     Rect srcCopyBitsRect = *srcRect;
@@ -629,14 +565,18 @@ void SWStdWorldDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
             return;
     }
 
-    CopyBits((BitMapPtr)srcFrameP->framePix,(BitMapPtr)dstFrameP->framePix,
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    CopyBits(srcFrameP->framePixHndl, dstFrameP->framePixHndl,
              &srcCopyBitsRect, &dstCopyBitsRect, srcCopy, 0);
+#else
+    CopyBits((BitMapPtr)srcFrameP->framePix,(BitMapPtr)dstFrameP->framePix,
+             &srcCopyBitsRect, &dstCopyBitsRect, srcCopy, NULL);
+#endif
 }
 
-#ifdef MACBUILD
-/* SWInterlacedCopyBitsDrawProc (mac _SWInterlacedCopyBitsDrawProc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWInterlacedCopyBitsDrawProc i386 0x000b7997 ppc 0x000c35f0
-void SWInterlacedCopyBitsDrawProc(
+SW_FUNC void SWInterlacedCopyBitsDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect* srcRect,
@@ -678,7 +618,7 @@ void SWInterlacedCopyBitsDrawProc(
         srcRowBytes = srcMap.rowBytes & 0x3FFF;
         dstRowBytes = dstMap.rowBytes & 0x3FFF;
 
-        {
+        { /* two rows up: an accelerator that compares with its VRAM base would ignore our rowBytes */
             srcMap.baseAddr -= (srcRowBytes + srcRowBytes);
             srcMap.bounds.top -= 2;
             srcMap.bounds.bottom -= 2;
@@ -747,7 +687,7 @@ void SWInterlacedCopyBitsDrawProc(
 
         srcCopyBitsRect.bottom += sourceTopShift;
         srcCopyBitsRect.top += sourceTopShift;
-        dstCopyBitsRect.bottom += sourceTopShift;
+        dstCopyBitsRect.bottom += sourceTopShift; /* BUG: destTopShift is meant, here and below */
         dstCopyBitsRect.top += sourceTopShift;
 
         srcMap.bounds.bottom += 1;
@@ -778,9 +718,8 @@ void SWInterlacedCopyBitsDrawProc(
     }
 }
 
-/* SWCopyBackgroundToWorkArea (mac _SWCopyBackgroundToWorkArea, mac-only). STATE: see the mac gate. */
 // MAC: _SWCopyBackgroundToWorkArea i386 0x000b7e84 ppc 0x000c3a54
-void SWCopyBackgroundToWorkArea(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWCopyBackgroundToWorkArea(SpriteWorldPtr spriteWorldP)
 {
     GWorldPtr holdGWorld;
     GDHandle holdGDH;
@@ -798,15 +737,11 @@ void SWCopyBackgroundToWorkArea(SpriteWorldPtr spriteWorldP)
                                        &spriteWorldP->backFrameP->frameRect,
                                        &spriteWorldP->workFrameP->frameRect);
 
-    if (useLegacyRenderingPipeline)
-        SetGWorld(holdGWorld, holdGDH);
-    else
-        SetGWorld(holdGWorld, NULL);
+    SW_SET_GWORLD(holdGWorld, holdGDH);
 }
 
-/* SWChangeWorldRect (mac _SWChangeWorldRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWChangeWorldRect i386 0x000b8d0b ppc 0x000c4ca0
-OSErr SWChangeWorldRect(
+SW_FUNC OSErr SWChangeWorldRect(
     SpriteWorldPtr spriteWorldP,
     Rect* newWorldRectP,
     Boolean changeOffscreenAreas)
@@ -851,9 +786,8 @@ OSErr SWChangeWorldRect(
     return err;
 }
 
-/* SWRestoreWorldRect (mac _SWRestoreWorldRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWRestoreWorldRect i386 0x000b8e59 ppc 0x000c4e08
-void SWRestoreWorldRect(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWRestoreWorldRect(SpriteWorldPtr spriteWorldP)
 {
     Rect originalWindRect = spriteWorldP->originalWindRect;
 
@@ -872,80 +806,61 @@ void SWRestoreWorldRect(SpriteWorldPtr spriteWorldP)
 }
 #endif
 
-/* SWWindowMoved (mac _SWWindowMoved). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477f10
 // MAC: _SWWindowMoved i386 0x000b8d06 ppc 0x000c4c9c
-void SWWindowMoved(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWWindowMoved(SpriteWorldPtr spriteWorldP)
 {
     SWWindowFrameMoved(spriteWorldP->windowFrameP, &spriteWorldP->windRect);
 }
 
-/* SWWindowFrameMoved (mac _SWWindowFrameMoved). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477f30
 // MAC: _SWWindowFrameMoved i386 0x000b7f92 ppc 0x000c3b40
-#ifdef MAC1010
-void SWWindowFrameMoved(SWFrameRec *windowFrameP, Rect *frameRect)
+SW_FUNC void SWWindowFrameMoved(FramePtr windowFrameP, Rect *frameRect)
 {
-    GrafPtr savedPort;
-    Rect windowRect;
-    Rect deviceRect;
-
-    SW_ASSERT(windowFrameP != NULL, 1329);
-    SW_ASSERT(windowFrameP->isFrameLocked, 1330);
-
-    GetPort(&savedPort);
-    windowRect = *frameRect;
-    SetPort((GrafPtr)windowFrameP->framePort);
-    LocalToGlobal((Point *)&windowRect.top);
-    LocalToGlobal((Point *)&windowRect.bottom);
-    deviceRect = (**GetMaxDevice(&windowRect)).gdRect;
-    if (windowRect.top < deviceRect.top)
-        windowRect.top = deviceRect.top;
-    if (windowRect.bottom > deviceRect.bottom)
-        windowRect.bottom = deviceRect.bottom;
-    if (windowRect.left < deviceRect.left)
-        windowRect.left = deviceRect.left;
-    if (windowRect.right > deviceRect.right)
-        windowRect.right = deviceRect.right;
-    GlobalToLocal((Point *)&windowRect.top);
-    GlobalToLocal((Point *)&windowRect.bottom);
-    windowFrameP->frameRect = windowRect;
-    if (windowFrameP->isFrameLocked) {
-        SWUnlockWindowFrame(windowFrameP);
-        SWLockWindowFrame(windowFrameP);
-    }
-    SetPort(savedPort);
-}
-#elif defined(MACBUILD)
-void SWWindowFrameMoved(SWFrameRec *windowFrameP, Rect *frameRect)
-{
-}
-#else
-void SWWindowFrameMoved(SWFrameRec *windowFrameP, Rect *frameRect)
-{
-    CGrafPtr savePort;
-
-    if (windowFrameP == 0)
-        SWAssertFail("SpriteWorld.c", 1346);
-    if (!windowFrameP->isFrameLocked)
-        SWAssertFail("SpriteWorld.c", 1347);
-
-    GetPort(&savePort);
-    SetPort(windowFrameP->framePort);
-
-    if (windowFrameP->isFrameLocked) {
-        SWUnlockWindowFrame(windowFrameP);
-        SWLockWindowFrame(windowFrameP);
-    }
-
-    SetPort(savePort);
-}
+#if !TARGET_OS_MAC || NOVA_VER <= 10010
+    GrafPtr savePort;
+#if TARGET_OS_MAC
+    Rect globalWorldRect;
+    Rect screenRect;
+    GDHandle maxDevice;
 #endif
 
-#ifdef MACBUILD
-/* SWUpdateWindow (mac _SWUpdateWindow, mac-only). STATE: see the mac gate. */
+    SW_ASSERT(windowFrameP != NULL, SW_LINES(1346, 1329));
+    SW_ASSERT(windowFrameP->isFrameLocked, SW_LINES(1347, 1330));
+
+    GetPort(&savePort);
+#if TARGET_OS_MAC
+    globalWorldRect = *frameRect;
+#endif
+    SetPort((GrafPtr)windowFrameP->framePort);
+#if TARGET_OS_MAC
+    LocalToGlobal(&topLeft(globalWorldRect));
+    LocalToGlobal(&botRight(globalWorldRect));
+    maxDevice = GetMaxDevice(&globalWorldRect);
+    screenRect = (**maxDevice).gdRect;
+    if (globalWorldRect.top < screenRect.top)
+        globalWorldRect.top = screenRect.top;
+    if (globalWorldRect.bottom > screenRect.bottom)
+        globalWorldRect.bottom = screenRect.bottom;
+    if (globalWorldRect.left < screenRect.left)
+        globalWorldRect.left = screenRect.left;
+    if (globalWorldRect.right > screenRect.right)
+        globalWorldRect.right = screenRect.right;
+    GlobalToLocal(&topLeft(globalWorldRect));
+    GlobalToLocal(&botRight(globalWorldRect));
+    windowFrameP->frameRect = globalWorldRect;
+#endif
+    if (windowFrameP->isFrameLocked) {
+        SWUnlockWindowFrame(windowFrameP);
+        SWLockWindowFrame(windowFrameP);
+    }
+    SetPort(savePort);
+#endif
+}
+
+#if TARGET_OS_MAC
 // MAC: _SWUpdateWindow i386 0x000b8ee7 ppc 0x000c4e74
-void SWUpdateWindow(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWUpdateWindow(SpriteWorldPtr spriteWorldP)
 {
     GWorldPtr holdGWorld;
     GDHandle holdGDH;
@@ -967,32 +882,29 @@ void SWUpdateWindow(SpriteWorldPtr spriteWorldP)
                                     &spriteWorldP->visScrollRect,
                                     &spriteWorldP->windowFrameP->frameRect);
 
-    if (useLegacyRenderingPipeline)
-        SetGWorld(holdGWorld, holdGDH);
-    else
-        SetGWorld(holdGWorld, NULL);
+    SW_SET_GWORLD(holdGWorld, holdGDH);
 }
 #endif
 
-/* SWUpdateSpriteWorld (mac _SWUpdateSpriteWorld). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477fa0
 // MAC: _SWUpdateSpriteWorld i386 0x000b9062 ppc 0x000c4ff0
-#ifdef MACBUILD
-void SWUpdateSpriteWorld(SpriteWorldRec *spriteWorldP, Boolean updateWindow)
+SW_FUNC void SWUpdateSpriteWorld(SpriteWorldPtr spriteWorldP, Boolean updateWindow)
 {
     UpdateRectStructPtr curRectStructP, nextRectStructP;
     register SpriteLayerPtr curSpriteLayerP;
     register SpritePtr curSpriteP;
+#if TARGET_OS_MAC
     Rect tempRect;
+#endif
     GWorldPtr holdGWorld;
     GDHandle holdGDH;
     short curTileLayer;
     DrawProcPtr saveScreenDrawProc;
 
-    SW_ASSERT(spriteWorldP != NULL, 1421);
-    SW_ASSERT(spriteWorldP->backFrameP->isFrameLocked, 1422);
-    SW_ASSERT(spriteWorldP->workFrameP->isFrameLocked, 1423);
-    SW_ASSERT(spriteWorldP->windowFrameP->isFrameLocked, 1424);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(1440, 1421));
+    SW_ASSERT(spriteWorldP->backFrameP->isFrameLocked, SW_LINES(1441, 1422));
+    SW_ASSERT(spriteWorldP->workFrameP->isFrameLocked, SW_LINES(1442, 1423));
+    SW_ASSERT(spriteWorldP->windowFrameP->isFrameLocked, SW_LINES(1443, 1424));
 
     if (!sw_depth_ok(spriteWorldP))
         return;
@@ -1039,7 +951,7 @@ void SWUpdateSpriteWorld(SpriteWorldRec *spriteWorldP, Boolean updateWindow)
                                                  &curSpriteP->destFrameRect);
 
                     gSWCurrentSpriteBeingDrawn = NULL;
-
+#if TARGET_OS_MAC
                     if (spriteWorldP->tilingIsOn &&
                         curSpriteP->tileDepth <= spriteWorldP->lastActiveTileLayer) {
                         tempRect = curSpriteP->destFrameRect;
@@ -1055,6 +967,7 @@ void SWUpdateSpriteWorld(SpriteWorldRec *spriteWorldP, Boolean updateWindow)
 
                         SWDrawTilesAboveSprite(spriteWorldP, &tempRect, curSpriteP->tileDepth);
                     }
+#endif
                 }
 
                 curSpriteP->deltaFrameRect = curSpriteP->destFrameRect;
@@ -1080,7 +993,7 @@ void SWUpdateSpriteWorld(SpriteWorldRec *spriteWorldP, Boolean updateWindow)
     if (updateWindow) {
         SWSetPortToFrame(spriteWorldP->windowFrameP);
 
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
         (*spriteWorldP->screenDrawProc)(spriteWorldP->workFrameP,
                                         spriteWorldP->windowFrameP,
                                         &spriteWorldP->visScrollRect,
@@ -1100,7 +1013,7 @@ void SWUpdateSpriteWorld(SpriteWorldRec *spriteWorldP, Boolean updateWindow)
     while (nextRectStructP != NULL) {
         curRectStructP = nextRectStructP;
         nextRectStructP = curRectStructP->nextRectStructP;
-        DisposePtr((Ptr)curRectStructP);
+        DeallocAPointer(curRectStructP);
     }
     spriteWorldP->headUpdateRectP = NULL;
 
@@ -1110,141 +1023,30 @@ void SWUpdateSpriteWorld(SpriteWorldRec *spriteWorldP, Boolean updateWindow)
 
     gSWCurrentSpriteWorld = NULL;
 
-    if (useLegacyRenderingPipeline)
-        SetGWorld(holdGWorld, holdGDH);
-    else
-        SetGWorld(holdGWorld, NULL);
+    SW_SET_GWORLD(holdGWorld, holdGDH);
 }
-#else
-void SWUpdateSpriteWorld(SpriteWorldRec *spriteWorldP, Boolean updateWindow)
-{
-    UpdateRectStructPtr curRectStructP, nextRectStructP;
-    SpriteLayerRec *curSpriteLayerP;
-    SpritePtr curSpriteP;
-    CGrafPtr holdGWorld;
-    void *holdGDH;
-    short curTileLayer;
-    DrawProcPtr saveScreenDrawProc;
 
-    if (spriteWorldP == 0)
-        SWAssertFail("SpriteWorld.c", 1440);
-    if (!spriteWorldP->backFrameP->isFrameLocked)
-        SWAssertFail("SpriteWorld.c", 1441);
-    if (!spriteWorldP->workFrameP->isFrameLocked)
-        SWAssertFail("SpriteWorld.c", 1442);
-    if (!spriteWorldP->windowFrameP->isFrameLocked)
-        SWAssertFail("SpriteWorld.c", 1443);
-
-    if (!sw_depth_ok(spriteWorldP))
-        return;
-
-    saveScreenDrawProc = spriteWorldP->screenDrawProc;
-    SWSetSpriteWorldScreenDrawProc(spriteWorldP, BlitPixieRectDrawProc);
-
-    GetPort(&holdGWorld);
-    holdGDH = GetGWorldDevice(holdGWorld);
-
-    gSWCurrentSpriteWorld = spriteWorldP;
-    SWIsWindowInForeground(spriteWorldP);
-
-    SWSetPortToFrame(spriteWorldP->workFrameP);
-    (*spriteWorldP->offscreenDrawProc)(spriteWorldP->backFrameP,
-                                       spriteWorldP->workFrameP,
-                                       &spriteWorldP->backFrameP->frameRect,
-                                       &spriteWorldP->workFrameP->frameRect);
-
-    if (spriteWorldP->postEraseCallBack != 0)
-        (*spriteWorldP->postEraseCallBack)(spriteWorldP);
-
-    curSpriteLayerP = spriteWorldP->headSpriteLayerP;
-    curTileLayer = 0;
-
-    while (curSpriteLayerP != 0) {
-        curSpriteP = curSpriteLayerP->headSpriteP;
-
-        if (curSpriteLayerP->tileLayer > curTileLayer)
-            curTileLayer = curSpriteLayerP->tileLayer;
-
-        while (curSpriteP != 0) {
-            if (curSpriteP->curFrameP != 0) {
-                curSpriteP->tileDepth = curTileLayer;
-
-                if (curSpriteP->isVisible && curSpriteP->curFrameP->isFrameLocked) {
-                    gSWCurrentSpriteBeingDrawn = curSpriteP;
-
-                    (*curSpriteP->frameDrawProc)(curSpriteP->curFrameP,
-                                                 spriteWorldP->workFrameP,
-                                                 &curSpriteP->curFrameP->frameRect,
-                                                 &curSpriteP->destFrameRect);
-
-                    gSWCurrentSpriteBeingDrawn = 0;
-                }
-
-                curSpriteP->deltaFrameRect = curSpriteP->destFrameRect;
-
-                curSpriteP->oldFrameRect = curSpriteP->destFrameRect;
-
-                curSpriteP->needsToBeDrawn = 0;
-                curSpriteP->needsToBeErased = 0;
-                curSpriteP->onTop = 0;
-            }
-
-            curSpriteP = curSpriteP->nextSpriteP;
-        }
-
-        if (curSpriteLayerP->layerCallBack != 0)
-            (*curSpriteLayerP->layerCallBack)(spriteWorldP);
-
-        curSpriteLayerP = curSpriteLayerP->nextSpriteLayerP;
-    }
-
-    if (spriteWorldP->postDrawCallBack != 0)
-        (*spriteWorldP->postDrawCallBack)(spriteWorldP);
-
-    if (updateWindow) {
-        SWSetPortToFrame(spriteWorldP->windowFrameP);
-
-        (*spriteWorldP->screenDrawProc)(spriteWorldP->workFrameP,
-                                        spriteWorldP->windowFrameP,
-                                        &spriteWorldP->visScrollRect,
-                                        &spriteWorldP->windowFrameP->frameRect);
-    }
-
-    nextRectStructP = spriteWorldP->headUpdateRectP;
-    while (nextRectStructP != 0) {
-        curRectStructP = nextRectStructP;
-        nextRectStructP = curRectStructP->nextRectStructP;
-        DeallocAPointer(curRectStructP);
-    }
-    spriteWorldP->headUpdateRectP = 0;
-
-    spriteWorldP->numTilesChanged = 0;
-
-    SWSetSpriteWorldScreenDrawProc(spriteWorldP, saveScreenDrawProc);
-
-    gSWCurrentSpriteWorld = 0;
-
-    SetPort(holdGWorld);
-}
-#endif
-
-
-/* SWProcessSpriteWorld (mac _SWProcessSpriteWorld). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004781f0
 // MAC: _SWProcessSpriteWorld i386 0x000b8957 ppc 0x000c485c
-#ifdef MACBUILD
-void SWProcessSpriteWorld(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWProcessSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
+#if TARGET_OS_MAC
     UnsignedWide curMicroseconds;
+#elif NOVA_VER <= 10006
+    uint32_t curMicroseconds;
+#else
+    unsigned long long curMicroseconds;
+#endif
     register uint32_t millisecDifference;
     register SpriteLayerPtr curSpriteLayerP;
     register SpritePtr curSpriteP, nextSpriteP;
     register FramePtr newFrameP;
 
-    SW_ASSERT(spriteWorldP != NULL, 1602);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(1618, 1602));
 
     gSWCurrentSpriteWorld = spriteWorldP;
 
+#if TARGET_OS_MAC
     Microseconds(&curMicroseconds);
     if (curMicroseconds.hi > spriteWorldP->lastMicroseconds.hi) {
         millisecDifference =
@@ -1252,15 +1054,27 @@ void SWProcessSpriteWorld(SpriteWorldPtr spriteWorldP)
     } else {
         millisecDifference = (curMicroseconds.lo - spriteWorldP->lastMicroseconds.lo) / 1000;
     }
+#else
+#if NOVA_VER <= 10006
+    curMicroseconds = ReadTickMicroseconds();
+#else
+    curMicroseconds = TimerGetMicroseconds();
+#endif
+    millisecDifference = (curMicroseconds - spriteWorldP->lastMicroseconds) / 1000;
+#endif
 
     if (millisecDifference > 0) {
         spriteWorldP->runningTimeCount += millisecDifference;
+#if TARGET_OS_MAC
         spriteWorldP->lastMicroseconds.lo = curMicroseconds.lo;
         spriteWorldP->lastMicroseconds.hi = curMicroseconds.hi;
+#else
+        spriteWorldP->lastMicroseconds = curMicroseconds;
+#endif
     }
 
     if ((spriteWorldP->runningTimeCount - spriteWorldP->timeOfLastFrame >=
-            spriteWorldP->frameInterval)) {
+            spriteWorldP->fpsTimeInterval)) {
         spriteWorldP->frameHasOccurred = true;
         spriteWorldP->timeOfLastFrame = spriteWorldP->runningTimeCount;
     } else {
@@ -1272,10 +1086,12 @@ void SWProcessSpriteWorld(SpriteWorldPtr spriteWorldP)
         SWFindSpritesToBeRemoved(spriteWorldP);
     }
 
+#if TARGET_OS_MAC
     if (spriteWorldP->tileChangeProc != NULL) {
         (*spriteWorldP->tileChangeProc)(spriteWorldP);
     }
 
+#endif
     spriteWorldP->thereAreNonScrollingLayers = false;
 
     curSpriteLayerP = spriteWorldP->headSpriteLayerP;
@@ -1361,136 +1177,10 @@ void SWProcessSpriteWorld(SpriteWorldPtr spriteWorldP)
     SWIsWindowInForeground(spriteWorldP);
     gSWCurrentSpriteWorld = NULL;
 }
-#else
-void SWProcessSpriteWorld(SpriteWorldRec *spriteWorldP)
-{
-    unsigned long long curMicroseconds;
-    uint32_t millisecDifference;
-    SpriteLayerRec *curSpriteLayerP;
-    SpritePtr curSpriteP, nextSpriteP;
-    SWFrameRec *newFrameP;
 
-    if (spriteWorldP == 0)
-        SWAssertFail("SpriteWorld.c", 1618);
-
-    gSWCurrentSpriteWorld = spriteWorldP;
-
-    curMicroseconds = TimerGetMicroseconds();
-    millisecDifference = (curMicroseconds - spriteWorldP->lastMicroseconds) / 1000;
-
-    if (millisecDifference > 0) {
-        spriteWorldP->runningTimeCount += millisecDifference;
-        spriteWorldP->lastMicroseconds = curMicroseconds;
-    }
-
-    if (spriteWorldP->runningTimeCount - spriteWorldP->timeOfLastFrame >=
-            spriteWorldP->frameInterval) {
-        spriteWorldP->frameHasOccurred = 1;
-        spriteWorldP->timeOfLastFrame = spriteWorldP->runningTimeCount;
-    } else {
-        spriteWorldP->frameHasOccurred = 0;
-        return;
-    }
-
-    if (spriteWorldP->deadSpriteLayerP->headSpriteP != 0)
-        SWFindSpritesToBeRemoved(spriteWorldP);
-
-    spriteWorldP->thereAreNonScrollingLayers = 0;
-
-    curSpriteLayerP = spriteWorldP->headSpriteLayerP;
-
-    while (curSpriteLayerP != 0) {
-        if (curSpriteLayerP->layerIsNonScrolling) {
-            spriteWorldP->thereAreNonScrollingLayers = 1;
-        } else if (!curSpriteLayerP->isPaused) {
-            curSpriteP = curSpriteLayerP->headSpriteP;
-
-            while (curSpriteP != 0) {
-                nextSpriteP = curSpriteP->nextSpriteP;
-
-                if (curSpriteP->curFrameP != 0) {
-                    if (!curSpriteP->curFrameP->isFrameLocked)
-                        SWLockFrame(curSpriteP->curFrameP);
-
-                    if (curSpriteP->frameTimeInterval >= 0 &&
-                        (spriteWorldP->runningTimeCount - curSpriteP->timeOfLastFrameChange) >=
-                            curSpriteP->frameTimeInterval &&
-                        curSpriteP->curFrameP->isFrameLocked)
-                    {
-                        int32_t currentFrameIndex;
-
-                        curSpriteP->timeOfLastFrameChange = spriteWorldP->runningTimeCount;
-
-                        currentFrameIndex  = curSpriteP->curFrameIndex;
-                        currentFrameIndex += curSpriteP->frameAdvance;
-
-                        if (currentFrameIndex < curSpriteP->firstFrameIndex) {
-                            if (curSpriteP->frameAdvanceMode == kSWWrapAroundMode) {
-                                currentFrameIndex = curSpriteP->lastFrameIndex;
-                            } else {
-                                curSpriteP->frameAdvance = -curSpriteP->frameAdvance;
-                                currentFrameIndex += curSpriteP->frameAdvance;
-                                currentFrameIndex += curSpriteP->frameAdvance;
-                            }
-                        } else if (currentFrameIndex > curSpriteP->lastFrameIndex) {
-                            if (curSpriteP->frameAdvanceMode == kSWWrapAroundMode) {
-                                currentFrameIndex = curSpriteP->firstFrameIndex;
-                            } else {
-                                curSpriteP->frameAdvance = -curSpriteP->frameAdvance;
-                                currentFrameIndex += curSpriteP->frameAdvance;
-                                currentFrameIndex += curSpriteP->frameAdvance;
-                            }
-                        }
-
-                        curSpriteP->curFrameIndex = currentFrameIndex;
-
-                        if (curSpriteP->frameChangeProc != 0) {
-                            newFrameP = curSpriteP->frameArray[currentFrameIndex];
-
-                            (*curSpriteP->frameChangeProc)(curSpriteP, newFrameP,
-                                    &curSpriteP->curFrameIndex);
-
-                            if (curSpriteP->curFrameIndex < 0) {
-                                curSpriteP->curFrameIndex = 0;
-                            } else if (curSpriteP->curFrameIndex >= curSpriteP->maxFrames) {
-                                curSpriteP->curFrameIndex = curSpriteP->maxFrames - 1;
-                            }
-                        }
-
-                        newFrameP = curSpriteP->frameArray[curSpriteP->curFrameIndex];
-
-                        if (curSpriteP->curFrameP != newFrameP)
-                            SWSetCurrentFrameIndex(curSpriteP, curSpriteP->curFrameIndex);
-                    }
-
-                    if (curSpriteP->moveTimeInterval >= 0 &&
-                        (spriteWorldP->runningTimeCount - curSpriteP->timeOfLastMove) >=
-                            curSpriteP->moveTimeInterval)
-                    {
-                        curSpriteP->timeOfLastMove = spriteWorldP->runningTimeCount;
-
-                        if (curSpriteP->spriteMoveProc != 0)
-                            (*curSpriteP->spriteMoveProc)(curSpriteP);
-                    }
-                }
-
-                curSpriteP = nextSpriteP;
-            }
-        }
-
-        curSpriteLayerP = curSpriteLayerP->nextSpriteLayerP;
-    }
-
-    SWIsWindowInForeground(spriteWorldP);
-
-    gSWCurrentSpriteWorld = 0;
-}
-#endif
-
-#ifdef MACBUILD
-/* SWProcessNonScrollingLayers (mac _SWProcessNonScrollingLayers, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWProcessNonScrollingLayers i386 0x000b824e ppc 0x000c3e84
-void SWProcessNonScrollingLayers(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWProcessNonScrollingLayers(SpriteWorldPtr spriteWorldP)
 {
     register SpriteLayerPtr curSpriteLayerP;
 
@@ -1510,9 +1200,8 @@ void SWProcessNonScrollingLayers(SpriteWorldPtr spriteWorldP)
     spriteWorldP->thereAreNonScrollingLayers = false;
 }
 
-/* SWProcessSpriteLayer (mac _SWProcessSpriteLayer, mac-only). STATE: see the mac gate. */
 // MAC: _SWProcessSpriteLayer i386 0x000b80e1 ppc 0x000c3cb4
-void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteLayerP)
+SW_FUNC void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteLayerP)
 {
     register SpritePtr curSpriteP, nextSpriteP;
     register FramePtr newFrameP;
@@ -1589,36 +1278,28 @@ void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteL
 }
 #endif
 
-
-
-#ifndef MACBUILD
-SpriteWorldRec *gSWCurrentSpriteWorld;                   /* 0x008706f0 */
+#if !TARGET_OS_MAC
+SpriteWorldPtr gSWCurrentSpriteWorld;                   /* 0x008706f0 */
 #endif
 
-/* SWAnimateSpriteWorld (mac _SWAnimateSpriteWorld). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00478480
 // MAC: _SWAnimateSpriteWorld i386 0x000b95e6 ppc 0x000c5550
-#ifdef MACBUILD
-void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
+SW_FUNC void SWAnimateSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
-    SpriteLayerRec *curSpriteLayerP;
+    SpriteLayerPtr curSpriteLayerP;
     SpritePtr curSpriteP;
-    SpritePtr headActiveSpriteP = 0;
-    SpritePtr headIdleSpriteP = 0;
-    SpritePtr curActiveSpriteP = 0;
-    SpritePtr curIdleSpriteP = 0;
+    SpritePtr headActiveSpriteP = NULL;
+    SpritePtr headIdleSpriteP = NULL;
+    SpritePtr curActiveSpriteP = NULL;
+    SpritePtr curIdleSpriteP = NULL;
     Rect screenDestRect;
     Rect oldScreenDestRect;
     short curTileLayer;
 
-    if (spriteWorldP == 0)
-        SW_ASSERT_FAIL("SpriteWorld.c", 1984, 1960);
-    if (!spriteWorldP->backFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SpriteWorld.c", 1985, 1961);
-    if (!spriteWorldP->workFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SpriteWorld.c", 1986, 1962);
-    if (!spriteWorldP->windowFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SpriteWorld.c", 1987, 1963);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(1984, 1960));
+    SW_ASSERT(spriteWorldP->backFrameP->isFrameLocked, SW_LINES(1985, 1961));
+    SW_ASSERT(spriteWorldP->workFrameP->isFrameLocked, SW_LINES(1986, 1962));
+    SW_ASSERT(spriteWorldP->windowFrameP->isFrameLocked, SW_LINES(1987, 1963));
 
     if (!sw_depth_ok(spriteWorldP))
         return;
@@ -1628,7 +1309,7 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
     if (!spriteWorldP->frameHasOccurred)
         return;
 
-    if (spriteWorldP->deadSpriteLayerP->headSpriteP != 0)
+    if (spriteWorldP->deadSpriteLayerP->headSpriteP != NULL)
         SWAddSpriteLayer(spriteWorldP, spriteWorldP->deadSpriteLayerP);
 
     SWSetPortToFrame(spriteWorldP->workFrameP);
@@ -1638,23 +1319,23 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
     curSpriteLayerP = spriteWorldP->headSpriteLayerP;
     curTileLayer = 0;
 
-    while (curSpriteLayerP != 0) {
+    while (curSpriteLayerP != NULL) {
         curSpriteP = curSpriteLayerP->headSpriteP;
 
         if (curSpriteLayerP->tileLayer > curTileLayer)
             curTileLayer = curSpriteLayerP->tileLayer;
 
-        while (curSpriteP != 0) {
+        while (curSpriteP != NULL) {
             if (curSpriteP->curFrameP) {
                 curSpriteP->tileDepth = curTileLayer;
 
                 if (curSpriteP->curFrameP->isFrameLocked) {
                     if ((curSpriteP->needsToBeDrawn && curSpriteP->isVisible) ||
                         curSpriteP->needsToBeErased) {
-                        if (headActiveSpriteP == 0)
+                        if (headActiveSpriteP == NULL)
                             headActiveSpriteP = curSpriteP;
 
-                        if (curActiveSpriteP != 0)
+                        if (curActiveSpriteP != NULL)
                             curActiveSpriteP->nextActiveSpriteP = curSpriteP;
 
                         curActiveSpriteP = curSpriteP;
@@ -1664,10 +1345,10 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
                                 curSpriteP->oldFrameRect = curSpriteP->destFrameRect;
                             }
 
-                            curSpriteP->justBecameVisible = 0;
+                            curSpriteP->justBecameVisible = false;
                         }
 
-                        curSpriteP->srD3 = 0;
+                        curSpriteP->splitDeltaRect = false;
 
                         curSpriteP->deltaFrameRect.top =
                             SW_MIN(curSpriteP->oldFrameRect.top, curSpriteP->destFrameRect.top);
@@ -1701,11 +1382,11 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
                             }
                         }
 
-                        if ((curSpriteP->deltaFrameRect.right - curSpriteP->deltaFrameRect.left) *
+                        if ((int32_t)(curSpriteP->deltaFrameRect.right - curSpriteP->deltaFrameRect.left) *
                             (curSpriteP->deltaFrameRect.bottom - curSpriteP->deltaFrameRect.top) >
-                            (curSpriteP->oldFrameRect.right - curSpriteP->oldFrameRect.left) *
+                            (int32_t)(curSpriteP->oldFrameRect.right - curSpriteP->oldFrameRect.left) *
                             (curSpriteP->oldFrameRect.bottom - curSpriteP->oldFrameRect.top) * 2) {
-                            curSpriteP->srD3 = 1;
+                            curSpriteP->splitDeltaRect = true;
                         }
 
                         if (!curSpriteP->onTop || curSpriteP->needsToBeErased) {
@@ -1725,10 +1406,10 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
                             }
                         }
                     } else if (curSpriteP->isVisible && !curSpriteP->onTop) {
-                        if (headIdleSpriteP == 0)
+                        if (headIdleSpriteP == NULL)
                             headIdleSpriteP = curSpriteP;
 
-                        if (curIdleSpriteP != 0)
+                        if (curIdleSpriteP != NULL)
                             curIdleSpriteP->nextIdleSpriteP = curSpriteP;
 
                         curIdleSpriteP = curSpriteP;
@@ -1744,23 +1425,23 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
 
     MyProfileExit(17);
 
-    if (curActiveSpriteP != 0)
-        curActiveSpriteP->nextActiveSpriteP = 0;
+    if (curActiveSpriteP != NULL)
+        curActiveSpriteP->nextActiveSpriteP = NULL;
 
-    if (curIdleSpriteP != 0)
-        curIdleSpriteP->nextIdleSpriteP = 0;
+    if (curIdleSpriteP != NULL)
+        curIdleSpriteP->nextIdleSpriteP = NULL;
 
-    if (spriteWorldP->postEraseCallBack != 0)
+    if (spriteWorldP->postEraseCallBack != NULL)
         (*spriteWorldP->postEraseCallBack)(spriteWorldP);
 
     MyProfileEnter(18);
 
     curSpriteLayerP = spriteWorldP->headSpriteLayerP;
 
-    while (curSpriteLayerP != 0) {
+    while (curSpriteLayerP != NULL) {
         curSpriteP = curSpriteLayerP->headSpriteP;
 
-        while (curSpriteP != 0) {
+        while (curSpriteP != NULL) {
             if (curSpriteP->isVisible) {
                 if (curSpriteP->needsToBeDrawn) {
                     if (curSpriteP->destFrameRect.left <=
@@ -1779,7 +1460,7 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
                                 &curSpriteP->curFrameP->frameRect,
                                 &curSpriteP->destFrameRect);
 
-                        gSWCurrentSpriteBeingDrawn = 0;
+                        gSWCurrentSpriteBeingDrawn = NULL;
                     }
                 } else {
                     SWCheckIdleSpriteOverlap(spriteWorldP, curSpriteP, headActiveSpriteP);
@@ -1789,7 +1470,7 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
             curSpriteP = curSpriteP->nextSpriteP;
         }
 
-        if (curSpriteLayerP->layerCallBack != 0)
+        if (curSpriteLayerP->layerCallBack != NULL)
             (*curSpriteLayerP->layerCallBack)(spriteWorldP);
 
         curSpriteLayerP = curSpriteLayerP->nextSpriteLayerP;
@@ -1797,7 +1478,7 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
 
     MyProfileExit(18);
 
-    if (spriteWorldP->postDrawCallBack != 0)
+    if (spriteWorldP->postDrawCallBack != NULL)
         (*spriteWorldP->postDrawCallBack)(spriteWorldP);
 
     MyProfileEnter(19);
@@ -1807,8 +1488,8 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
     curSpriteP = headActiveSpriteP;
 
     if (spriteWorldP->fastBlit) {
-        while (curSpriteP != 0 && AreWeFrontProcess()) {
-            if (curSpriteP->srD3) {
+        while (curSpriteP != NULL && AreWeFrontProcess()) {
+            if (curSpriteP->splitDeltaRect) {
                 screenDestRect = curSpriteP->destFrameRect;
 
                 oldScreenDestRect = curSpriteP->oldFrameRect;
@@ -1830,7 +1511,7 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
                 screenDestRect.right >= spriteWorldP->windowFrameP->frameRect.left &&
                 screenDestRect.bottom >= spriteWorldP->windowFrameP->frameRect.top &&
                 screenDestRect.top <= spriteWorldP->windowFrameP->frameRect.bottom) {
-                if (curSpriteP->srD3) {
+                if (curSpriteP->splitDeltaRect) {
                     if (useLegacyRenderingPipeline)
                         BlitPixieRectDrawProc(spriteWorldP->workFrameP, spriteWorldP->windowFrameP,
                                               &curSpriteP->destFrameRect, &screenDestRect);
@@ -1847,7 +1528,7 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
                 }
             }
 
-            if (curSpriteP->srD3) {
+            if (curSpriteP->splitDeltaRect) {
                 if (oldScreenDestRect.left <= spriteWorldP->windowFrameP->frameRect.right &&
                     oldScreenDestRect.right >= spriteWorldP->windowFrameP->frameRect.left &&
                     oldScreenDestRect.bottom >= spriteWorldP->windowFrameP->frameRect.top &&
@@ -1867,9 +1548,9 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
 
             curSpriteP->oldFrameRect = curSpriteP->destFrameRect;
 
-            curSpriteP->needsToBeDrawn = 0;
-            curSpriteP->needsToBeErased = 0;
-            curSpriteP->onTop = 0;
+            curSpriteP->needsToBeDrawn = false;
+            curSpriteP->needsToBeErased = false;
+            curSpriteP->onTop = false;
 
             curSpriteP = curSpriteP->nextActiveSpriteP;
         }
@@ -1877,321 +1558,17 @@ void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
 
     spriteWorldP->numTilesChanged = 0;
 
-    if (spriteWorldP->deadSpriteLayerP->headSpriteP != 0)
+    if (spriteWorldP->deadSpriteLayerP->headSpriteP != NULL)
         SWRemoveSpriteLayer(spriteWorldP, spriteWorldP->deadSpriteLayerP);
 
     MyProfileExit(19);
 
-    gSWCurrentSpriteWorld = 0;
+    gSWCurrentSpriteWorld = NULL;
 }
-#else
-void SWAnimateSpriteWorld(SpriteWorldRec *spriteWorldP)
-{
-    SpriteLayerRec *curSpriteLayerP;
-    SpritePtr curSpriteP;
-    SpritePtr headActiveSpriteP = 0;
-    SpritePtr headIdleSpriteP = 0;
-    SpritePtr curActiveSpriteP = 0;
-    SpritePtr curIdleSpriteP = 0;
-    Rect screenDestRect;
-    Rect oldScreenDestRect;
-    short curTileLayer;
 
-    if (spriteWorldP == 0)
-        SWAssertFail("SpriteWorld.c", 1984);
-    if (!spriteWorldP->backFrameP->isFrameLocked)
-        SWAssertFail("SpriteWorld.c", 1985);
-    if (!spriteWorldP->workFrameP->isFrameLocked)
-        SWAssertFail("SpriteWorld.c", 1986);
-    if (!spriteWorldP->windowFrameP->isFrameLocked)
-        SWAssertFail("SpriteWorld.c", 1987);
-
-    if (!sw_depth_ok(spriteWorldP))
-        return;
-
-    gSWCurrentSpriteWorld = spriteWorldP;
-
-    if (!spriteWorldP->frameHasOccurred)
-        return;
-
-    if (spriteWorldP->deadSpriteLayerP->headSpriteP != 0)
-        SWAddSpriteLayer(spriteWorldP, spriteWorldP->deadSpriteLayerP);
-
-    SWSetPortToFrame(spriteWorldP->workFrameP);
-
-    MyProfileEnter(17);
-
-    curSpriteLayerP = spriteWorldP->headSpriteLayerP;
-    curTileLayer = 0;
-
-    while (curSpriteLayerP != 0) {
-        curSpriteP = curSpriteLayerP->headSpriteP;
-
-        if (curSpriteLayerP->tileLayer > curTileLayer)
-            curTileLayer = curSpriteLayerP->tileLayer;
-
-        while (curSpriteP != 0) {
-            if (curSpriteP->curFrameP) {
-                curSpriteP->tileDepth = curTileLayer;
-
-                if (curSpriteP->curFrameP->isFrameLocked) {
-                    if ((curSpriteP->needsToBeDrawn && curSpriteP->isVisible) ||
-                        curSpriteP->needsToBeErased)
-                    {
-                        if (headActiveSpriteP == 0)
-                            headActiveSpriteP = curSpriteP;
-
-                        if (curActiveSpriteP != 0)
-                            curActiveSpriteP->nextActiveSpriteP = curSpriteP;
-
-                        curActiveSpriteP = curSpriteP;
-
-                        if (curSpriteP->justBecameVisible) {
-                            if (!curSpriteP->needsToBeErased) {
-                                curSpriteP->oldFrameRect = curSpriteP->destFrameRect;
-                            }
-
-                            curSpriteP->justBecameVisible = 0;
-                        }
-
-                        curSpriteP->srD3 = 0;
-
-                        curSpriteP->deltaFrameRect.top =
-                            SW_MIN(curSpriteP->oldFrameRect.top, curSpriteP->destFrameRect.top);
-                        curSpriteP->deltaFrameRect.left =
-                            SW_MIN(curSpriteP->oldFrameRect.left, curSpriteP->destFrameRect.left);
-                        curSpriteP->deltaFrameRect.bottom =
-                            SW_MAX(curSpriteP->oldFrameRect.bottom, curSpriteP->destFrameRect.bottom);
-                        curSpriteP->deltaFrameRect.right =
-                            SW_MAX(curSpriteP->oldFrameRect.right, curSpriteP->destFrameRect.right);
-                        {
-                            short temp;
-
-                            curSpriteP->deltaFrameRect.left &=
-                                    (spriteWorldP->workFrameP->leftAlignFactor);
-
-                            temp = curSpriteP->deltaFrameRect.right &
-                                spriteWorldP->workFrameP->rightAlignFactor;
-                            if (temp != 0)
-                            {
-                                curSpriteP->deltaFrameRect.right +=
-                                        (spriteWorldP->workFrameP->rightAlignFactor + 1) - temp;
-                            }
-
-                            curSpriteP->oldFrameRect.left &=
-                                (spriteWorldP->workFrameP->leftAlignFactor);
-
-                            temp = curSpriteP->oldFrameRect.right &
-                                spriteWorldP->workFrameP->rightAlignFactor;
-                            if (temp != 0)
-                            {
-                                curSpriteP->oldFrameRect.right +=
-                                    (spriteWorldP->workFrameP->rightAlignFactor + 1) - temp;
-                            }
-                        }
-
-                        if ((curSpriteP->deltaFrameRect.right - curSpriteP->deltaFrameRect.left) *
-                            (curSpriteP->deltaFrameRect.bottom - curSpriteP->deltaFrameRect.top) >
-                            (curSpriteP->oldFrameRect.right - curSpriteP->oldFrameRect.left) *
-                            (curSpriteP->oldFrameRect.bottom - curSpriteP->oldFrameRect.top) * 2)
-                        {
-                            curSpriteP->srD3 = 1;
-                        }
-
-                        if (!curSpriteP->onTop || curSpriteP->needsToBeErased) {
-                            if (curSpriteP->oldFrameRect.left <=
-                                    spriteWorldP->workFrameP->frameRect.right &&
-                                curSpriteP->oldFrameRect.right >=
-                                    spriteWorldP->workFrameP->frameRect.left &&
-                                curSpriteP->oldFrameRect.bottom >=
-                                    spriteWorldP->workFrameP->frameRect.top &&
-                                curSpriteP->oldFrameRect.top <=
-                                    spriteWorldP->workFrameP->frameRect.bottom)
-                            {
-                                (*spriteWorldP->offscreenDrawProc)(
-                                        spriteWorldP->backFrameP,
-                                        spriteWorldP->workFrameP,
-                                        &curSpriteP->oldFrameRect,
-                                        &curSpriteP->oldFrameRect);
-                            }
-                        }
-                    }
-                    else if (curSpriteP->isVisible && !curSpriteP->onTop)
-                    {
-                        if (headIdleSpriteP == 0)
-                            headIdleSpriteP = curSpriteP;
-
-                        if (curIdleSpriteP != 0)
-                            curIdleSpriteP->nextIdleSpriteP = curSpriteP;
-
-                        curIdleSpriteP = curSpriteP;
-                    }
-                }
-            }
-
-            curSpriteP = curSpriteP->nextSpriteP;
-        }
-
-        curSpriteLayerP = curSpriteLayerP->nextSpriteLayerP;
-    }
-
-    MyProfileExit(17);
-
-    if (curActiveSpriteP != 0)
-        curActiveSpriteP->nextActiveSpriteP = 0;
-
-    if (curIdleSpriteP != 0)
-        curIdleSpriteP->nextIdleSpriteP = 0;
-
-    if (spriteWorldP->postEraseCallBack != 0)
-        (*spriteWorldP->postEraseCallBack)(spriteWorldP);
-
-    MyProfileEnter(18);
-
-    curSpriteLayerP = spriteWorldP->headSpriteLayerP;
-
-    while (curSpriteLayerP != 0) {
-        curSpriteP = curSpriteLayerP->headSpriteP;
-
-        while (curSpriteP != 0) {
-            if (curSpriteP->isVisible) {
-                if (curSpriteP->needsToBeDrawn) {
-                    if (curSpriteP->destFrameRect.left <=
-                            spriteWorldP->workFrameP->frameRect.right &&
-                        curSpriteP->destFrameRect.right >=
-                            spriteWorldP->workFrameP->frameRect.left &&
-                        curSpriteP->destFrameRect.bottom >=
-                            spriteWorldP->workFrameP->frameRect.top &&
-                        curSpriteP->destFrameRect.top <=
-                            spriteWorldP->workFrameP->frameRect.bottom)
-                    {
-                        gSWCurrentSpriteBeingDrawn = curSpriteP;
-
-                        (*curSpriteP->frameDrawProc)(
-                                curSpriteP->curFrameP,
-                                spriteWorldP->workFrameP,
-                                &curSpriteP->curFrameP->frameRect,
-                                &curSpriteP->destFrameRect);
-
-                        gSWCurrentSpriteBeingDrawn = 0;
-                    }
-                }
-                else
-                {
-                    SWCheckIdleSpriteOverlap(spriteWorldP, curSpriteP, headActiveSpriteP);
-                }
-            }
-
-            curSpriteP = curSpriteP->nextSpriteP;
-        }
-
-        if (curSpriteLayerP->layerCallBack != 0)
-            (*curSpriteLayerP->layerCallBack)(spriteWorldP);
-
-        curSpriteLayerP = curSpriteLayerP->nextSpriteLayerP;
-    }
-
-    MyProfileExit(18);
-
-    if (spriteWorldP->postDrawCallBack != 0)
-        (*spriteWorldP->postDrawCallBack)(spriteWorldP);
-
-    MyProfileEnter(19);
-
-    SWSetPortToFrame(spriteWorldP->windowFrameP);
-
-    curSpriteP = headActiveSpriteP;
-
-    if (spriteWorldP->fastBlit) {
-        while (curSpriteP != 0 && AreWeFrontProcess()) {
-            if (curSpriteP->srD3) {
-                screenDestRect = curSpriteP->destFrameRect;
-
-                oldScreenDestRect = curSpriteP->oldFrameRect;
-
-                oldScreenDestRect.left += spriteWorldP->windRect.left;
-                oldScreenDestRect.right += spriteWorldP->windRect.left;
-                oldScreenDestRect.top += spriteWorldP->windRect.top;
-                oldScreenDestRect.bottom += spriteWorldP->windRect.top;
-            }
-            else
-            {
-                screenDestRect = curSpriteP->deltaFrameRect;
-            }
-
-            screenDestRect.left += spriteWorldP->windRect.left;
-            screenDestRect.right += spriteWorldP->windRect.left;
-            screenDestRect.top += spriteWorldP->windRect.top;
-            screenDestRect.bottom += spriteWorldP->windRect.top;
-
-            if (screenDestRect.left <= spriteWorldP->windowFrameP->frameRect.right &&
-                screenDestRect.right >= spriteWorldP->windowFrameP->frameRect.left &&
-                screenDestRect.bottom >= spriteWorldP->windowFrameP->frameRect.top &&
-                screenDestRect.top <= spriteWorldP->windowFrameP->frameRect.bottom)
-            {
-                if (curSpriteP->srD3) {
-                    BlitPixieRectDrawProc(
-                            spriteWorldP->workFrameP,
-                            spriteWorldP->windowFrameP,
-                            &curSpriteP->destFrameRect,
-                            &screenDestRect);
-                }
-                else
-                {
-                    BlitPixieRectDrawProc(
-                            spriteWorldP->workFrameP,
-                            spriteWorldP->windowFrameP,
-                            &curSpriteP->deltaFrameRect,
-                            &screenDestRect);
-                }
-            }
-
-            if (curSpriteP->srD3) {
-                if (oldScreenDestRect.left <= spriteWorldP->windowFrameP->frameRect.right &&
-                    oldScreenDestRect.right >= spriteWorldP->windowFrameP->frameRect.left &&
-                    oldScreenDestRect.bottom >= spriteWorldP->windowFrameP->frameRect.top &&
-                    oldScreenDestRect.top <= spriteWorldP->windowFrameP->frameRect.bottom)
-                {
-                    BlitPixieRectDrawProc(
-                            spriteWorldP->workFrameP,
-                            spriteWorldP->windowFrameP,
-                            &curSpriteP->oldFrameRect,
-                            &oldScreenDestRect);
-                }
-            }
-
-            curSpriteP->deltaFrameRect = curSpriteP->destFrameRect;
-
-            curSpriteP->oldFrameRect = curSpriteP->destFrameRect;
-
-            curSpriteP->needsToBeDrawn = 0;
-            curSpriteP->needsToBeErased = 0;
-            curSpriteP->onTop = 0;
-
-            curSpriteP = curSpriteP->nextActiveSpriteP;
-        }
-    }
-
-    spriteWorldP->numTilesChanged = 0;
-
-    if (spriteWorldP->deadSpriteLayerP->headSpriteP != 0)
-        SWRemoveSpriteLayer(spriteWorldP, spriteWorldP->deadSpriteLayerP);
-
-    MyProfileExit(19);
-
-    gSWCurrentSpriteWorld = 0;
-}
-#endif
-
-/* The srcSectRect copy goes through a POINTER local -- `mov edi,[ebx+0x50] / add
-   edi,0x22' then four movzx/mov word pairs. SW_MIN/SW_MAX stay macros: they
-   double-evaluate, and the exe re-reads deltaFrameRect.left and .bottom for the pair. */
-
-/* SWCheckIdleSpriteOverlap (mac _SWCheckIdleSpriteOverlap). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00478bb0
 // MAC: _SWCheckIdleSpriteOverlap i386 0x000b82a0 ppc 0x000c3efc
-#ifdef MACBUILD
-void SWCheckIdleSpriteOverlap(
+SW_FUNC void SWCheckIdleSpriteOverlap(
     SpriteWorldPtr spriteWorldP,
     SpritePtr idleSpriteP,
     SpritePtr headActiveSpriteP)
@@ -2229,7 +1606,7 @@ void SWCheckIdleSpriteOverlap(
                     &dstSectRect);
 
             gSWCurrentSpriteBeingDrawn = NULL;
-
+#if TARGET_OS_MAC
             if (spriteWorldP->tilingIsOn &&
                 idleSpriteP->tileDepth <= spriteWorldP->lastActiveTileLayer) {
                 if (dstSectRect.left < spriteWorldP->visScrollRect.left)
@@ -2243,59 +1620,14 @@ void SWCheckIdleSpriteOverlap(
 
                 SWDrawTilesAboveSprite(spriteWorldP, &dstSectRect, idleSpriteP->tileDepth);
             }
-        }
-
-        activeSpriteP = activeSpriteP->nextActiveSpriteP;
-    }
-}
-#else
-void SWCheckIdleSpriteOverlap(SpriteWorldRec *spriteWorldP, SpritePtr idleSpriteP,
-                              SpritePtr headActiveSpriteP)
-{
-    SpritePtr activeSpriteP = headActiveSpriteP;
-    Rect srcSectRect, dstSectRect;
-    Rect *frameRectP;
-
-    while (activeSpriteP != 0) {
-        if ((idleSpriteP->oldFrameRect.top < activeSpriteP->deltaFrameRect.bottom) &&
-            (idleSpriteP->oldFrameRect.bottom > activeSpriteP->deltaFrameRect.top) &&
-            (idleSpriteP->oldFrameRect.left < activeSpriteP->deltaFrameRect.right) &&
-            (idleSpriteP->oldFrameRect.right > activeSpriteP->deltaFrameRect.left))
-        {
-            dstSectRect.left =
-                SW_MAX(idleSpriteP->destFrameRect.left, activeSpriteP->deltaFrameRect.left);
-            dstSectRect.top =
-                SW_MAX(idleSpriteP->destFrameRect.top, activeSpriteP->deltaFrameRect.top);
-            dstSectRect.right =
-                SW_MIN(idleSpriteP->destFrameRect.right, activeSpriteP->deltaFrameRect.right);
-            dstSectRect.bottom =
-                SW_MIN(idleSpriteP->destFrameRect.bottom, activeSpriteP->deltaFrameRect.bottom);
-
-            frameRectP = &idleSpriteP->curFrameP->frameRect;
-            srcSectRect = *frameRectP;
-
-            srcSectRect.left += (dstSectRect.left - idleSpriteP->destFrameRect.left);
-            srcSectRect.top += (dstSectRect.top - idleSpriteP->destFrameRect.top);
-            srcSectRect.right -= (idleSpriteP->destFrameRect.right - dstSectRect.right);
-            srcSectRect.bottom -= (idleSpriteP->destFrameRect.bottom - dstSectRect.bottom);
-
-            gSWCurrentSpriteBeingDrawn = idleSpriteP;
-
-            (*idleSpriteP->frameDrawProc)(idleSpriteP->curFrameP,
-                                          spriteWorldP->workFrameP,
-                                          &srcSectRect,
-                                          &dstSectRect);
-
-            gSWCurrentSpriteBeingDrawn = 0;
-        }
-
-        activeSpriteP = activeSpriteP->nextActiveSpriteP;
-    }
-}
 #endif
+        }
 
-#ifdef MACBUILD
-/* SWCheckIdleSpritesWithTiles (mac _SWCheckIdleSpritesWithTiles, mac-only). STATE: see the mac gate. */
+        activeSpriteP = activeSpriteP->nextActiveSpriteP;
+    }
+}
+
+#if TARGET_OS_MAC
 // MAC: _SWCheckIdleSpritesWithTiles i386 0x000b844f ppc 0x000c4110
 void SWCheckIdleSpritesWithTiles(SpriteWorldPtr spriteWorldP, SpritePtr headIdleSpriteP)
 {
@@ -2359,7 +1691,6 @@ void SWCheckIdleSpritesWithTiles(SpriteWorldPtr spriteWorldP, SpritePtr headIdle
     }
 }
 
-/* SWCheckIdleSpritesWithRects (mac _SWCheckIdleSpritesWithRects, mac-only). STATE: see the mac gate. */
 // MAC: _SWCheckIdleSpritesWithRects i386 0x000b85e7 ppc 0x000c435c
 void SWCheckIdleSpritesWithRects(SpriteWorldPtr spriteWorldP, SpritePtr headIdleSpriteP)
 {
@@ -2428,10 +1759,9 @@ void SWCheckIdleSpritesWithRects(SpriteWorldPtr spriteWorldP, SpritePtr headIdle
 }
 #endif
 
-/* SWFindSpritesToBeRemoved (mac _SWFindSpritesToBeRemoved). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00478cf0
 // MAC: _SWFindSpritesToBeRemoved i386 0x000b8042 ppc 0x000c3be8
-void SWFindSpritesToBeRemoved(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWFindSpritesToBeRemoved(SpriteWorldPtr spriteWorldP)
 {
     SpritePtr curSpriteP, nextSpriteP;
 
@@ -2440,8 +1770,7 @@ void SWFindSpritesToBeRemoved(SpriteWorldPtr spriteWorldP)
     while (curSpriteP != NULL) {
         nextSpriteP = curSpriteP->nextSpriteP;
 
-        if (curSpriteP->spriteRemoval == kSWDontRemoveSprite)
-            SW_ASSERT_FAIL("SpriteWorld.c", 2613, 2600);
+        SW_ASSERT(curSpriteP->spriteRemoval != kSWDontRemoveSprite, SW_LINES(2613, 2600));
 
         if (curSpriteP->needsToBeErased == false) {
             SWRemoveSprite(curSpriteP);
@@ -2456,14 +1785,11 @@ void SWFindSpritesToBeRemoved(SpriteWorldPtr spriteWorldP)
     }
 }
 
-/* SWFlagRectAsChanged (mac _SWFlagRectAsChanged). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00478d70
 // MAC: _SWFlagRectAsChanged i386 0x000b8758 ppc 0x000c4594
-#ifdef MACBUILD
-OSErr SWFlagRectAsChanged(SpriteWorldPtr spriteWorldP, Rect* theChangedRect)
+SW_FUNC OSErr SWFlagRectAsChanged(SpriteWorldPtr spriteWorldP, Rect *theChangedRect)
 {
-    UpdateRectStructPtr curRectStructP,
-                            newUpdateRectP;
+    UpdateRectStructPtr curRectStructP, newUpdateRectP;
     short temp;
     OSErr err = noErr;
 
@@ -2474,7 +1800,7 @@ OSErr SWFlagRectAsChanged(SpriteWorldPtr spriteWorldP, Rect* theChangedRect)
         theChangedRect->right += (spriteWorldP->workFrameP->rightAlignFactor + 1) - temp;
     }
 
-    newUpdateRectP = (UpdateRectStructPtr)NewPtr(sizeof(UpdateRectStruct));
+    newUpdateRectP = (UpdateRectStructPtr)AllocAPointer(sizeof(UpdateRectStruct));
     if (newUpdateRectP != NULL) {
         newUpdateRectP->updateRect = *theChangedRect;
         newUpdateRectP->nextRectStructP = NULL;
@@ -2488,53 +1814,19 @@ OSErr SWFlagRectAsChanged(SpriteWorldPtr spriteWorldP, Rect* theChangedRect)
             }
             curRectStructP->nextRectStructP = newUpdateRectP;
         }
-    } else {
+    }
+#if TARGET_OS_MAC || NOVA_VER > 10006
+    else {
         err = MemError();
     }
-
-    return err;
-}
-#else
-short SWFlagRectAsChanged(SpriteWorldPtr spriteWorldP, Rect *theChangedRect)
-{
-    UpdateRectStructPtr curRectStructP, newUpdateRectP;
-    short temp;
-    short err = 0;
-
-    theChangedRect->left &= spriteWorldP->workFrameP->leftAlignFactor;
-
-    temp = theChangedRect->right & spriteWorldP->workFrameP->rightAlignFactor;
-    if (temp != 0)
-        theChangedRect->right += (spriteWorldP->workFrameP->rightAlignFactor + 1) - temp;
-
-    newUpdateRectP = (UpdateRectStructPtr)AllocAPointer(sizeof(UpdateRectStruct));
-
-    if (newUpdateRectP != 0) {
-        newUpdateRectP->updateRect = *theChangedRect;
-        newUpdateRectP->nextRectStructP = 0;
-
-        if (spriteWorldP->headUpdateRectP == 0) {
-            spriteWorldP->headUpdateRectP = newUpdateRectP;
-        } else {
-            curRectStructP = spriteWorldP->headUpdateRectP;
-
-            while (curRectStructP->nextRectStructP != 0)
-                curRectStructP = curRectStructP->nextRectStructP;
-
-            curRectStructP->nextRectStructP = newUpdateRectP;
-        }
-    } else {
-        err = MemError();
-    }
-
-    return err;
-}
 #endif
 
-#ifdef MACBUILD
-/* SWFlagScrollingRectAsChanged (mac _SWFlagScrollingRectAsChanged, mac-only). STATE: see the mac gate. */
+    return err;
+}
+
+#if TARGET_OS_MAC
 // MAC: _SWFlagScrollingRectAsChanged i386 0x000b87e2 ppc 0x000c4688
-OSErr SWFlagScrollingRectAsChanged(SpriteWorldPtr spriteWorldP, Rect* theChangedRect)
+SW_FUNC OSErr SWFlagScrollingRectAsChanged(SpriteWorldPtr spriteWorldP, Rect* theChangedRect)
 {
     UpdateRectStructPtr curRectStructP,
                             newUpdateRectP;
@@ -2561,38 +1853,34 @@ OSErr SWFlagScrollingRectAsChanged(SpriteWorldPtr spriteWorldP, Rect* theChanged
     return err;
 }
 
-/* SWSetCleanUpSpriteWorld (mac _SWSetCleanUpSpriteWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetCleanUpSpriteWorld i386 0x000b8842 ppc 0x000c4738
-void SWSetCleanUpSpriteWorld(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWSetCleanUpSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
     gSWCleanUpSpriteWorldP = spriteWorldP;
 }
 
-/* SWSetCleanUpFunction (mac _SWSetCleanUpFunction, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetCleanUpFunction i386 0x000b884f ppc 0x000c4744
-void SWSetCleanUpFunction(CleanUpCallBackPtr callBackP)
+SW_FUNC void SWSetCleanUpFunction(CleanUpCallBackPtr callBackP)
 {
     gSWCleanUpCallBackP = callBackP;
 }
 
-/* SWGetSpriteWorldVersion (mac _SWGetSpriteWorldVersion, mac-only). STATE: see the mac gate. */
 // MAC: _SWGetSpriteWorldVersion i386 0x000b885c ppc 0x000c4750
-uint32_t SWGetSpriteWorldVersion(void)
+SW_FUNC uint32_t SWGetSpriteWorldVersion(void)
 {
-    return 0x02318000;
+    return 0x02318000; /* a NumVersion: 2.3.1, final */
 }
 #endif
 
-/* SWIsWindowInForeground (mac _SWIsWindowInForeground). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00478e20
 // MAC: _SWIsWindowInForeground i386 0x000b88cd ppc 0x000c47c8
-#ifdef MACBUILD
-Boolean SWIsWindowInForeground(SpriteWorldPtr spriteWorldP)
+#if TARGET_OS_MAC
+SW_FUNC Boolean SWIsWindowInForeground(SpriteWorldPtr spriteWorldP)
 {
     if (!AreWeFrontProcess()) {
         spriteWorldP->fastBlit = false;
     } else if ((FrontWindow)() != NULL) {
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#if !TARGET_API_MAC_CARBON
         if (spriteWorldP->windowFrameP->framePort == (CGrafPtr)(FrontWindow)()) {
             if (EmptyRgn(((WindowPeek)(FrontWindow)())->contRgn))
 #else
@@ -2613,19 +1901,18 @@ Boolean SWIsWindowInForeground(SpriteWorldPtr spriteWorldP)
     return spriteWorldP->fastBlit;
 }
 #else
-Boolean SWIsWindowInForeground(SpriteWorldPtr spriteWorldP)
+SW_FUNC Boolean SWIsWindowInForeground(SpriteWorldPtr spriteWorldP)
 {
-    spriteWorldP->fastBlit = 1;
+    spriteWorldP->fastBlit = true;
 
     return spriteWorldP->fastBlit;
 }
 #endif
 
-/* AreWeFrontProcess (mac _AreWeFrontProcess). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00478e40
 // MAC: _AreWeFrontProcess i386 0x000b8866 ppc 0x000c475c
-#ifdef MACBUILD
-Boolean AreWeFrontProcess(void)
+#if TARGET_OS_MAC
+SW_FUNC Boolean AreWeFrontProcess(void)
 {
     ProcessSerialNumber currentPSN, frontPSN;
     Boolean sameProcess;
@@ -2638,37 +1925,32 @@ Boolean AreWeFrontProcess(void)
     return sameProcess;
 }
 #else
-Boolean AreWeFrontProcess(void)
+SW_FUNC Boolean AreWeFrontProcess(void)
 {
-    return 1;
+    return true;
 }
 #endif
 
-/* SWHideAllSprites (mac _SWHideAllSprites). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00478e50
 // MAC: _SWHideAllSprites i386 0x000b8c09 ppc 0x000c4ba4
-void SWHideAllSprites(SpriteWorldPtr spriteWorldP)
+SW_FUNC void SWHideAllSprites(SpriteWorldPtr spriteWorldP)
 {
-    SpriteLayerRec *curSpriteLayerP;
+    SpriteLayerPtr curSpriteLayerP;
     SpritePtr curSpriteP;
 
-    if (spriteWorldP == 0)
-        SW_ASSERT_FAIL("SpriteWorld.c", 2847, 2823);
-    if (!spriteWorldP->backFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SpriteWorld.c", 2848, 2824);
-    if (!spriteWorldP->workFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SpriteWorld.c", 2849, 2825);
-    if (!spriteWorldP->windowFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SpriteWorld.c", 2850, 2826);
+    SW_ASSERT(spriteWorldP != NULL, SW_LINES(2847, 2823));
+    SW_ASSERT(spriteWorldP->backFrameP->isFrameLocked, SW_LINES(2848, 2824));
+    SW_ASSERT(spriteWorldP->workFrameP->isFrameLocked, SW_LINES(2849, 2825));
+    SW_ASSERT(spriteWorldP->windowFrameP->isFrameLocked, SW_LINES(2850, 2826));
 
     curSpriteLayerP = spriteWorldP->headSpriteLayerP;
 
-    while (curSpriteLayerP != 0) {
+    while (curSpriteLayerP != NULL) {
         curSpriteP = curSpriteLayerP->headSpriteP;
 
-        while (curSpriteP != 0) {
-            if (curSpriteP->curFrameP != 0 && curSpriteP->isVisible)
-                SWSetSpriteVisible(curSpriteP, 0);
+        while (curSpriteP != NULL) {
+            if (curSpriteP->curFrameP != NULL && curSpriteP->isVisible)
+                SWSetSpriteVisible(curSpriteP, false);
 
             curSpriteP = curSpriteP->nextSpriteP;
         }

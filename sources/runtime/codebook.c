@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; no veto here, so the library's one line); Research/notes/burgervorbis.md
-/* codebook.c -- libvorbis 1.0rc3 lib/codebook.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (oggpack_read1 for 1-bit reads, FastMemSet, the decodevs_add scratch from the heap); altered: comments and the functions the exe does not link removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/codebook.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (oggpack_read1 for 1-bit reads, FastMemSet, the decodevs_add scratch from the heap);
+   altered: comments and unlinked functions removed */
 
 #include <stdlib.h>
 #include <string.h>
@@ -12,8 +14,6 @@
 #include "misc.h"
 #include "os.h"
 
-/* vorbis_staticbook_unpack. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054cc80
 int vorbis_staticbook_unpack(oggpack_buffer *opb,static_codebook *s){
   int32_t i,j;
@@ -105,16 +105,12 @@ int vorbis_staticbook_unpack(oggpack_buffer *opb,static_codebook *s){
   return(-1);
 }
 
-/* vorbis_book_encode. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054d000
 int vorbis_book_encode(codebook *book, int a, oggpack_buffer *b){
   oggpack_write(b,book->codelist[a],book->c->lengthlist[a]);
   return(book->c->lengthlist[a]);
 }
 
-/* vorbis_book_decode. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054d050
 int32_t vorbis_book_decode(codebook *book, oggpack_buffer *b){
   int32_t ptr=0;
@@ -143,8 +139,7 @@ int32_t vorbis_book_decode(codebook *book, oggpack_buffer *b){
   return(-ptr);
 }
 
-/* vorbis_book_decodevs_add. STATE: BurgerLib's libvorbis 1.0rc3, entry[] and t[] from one
-   block sized by a byte count (MATCH, byte-identical). OPEN: none. */
+/* entry[] and t[] from one block sized by a byte count */
 // FUNCTION: EVNOVA 0x0054d110
 int32_t vorbis_book_decodevs_add(codebook *book,float *a,oggpack_buffer *b,int n){
   int step=n/book->dim;
@@ -172,8 +167,6 @@ int32_t vorbis_book_decodevs_add(codebook *book,float *a,oggpack_buffer *b,int n
   return(0);
 }
 
-/* vorbis_book_decodev_add. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054d3a0
 int32_t vorbis_book_decodev_add(codebook *book,float *a,oggpack_buffer *b,int n){
   int i,j,entry;
@@ -218,8 +211,6 @@ int32_t vorbis_book_decodev_add(codebook *book,float *a,oggpack_buffer *b,int n)
   return(0);
 }
 
-/* vorbis_book_decodev_set. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054d520
 int32_t vorbis_book_decodev_set(codebook *book,float *a,oggpack_buffer *b,int n){
   int i,j,entry;
@@ -235,8 +226,6 @@ int32_t vorbis_book_decodev_set(codebook *book,float *a,oggpack_buffer *b,int n)
   return(0);
 }
 
-/* vorbis_book_decodevv_add. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054d5b0
 int32_t vorbis_book_decodevv_add(codebook *book,float **a,int32_t offset,int ch,
 			      oggpack_buffer *b,int n){

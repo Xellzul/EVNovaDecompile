@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdapistd.c -- IJG libjpeg 6b jdapistd.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdapistd.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h;
+   altered: comments and other builds' #if branches removed (functions that the linker drops stay,
+   marked so) */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -9,8 +11,6 @@
 
 LOCAL(boolean) output_pass_setup JPP((j_decompress_ptr cinfo));
 
-/* jpeg_start_decompress. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536ce9
 GLOBAL(boolean)
 jpeg_start_decompress (j_decompress_ptr cinfo)
@@ -56,8 +56,6 @@ jpeg_start_decompress (j_decompress_ptr cinfo)
   return output_pass_setup(cinfo);
 }
 
-/* output_pass_setup. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536c3d
 LOCAL(boolean)
 output_pass_setup (j_decompress_ptr cinfo)
@@ -96,8 +94,6 @@ output_pass_setup (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* jpeg_read_scanlines. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536ba8
 GLOBAL(JDIMENSION)
 jpeg_read_scanlines (j_decompress_ptr cinfo, JSAMPARRAY scanlines,
@@ -124,7 +120,7 @@ jpeg_read_scanlines (j_decompress_ptr cinfo, JSAMPARRAY scanlines,
   return row_ctr;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(JDIMENSION)
 jpeg_read_raw_data (j_decompress_ptr cinfo, JSAMPIMAGE data,
 		    JDIMENSION max_lines)
@@ -155,7 +151,7 @@ jpeg_read_raw_data (j_decompress_ptr cinfo, JSAMPIMAGE data,
   return lines_per_iMCU_row;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(boolean)
 jpeg_start_output (j_decompress_ptr cinfo, int scan_number)
 {
@@ -173,7 +169,7 @@ jpeg_start_output (j_decompress_ptr cinfo, int scan_number)
   return output_pass_setup(cinfo);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(boolean)
 jpeg_finish_output (j_decompress_ptr cinfo)
 {

@@ -1,7 +1,7 @@
 // COMPILE: -opt level=2,intrinsics,space -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: its platform, network, file and interface parts inline memset (rep stos in the exe), so ,intrinsics; -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* convertutf.c -- Unicode, Inc.'s ConvertUTF.c (UTF-16 <-> UTF-8), altered: a character budget, a NUL-stop flag and an illegal-character answer. Notes: Research/notes/convertutf.md */
+// COMPILE-WHY: AmbrosiaTools' line
+/* Unicode, Inc.'s ConvertUTF.c, altered: a character budget, a stop at the NUL, an answer for illegal text */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -15,21 +15,25 @@ typedef unsigned char UTF8;
 #define kSurHighEnd         0xdbff
 #define kSurLowStart        0xdc00
 #define kSurLowEnd          0xdfff
-#define kHalfShift          10
-#define kHalfBase           0x10000
-#define kHalfMask           0x3ff
+static const int kHalfShift = 10;
+static const UTF32 kHalfBase = 0x10000;
+static const UTF32 kHalfMask = 0x3ff;
 #define kMaxLegalUTF32      0x10ffff
 #define kReplacementChar    0xfffd
 #define kByteMask           0xbf
 #define kByteMark           0x80
 
-#ifdef MAC1010      /* the exe holds them with the code */
+#if !TARGET_OS_MAC
+static unsigned char sConvertPad[8]; /* 0x0086d4c0, stand-in: no reader in the exe */
+#endif
+
+#if TARGET_OS_MAC
 #define UTF_TABLE static const
 #else
 #define UTF_TABLE
 #endif
 
-UTF_TABLE signed char trailingBytesForUTF8[256] = {                /* 0x00582050 trailing bytes for UTF-8 */
+UTF_TABLE signed char trailingBytesForUTF8[256] = {                /* 0x00582050 */
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -40,20 +44,19 @@ UTF_TABLE signed char trailingBytesForUTF8[256] = {                /* 0x00582050
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5
 };
 
-UTF_TABLE UTF32 offsetsFromUTF8[6] = {                        /* 0x00582150 offsets from UTF-8 */
+UTF_TABLE UTF32 offsetsFromUTF8[6] = {                        /* 0x00582150 */
     0x00000000UL, 0x00003080UL, 0x000e2080UL,
     0x03c82080UL, 0xfa082080UL, 0x82082080UL
 };
 
-UTF_TABLE UTF8 firstByteMark[7] = {                         /* 0x00582168 first byte mark */
+UTF_TABLE UTF8 firstByteMark[7] = {                         /* 0x00582168 */
     0x00, 0x00, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc
 };
 
-/* ConvertUTF32toUTF16 (ConvertUTF32toUTF16; a null target counts the units). STATE: MATCH 100%,
-   exe 95 / obj 95, byte-identical. OPEN: none */
+/* a null target counts the units */
 // FUNCTION: EVNOVA 0x00541330
 int32_t ConvertUTF32toUTF16(const UTF32 **sourceStart, const UTF32 *sourceEnd,
-                  UTF16 **targetStart, UTF16 *targetEnd, UTFBudget *budget, UTFFlags flags)
+                  UTF16 **targetStart, UTF16 *targetEnd, ULong *budget, int32_t flags)
 {
     int32_t result = kSourceExhausted;
     const UTF32 *source = *sourceStart;
@@ -77,10 +80,12 @@ int32_t ConvertUTF32toUTF16(const UTF32 **sourceStart, const UTF32 *sourceEnd,
         }
         source++;
         if (ch <= kBmpMax) {
-            if ((flags & kStrictConversion) != 0 && ch >= kSurHighStart && ch <= kSurLowEnd) {
-                source--;
-                result = kSourceIllegal;
-                break;
+            if ((flags & kStrictConversion) != 0) {
+                if (ch >= kSurHighStart && ch <= kSurLowEnd) {
+                    source--;
+                    result = kSourceIllegal;
+                    break;
+                }
             }
             if (writing)
                 *target++ = (UTF16)ch;
@@ -88,7 +93,7 @@ int32_t ConvertUTF32toUTF16(const UTF32 **sourceStart, const UTF32 *sourceEnd,
                 target++;
         } else if (ch > kMaxLegalUTF32) {
             if ((flags & kStrictConversion) != 0) {
-                result = kSourceIllegal;
+                result = kSourceIllegal; /* BUG: goes on, and the end of the text makes it kConversionOK */
             } else {
                 if (writing)
                     *target++ = kReplacementChar;
@@ -103,9 +108,8 @@ int32_t ConvertUTF32toUTF16(const UTF32 **sourceStart, const UTF32 *sourceEnd,
                     break;
                 }
                 ch -= kHalfBase;
-                target[0] = (UTF16)((ch >> kHalfShift) + kSurHighStart);
-                target[1] = (UTF16)((ch & kHalfMask) + kSurLowStart);
-                target += 2;
+                *target++ = (UTF16)((ch >> kHalfShift) + kSurHighStart);
+                *target++ = (UTF16)((ch & kHalfMask) + kSurLowStart);
             } else {
                 target += 2;
             }
@@ -117,11 +121,10 @@ int32_t ConvertUTF32toUTF16(const UTF32 **sourceStart, const UTF32 *sourceEnd,
     return result;
 }
 
-/* ConvertUTF16toUTF8 (ConvertUTF16toUTF8; a null target counts the bytes). STATE: MATCH 100%,
-   exe 142 / obj 142, byte-identical. OPEN: none */
+/* a null target counts the bytes */
 // FUNCTION: EVNOVA 0x0054144b
 int32_t ConvertUTF16toUTF8(const UTF16 **sourceStart, const UTF16 *sourceEnd,
-                  UTF8 **targetStart, UTF8 *targetEnd, UTFBudget *budget, UTFFlags flags)
+                  UTF8 **targetStart, UTF8 *targetEnd, ULong *budget, int32_t flags)
 {
     int32_t result = kSourceExhausted;
     const UTF16 *source = *sourceStart;
@@ -155,10 +158,12 @@ int32_t ConvertUTF16toUTF8(const UTF16 **sourceStart, const UTF16 *sourceEnd,
                 result = kSourceIllegal;
                 break;
             }
-        } else if ((flags & kStrictConversion) != 0 && ch >= kSurLowStart && ch <= kSurLowEnd) {
-            source--;
-            result = kSourceIllegal;
-            break;
+        } else if ((flags & kStrictConversion) != 0) {
+            if (ch >= kSurLowStart && ch <= kSurLowEnd) {
+                source--;
+                result = kSourceIllegal;
+                break;
+            }
         }
 
         if (ch < 0x80)
@@ -204,7 +209,6 @@ int32_t ConvertUTF16toUTF8(const UTF16 **sourceStart, const UTF16 *sourceEnd,
     return result;
 }
 
-/* isLegalUTF8 (isLegalUTF8). STATE: MATCH 100%, exe 66 / obj 66, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x005415f1
 int32_t isLegalUTF8(const UTF8 *source, int32_t length)
 {
@@ -250,13 +254,11 @@ int32_t isLegalUTF8(const UTF8 *source, int32_t length)
     return 1;
 }
 
-/* ConvertUTF8toUTF16 (ConvertUTF8toUTF16; a null target counts the bytes). STATE: MATCH 100%,
-   exe 146 / obj 146, byte-identical. OPEN: none */
+/* a null target counts the units */
 // FUNCTION: EVNOVA 0x00541684
 int32_t ConvertUTF8toUTF16(const UTF8 **sourceStart, const UTF8 *sourceEnd,
-                  UTF16 **targetStart, UTF16 *targetEnd, UTFBudget *budget, UTFFlags flags)
+                  UTF16 **targetStart, UTF16 *targetEnd, ULong *budget, int32_t flags)
 {
-    int32_t length;
     int32_t result = kSourceExhausted;
     const UTF8 *source = *sourceStart;
     UTF16 *target = *targetStart;
@@ -279,8 +281,7 @@ int32_t ConvertUTF8toUTF16(const UTF8 **sourceStart, const UTF8 *sourceEnd,
             result = kSourcePartial;
             break;
         }
-        length = extraBytesToRead + 1;
-        if (!isLegalUTF8(source, length)) {
+        if (!isLegalUTF8(source, extraBytesToRead + 1)) {
             result = kSourceIllegal;
             break;
         }
@@ -301,15 +302,17 @@ int32_t ConvertUTF8toUTF16(const UTF8 **sourceStart, const UTF8 *sourceEnd,
         ch -= offsetsFromUTF8[extraBytesToRead];
 
         if (writing && target >= targetEnd) {
-            source -= length;
+            source -= extraBytesToRead + 1;
             result = kTargetExhausted;
             break;
         }
         if (ch <= kBmpMax) {
-            if ((flags & kStrictConversion) != 0 && ch >= kSurHighStart && ch <= kSurLowEnd) {
-                source -= length;
-                result = kSourceIllegal;
-                break;
+            if ((flags & kStrictConversion) != 0) {
+                if (ch >= kSurHighStart && ch <= kSurLowEnd) {
+                    source -= extraBytesToRead + 1;
+                    result = kSourceIllegal;
+                    break;
+                }
             }
             if (writing)
                 *target++ = (UTF16)ch;
@@ -318,7 +321,7 @@ int32_t ConvertUTF8toUTF16(const UTF8 **sourceStart, const UTF8 *sourceEnd,
         } else if (ch > kMaxLegalUTF32) {
             if ((flags & kStrictConversion) != 0) {
                 result = kSourceIllegal;
-                source -= length;
+                source -= extraBytesToRead + 1;
                 break;
             }
             if (writing)
@@ -328,14 +331,13 @@ int32_t ConvertUTF8toUTF16(const UTF8 **sourceStart, const UTF8 *sourceEnd,
         } else {
             if (writing) {
                 if (target + 1 >= targetEnd) {
-                    source -= length;
+                    source -= extraBytesToRead + 1;
                     result = kTargetExhausted;
                     break;
                 }
                 ch -= kHalfBase;
-                target[0] = (UTF16)((ch >> kHalfShift) + kSurHighStart);
-                target[1] = (UTF16)((ch & kHalfMask) + kSurLowStart);
-                target += 2;
+                *target++ = (UTF16)((ch >> kHalfShift) + kSurHighStart);
+                *target++ = (UTF16)((ch & kHalfMask) + kSurLowStart);
             } else {
                 target += 2;
             }

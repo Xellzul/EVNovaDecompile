@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgerpalette.c -- BurgerLib PlPaletteManager: the nearest palette entry to a colour. Notes: Research/notes/burgerpalette.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib PlPaletteManager */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -9,8 +9,9 @@
 extern "C" {
 #endif
 
-/* (i - 255) squared for i = 0..510: the square of a channel difference, indexed by the
-   difference plus 255. */
+unsigned char CurrentPalette[0x300];             /* 0x0086fab0 */
+
+/* the square of a channel difference, indexed by the difference plus 255 */
 const Word32 ByteSquareTable[511] = {            /* 0x00570b74 */
     65025, 64516, 64009, 63504, 63001, 62500, 62001, 61504,
     61009, 60516, 60025, 59536, 59049, 58564, 58081, 57600,
@@ -80,10 +81,8 @@ const Word32 ByteSquareTable[511] = {            /* 0x00570b74 */
 
 #define kChannelBias 255
 
-/* PaletteFindColorIndex (BurgerLib PlPaletteManager). STATE: MATCH 100%, exe 43 / obj 43,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00501ff0
-Word PaletteFindColorIndex(const Word8 *PalettePtr, Word Red, Word Green, Word Blue, Word Count)
+Word PaletteFindColorIndex(const Word8 *PalPtr, Word Red, Word Green, Word Blue, Word Count)
 {
     Word Result;
     Word i;
@@ -96,14 +95,14 @@ Word PaletteFindColorIndex(const Word8 *PalettePtr, Word Red, Word Green, Word B
         Closest = 0xffffffff;
         i = 0;
         do {
-            Temp = PalettePtr[0];
+            Temp = PalPtr[0];
             Temp = (Red + kChannelBias) - Temp;
             Distance = ByteSquareTable[Temp];
-            Temp = PalettePtr[1];
+            Temp = PalPtr[1];
             Temp = (Green + kChannelBias) - Temp;
             Temp = ByteSquareTable[Temp];
             Distance += Temp;
-            Temp = PalettePtr[2];
+            Temp = PalPtr[2];
             Temp = (Blue + kChannelBias) - Temp;
             Temp = ByteSquareTable[Temp];
             Distance += Temp;
@@ -113,7 +112,7 @@ Word PaletteFindColorIndex(const Word8 *PalettePtr, Word Red, Word Green, Word B
                     break;
                 Closest = Distance;
             }
-            PalettePtr += 3;
+            PalPtr += 3;
         } while (++i < Count);
     }
     return Result;

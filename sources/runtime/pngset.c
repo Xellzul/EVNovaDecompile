@@ -1,13 +1,13 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -g -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libpng 1.2.7's one line, compiler and headers (zlib's compiler, built with debug information on, against the 2.4-era MSL). -g moves jump threading and register choice; the 2.4-era math_x87.h makes fabs an asm inline; build 335 has no -proc generic, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* pngset.c -- libpng 1.2.7 pngset.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/png.md */
+// COMPILE-WHY: libpng's line
+/* libpng 1.2.7 pngset.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger,
+   (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and
+   other builds' #if branches removed (functions that the linker drops stay, marked so) */
 
 #define PNG_INTERNAL
 #include "png.h"
 
-/* png_set_bKGD. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053a174
 void PNGAPI
 png_set_bKGD(png_structp png_ptr, png_infop info_ptr, png_color_16p background)
@@ -20,8 +20,6 @@ png_set_bKGD(png_structp png_ptr, png_infop info_ptr, png_color_16p background)
    info_ptr->valid |= PNG_INFO_bKGD;
 }
 
-/* png_set_cHRM. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539dc6
 void PNGAPI
 png_set_cHRM(png_structp png_ptr, png_infop info_ptr,
@@ -69,8 +67,6 @@ png_set_cHRM(png_structp png_ptr, png_infop info_ptr,
    info_ptr->int_y_blue  = (png_fixed_point)( blue_y*100000.+0.5);
    info_ptr->valid |= PNG_INFO_cHRM;
 }
-/* png_set_cHRM_fixed. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539b8f
 void PNGAPI
 png_set_cHRM_fixed(png_structp png_ptr, png_infop info_ptr,
@@ -123,8 +119,6 @@ png_set_cHRM_fixed(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_cHRM;
 }
 
-/* png_set_gAMA. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539ac3
 void PNGAPI
 png_set_gAMA(png_structp png_ptr, png_infop info_ptr, double file_gamma)
@@ -147,8 +141,6 @@ png_set_gAMA(png_structp png_ptr, png_infop info_ptr, double file_gamma)
    if(gamma == 0.0)
       png_warning(png_ptr, "Setting gamma=0");
 }
-/* png_set_gAMA_fixed. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539a40
 void PNGAPI
 png_set_gAMA_fixed(png_structp png_ptr, png_infop info_ptr, png_fixed_point
@@ -182,8 +174,6 @@ png_set_gAMA_fixed(png_structp png_ptr, png_infop info_ptr, png_fixed_point
       png_warning(png_ptr, "Setting gamma=0");
 }
 
-/* png_set_hIST. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005399a5
 void PNGAPI
 png_set_hIST(png_structp png_ptr, png_infop info_ptr, png_uint_16p hist)
@@ -218,8 +208,6 @@ png_set_hIST(png_structp png_ptr, png_infop info_ptr, png_uint_16p hist)
    info_ptr->free_me |= PNG_FREE_HIST;
 }
 
-/* png_set_IHDR. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053976f
 void PNGAPI
 png_set_IHDR(png_structp png_ptr, png_infop info_ptr,
@@ -307,8 +295,6 @@ png_set_IHDR(png_structp png_ptr, png_infop info_ptr,
       info_ptr->rowbytes = PNG_ROWBYTES(info_ptr->pixel_depth,width);
 }
 
-/* png_set_oFFs. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539742
 void PNGAPI
 png_set_oFFs(png_structp png_ptr, png_infop info_ptr,
@@ -324,8 +310,6 @@ png_set_oFFs(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_oFFs;
 }
 
-/* png_set_pCAL. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005395bf
 void PNGAPI
 png_set_pCAL(png_structp png_ptr, png_infop info_ptr,
@@ -392,8 +376,6 @@ png_set_pCAL(png_structp png_ptr, png_infop info_ptr,
    info_ptr->free_me |= PNG_FREE_PCAL;
 }
 
-/* png_set_sCAL. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539572
 void PNGAPI
 png_set_sCAL(png_structp png_ptr, png_infop info_ptr,
@@ -410,8 +392,6 @@ png_set_sCAL(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_sCAL;
 }
 
-/* png_set_pHYs. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539545
 void PNGAPI
 png_set_pHYs(png_structp png_ptr, png_infop info_ptr,
@@ -427,8 +407,6 @@ png_set_pHYs(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_pHYs;
 }
 
-/* png_set_PLTE. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005394ae
 void PNGAPI
 png_set_PLTE(png_structp png_ptr, png_infop info_ptr,
@@ -453,8 +431,6 @@ png_set_PLTE(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_PLTE;
 }
 
-/* png_set_sBIT. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539484
 void PNGAPI
 png_set_sBIT(png_structp png_ptr, png_infop info_ptr,
@@ -468,8 +444,6 @@ png_set_sBIT(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_sBIT;
 }
 
-/* png_set_sRGB. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539465
 void PNGAPI
 png_set_sRGB(png_structp png_ptr, png_infop info_ptr, int intent)
@@ -482,8 +456,6 @@ png_set_sRGB(png_structp png_ptr, png_infop info_ptr, int intent)
    info_ptr->valid |= PNG_INFO_sRGB;
 }
 
-/* png_set_sRGB_gAMA_and_cHRM. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539248
 void PNGAPI
 png_set_sRGB_gAMA_and_cHRM(png_structp png_ptr, png_infop info_ptr,
@@ -530,8 +502,6 @@ png_set_sRGB_gAMA_and_cHRM(png_structp png_ptr, png_infop info_ptr,
       white_x, white_y, red_x, red_y, green_x, green_y, blue_x, blue_y);
 }
 
-/* png_set_iCCP. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00539172
 void PNGAPI
 png_set_iCCP(png_structp png_ptr, png_infop info_ptr,
@@ -572,7 +542,7 @@ png_set_iCCP(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_iCCP;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_text(png_structp png_ptr, png_infop info_ptr, png_textp text_ptr,
    int num_text)
@@ -583,8 +553,6 @@ png_set_text(png_structp png_ptr, png_infop info_ptr, png_textp text_ptr,
      png_error(png_ptr, "Insufficient memory to store text");
 }
 
-/* png_set_text_2. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00538f5d
 int
 png_set_text_2(png_structp png_ptr, png_infop info_ptr, png_textp text_ptr,
@@ -694,8 +662,6 @@ png_set_text_2(png_structp png_ptr, png_infop info_ptr, png_textp text_ptr,
    return(0);
 }
 
-/* png_set_tIME. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00538f25
 void PNGAPI
 png_set_tIME(png_structp png_ptr, png_infop info_ptr, png_timep mod_time)
@@ -709,8 +675,6 @@ png_set_tIME(png_structp png_ptr, png_infop info_ptr, png_timep mod_time)
    info_ptr->valid |= PNG_INFO_tIME;
 }
 
-/* png_set_tRNS. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00538e95
 void PNGAPI
 png_set_tRNS(png_structp png_ptr, png_infop info_ptr,
@@ -742,8 +706,6 @@ png_set_tRNS(png_structp png_ptr, png_infop info_ptr,
    info_ptr->valid |= PNG_INFO_tRNS;
 }
 
-/* png_set_sPLT. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00538d73
 void PNGAPI
 png_set_sPLT(png_structp png_ptr,
@@ -789,8 +751,6 @@ png_set_sPLT(png_structp png_ptr,
     info_ptr->free_me |= PNG_FREE_SPLT;
 }
 
-/* png_set_unknown_chunks. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00538c17
 void PNGAPI
 png_set_unknown_chunks(png_structp png_ptr,
@@ -841,7 +801,7 @@ png_set_unknown_chunks(png_structp png_ptr,
     info_ptr->free_me |= PNG_FREE_UNKN;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_unknown_chunk_location(png_structp png_ptr, png_infop info_ptr,
    int chunk, int location)
@@ -851,7 +811,7 @@ png_set_unknown_chunk_location(png_structp png_ptr, png_infop info_ptr,
       info_ptr->unknown_chunks[chunk].location = (png_byte)location;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_permit_empty_plte (png_structp png_ptr, int empty_plte_permitted)
 {
@@ -864,7 +824,7 @@ png_permit_empty_plte (png_structp png_ptr, int empty_plte_permitted)
      ((empty_plte_permitted & PNG_FLAG_MNG_EMPTY_PLTE)));
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_uint_32 PNGAPI
 png_permit_mng_features (png_structp png_ptr, png_uint_32 mng_features)
 {
@@ -876,7 +836,7 @@ png_permit_mng_features (png_structp png_ptr, png_uint_32 mng_features)
    return (png_uint_32)png_ptr->mng_features_permitted;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_keep_unknown_chunks(png_structp png_ptr, int keep, png_bytep
    chunk_list, int num_chunks)
@@ -917,7 +877,7 @@ png_set_keep_unknown_chunks(png_structp png_ptr, int keep, png_bytep
     png_ptr->free_me |= PNG_FREE_LIST;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_read_user_chunk_fn(png_structp png_ptr, png_voidp user_chunk_ptr,
    png_user_chunk_ptr read_user_chunk_fn)
@@ -927,7 +887,7 @@ png_set_read_user_chunk_fn(png_structp png_ptr, png_voidp user_chunk_ptr,
    png_ptr->user_chunk_ptr = user_chunk_ptr;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_rows(png_structp png_ptr, png_infop info_ptr, png_bytepp row_pointers)
 {
@@ -943,7 +903,7 @@ png_set_rows(png_structp png_ptr, png_infop info_ptr, png_bytepp row_pointers)
       info_ptr->valid |= PNG_INFO_IDAT;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_compression_buffer_size(png_structp png_ptr, png_uint_32 size)
 {
@@ -955,7 +915,7 @@ png_set_compression_buffer_size(png_structp png_ptr, png_uint_32 size)
     png_ptr->zstream.avail_out = (uInt)png_ptr->zbuf_size;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_invalid(png_structp png_ptr, png_infop info_ptr, int mask)
 {
@@ -963,7 +923,7 @@ png_set_invalid(png_structp png_ptr, png_infop info_ptr, int mask)
       info_ptr->valid &= ~(mask);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_asm_flags (png_structp png_ptr, png_uint_32 asm_flags)
 {
@@ -987,7 +947,7 @@ png_set_asm_flags (png_structp png_ptr, png_uint_32 asm_flags)
     png_ptr->asm_flags |= (asm_flags & settable_asm_flags);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_mmx_thresholds (png_structp png_ptr,
                         png_byte mmx_bitdepth_threshold,
@@ -997,7 +957,7 @@ png_set_mmx_thresholds (png_structp png_ptr,
     png_ptr->mmx_rowbytes_threshold = mmx_rowbytes_threshold;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_user_limits (png_structp png_ptr, png_uint_32 user_width_max,
     png_uint_32 user_height_max)

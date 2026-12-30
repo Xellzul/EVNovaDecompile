@@ -1,5 +1,4 @@
-/* evprefsdialog.h -- the mac preferences window's Objective-C interface (EVPrefsDialogController and the
-   ShortcutRecorder control it holds). Notes: Research/notes/evprefsdialog.md */
+/* the preferences window and its key fields, ShortcutRecorder controls */
 #import <Cocoa/Cocoa.h>
 
 /* ShortcutRecorder's key combination: modifier flags and a virtual key code */

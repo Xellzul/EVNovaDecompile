@@ -1,22 +1,17 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixierletranslucent8.c -- BlitPixieRLETranslucent8 (win 0x00472bb0), the 8-bit partial-translucency RLE walker. Notes: Research/notes/blitpixierletranslucent8.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* RLE frames, translucent: 8 bits, by table */
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
+#include "burger.h"
 
-/* +0xac is a long copied straight into the parameter block and is left with a
-   placeholder name rather than a guessed one. */
-
-
-/* BlitPixieRLETranslucent8 (mac _BlitPixieRLETranslucent8). STATE: MATCH 100.0%, exe 96 /
-   obj 96 instrs, byte-identical yes (314 bytes). OPEN: nothing. see notes */
 // FUNCTION: EVNOVA 0x00472bb0
 // MAC: _BlitPixieRLETranslucent8 i386 0x000c1cff ppc 0x000cde9c
-void BlitPixieRLETranslucent8(unsigned char *rleTokens, unsigned char *dstPixel,
+void BlitPixieRLETranslucent8(unsigned char *srcTokens, unsigned char *dstPixel,
         int32_t dstRowBytes)
 {
-    uint32_t token, opcode, count;
-    unsigned char *rowStart;
+    uint32_t token, op, count;
+    unsigned char *dstRow;
     Boolean useTint;
 
     alpha = gSWCurrentSpriteBeingDrawn->translucency;
@@ -26,54 +21,55 @@ void BlitPixieRLETranslucent8(unsigned char *rleTokens, unsigned char *dstPixel,
     biasColor = gSWCurrentSpriteBeingDrawn->tintColor;
 
     if (gSWCurrentSpriteBeingDrawn->tintMode >= 3) {
-        useTint = 1;
+        useTint = true;
         overBias =
                 SW_MIN(32 - gSWCurrentSpriteBeingDrawn->tintMode, 31) >> 3;
         overBias = SW_MIN(overBias, 4);
     } else {
-        useTint = 0;
+        useTint = false;
     }
 
-    rowStart = dstPixel;
+    dstRow = dstPixel;
 
     do {
-        token = *(uint32_t *)rleTokens;
-        opcode = token >> 24;
-        rleTokens += 4;
-        count = token & 0xffffff;
+        token = *((TokenDataType *) srcTokens);
+        srcTokens += sizeof(TokenDataType);
 
-        switch (opcode) {
-        case 2:
+        op = token >> kTokenShift;
+        count = token & kCountMask;
+
+        switch (op) {
+        case kDrawPixelsToken:
             if (useTint)
-                BlitPixieTranslucentBiasCopy8(dstPixel, rleTokens, count);
+                BlitPixieTranslucentBiasCopy8(dstPixel, srcTokens, count);
             else
-                BlitPixieTranslucentCopy8(dstPixel, rleTokens, count);
+                BlitPixieTranslucentCopy8(dstPixel, srcTokens, count);
 
-            rleTokens += count;
-            PtrAddBytes(rleTokens, (-(int32_t)rleTokens) & 3);
+            srcTokens += count;
+            PtrAddBytes(srcTokens, ALIGN_PTR(srcTokens));
             dstPixel += count;
             break;
 
-        case 3:
+        case kSkipPixelsToken:
             dstPixel += count;
             break;
 
-        case 4:
-            BlitPixieMemSet(dstPixel, *(uint32_t *)rleTokens, count);
-            rleTokens += 4;
+        case kSingleColorToken:
+            BlitPixieMemSet(dstPixel, *(uint32_t *)srcTokens, count);
+            srcTokens += sizeof(int32_t);
             dstPixel += count;
             break;
 
-        case 1:
-            dstPixel = rowStart;
-            rowStart += dstRowBytes;
+        case kLineStartToken:
+            dstPixel = dstRow;
+            dstRow += dstRowBytes;
             break;
 
-        case 0:
+        case kEndShapeToken:
             break;
 
         default:
             return;
         }
-    } while (opcode != 0);
+    } while (op != kEndShapeToken);
 }

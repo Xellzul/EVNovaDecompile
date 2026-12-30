@@ -1,4 +1,5 @@
-/* jdhuff.h -- IJG libjpeg 6b jdhuff.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+/* IJG libjpeg 6b jdhuff.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 #define HUFF_LOOKAHEAD	8
 
 typedef struct {

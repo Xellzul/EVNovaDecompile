@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* fadeblack.c -- fade out and paint the window black (win 0x004ab180), and the two startup splash screens that ride the same GWorldContainer/CopyBits plumbing as gworld.c. Notes: Research/notes/fadeblack.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the two startup screens */
 #include "macport.h"
 #include "gameutil.h"
 #include "render.h"
@@ -7,31 +7,28 @@
 #include "dialogs.h"
 #include "game.h"
 
-#define kSplashPictID       0x83
-#define kAmbrosiaLogoPictID 0x1fa4
+#define kSplashPictID       131
+#define kAmbrosiaLogoPictID 8100
 
-/* ShowSplashScreen. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004aaf60
 // MAC: _ShowSplashScreen i386 0x00060e68 ppc 0x00068bfc
 void ShowSplashScreen(void)
 {
-    void *pic;
-    Rect *rect;
+    PicHandle pic;
     Rect box;
 
     pic = GetPicture(kSplashPictID);
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    rect = &loadPort.bounds;
-    PaintRect(rect);
+    PaintRect(&loadPort.bounds);
     box = loadPort.bounds;
     if (pic != 0) {
         CenterPict(pic, &box);
-        DrawPicHandle((PicHandle)pic, &box);
-#ifdef MACBUILD
-        HPurge(pic);
+        DrawPicHandle(pic, &box);
+#if TARGET_OS_MAC
+        HPurge((Handle)pic);
 #endif
-        QDReleaseResource((PicHandle)pic);
+        QDReleaseResource(pic);
     }
     UnsetGWorldContainer(&loadPort);
     SWSetPortToWindow(gSpriteWorld);
@@ -39,18 +36,18 @@ void ShowSplashScreen(void)
     PaintRect(GetCWindowPortRect((WindowRef)gWind));
     CopyBits(GWorldContainerBits(&loadPort),
              GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
-#ifdef MAC1010
-             &loadPort.bounds, GetCWindowPortRect((WindowRef)gWind), 0, 0);
+#if TARGET_OS_MAC || NOVA_VER <= 10006
+             &loadPort.bounds, GetCWindowPortRect((WindowRef)gWind), srcCopy, NULL);
 #else
-             rect, GetCWindowPortRect(gWind), 0, 0);
+             &loadPort.bounds, GetCWindowPortRect(gWind), 0, 0);
 #endif
-#ifndef MACBUILD
+#if !TARGET_OS_MAC
     ScreenEndScene();
 #endif
 }
 
-#ifdef MACBUILD
-/* HideSplashScreen (mac _HideSplashScreen): mac only. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _HideSplashScreen i386 0x00060f76 ppc 0x00068d04
 void HideSplashScreen(void)
 {
@@ -60,12 +57,11 @@ void HideSplashScreen(void)
 }
 #endif
 
-/* ShowAmbrosiaLogo. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ab070
 // MAC: _ShowAmbrosiaLogo i386 0x00060fb0 ppc 0x00068d54
 void ShowAmbrosiaLogo(void)
 {
-    void *pic;
+    PicHandle pic;
     Rect box;
 
     pic = GetPicture(kAmbrosiaLogoPictID);
@@ -74,29 +70,26 @@ void ShowAmbrosiaLogo(void)
     CenterPict(pic, &box);
     ForeColor(blackColor);
     PaintRect(&loadPort.bounds);
-    DrawPicHandle((PicHandle)pic, &box);
+    DrawPicHandle(pic, &box);
     UnsetGWorldContainer(&loadPort);
     SWSetPortToWindow(gSpriteWorld);
-    box = *GetCWindowPortRect((WindowRef)gWind);
+    CopyRect(&box, GetCWindowPortRect((WindowRef)gWind));
     CenterPict(pic, &box);
     ForeColor(blackColor);
     PaintRect(GetCWindowPortRect((WindowRef)gWind));
-    DrawPicHandle((PicHandle)pic, &box);
+    DrawPicHandle(pic, &box);
     if (pic != 0)
-        QDReleaseResource((PicHandle)pic);
-#if V111
-#else
+        QDReleaseResource(pic);
+#if NOVA_VER <= 10010
     FadeScreenIn();
 #endif
 }
 
-/* HideAmbrosiaLogo. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ab180
 // MAC: _HideAmbrosiaLogo i386 0x0006108f ppc 0x00068e40
 void HideAmbrosiaLogo(void)
 {
-#if V111
-#else
+#if NOVA_VER <= 10010
     FadeScreenOut();
 #endif
     ForeColor(blackColor);

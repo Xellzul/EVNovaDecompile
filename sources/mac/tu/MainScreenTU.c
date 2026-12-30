@@ -1,30 +1,32 @@
-/* MainScreenTU.c -- the mac 1.1.1 Main Screen.o: gameview.c through mainscreenrollover.c in win link order (mac 1.0.10's source order of Main Screen.c). Notes: Research/notes/mainscreen.md */
+// WIN106 ORDER: MainScreenAnimIdle before MainScreenRolloverDraw
+// WIN106 ORDER: KeyFilter before DoKeyDialog
 #include "../include/carbonstatics.h"
 #include "int32.h"
-#ifdef MAC1010 /* 1.0.10 spelling: Main Screen.c's head, ahead of every literal and anonymous object */
+#if TARGET_OS_MAC && NOVA_VER <= 10010 /* Main Screen.c's head, ahead of every literal */
 char reggieVersion[256] = "";
 Boolean gUpdateFlag = 0;
+#if NOVA_VER <= 10008
+struct SessionContext *reggieConn = 0;
+#endif
 uint32_t reggieStarted = 0;
+#if NOVA_VER > 10008
 Boolean reggieSuccess = 0;
 #endif
-#include "../../engine/gameview.c"
-#include "../../engine/mainscreen.c"
-#include "../../engine/maininfo.c"
-#include "../../engine/newpilotdlg.c"
-#include "../../engine/showintroscreen.c"
-#include "../../engine/keydlg.c"
+#endif
+#if !TARGET_OS_MAC
 #include "../../engine/dlgsound.c"
 #include "../../engine/trackmainscreenhilite.c"
 #include "../../engine/mainscreenpict.c"
 #include "../../engine/mainscreenrollover.c"
-PicHandle aboutPic;
-Rect borderRect;
-MenuHandle editMenu;
-MenuHandle fileMenu;
-int32_t newSoundVol;
-unsigned char origLicenseName[256];
-PicHandle prefPic[5];
+#endif
+#include "../../engine/mainscreen.c"
+#include "../../engine/newpilotdlg.c"
+#include "../../engine/showintroscreen.c"
+#include "../../engine/keydlg.c"
+#if TARGET_OS_MAC
+#include "../../engine/dlgsound.c"
+#include "../../engine/trackmainscreenhilite.c"
+#include "../../engine/mainscreenpict.c"
+#include "../../engine/mainscreenrollover.c"
+#endif
 Rect screenMinusDockRect;
-PicHandle sliderPic[2];
-int32_t sliderPos;
-DialogPtr speedDialog;

@@ -1,43 +1,46 @@
-/* png128_pngcrt.c -- the C-runtime calls the exe's libpng links privately, as win's pngcrt.c. Not public libpng text; its licence is libpng's. Notes: Research/notes/maclibs.md */
+/* the C-runtime calls the exe's libpng links privately, as win's pngcrt.c. Not public libpng text; its
+   licence is libpng's */
 
 #include <stddef.h>
 #include <MacMemory.h>
 
-#define CT_SPACE  1
-#define CT_DIGIT  2
-#define CT_UXDIG  4     /* A-F */
-#define CT_UPPER  8     /* G-Z */
-#define CT_LXDIG  16    /* a-f */
-#define CT_LOWER  32    /* g-z */
+#define CT_SPACE  1L
+#define CT_DIGIT  2L
+#define CT_UXDIG  4L    /* A-F */
+#define CT_UPPER  8L    /* G-Z */
+#define CT_LXDIG  16L   /* a-f */
+#define CT_LOWER  32L   /* g-z */
 
-void *pngcrt_malloc(size_t size);
-void pngcrt_free(void *ptr);
-void *pngcrt_memcpy(void *dest, const void *source, size_t len);
-size_t pngcrt_strlen(const char *s);
-char *pngcrt_strcpy(char *dest, const char *source);
-int pngcrt_memcmp(const void *s1, const void *s2, size_t len);
-void *pngcrt_memset(void *dest, int c, size_t len);
-double pngcrt_strtod(const char *s, char **endptr);
-int pngcrt_abs(int x);
+void *__libpng_malloc(size_t size);
+void __libpng_free(void *ptr);
+void *__libpng_memcpy(void *dest, const void *source, size_t len);
+size_t __libpng_strlen(const char *s);
+char *__libpng_strcpy(char *dest, const char *source);
+int __libpng_memcmp(const void *s1, const void *s2, size_t len);
+void *__libpng_memset(void *dest, int c, size_t len);
+double __libpng_strtod(const char *s, char **endptr);
+int __libpng_abs(int x);
+int __libpng_isdigit(int c);
+int __libpng_isspace(int c);
 
-void *pngcrt_malloc(size_t size)
+void *__libpng_malloc(size_t size)
 {
-    return size != 0 ? NewPtr(size) : NULL;
+    return size ? NewPtr(size) : NULL;
 }
 
-void pngcrt_free(void *ptr)
+void __libpng_free(void *ptr)
 {
     if (ptr != NULL)
         DisposePtr(ptr);
 }
 
-void *pngcrt_memcpy(void *dest, const void *source, size_t len)
+void *__libpng_memcpy(void *dest, const void *source, size_t len)
 {
     BlockMoveData(source, dest, len);
     return dest;
 }
 
-size_t pngcrt_strlen(const char *s)
+size_t __libpng_strlen(const char *s)
 {
     size_t n = 0;
 
@@ -46,7 +49,7 @@ size_t pngcrt_strlen(const char *s)
     return n;
 }
 
-char *pngcrt_strcpy(char *dest, const char *source)
+char *__libpng_strcpy(char *dest, const char *source)
 {
     char *save = dest;
 
@@ -55,7 +58,7 @@ char *pngcrt_strcpy(char *dest, const char *source)
     return save;
 }
 
-int pngcrt_memcmp(const void *s1, const void *s2, size_t len)
+int __libpng_memcmp(const void *s1, const void *s2, size_t len)
 {
     const unsigned char *p1 = s1;
     const unsigned char *p2 = s2;
@@ -67,12 +70,12 @@ int pngcrt_memcmp(const void *s1, const void *s2, size_t len)
     return 0;
 }
 
-void *pngcrt_memset(void *dest, int c, size_t len)
+void *__libpng_memset(void *dest, int c, size_t len)
 {
-    unsigned char *d = dest;
+    char *d = dest;
 
     while (len--)
-        *d++ = (unsigned char)c;
+        *d++ = c;
     return dest;
 }
 
@@ -95,11 +98,7 @@ static int pngcrt_ctype[256] = {
     0, 0, 0, 0, 0, 0, 0, 0
 };
 
-/* BUG: callers pass a signed char, so bytes 0x80..0xff read the data before the table */
-static int pngcrt_isspace(int c) { return (pngcrt_ctype[c] & CT_SPACE) ? 1 : 0; }
-static int pngcrt_isdigit(int c) { return (pngcrt_ctype[c] & CT_DIGIT) ? 1 : 0; }
-
-double pngcrt_strtod(const char *s, char **endptr)
+double __libpng_strtod(const char *s, char **endptr)
 {
     double result = 0.0;
     double scale = 0.0;
@@ -107,7 +106,7 @@ double pngcrt_strtod(const char *s, char **endptr)
     int digits;
     int negative;
 
-    while (pngcrt_isspace(*s))
+    while (__libpng_isspace(*s))
         s++;
     negative = 0;
     if (*s == '+')
@@ -119,7 +118,7 @@ double pngcrt_strtod(const char *s, char **endptr)
 
     value = digits = 0;
     scale = 1.0;
-    while (pngcrt_isdigit(*s)) {
+    while (__libpng_isdigit(*s)) {
         value = value * 10 + (*s - '0');
         if (value != 0 || digits != 0)
             digits++;
@@ -132,7 +131,7 @@ double pngcrt_strtod(const char *s, char **endptr)
         s++;
         value = digits = 0;
         scale = 1.0;
-        while (pngcrt_isdigit(*s)) {
+        while (__libpng_isdigit(*s)) {
             value = value * 10 + (*s - '0');
             if (value != 0 || digits != 0)
                 digits++;
@@ -140,7 +139,7 @@ double pngcrt_strtod(const char *s, char **endptr)
         }
         while (digits--)
             scale *= 10.0;
-        result += value / scale;
+        result += (double)value / scale;
     }
     if (negative)
         result = -result;
@@ -156,7 +155,7 @@ double pngcrt_strtod(const char *s, char **endptr)
         }
         value = digits = 0;
         scale = 1.0;
-        while (pngcrt_isdigit(*s)) {
+        while (__libpng_isdigit(*s)) {
             value = value * 10 + (*s - '0');
             if (value != 0 || digits != 0)
                 digits++;
@@ -174,7 +173,18 @@ double pngcrt_strtod(const char *s, char **endptr)
     return result;
 }
 
-int pngcrt_abs(int x)
+int __libpng_abs(int x)
 {
     return x < 0 ? -x : x;
+}
+
+/* BUG: callers pass a signed char, so bytes 0x80..0xff read the data before the table */
+int __libpng_isdigit(int c)
+{
+    return (pngcrt_ctype[c] & CT_DIGIT) ? 1 : 0;
+}
+
+int __libpng_isspace(int c)
+{
+    return (pngcrt_ctype[c] & CT_SPACE) ? 1 : 0;
 }

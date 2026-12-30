@@ -1,84 +1,54 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
+// COMPILE-WHY: BurgerLib's line
 // LINK: after atutf162; data EVNOVA 0x0057d388
-/* burgerfloatingpoint.c -- BurgerLib FpFloatingPoint: the arc tangent table lookup, vector and matrix helpers; not linked. Notes: Research/notes/burgerfloatingpoint.md */
+/* BurgerLib FpFloatingPoint */
 
 #include <math.h>
 #include "burgertypes.h"
 #include "burger.h"
+#include "burgerfp.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef struct Vector2D_t {
-    float x, y;
-} Vector2D_t;
-
-typedef struct Vector3D_t {
-    float x, y, z;
-} Vector3D_t;
-
-typedef struct Matrix3D_t {
-    Vector3D_t x, y, z;
-} Matrix3D_t;
-
-typedef struct Quat_t {
-    float x, y, z, w;
-} Quat_t;
-
-typedef struct FixedVector3D_t {
-    int32_t x, y, z;
-} FixedVector3D_t;
-
-typedef struct Euler_t {
-    int x, y, z;
-} Euler_t;
-
-#define kTanTableSize    2048
-#define kTanFullCircle   2048.0f
-#define kTanThreeQuarter 1536.0f
-#define kTanHalfCircle   1024.0f
-#define kTanQuarter      512.0f
-#define kTanHalfTurn     0x400
-#define kGimbalLock      0x200
-#define kGimbalLow       0x600
-#define kAngleMask       0x7ff
+const ULongLong XDouble_Inf = 0x7ff0000000000000;
+const ULongLong XDouble_Nan = 0x7fffffffffffffff;
+const ULongLong XDouble_Min = 0x0010000000000000;
+const ULongLong XDouble_Max = 0x7fefffffffffffff;
+const Word32 XFloat_Inf = 0x7f800000;
+const Word32 XFloat_Nan = 0x7fffffff;
+const Word32 XFloat_Min = 0x00800000;
+const Word32 XFloat_Max = 0x7f7fffff;
 
 static const double kSqrtHalf = 0.70710677f;
 
-extern float FAngleArray[kTanTableSize + 1];
-extern int FloatToInt(float Input);
-extern float SqrtFast(float Input);
-extern int32_t FloatArcSine(float s);
-extern int32_t FloatArcCosine(float c);
-
 float FloatATan2(float x, float y)
 {
-    if (x < 0.0f) {
-        x = -x;
+    if (x >= 0.0f) {
         if (y >= 0.0f) {
-            if (y <= x)
-                return kTanHalfCircle - FAngleArray[FloatToInt(y / x * kTanFullCircle)];
-            return FAngleArray[FloatToInt(x / y * kTanFullCircle)] + kTanQuarter;
+            if (y <= x) {
+                if (y == 0.0f)
+                    return 0.0f;
+                return FAngleArray[FloatToInt(y / x * (float)TANTABLESIZE)];
+            }
+            return (float)(ANGLERANGE / 4) - FAngleArray[FloatToInt(x / y * (float)TANTABLESIZE)];
         }
         y = -y;
         if (y <= x)
-            return FAngleArray[FloatToInt(y / x * kTanFullCircle)] + kTanHalfCircle;
-        return kTanThreeQuarter - FAngleArray[FloatToInt(x / y * kTanFullCircle)];
+            return (float)ANGLERANGE - FAngleArray[FloatToInt(y / x * (float)TANTABLESIZE)];
+        return FAngleArray[FloatToInt(x / y * (float)TANTABLESIZE)] + (float)(ANGLERANGE * 3 / 4);
     }
+    x = -x;
     if (y >= 0.0f) {
-        if (y <= x) {
-            if (y == 0.0f)
-                return 0.0f;
-            return FAngleArray[FloatToInt(y / x * kTanFullCircle)];
-        }
-        return kTanQuarter - FAngleArray[FloatToInt(x / y * kTanFullCircle)];
+        if (y <= x)
+            return (float)(ANGLERANGE / 2) - FAngleArray[FloatToInt(y / x * (float)TANTABLESIZE)];
+        return FAngleArray[FloatToInt(x / y * (float)TANTABLESIZE)] + (float)(ANGLERANGE / 4);
     }
     y = -y;
     if (y <= x)
-        return kTanFullCircle - FAngleArray[FloatToInt(y / x * kTanFullCircle)];
-    return FAngleArray[FloatToInt(x / y * kTanFullCircle)] + kTanThreeQuarter;
+        return FAngleArray[FloatToInt(y / x * (float)TANTABLESIZE)] + (float)(ANGLERANGE / 2);
+    return (float)(ANGLERANGE * 3 / 4) - FAngleArray[FloatToInt(x / y * (float)TANTABLESIZE)];
 }
 
 float Vector2DGetRadius(const Vector2D_t *Input)
@@ -88,9 +58,9 @@ float Vector2DGetRadius(const Vector2D_t *Input)
 
 void Vector3DFromFixedVector3D(Vector3D_t *Output, const FixedVector3D_t *Input)
 {
-    Output->x = Input->x * (1.0f / 65536.0f);
-    Output->y = Input->y * (1.0f / 65536.0f);
-    Output->z = Input->z * (1.0f / 65536.0f);
+    Output->x = FIXEDTOFLOAT(Input->x);
+    Output->y = FIXEDTOFLOAT(Input->y);
+    Output->z = FIXEDTOFLOAT(Input->z);
 }
 
 void Matrix3DSetFromQuat(Matrix3D_t *Output, const Quat_t *Input)
@@ -135,11 +105,11 @@ void EulerFromMatrix3D(Euler_t *Output, const Matrix3D_t *Input)
     sq = sinX * sinX;
     if (sq >= 1.0f) {
         if (sinX > 0.0f)
-            Output->x = kGimbalLock;
+            Output->x = ANGLERANGE / 4;
         else
-            Output->x = kGimbalLow;
+            Output->x = ANGLERANGE * 3 / 4;
         Output->y = 0;
-        Output->z = ((int)FloatATan2(-Input->x.y, Input->x.x) - kGimbalLock) & kAngleMask;
+        Output->z = ((int)FloatATan2(-Input->x.y, Input->x.x) - ANGLERANGE / 4) & ANGLEMASK;
         return;
     }
     cosX = SqrtFast(1.0f - sq);
@@ -154,26 +124,26 @@ void EulerFromMatrix3D(Euler_t *Output, const Matrix3D_t *Input)
     if (cosX > kSqrtHalf) {
         angle = FloatArcSine(sinX) >> kFixedShift;
         if (cosX < 0.0f)
-            angle = kTanHalfTurn - angle;
+            angle = ANGLERANGE / 2 - angle;
     } else {
         angle = FloatArcCosine(cosX) >> kFixedShift;
         if (sinX <= 0.0f)
             angle = -angle;
     }
-    Output->x = angle & kAngleMask;
+    Output->x = angle & ANGLEMASK;
 
     a = Input->z.z * recip;
     b = Input->x.z * recip;
     if (a > kSqrtHalf || a < -kSqrtHalf) {
         angle = FloatArcSine(b) >> kFixedShift;
         if (a < 0.0f)
-            angle = kTanHalfTurn - angle;
+            angle = ANGLERANGE / 2 - angle;
     } else {
         angle = FloatArcCosine(a) >> kFixedShift;
         if (b < 0.0f)
             angle = -angle;
     }
-    Output->y = angle & kAngleMask;
+    Output->y = angle & ANGLEMASK;
 
     a = Input->y.y * recip;
     b = Input->y.x * recip;
@@ -184,9 +154,9 @@ void EulerFromMatrix3D(Euler_t *Output, const Matrix3D_t *Input)
     } else {
         angle = FloatArcSine(b) >> kFixedShift;
         if (a < 0.0f)
-            angle = kTanHalfTurn - angle;
+            angle = ANGLERANGE / 2 - angle;
     }
-    Output->z = -angle & kAngleMask;
+    Output->z = -angle & ANGLEMASK;
 }
 
 #ifdef __cplusplus

@@ -3,7 +3,6 @@ Authenticode signature, and reading the icon resources out of the user's exe."""
 import struct
 from pathlib import Path
 
-ORIGINAL_STAMP = 0x449CBBC3            # EV Nova.exe 1.0.10's TimeDateStamp, 2006-06-24 04:12:51 UTC
 LARGE_ADDRESS_AWARE = 0x0020
 
 
@@ -48,11 +47,17 @@ def _finish(d, pe):
     return bytes(d)
 
 
-def set_stamp(path, stamp=ORIGINAL_STAMP):
+def set_stamp(path, stamp):
     d = bytearray(Path(path).read_bytes())
     pe = Pe(d)
     struct.pack_into("<I", d, pe.stamp_off, stamp)
     Path(path).write_bytes(_finish(d, pe))
+
+
+def section_bytes(path, name, offset, size):
+    d = Path(path).read_bytes()
+    ptr = next(s[3] for s in Pe(d).sections if s[0] == name)
+    return d[ptr + offset:ptr + offset + size]
 
 
 def set_large_address_aware(path):
@@ -65,7 +70,7 @@ def set_large_address_aware(path):
 
 def copy_signature(path, original):
     """Append the WIN_CERTIFICATE the user's own exe ends with, at the next 8-byte boundary, and
-    point the security directory at it. Valid only for an image identical to the original's."""
+    point the security directory at it; returns its size. Valid only for an image identical to the original's."""
     o = Path(original).read_bytes()
     off, size = struct.unpack_from("<II", o, Pe(o).sec_off)
     if not size or off + size != len(o):
@@ -80,6 +85,7 @@ def copy_signature(path, original):
     d += o[off:off + size]
     struct.pack_into("<II", d, pe.sec_off, at, size)
     Path(path).write_bytes(_finish(d, pe))
+    return size
 
 
 def resources(path):

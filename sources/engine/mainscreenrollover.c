@@ -1,58 +1,43 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* mainscreenrollover.c -- MainScreenRolloverDraw and CrtInitHook4, the .CRT hook that ends its object; exe 0x0048c580..0x0048c720. Notes: Research/notes/mainscreen.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the main screen's variables, and the button under the mouse drawn */
 
-#include <stddef.h>
-#include "prototypes.h"
-#include "resources.h"
-#include "shipobj.h"
-#include "gametypes.h"
-#include "gameconst.h"
-#include "macport.h"
-#include "dialogs.h"
-#include "sound.h"
-#include "space.h"
-#include "stellar.h"
-#include "burger.h"
-#include "gameutil.h"
-#include "missions.h"
-#include "player.h"
 #include "render.h"
-#include "ships.h"
-#include "crashlog.h"
 #include "game.h"
-/* the main-screen object's globals; this file ends that object (the .CRT hook) */
-PicHandle keyPic;
-#ifndef MACBUILD
-unsigned char DAT_007d1f14[40];
+
+/* the main screen's globals */
+NOVA_STATIC PicHandle keyPic;
+#if NOVA_VER > 10006
+PicHandle aboutPic;
+PicHandle prefPic[5];
+PicHandle sliderPic[2];
+MenuHandle fileMenu;
+MenuHandle editMenu;
 #endif
 short keyDialogSel;
-#ifndef MACBUILD
-unsigned char DAT_007d1f3e[4];
+short newSoundVol;
+#if NOVA_VER > 10006
+short sliderPos;
 #endif
 short introTextID;
-short introPictID[4];
-short introPictDelay[4];
+short introPictID[kIntroSlides];
+short introPictDelay[kIntroSlides];
 DialogPtr prefsDialog;
 DialogPtr keyDialog;
-#ifndef MACBUILD
-unsigned char DAT_007d1f5c[4];
-#endif
+DialogPtr speedDialog;
 Rect standardPicRect;
 Rect interfacePicRect;
-#ifndef MACBUILD
-unsigned char DAT_007d1f70[8];
-#endif
+Rect borderRect;
 Rect logoDestRect;
 Rect rolloverDestRect;
-Rect slideDestRect[3];
+Rect slideDestRect[kMainSlides];
 Boolean didSpeak;
 Boolean doMainScreenAnim;
-#if !defined(MACBUILD) || defined(MAC1010)
+#if NOVA_VER <= 10010
 Boolean majorPrefsChange;
 #endif
 Boolean creatingPilotFile;
-#ifdef MACBUILD
-#ifndef MAC1010 /* 1.0.10: at the head of Main Screen.c */
+#if TARGET_OS_MAC
+#if NOVA_VER > 10010 /* up to 1.0.10 at the head of mainscreen.c */
 Boolean gUpdateFlag = 0;
 #endif
 #else
@@ -60,55 +45,39 @@ Boolean gUpdateFlag;
 #endif
 Boolean regNoticeShown;
 Boolean showingIntroText;
-#ifdef MACBUILD
+unsigned char origLicenseName[256];
 EventRecord gEvent;
-#else
-unsigned char DAT_007d1fa7[272];
-#endif
 Str255 newPlayerName[2];
 Str255 newPilotPopupChoice[2];
-void *mainScreenSnd[4];
+SoundRef mainScreenSnd[kMainScreenSounds];
 ShortPoint mainMenuCenter;
-ShortPoint menuButtonPos[6];
+ShortPoint menuButtonPos[kMainButtons];
 GWorldContainer logoPort;
-GWorldContainer slidePort[3];
+GWorldContainer slidePort[kMainSlides];
 short logoIndex;
 short rolloverIndex;
-short slideIndex[3];
+short slideIndex[kMainSlides];
 short rolloverAlpha;
-#ifdef MACBUILD
 AnimDelta logoFrameSize;
-#else
-short gMainPicWidthDelta;
-short gMainPicHeightDelta;
-#endif
 ShortPoint logoDestPoint;
 ShortPoint rolloverDestPoint;
-AnimDelta slideFrameSize[3];
-ShortPoint slideDestPoint[3];
+AnimDelta slideFrameSize[kMainSlides];
+ShortPoint slideDestPoint[kMainSlides];
 ShortPoint menuTopCorner;
 short logoFrameCount;
-short slideFrameCount[3];
+short slideFrameCount[kMainSlides];
 uint32_t lastLogoAnimTime;
 uint32_t lastRolloverAnimTime;
 uint32_t lastSlideAnimTime;
 Boolean mainScreenBackgroundDirty;
-#ifdef MACBUILD
-#ifndef MAC1010 /* 1.0.10: at the head of Main Screen.c */
+#if !TARGET_OS_MAC || NOVA_VER > 10010 /* up to 1.0.10 at the head of mainscreen.c */
 int32_t reggieStarted = 0;
 char reggieVersion[256] = "";
+#if NOVA_VER > 10006
 Boolean reggieSuccess = 0;
 #endif
-#else
-int32_t reggieStarted;
-char reggieVersion[256];
-Boolean reggieSuccess;
-#endif
-#ifndef MACBUILD
-unsigned char DAT_007d2665[258];
 #endif
 
-/* MainScreenRolloverDraw. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0048c580
 // MAC: _MainScreenRolloverDraw i386 0x00017ad4 ppc 0x0001b76c
 void MainScreenRolloverDraw(void)
@@ -118,7 +87,7 @@ void MainScreenRolloverDraw(void)
 
     if (menuRolloverSprite != NULL) {
         idx = rolloverIndex;
-        if (rolloverIndex < 0)
+        if (idx < 0)
             idx = 0;
         if (idx >= menuRolloverSprite->numFrames)
             idx = menuRolloverSprite->numFrames - 1;
@@ -145,17 +114,10 @@ void MainScreenRolloverDraw(void)
     }
 }
 
-#ifndef MACBUILD
-/* CrtInitHook4. STATE: MATCH, byte-identical. OPEN: none */
+#ifdef __cplusplus
+/* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x0048c720
 void CrtInitHook4(void)
 {
 }
-#endif
-
-/* The exe ends this object with a C++ static initializer, reached through .CRT$XCU; its body
-   is the function above.  An empty constructor makes the compiler emit the hook. */
-#ifndef MACBUILD
-struct CrtHook { CrtHook() {} };
-static CrtHook crtHook;
 #endif

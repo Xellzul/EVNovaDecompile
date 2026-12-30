@@ -1,30 +1,22 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixietranslucentbiascopy8.c -- BlitPixieTranslucentBiasCopy8 (win 0x00473e00). Notes: Research/notes/blitpixietranslucentbiascopy8.md */
-/* `*dst = alphaTable[level2][bias][*src]': the row is selected by a FIXED colour held
-   in a global and the columns by the source, so the destination is never read. level2 is
-   index 7 of the parameter block, where the plain copy reads index 0. */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* a row in one colour, overBias of it: 8 bits, by table */
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
 
-
-/* BlitPixieTranslucentBiasCopy8 (mac _BlitPixieTranslucentBiasCopy8). STATE: MATCH, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x00473e00
 // MAC: _BlitPixieTranslucentBiasCopy8 i386 0x000c17e6 ppc 0x000cd840
-void BlitPixieTranslucentBiasCopy8(unsigned char *dstPixels,
-                                   unsigned char *srcPixels, int32_t count)
+void BlitPixieTranslucentBiasCopy8(unsigned char *dst,
+                                   unsigned char *src, int bytes)
 {
-    int32_t i;
-    unsigned char *s;
-    unsigned char *d;
+    int i;
+    unsigned char *srcTemp;
+    unsigned char *dstTemp;
 
-    /* s before d: the copy locals' declaration order picks the load order
-       (src first into edx), where the parameters' ABI order loads dst first.
-       Increments are likewise source-first. */
-    s = srcPixels;
-    d = dstPixels;
-    for (i = 0; i < count; i++) {
-        *d = alphaTable[overBias][biasColor][*s++];
-        d++;
+    srcTemp = src;
+    dstTemp = dst;
+    for (i = 0; i < bytes; i++) {
+        *dstTemp = alphaTable[overBias][biasColor][*srcTemp++];
+        dstTemp++;
     }
 }

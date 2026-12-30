@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -g -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libpng 1.2.7's one line, compiler and headers (zlib's compiler, built with debug information on, against the 2.4-era MSL). -g moves jump threading and register choice; the 2.4-era math_x87.h makes fabs an asm inline; build 335 has no -proc generic, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* png.c -- libpng 1.2.7 png.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/png.md */
+// COMPILE-WHY: libpng's line
+/* libpng 1.2.7 png.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger,
+   (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and
+   other builds' #if branches removed (functions that the linker drops stay, marked so) */
 
 #define PNG_INTERNAL
 #define PNG_NO_EXTERN
@@ -48,7 +50,7 @@ const int FARDATA png_pass_mask[] = {0x80, 0x08, 0x88, 0x22, 0xaa, 0x55, 0xff};
 const int FARDATA png_pass_dsp_mask[]
    = {0xff, 0x0f, 0xff, 0x33, 0xff, 0x55, 0xff};
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_sig_bytes(png_structp png_ptr, int num_bytes)
 {
@@ -59,8 +61,6 @@ png_set_sig_bytes(png_structp png_ptr, int num_bytes)
    png_ptr->sig_bytes = (png_byte)(num_bytes < 0 ? 0 : num_bytes);
 }
 
-/* png_sig_cmp. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00537535
 int PNGAPI
 png_sig_cmp(png_bytep sig, png_size_t start, png_size_t num_to_check)
@@ -80,15 +80,13 @@ png_sig_cmp(png_bytep sig, png_size_t start, png_size_t num_to_check)
    return ((int)(png_memcmp(&sig[start], &png_signature[start], num_to_check)));
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int PNGAPI
 png_check_sig(png_bytep sig, int num)
 {
   return ((int)!png_sig_cmp(sig, (png_size_t)0, (png_size_t)num));
 }
 
-/* png_zalloc. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005374e5
 voidpf
 png_zalloc(voidpf png_ptr, uInt items, uInt size)
@@ -112,8 +110,6 @@ png_zalloc(voidpf png_ptr, uInt items, uInt size)
    return ((voidpf)ptr);
 }
 
-/* png_zfree. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005374d5
 void
 png_zfree(voidpf png_ptr, voidpf ptr)
@@ -121,8 +117,6 @@ png_zfree(voidpf png_ptr, voidpf ptr)
    png_free((png_structp)png_ptr, (png_voidp)ptr);
 }
 
-/* png_reset_crc. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005374ba
 void
 png_reset_crc(png_structp png_ptr)
@@ -130,8 +124,6 @@ png_reset_crc(png_structp png_ptr)
    png_ptr->crc = crc32(0, Z_NULL, 0);
 }
 
-/* png_calculate_crc. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00537465
 void
 png_calculate_crc(png_structp png_ptr, png_bytep ptr, png_size_t length)
@@ -154,8 +146,6 @@ png_calculate_crc(png_structp png_ptr, png_bytep ptr, png_size_t length)
       png_ptr->crc = crc32(png_ptr->crc, ptr, (uInt)length);
 }
 
-/* png_create_info_struct. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00537428
 png_infop PNGAPI
 png_create_info_struct(png_structp png_ptr)
@@ -172,7 +162,7 @@ png_create_info_struct(png_structp png_ptr)
    return (info_ptr);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_destroy_info_struct(png_structp png_ptr, png_infopp info_ptr_ptr)
 {
@@ -194,7 +184,7 @@ png_destroy_info_struct(png_structp png_ptr, png_infopp info_ptr_ptr)
 
 #undef png_info_init
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_info_init(png_infop info_ptr)
 {
@@ -219,7 +209,7 @@ png_info_init_3(png_infopp ptr_ptr, png_size_t png_info_struct_size)
    png_memset(info_ptr, 0, png_sizeof (png_info));
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_data_freer(png_structp png_ptr, png_infop info_ptr,
    int freer, png_uint_32 mask)
@@ -236,8 +226,6 @@ png_data_freer(png_structp png_ptr, png_infop info_ptr,
          "Unknown freer parameter in png_data_freer.");
 }
 
-/* png_free_data. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053709a
 void PNGAPI
 png_free_data(png_structp png_ptr, png_infop info_ptr, png_uint_32 mask,
@@ -400,8 +388,6 @@ if ((mask & PNG_FREE_ROWS) & info_ptr->free_me)
      info_ptr->free_me &= ~(mask & ~PNG_FREE_MUL);
 }
 
-/* png_info_destroy. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00537043
 void
 png_info_destroy(png_structp png_ptr, png_infop info_ptr)
@@ -420,14 +406,14 @@ png_info_destroy(png_structp png_ptr, png_infop info_ptr)
    png_info_init_3(&info_ptr, png_sizeof(png_info));
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_voidp PNGAPI
 png_get_io_ptr(png_structp png_ptr)
 {
    return (png_ptr->io_ptr);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_charp PNGAPI
 png_get_copyright(png_structp png_ptr)
 {
@@ -439,7 +425,7 @@ png_get_copyright(png_structp png_ptr)
    return ((png_charp) "");
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_charp PNGAPI
 png_get_libpng_ver(png_structp png_ptr)
 {
@@ -449,7 +435,7 @@ png_get_libpng_ver(png_structp png_ptr)
    return ((png_charp) "");
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_charp PNGAPI
 png_get_header_ver(png_structp png_ptr)
 {
@@ -459,7 +445,7 @@ png_get_header_ver(png_structp png_ptr)
    return ((png_charp) "");
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_charp PNGAPI
 png_get_header_version(png_structp png_ptr)
 {
@@ -469,8 +455,6 @@ png_get_header_version(png_structp png_ptr)
    return ((png_charp) "");
 }
 
-/* png_handle_as_unknown. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536fee
 int PNGAPI
 png_handle_as_unknown(png_structp png_ptr, png_bytep chunk_name)
@@ -487,14 +471,14 @@ png_handle_as_unknown(png_structp png_ptr, png_bytep chunk_name)
    return 0;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int PNGAPI
 png_reset_zstream(png_structp png_ptr)
 {
    return (inflateReset(&png_ptr->zstream));
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_uint_32 PNGAPI
 png_access_version_number(void)
 {
@@ -502,8 +486,6 @@ png_access_version_number(void)
    return((png_uint_32) PNG_LIBPNG_VER);
 }
 
-/* png_init_mmx_flags. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536fcf
 void
 png_init_mmx_flags (png_structp png_ptr)
@@ -515,7 +497,7 @@ png_init_mmx_flags (png_structp png_ptr)
 
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int PNGAPI
 png_mmx_support(void)
 {

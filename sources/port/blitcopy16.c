@@ -1,9 +1,8 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitcopy16.c -- the 16-bit straight-copy blitter (win 0x004b74c0). Notes: Research/notes/blitcopy16.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* CopyBits, 16 bits to 16, srcCopy */
 #include "macport.h"
 #include "gametypes.h"
 
-/* CopyBitsCopy16. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004b74c0
 void CopyBitsCopy16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 {
@@ -19,14 +18,10 @@ void CopyBitsCopy16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 
     width = dstRect->right - dstRect->left;
     height = dstRect->bottom - dstRect->top;
-    srcP = (unsigned short *)((unsigned char *)src->baseAddr
-        + (srcRect->top - src->bounds.top) * src->rowBytes
-        + (srcRect->left - src->bounds.left) * 2);
-    srcRow = src->rowBytes - width * 2;
-    dstP = (unsigned short *)((unsigned char *)dst->baseAddr
-        + (dstRect->top - dst->bounds.top) * dst->rowBytes
-        + (dstRect->left - dst->bounds.left) * 2);
-    dstRow = dst->rowBytes - width * 2;
+    srcP = (unsigned short *)PixelAddr(src, srcRect, 2);
+    srcRow = src->image.RowBytes - width * 2;
+    dstP = (unsigned short *)PixelAddr(dst, dstRect, 2);
+    dstRow = dst->image.RowBytes - width * 2;
     if (width != 0 && height != 0) {
         do {
             n = width;
@@ -52,8 +47,8 @@ void CopyBitsCopy16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
                 srcP++;
                 dstP++;
             }
-            srcP = (unsigned short *)((char *)srcP + srcRow);
-            dstP = (unsigned short *)((char *)dstP + dstRow);
+            PixAddBytes(srcP, srcRow);
+            PixAddBytes(dstP, dstRow);
             height--;
         } while (height != 0);
     }

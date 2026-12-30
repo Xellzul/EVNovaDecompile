@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgerpict.c -- BurgerLib's ImImageParsePict: a QuickDraw PICT, PackBits rows or a QuickTime-compressed picture, decoded into an Image_t. Notes: Research/notes/burgerpict.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib ImImageParsePict: a QuickDraw PICT, PackBits rows or compressed by QuickTime, into an Image_t */
 
 #include <string.h>
 
@@ -13,102 +13,98 @@
 extern "C" {
 #endif
 
-/* QuickTime's own records. The port's PixMap (macport.h) is a different layout, so a
-   QuickTime GWorld is only ever touched through these. */
+/* QuickTime's records; the port's own PixMap (macport.h) has another layout */
 #pragma options align=mac68k
 typedef struct QTPixMap {
-    char *baseAddr;                              /* +0x00 */
-    short rowBytes;                              /* +0x04 top two bits are flags */
-    Rect bounds;                                 /* +0x06 */
-    short pmVersion;                             /* +0x0e */
-    short packType;                              /* +0x10 */
-    int32_t packSize;                               /* +0x12 */
-    int32_t hRes;                                   /* +0x16 */
-    int32_t vRes;                                   /* +0x1a */
-    short pixelType;                             /* +0x1e */
-    short pixelSize;                             /* +0x20 */
-    short cmpCount;                              /* +0x22 */
-    short cmpSize;                               /* +0x24 */
-    int32_t planeBytes;                             /* +0x26 */
-    void *pmTable;                               /* +0x2a */
-    int32_t pmReserved;                             /* +0x2e */
+    char *baseAddr;
+    short rowBytes;                              /* the top two bits are flags */
+    Rect bounds;
+    short pmVersion;
+    short packType;
+    int32_t packSize;
+    int32_t hRes;
+    int32_t vRes;
+    short pixelType;
+    short pixelSize;
+    short cmpCount;
+    short cmpSize;
+    int32_t planeBytes;
+    void *pmTable;
+    int32_t pmReserved;
 } QTPixMap, **QTPixMapHandle;
 
 typedef struct QTImageDescription {
-    int32_t idSize;                                 /* +0x00 */
-    uint32_t cType;                         /* +0x04 */
-    int32_t resvd1;                                 /* +0x08 */
-    short resvd2;                                /* +0x0c */
-    short dataRefIndex;                          /* +0x0e */
-    short version;                               /* +0x10 */
-    short revisionLevel;                         /* +0x12 */
-    int32_t vendor;                                 /* +0x14 */
-    int32_t temporalQuality;                        /* +0x18 */
-    int32_t spatialQuality;                         /* +0x1c */
-    short width;                                 /* +0x20 */
-    short height;                                /* +0x22 */
-    int32_t hRes;                                   /* +0x24 */
-    int32_t vRes;                                   /* +0x28 */
-    int32_t dataSize;                               /* +0x2c */
-    short frameCount;                            /* +0x30 */
-    unsigned char name[32];                      /* +0x32 */
-    short depth;                                 /* +0x52 */
-    short clutID;                                /* +0x54 */
+    int32_t idSize;
+    uint32_t cType;
+    int32_t resvd1;
+    short resvd2;
+    short dataRefIndex;
+    short version;
+    short revisionLevel;
+    int32_t vendor;
+    int32_t temporalQuality;
+    int32_t spatialQuality;
+    short width;
+    short height;
+    int32_t hRes;
+    int32_t vRes;
+    int32_t dataSize;
+    short frameCount;
+    unsigned char name[32];
+    short depth;
+    short clutID;
 } QTImageDescription, **QTImageDescriptionHandle;
 #pragma options align=reset
 
-typedef struct QTGWorld *QTGWorldPtr;            /* opaque: QuickTime owns it */
 typedef struct QTGDevice **QTGDHandle;
 
 /* the PICT PixMap record after its rowBytes and bounds, host order */
 typedef struct PICTPixmap_t {
-    short version;                               /* +0x00 */
-    short pack_type;                             /* +0x02 */
-    int32_t pack_size;                              /* +0x04 */
-    int32_t horizontal_resolution;                  /* +0x08 */
-    int32_t vertical_resolution;                    /* +0x0c */
-    short pixel_type;                            /* +0x10 */
-    short bits_per_pixel;                        /* +0x12 */
-    short component_count;                       /* +0x14 */
-    short component_size;                        /* +0x16 */
-    int32_t plane_bytes;                            /* +0x18 */
-    int32_t table;                                  /* +0x1c */
-    int32_t reserved;                               /* +0x20 */
+    short Version;
+    short PackType;
+    int32_t PackSize;
+    int32_t HRes;
+    int32_t VRes;
+    short PixelType;
+    short PixelSize;
+    short CmpCount;
+    short CmpSize;
+    int32_t PlaneBytes;
+    int32_t ColorTableOffset;
+    int32_t Reserved;
 } PICTPixmap_t;
 
-/* QuickTime selector stubs, qtmlClient.lib. The last three are QuickTime's GetPixBaseAddr,
-   GetGWorldDevice and GetGWorldPixMap, linked under address names (tools/qtorder.tsv); those
-   Toolbox names belong to the port's QuickDraw code. */
-extern Handle NewHandle(int32_t size);                                  /* 0x004f1450 */
-extern void DisposeHandle(Handle h);                                 /* 0x004f1490 */
+/* QuickTime's, from qtmlClient.lib; QT.. stands for a name the port's QuickDraw code has too */
+extern Handle NewHandle(int32_t size);
+extern void DisposeHandle(Handle h);
 extern void MacSetRect(Rect *r, short left, short top, short right, short bottom);
-                                                                     /* 0x004f2a10 */
 extern short DecompressImage(char *data, QTImageDescriptionHandle desc, QTPixMapHandle dst,
                              const Rect *srcRect, const Rect *dstRect, short mode,
-                             void *mask);                            /* 0x004fc270 */
+                             void *mask);
 extern short NewImageGWorld(QTGWorldPtr *gworld, QTImageDescriptionHandle desc,
-                            uint32_t flags);                    /* 0x004fc290 */
-extern unsigned char LockPixels(QTPixMapHandle pm);                  /* 0x004fc2f0 */
-extern void GetGWorld(QTGWorldPtr *port, QTGDHandle *device);        /* 0x004fc330 */
-extern void SetGWorld(QTGWorldPtr port, QTGDHandle device);          /* 0x004fc350 */
-extern char *FUN_004fc370(QTPixMapHandle pm);                        /* GetPixBaseAddr */
-extern QTGDHandle FUN_004fc390(QTGWorldPtr gworld);                  /* GetGWorldDevice */
-extern QTPixMapHandle FUN_004fc3b0(QTGWorldPtr gworld);              /* GetGWorldPixMap */
+                            uint32_t flags);
+extern unsigned char LockPixels(QTPixMapHandle pm);
+extern void GetGWorld(QTGWorldPtr *port, QTGDHandle *device);
+extern void SetGWorld(QTGWorldPtr port, QTGDHandle device);
+extern char *QTGetPixBaseAddr(QTPixMapHandle pm);                    /* 0x004fc370 */
+extern QTGDHandle QTGetGWorldDevice(QTGWorldPtr gworld);             /* 0x004fc390 */
+extern QTPixMapHandle QTGetGWorldPixMap(QTGWorldPtr gworld);         /* 0x004fc3b0 */
 
-#define kPixMapRowFlag      0x8000      /* rowBytes: a PixMap, not a BitMap */
-#define kDeviceIndexFlag    0x8000      /* ctFlags: entries are in order, ignore their values */
-#define kQTRowBytesMask     0x3fff
 #define kVariableLength     -1
 
 /* PICT opcodes this decoder acts on */
 #define opClip              0x0001
 #define opPicVersion        0x0011
 #define opBkPixPat          0x0012
+#define opPnPixPat          0x0013
 #define opFillPixPat        0x0014
 #define opRGBBkCol          0x001b
 #define opLongText          0x0028
 #define opFramePoly         0x0070
-#define opInvertPoly        0x0077
+#define opPaintPoly         0x0071
+#define opErasePoly         0x0072
+#define opInvertPoly        0x0073
+#define opFillPoly          0x0074
 #define opBitsRect          0x0090
 #define opBitsRgn           0x0091
 #define opPackBitsRect      0x0098
@@ -121,29 +117,12 @@ extern QTPixMapHandle FUN_004fc3b0(QTGWorldPtr gworld);              /* GetGWorl
 #define opCompressedQuickTime   0x8200
 #define opUncompressedQuickTime 0x8201
 
-static __inline Word16 SwapShort(Word16 v)
-{
-    register Word16 t;
+#include "endianswap.h"
 
-    t = v;
-    asm { ror t, 8 }
-    return t;
-}
+#define BigShort(p)     SwapUShort(*(const Word16 *)(p))
+#define BigLong(p)      SwapULong(*(const Word32 *)(p))
 
-static __inline Word32 SwapLong(Word32 v)
-{
-    register Word32 t;
-
-    t = v;
-    asm { bswap t }
-    return t;
-}
-
-#define BigShort(p)     SwapShort(*(const Word16 *)(p))
-#define BigLong(p)      SwapLong(*(const Word32 *)(p))
-
-/* the data bytes after each opcode up to 0xa1; kVariableLength marks the ones whose
-   data opens with its own length word. The archive's names: codes, MacStandardPalette */
+/* the data bytes after each opcode; kVariableLength: the data opens with its own length */
 static const int codes[0xa2] = {
     0, 0, 8, 2, 2, 2, 4, 4, 2, 8, 8, 4, 4, 2, 4, 4,
     8, 1, 0, 0, 0, 2, 2, 0, 0, 0, 6, 6, 0, 6, 0, 6,
@@ -163,28 +142,24 @@ static const Word8 MacStandardPalette[256 * 3] = {
     0xff, 0xff, 0xff
 };
 
-/* ReadPixmap (archive ?ReadPixmap). STATE: MATCH 100.0%, exe 40 / obj 40, byte-identical.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004fca30
 const Word8 *ReadPixmap(PICTPixmap_t *Output, const Word8 *Input)
 {
-    Output->version = BigShort(Input);
-    Output->pack_type = BigShort(Input + 2);
-    Output->pack_size = BigLong(Input + 4);
-    Output->horizontal_resolution = BigLong(Input + 8);
-    Output->vertical_resolution = BigLong(Input + 12);
-    Output->pixel_type = BigShort(Input + 16);
-    Output->bits_per_pixel = BigShort(Input + 18);
-    Output->component_count = BigShort(Input + 20);
-    Output->component_size = BigShort(Input + 22);
-    Output->plane_bytes = BigLong(Input + 24);
-    Output->table = BigLong(Input + 28);
-    Output->reserved = BigLong(Input + 32);
+    Output->Version = BigShort(Input);
+    Output->PackType = BigShort(Input + 2);
+    Output->PackSize = BigLong(Input + 4);
+    Output->HRes = BigLong(Input + 8);
+    Output->VRes = BigLong(Input + 12);
+    Output->PixelType = BigShort(Input + 16);
+    Output->PixelSize = BigShort(Input + 18);
+    Output->CmpCount = BigShort(Input + 20);
+    Output->CmpSize = BigShort(Input + 22);
+    Output->PlaneBytes = BigLong(Input + 24);
+    Output->ColorTableOffset = BigLong(Input + 28);
+    Output->Reserved = BigLong(Input + 32);
     return Input + 36;
 }
 
-/* ExpandBuffer (archive ?ExpandBuffer). STATE: MATCH 100.0%, exe 109 / obj 109, byte-identical.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004fcac0
 const Word8 *ExpandBuffer(Word8 *Output, const Word8 *Input, Word32 *LengthPtr, Word Depth)
 {
@@ -243,8 +218,6 @@ const Word8 *ExpandBuffer(Word8 *Output, const Word8 *Input, Word32 *LengthPtr, 
     return Output;
 }
 
-/* DecodeImage (archive ?DecodeImage). STATE: MATCH 100.0%, exe 317 / obj 317,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004fcc00
 Word8 *DecodeImage(const Word8 *Input, Image_t *ImagePtr, Word32 RowBytes, Word Depth)
 {
@@ -269,7 +242,7 @@ Word8 *DecodeImage(const Word8 *Input, Image_t *ImagePtr, Word32 RowBytes, Word 
     Word Remaining;
     Word Swap;
 
-    RowBytes &= 0x7fff;
+    RowBytes &= kPixMapFlag - 1;        /* the low 15 bits */
     RowSize = ImagePtr->Width;
     RunSize = 1;
     if (Depth == 16) {
@@ -318,7 +291,11 @@ Word8 *DecodeImage(const Word8 *Input, Image_t *ImagePtr, Word32 RowBytes, Word 
                             Code = PackedPtr[Index];
                             if (!(Code & 0x80)) {
                                 Run = (Code + 1) * RunSize;
+#if NOVA_VER <= 10006
+                                Length = (Code + 1) * RunSize;
+#else
                                 Length = Run;
+#endif
                                 SrcPtr = ExpandBuffer(ExpandPtr, PackedPtr + Index + 1, &Length, Depth);
                                 if (Remaining < Length) {
                                     Length = Remaining;
@@ -345,9 +322,9 @@ Word8 *DecodeImage(const Word8 *Input, Image_t *ImagePtr, Word32 RowBytes, Word 
                     }
                 }
                 if (Depth == 24) {
-                    Word Width2;
-                    Word Width;
                     const Word8 *Src1;
+                    Word Width;
+                    Word Width2;
 
                     memcpy(ExpandPtr, DestPtr, RowSize);
                     Src1 = ExpandPtr;
@@ -365,9 +342,9 @@ Word8 *DecodeImage(const Word8 *Input, Image_t *ImagePtr, Word32 RowBytes, Word 
                         } while (--Count);
                     }
                 } else if (Depth == 32) {
-                    Word Width2;
-                    Word Width;
                     const Word8 *Src1;
+                    Word Width;
+                    Word Width2;
 
                     memcpy(ExpandPtr, DestPtr + ImagePtr->Width, RowSize - ImagePtr->Width);   /* past the alpha plane */
                     Src1 = ExpandPtr;
@@ -390,7 +367,7 @@ Word8 *DecodeImage(const Word8 *Input, Image_t *ImagePtr, Word32 RowBytes, Word 
                     if (Swap) {
                         WorkPtr = DestPtr;
                         do {
-                            *(Word16 *)WorkPtr = SwapShort(*(Word16 *)WorkPtr);
+                            *(Word16 *)WorkPtr = SwapUShort(*(Word16 *)WorkPtr);
                             WorkPtr += 2;
                         } while (--Swap);
                     }
@@ -400,17 +377,16 @@ Word8 *DecodeImage(const Word8 *Input, Image_t *ImagePtr, Word32 RowBytes, Word 
             DeallocAPointer(PackedPtr);
             return Output;
         }
-        DeallocAPointer(PackedPtr);
+        DeallocAPointer(PackedPtr); /* BUG: Output is meant */
     }
     return NULL;
 }
 
-/* ImageParsePict. STATE: MATCH 100.0%, exe 735 / obj 735, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004fd0a0
-Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
+Word ImageParsePict(Image_t *Output, const Word8 *InputPtr)
 {
     PICTPixmap_t Pixmap;
+    QTGWorldPtr GWorld;
     Rect Bounds;
     Word Version;
     Word Opcode;
@@ -424,7 +400,6 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
     const Word8 *DataPtr;
     QTImageDescriptionHandle Desc;
     QTImageDescription *DescPtr;
-    QTGWorldPtr GWorld;
     QTGWorldPtr SavePort;
     QTGDHandle SaveDevice;
     QTPixMapHandle PixMap;
@@ -441,10 +416,10 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
     short Err;
     Word32 Size;
 
-    FastMemSet(ImagePtr, 0, sizeof(Image_t));
+    FastMemSet(Output, 0, sizeof(Image_t));
     Parity = (Word)InputPtr & 1;        /* opcodes are word aligned to the picture's start */
-    ImagePtr->Width = BigShort(InputPtr + 8) - BigShort(InputPtr + 4);
-    ImagePtr->Height = BigShort(InputPtr + 6) - BigShort(InputPtr + 2);
+    Output->Width = BigShort(InputPtr + 8) - BigShort(InputPtr + 4);
+    Output->Height = BigShort(InputPtr + 6) - BigShort(InputPtr + 2);
     InputPtr += 10;                     /* picSize, picFrame */
     do {
         Opcode = *InputPtr++;
@@ -482,13 +457,13 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                 if (Length == 10 && !(InputPtr[2] & 0x80) && !(InputPtr[4] & 0x80)) {
                     Width = BigShort(InputPtr + 8) - BigShort(InputPtr + 4);
                     Height = BigShort(InputPtr + 6) - BigShort(InputPtr + 2);
-                    ImagePtr->Width = Width;
-                    ImagePtr->Height = Height;
+                    Output->Width = Width;
+                    Output->Height = Height;
                 }
                 InputPtr += Length;
                 break;
             case opBkPixPat:
-            case 0x13:
+            case opPnPixPat:
             case opFillPixPat:
                 NonFatal("Found unsupported pattern opcode 0x%02X\n", Opcode);
                 goto Abort;
@@ -496,13 +471,13 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                 InputPtr += 6;
                 break;
             case opFramePoly:
-            case 0x71:
-            case 0x72:
-            case 0x73:
-            case 0x74:
-            case 0x75:
-            case 0x76:
+            case opPaintPoly:
+            case opErasePoly:
             case opInvertPoly:
+            case opFillPoly:
+            case 0x75:                          /* reserved, sized as a polygon */
+            case 0x76:
+            case 0x77:
                 InputPtr += BigShort(InputPtr);
                 break;
             case opBitsRect:
@@ -518,39 +493,38 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                     RowBytes = BigShort(InputPtr + 4);  /* past the baseAddr */
                     InputPtr += 6;
                 }
-                PixBounds.top = BigShort(InputPtr);
-                PixBounds.left = BigShort(InputPtr + 2);
-                PixBounds.bottom = BigShort(InputPtr + 4);
-                PixBounds.right = BigShort(InputPtr + 6);
+                PixBounds.top = SwapShort(((const Rect *)InputPtr)->top);
+                PixBounds.left = SwapShort(((const Rect *)InputPtr)->left);
+                PixBounds.bottom = SwapShort(((const Rect *)InputPtr)->bottom);
+                PixBounds.right = SwapShort(((const Rect *)InputPtr)->right);
                 InputPtr += 8;
-                if (!ImagePtr) {
+                if (!Output) {
                     goto Abort;
                 }
                 if (Opcode == opDirectBitsRect || Opcode == opDirectBitsRgn ||
-                    (RowBytes & kPixMapRowFlag)) {
+                    (RowBytes & kPixMapFlag)) {
                     InputPtr = ReadPixmap(&Pixmap, InputPtr);
-                    if (Pixmap.bits_per_pixel == 32 && Pixmap.component_count != 4) {
-                        Pixmap.bits_per_pixel = 24;
+                    if (Pixmap.PixelSize == 32 && Pixmap.CmpCount != 4) {
+                        Pixmap.PixelSize = 24;
                     }
                 }
                 if (Opcode != opDirectBitsRect && Opcode != opDirectBitsRgn) {
-                    if (!ImagePtr->PalettePtr) {
-                        ImagePtr->PalettePtr = (Word8 *)AllocAPointerClear(sizeof(MacStandardPalette));
-                        memcpy(ImagePtr->PalettePtr, MacStandardPalette, sizeof(MacStandardPalette));
+                    if (!Output->PalettePtr) {
+                        Output->PalettePtr = (Word8 *)AllocAPointerClear(sizeof(MacStandardPalette));
+                        memcpy(Output->PalettePtr, MacStandardPalette, sizeof(MacStandardPalette));
                     }
-                    if (RowBytes & kPixMapRowFlag) {
+                    if (RowBytes & kPixMapFlag) {
                         Flags = BigShort(InputPtr + 4);
                         Count = BigShort(InputPtr + 6) + 1;
                         InputPtr += 8;                  /* ctSeed, ctFlags, ctSize */
                         i = 0;
-                        Flags &= kDeviceIndexFlag;
                         do {
                             Index = BigShort(InputPtr);
-                            if (Flags) {
+                            if (Flags & kCtabIndexed) {
                                 Index = i;
                             }
                             if (Index < 256) {
-                                WorkPtr = ImagePtr->PalettePtr + Index * 3;
+                                WorkPtr = Output->PalettePtr + Index * 3;
                                 WorkPtr[0] = InputPtr[2];
                                 WorkPtr[1] = InputPtr[4];
                                 WorkPtr[2] = InputPtr[6];
@@ -559,38 +533,39 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                         } while (++i < Count);
                     }
                 }
-                SrcRect.top = BigShort(InputPtr);
-                SrcRect.left = BigShort(InputPtr + 2);
-                SrcRect.bottom = BigShort(InputPtr + 4);
-                SrcRect.right = BigShort(InputPtr + 6);
-                DestRect.top = BigShort(InputPtr + 8);
-                DestRect.left = BigShort(InputPtr + 10);
-                DestRect.bottom = BigShort(InputPtr + 12);
-                DestRect.right = BigShort(InputPtr + 14);
+                SrcRect.top = SwapShort(((const Rect *)InputPtr)->top);
+                SrcRect.left = SwapShort(((const Rect *)InputPtr)->left);
+                SrcRect.bottom = SwapShort(((const Rect *)InputPtr)->bottom);
+                SrcRect.right = SwapShort(((const Rect *)InputPtr)->right);
+                DestRect.top = SwapShort(((const Rect *)InputPtr)[1].top);
+                DestRect.left = SwapShort(((const Rect *)InputPtr)[1].left);
+                DestRect.bottom = SwapShort(((const Rect *)InputPtr)[1].bottom);
+                DestRect.right = SwapShort(((const Rect *)InputPtr)[1].right);
                 InputPtr += 18;                         /* srcRect, dstRect, mode */
                 if (Opcode == opBitsRgn || Opcode == opPackBitsRgn || Opcode == opDirectBitsRgn) {
-                    InputPtr += (short)BigShort(InputPtr);  /* maskRgn */
+                    Length = (short)SwapShort(((const short *)InputPtr)[0]);  /* maskRgn */
+                    InputPtr += Length;
                 }
                 if (Opcode != opDirectBitsRect && Opcode != opDirectBitsRgn &&
-                    !(RowBytes & kPixMapRowFlag)) {
-                    Pixmap.bits_per_pixel = 1;
+                    !(RowBytes & kPixMapFlag)) {
+                    Pixmap.PixelSize = 1;
                 }
-                ImagePtr->ImagePtr = DecodeImage(InputPtr, ImagePtr, RowBytes, Pixmap.bits_per_pixel);
-                if (Pixmap.bits_per_pixel <= 8) {
-                    ImagePtr->RowBytes = ImagePtr->Width;
-                    ImagePtr->DataType = IMAGE8_PAL;
-                    if (!ImagePtr->PalettePtr) {
-                        ImagePtr->PalettePtr = (Word8 *)AllocAPointer(sizeof(MacStandardPalette));
-                        memcpy(ImagePtr->PalettePtr, MacStandardPalette, sizeof(MacStandardPalette));
+                Output->ImagePtr = DecodeImage(InputPtr, Output, RowBytes, Pixmap.PixelSize);
+                if (Pixmap.PixelSize <= 8) {
+                    Output->RowBytes = Output->Width;
+                    Output->DataType = IMAGE8_PAL;
+                    if (!Output->PalettePtr) {
+                        Output->PalettePtr = (Word8 *)AllocAPointer(sizeof(MacStandardPalette));
+                        memcpy(Output->PalettePtr, MacStandardPalette, sizeof(MacStandardPalette));
                     }
-                } else if (Pixmap.bits_per_pixel == 16) {
-                    ImagePtr->RowBytes = ImagePtr->Width * 2;
-                    ImagePtr->DataType = IMAGE555;
+                } else if (Pixmap.PixelSize == 16) {
+                    Output->RowBytes = Output->Width * 2;
+                    Output->DataType = IMAGE555;
                 } else {
-                    ImagePtr->RowBytes = ImagePtr->Width * 3;
-                    ImagePtr->DataType = IMAGE888;
+                    Output->RowBytes = Output->Width * 3;
+                    Output->DataType = IMAGE888;
                 }
-                return 0;
+                return 0; /* BUG: 0 also when nothing was decoded */
             case opLongComment:
                 Kind = BigShort(InputPtr);
                 Length = BigShort(InputPtr + 2);
@@ -599,7 +574,7 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                 break;
             default:
                 if (codes[Opcode] == kVariableLength) {
-                    InputPtr += 2;
+                    InputPtr += 2; /* BUG: the data itself is not skipped */
                 } else {
                     InputPtr += codes[Opcode];
                 }
@@ -621,10 +596,10 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                then the matte and mask data and the ImageDescription */
             DataPtr = InputPtr;
             MatteSize = BigLong(InputPtr + 0x26);
-            MatteRect.top = BigShort(InputPtr + 0x34);
-            MatteRect.left = BigShort(InputPtr + 0x36);
-            MatteRect.bottom = BigShort(InputPtr + 0x38);
-            MatteRect.right = BigShort(InputPtr + 0x3a);
+            MatteRect.top = SwapShort(((const Rect *)(InputPtr + 0x34))->top);
+            MatteRect.left = SwapShort(((const Rect *)(InputPtr + 0x34))->left);
+            MatteRect.bottom = SwapShort(((const Rect *)(InputPtr + 0x34))->bottom);
+            MatteRect.right = SwapShort(((const Rect *)(InputPtr + 0x34))->right);
             MaskSize = BigLong(InputPtr + 0x40);
             DataPtr += 0x44;
             DataPtr += MatteSize + MaskSize;
@@ -632,22 +607,26 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                 Desc = (QTImageDescriptionHandle)NewHandle(sizeof(QTImageDescription));
                 HLock((Handle)Desc);
                 DescPtr = *Desc;
+#if NOVA_VER <= 10006
+                memcpy(DescPtr, DataPtr, sizeof(QTImageDescription));
+#else
                 *DescPtr = *(const QTImageDescription *)DataPtr;
-                DescPtr->idSize = SwapLong(DescPtr->idSize);
-                DescPtr->cType = SwapLong(DescPtr->cType);
-                DescPtr->resvd1 = SwapLong(DescPtr->resvd1);
+#endif
+                DescPtr->idSize = SwapULong(DescPtr->idSize);
+                DescPtr->cType = SwapULong(DescPtr->cType);
+                DescPtr->resvd1 = SwapULong(DescPtr->resvd1);
                 DescPtr->resvd2 = SwapShort(DescPtr->resvd2);
                 DescPtr->dataRefIndex = SwapShort(DescPtr->dataRefIndex);
                 DescPtr->version = SwapShort(DescPtr->version);
                 DescPtr->revisionLevel = SwapShort(DescPtr->revisionLevel);
-                DescPtr->vendor = SwapLong(DescPtr->vendor);
-                DescPtr->temporalQuality = SwapLong(DescPtr->temporalQuality);
-                DescPtr->spatialQuality = SwapLong(DescPtr->spatialQuality);
+                DescPtr->vendor = SwapULong(DescPtr->vendor);
+                DescPtr->temporalQuality = SwapULong(DescPtr->temporalQuality);
+                DescPtr->spatialQuality = SwapULong(DescPtr->spatialQuality);
                 DescPtr->width = SwapShort(DescPtr->width);
                 DescPtr->height = SwapShort(DescPtr->height);
-                DescPtr->hRes = SwapLong(DescPtr->hRes);
-                DescPtr->vRes = SwapLong(DescPtr->vRes);
-                DescPtr->dataSize = SwapLong(DescPtr->dataSize);
+                DescPtr->hRes = SwapULong(DescPtr->hRes);
+                DescPtr->vRes = SwapULong(DescPtr->vRes);
+                DescPtr->dataSize = SwapULong(DescPtr->dataSize);
                 DescPtr->frameCount = SwapShort(DescPtr->frameCount);
                 DescPtr->depth = SwapShort(DescPtr->depth);
                 DescPtr->clutID = SwapShort(DescPtr->clutID);
@@ -656,32 +635,34 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                 GWorld = NULL;
                 Err = NewImageGWorld(&GWorld, Desc, noNewDevice);
                 if (!Err) {
-                    PixMap = FUN_004fc3b0(GWorld);
+                    PixMap = QTGetGWorldPixMap(GWorld);
                     LockPixels(PixMap);
                     MacSetRect(&Bounds, 0, 0, (*Desc)->width, (*Desc)->height);
                     GetGWorld(&SavePort, &SaveDevice);
-                    SetGWorld(GWorld, FUN_004fc390(GWorld));
+                    SetGWorld(GWorld, QTGetGWorldDevice(GWorld));
                     Err = DecompressImage((char *)DataPtr, Desc, PixMap, &Bounds, &Bounds, srcCopy,
                                           NULL);
                     SetGWorld(SavePort, SaveDevice);
                 }
                 if (!Err) {
-                    ImagePtr->RowBytes = (*PixMap)->rowBytes & kQTRowBytesMask;
-                    Size = ImagePtr->RowBytes * ImagePtr->Height;
-                    ImagePtr->ImagePtr = (Word8 *)AllocAPointer(Size);
-                    memcpy(ImagePtr->ImagePtr, FUN_004fc370(PixMap), Size);
+                    Word32 ImageSize;
+
+                    Output->RowBytes = (*PixMap)->rowBytes & kRowBytesMask;
+                    ImageSize = Output->RowBytes * Output->Height;
+                    Output->ImagePtr = (Word8 *)AllocAPointer(ImageSize);
+                    memcpy(Output->ImagePtr, QTGetPixBaseAddr(PixMap), ImageSize);
                     switch ((*PixMap)->pixelSize) {
                     case 8:
-                        ImagePtr->DataType = IMAGE8_PAL;
+                        Output->DataType = IMAGE8_PAL;
                         break;
                     case 16:
-                        ImagePtr->DataType = IMAGE555;
+                        Output->DataType = IMAGE555;
                         break;
                     case 24:
-                        ImagePtr->DataType = IMAGE888;
+                        Output->DataType = IMAGE888;
                         break;
                     case 32:
-                        ImagePtr->DataType = IMAGE8888;
+                        Output->DataType = IMAGE8888;
                         break;
                     default:
                         NonFatal("Unsuppored PICT bit depth %d.\n", (*PixMap)->pixelSize);
@@ -690,36 +671,40 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
                     if ((*PixMap)->pixelSize == 16) {
                         int Rows;
                         int Skip;
-                        Word16 *SwapPtr;
+                        Word8 *SwapPtr;
 
-                        Rows = ImagePtr->Height;
-                        Skip = ImagePtr->RowBytes - ImagePtr->Width * 2;
-                        SwapPtr = (Word16 *)ImagePtr->ImagePtr;
+                        Rows = Output->Height;
+                        Skip = Output->RowBytes - Output->Width * 2;
+                        SwapPtr = Output->ImagePtr;
                         do {
                             int Pixels;
 
-                            Pixels = ImagePtr->Width;
+                            Pixels = Output->Width;
                             do {
-                                *SwapPtr = SwapShort(*SwapPtr);
-                                ++SwapPtr;
+                                ((short *)SwapPtr)[0] = SwapShort(((short *)SwapPtr)[0]);
+#if NOVA_VER <= 10006
+                                SwapPtr += sizeof(short);
+#else
+                                SwapPtr = (Word8 *)((short *)SwapPtr + 1);
+#endif
                             } while (--Pixels);
-                            SwapPtr = (Word16 *)((Word8 *)SwapPtr + Skip);
+                            SwapPtr += Skip;
                         } while (--Rows);
                     }
-                    if (ImagePtr->DataType == IMAGE8_PAL && !ImagePtr->PalettePtr) {
-                        ImagePtr->PalettePtr = (Word8 *)AllocAPointer(sizeof(MacStandardPalette));
-                        memcpy(ImagePtr->PalettePtr, MacStandardPalette, sizeof(MacStandardPalette));
+                    if (Output->DataType == IMAGE8_PAL && !Output->PalettePtr) {
+                        Output->PalettePtr = (Word8 *)AllocAPointer(sizeof(MacStandardPalette));
+                        memcpy(Output->PalettePtr, MacStandardPalette, sizeof(MacStandardPalette));
                     }
                 } else {
                     NonFatal("Unable to decompress QT PICT.\n");
                 }
                 if (GWorld) {
-                    FUN_004fc310(GWorld);
+                    QTDisposeGWorld(GWorld);
                 }
                 if (Desc) {
                     DisposeHandle((Handle)Desc);
                 }
-                return 0;
+                return 0; /* BUG: 0 also when nothing was decoded */
             }
             InputPtr += Size;
         } else if (Opcode == opUncompressedQuickTime) {
@@ -727,13 +712,14 @@ Word ImageParsePict(Image_t *ImagePtr, const Word8 *InputPtr)
         } else if (Opcode == opEndPic || Opcode == 0xffff) {
             break;
         } else if ((Opcode >= 0xd0 && Opcode <= 0xfe) || (Opcode >= 0x8100 && Opcode <= 0xffff)) {
-            InputPtr += BigShort(InputPtr);
+            Length = SwapShort(((const short *)InputPtr)[0]); /* BUG: the length is a long, and is not itself skipped */
+            InputPtr += Length;
         } else if (Opcode >= 0x100 && Opcode <= 0x7fff) {
             InputPtr += (Opcode >> 7) & 0xff;
         }
     }
 Abort:
-    ImageDestroy(ImagePtr);
+    ImageDestroy(Output);
     return 1;
 }
 

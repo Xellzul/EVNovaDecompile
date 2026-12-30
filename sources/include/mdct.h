@@ -1,4 +1,5 @@
-/* mdct.h -- libvorbis 1.0rc3 lib/mdct.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. altered: comments and the MDCT_INTEGERIZED branch (not built: the exe's mdct is x87) removed. Notes: Research/notes/burgervorbis.md */
+/* libvorbis 1.0rc3 lib/mdct.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   altered: comments and the MDCT_INTEGERIZED branch (the exe's mdct is x87) removed */
 #ifndef _OGG_mdct_H_
 #define _OGG_mdct_H_
 

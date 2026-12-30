@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-const char ldVersionString[] = "@(#)PROGRAM:ld  PROJECT:ld64-97.17 (linux host, tools/mac/build_ld64.sh)\n";
+const char ldVersionString[] = "@(#)PROGRAM:ld  PROJECT:ld64-97.17 (Linux host)\n";
 
 void __assert_rtn(const char *func, const char *file, int line, const char *expr)
 {

@@ -1,25 +1,24 @@
 // COMPILE: -opt level=2,intrinsics,space -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: its platform, network, file and interface parts inline memset (rep stos in the exe), so ,intrinsics; -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atutf162.c -- the UTF-16 helpers, exe run 2 (run 1 is in atcharset.c). Notes: Research/notes/atutf16.md */
+// COMPILE-WHY: AmbrosiaTools' line
+/* the UTF-16 helpers, and UTF-8, UTF-16 and UTF-32 into one another */
+/* _unicode_findmatch, unicode_strpbrk, unicode_strspn, unicode_strtok_r and the fix-up of the surrogates in
+   unicode_strncmp are ICU 2.4's: Copyright (C) 1998-2001, International Business Machines Corporation
+   and others. All Rights Reserved. The permission notice is in utf16.h. */
 
 #include "burgertypes.h"
 #include "burgerplat.h"
 #include "burger.h"
 #include "ambrosia.h"
 #include "atfold.h"
+#include "utf16.h"
+#include "ustring.h"
 
-ULong _unicode_tocase(ULong c, const FoldRange *table, ULong n);
-
-#define kHighSurrogateEnd   0xdbff
-#define kSurrogateShift     0x2800
 #define kDeseretLower       0x10428
 #define kDeseretUpper       0x10400
-#define kDeseretCount       0x27
-#define kDeseretDelta       0x28
-#define kAsciiCaseDelta     0x20
+#define kDeseretCount       39
+#define kDeseretDelta       40
 
-/* unicode_bytecount. STATE: MATCH 100%, exe 8 / obj 8 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052c0be
 ULong unicode_bytecount(const unsigned short *s)
 {
@@ -27,14 +26,12 @@ ULong unicode_bytecount(const unsigned short *s)
 
     n = 0;
     while (*s != 0) {
-        s = s + 1;
-        n = n + 2;
+        s++;
+        n += 2;
     }
     return n;
 }
 
-/* unicode_charcount. STATE: MATCH 100%, exe 21 / obj 21, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c0d3
 ULong unicode_charcount(const unsigned short *s)
 {
@@ -44,15 +41,12 @@ ULong unicode_charcount(const unsigned short *s)
     n = 0;
     while ((c = *s++) != 0) {
         n++;
-        if ((c & kSurrogateMask) == kSurrogateHigh &&
-            (*s & kSurrogateMask) == kSurrogateLow)
+        if (U16_IS_LEAD(c) && U16_IS_TRAIL(*s))
             s++;
     }
     return n;
 }
 
-/* unicode_bytecount_limit (the byte offset of a character index). STATE: MATCH 100%, exe 30 / obj 30, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c111
 ULong unicode_bytecount_limit(const unsigned short *s, ULong index)
 {
@@ -61,15 +55,12 @@ ULong unicode_bytecount_limit(const unsigned short *s, ULong index)
 
     p = s;
     while (index-- && (c = *p++) != 0) {
-        if ((c & kSurrogateMask) == kSurrogateHigh &&
-            (*p & kSurrogateMask) == kSurrogateLow)
+        if (U16_IS_LEAD(c) && U16_IS_TRAIL(*p))
             p++;
     }
     return (p - s) * sizeof(unsigned short);
 }
 
-/* unicode_charcount_limit (characters in a byte count, stopping at a NUL). STATE: MATCH 100%, exe 28 / obj 28, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c167
 ULong unicode_charcount_limit(const unsigned short *s, ULong bytes)
 {
@@ -80,8 +71,7 @@ ULong unicode_charcount_limit(const unsigned short *s, ULong bytes)
     while (bytes != 0 && (c = *s++) != 0) {
         bytes -= sizeof(unsigned short);
         n++;
-        if ((c & kSurrogateMask) == kSurrogateHigh &&
-            (*s & kSurrogateMask) == kSurrogateLow) {
+        if (U16_IS_LEAD(c) && U16_IS_TRAIL(*s)) {
             bytes -= sizeof(unsigned short);
             s++;
         }
@@ -89,7 +79,6 @@ ULong unicode_charcount_limit(const unsigned short *s, ULong bytes)
     return n;
 }
 
-/* unicode_strcpy (strcpy). STATE: MATCH 100%, exe 19 / obj 19, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052c1b5
 unsigned short *unicode_strcpy(unsigned short *dst, const unsigned short *src)
 {
@@ -101,184 +90,258 @@ unsigned short *unicode_strcpy(unsigned short *dst, const unsigned short *src)
     return dst;
 }
 
-/* unicode_strncmp. STATE: MATCH 100%, exe 134 / obj 134, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052c1de
-int32_t unicode_strncmp(const unsigned short *a, ULong lenA,
-                  const unsigned short *b, ULong lenB)
+int32_t unicode_strncmp(const unsigned short *s1, ULong length1, const unsigned short *s2, ULong length2)
 {
-    const unsigned short *startA;
-    const unsigned short *startB;
-    const unsigned short *endA;
-    const unsigned short *endB;
-    unsigned short ca;
-    unsigned short cb;
-    int32_t result;
+    const unsigned short *start1, *start2, *limit1, *limit2;
+    unsigned short c1, c2;
 
-    startA = a;
-    startB = b;
-    if (lenA == kNoLength && lenB == kNoLength) {
-        if (a == b)
+    /* setup for fix-up */
+    start1 = s1;
+    start2 = s2;
+
+    /* compare identical prefixes - they do not need to be fixed up */
+    if (length1 == -1 && length2 == -1) {
+        /* strcmp style, both NUL-terminated */
+        if (s1 == s2)
             return 0;
-        while ((ca = *a) == (cb = *b)) {
-            if (ca == 0)
+
+        while ((c1 = *s1) == (c2 = *s2)) {
+            if (c1 == 0)
                 return 0;
-            a++;
-            b++;
+            ++s1;
+            ++s2;
         }
-        endA = endB = 0;
+
+        /* setup for fix-up */
+        limit1 = limit2 = 0;
     } else {
-        if (lenA == kNoLength)
-            lenA = unicode_bytecount(a);
-        if (lenB == kNoLength)
-            lenB = unicode_bytecount(b);
-        if (lenA < lenB) {
-            result = -1;
-            endA = a + lenA;
-        } else if (lenA > lenB) {
-            result = 1;
-            endA = a + lenB;
+        /* memcmp/UnicodeString style, both length-specified */
+        int32_t lengthResult;
+
+        if (length1 == -1)
+            length1 = unicode_bytecount(s1);
+        if (length2 == -1)
+            length2 = unicode_bytecount(s2);
+
+        /* limit1 = start1 + min(length1, length2) */
+        if (length1 < length2) {
+            lengthResult = -1;
+            limit1 = start1 + length1;
+        } else if (length1 > length2) {
+            lengthResult = 1;
+            limit1 = start1 + length2;
         } else {
-            result = 0;
-            endA = a + lenA;
+            lengthResult = 0;
+            limit1 = start1 + length1;
         }
-        if (a == b)
-            return result;
-        while (a < endA && (ca = *a) == (cb = *b)) {
-            if (ca == 0)
+
+        if (s1 == s2)
+            return lengthResult;
+
+        while (s1 < limit1 && (c1 = *s1) == (c2 = *s2)) {
+            if (c1 == 0)
                 break;
-            a++;
-            b++;
+            ++s1;
+            ++s2;
         }
-        if (a == endA)
-            return result;
-        endA = startA + lenA;
-        endB = startB + lenB;
+        if (s1 == limit1)
+            return lengthResult;
+
+        /* setup for fix-up */
+        limit1 = start1 + length1;
+        limit2 = start2 + length2;
     }
-    if (ca >= kSurrogateHigh && cb >= kSurrogateHigh) {
-        if (ca <= kHighSurrogateEnd && a + 1 != endA &&
-            (a[1] & kSurrogateMask) == kSurrogateLow)
-            ;
-        else if ((ca & kSurrogateMask) == kSurrogateLow && startA != a &&
-                 (a[-1] & kSurrogateMask) == kSurrogateHigh)
-            ;
-        else
-            ca -= kSurrogateShift;
-        if (cb <= kHighSurrogateEnd && b + 1 != endB &&
-            (b[1] & kSurrogateMask) == kSurrogateLow)
-            ;
-        else if ((cb & kSurrogateMask) == kSurrogateLow && startB != b &&
-                 (b[-1] & kSurrogateMask) == kSurrogateHigh)
-            ;
-        else
-            cb -= kSurrogateShift;
+
+    /* if both values are in or above the surrogate range, fix them up */
+    if (c1 >= 0xd800 && c2 >= 0xd800) {
+        /* subtract 0x2800 from BMP code points to make them smaller than supplementary ones */
+        if ((c1 <= 0xdbff && (s1 + 1) != limit1 && U16_IS_TRAIL(*(s1 + 1))) ||
+            (U16_IS_TRAIL(c1) && start1 != s1 && U16_IS_LEAD(*(s1 - 1)))) {
+            /* part of a surrogate pair, leave >=d800 */
+        } else {
+            /* BMP code point - may be surrogate code point - make <d800 */
+            c1 -= 0x2800;
+        }
+
+        if ((c2 <= 0xdbff && (s2 + 1) != limit2 && U16_IS_TRAIL(*(s2 + 1))) ||
+            (U16_IS_TRAIL(c2) && start2 != s2 && U16_IS_LEAD(*(s2 - 1)))) {
+            /* part of a surrogate pair, leave >=d800 */
+        } else {
+            /* BMP code point - may be surrogate code point - make <d800 */
+            c2 -= 0x2800;
+        }
     }
-    return ca - cb;
+
+    /* now c1 and c2 are in UTF-32-compatible order */
+    return (int32_t)c1 - (int32_t)c2;
 }
 
-/* _unicode_findmatch (the unit index of the first character in `set', or with inSet 0 the first
-   not in it; -1 - length when there is none). STATE: MATCH 100%, exe 147 / obj 147,
-   byte-identical yes. OPEN: none */
+/* the index of the first unit in `set', with inSet 0 of the first outside it; -1 - length if there is none */
 // FUNCTION: EVNOVA 0x0052c381
-int32_t _unicode_findmatch(const unsigned short *s, const unsigned short *set, int32_t inSet)
+int32_t _unicode_findmatch(const unsigned short *string, const unsigned short *matchSet, int32_t polarity)
 {
-    int32_t setLen;
-    int32_t firstPair;
-    int32_t j;
-    int32_t i;
-    ULong code;
-    unsigned short c;
-    unsigned short next;
-    unsigned short next2;
-    unsigned short next3;
-    ULong other;
+    int32_t matchLen, matchBMPLen, strItr, matchItr;
+    ULong stringCh, matchCh;
+    unsigned short c, c2;
 
-    for (firstPair = 0; (c = set[firstPair]) != 0 &&
-                        (c & kSurrogateHalfMask) != kSurrogateHigh; firstPair++)
-        ;
-    for (setLen = firstPair; set[setLen] != 0; setLen++)
-        ;
-    i = 0;
-    while ((c = s[i]) != 0) {
-        i++;
-        if ((c & kSurrogateHalfMask) != kSurrogateHigh) {
-            if (inSet != 0) {
-                for (j = 0; j < setLen; j++) {
-                    if (c == set[j])
-                        return i - 1;
+    /* first part of matchSet contains only BMP code points */
+    matchBMPLen = 0;
+    while ((c = matchSet[matchBMPLen]) != 0 && U16_IS_SINGLE(c)) {
+        ++matchBMPLen;
+    }
+
+    /* second part of matchSet contains BMP and supplementary code points */
+    matchLen = matchBMPLen;
+    while (matchSet[matchLen] != 0) {
+        ++matchLen;
+    }
+
+    for (strItr = 0; (c = string[strItr]) != 0;) {
+        ++strItr;
+        if (U16_IS_SINGLE(c)) {
+            if (polarity) {
+                for (matchItr = 0; matchItr < matchLen; ++matchItr) {
+                    if (c == matchSet[matchItr]) {
+                        return strItr - 1; /* one matches */
+                    }
                 }
             } else {
-                for (j = 0; j < setLen; j++) {
-                    if (c == set[j])
-                        goto nextChar;
+                for (matchItr = 0; matchItr < matchLen; ++matchItr) {
+                    if (c == matchSet[matchItr]) {
+                        goto endloop;
+                    }
                 }
-                return i - 1;
-            }
-            continue;
-        }
-        if ((c & kSurrogateLowBit) == 0 && ((next = s[i]) & kSurrogateMask) == kSurrogateLow) {
-            i++;
-            code = (c << 10) + next + kSurrogateBias;
-        } else {
-            code = c;
-        }
-        if (inSet != 0) {
-            for (j = firstPair; j < setLen;) {
-                other = set[j++];
-                if ((other & kSurrogateMask) == kSurrogateHigh && j < setLen &&
-                    ((next2 = set[j]) & kSurrogateMask) == kSurrogateLow) {
-                    j++;
-                    other = (other << 10) + next2 + kSurrogateBias;
-                }
-                if (code == other)
-                    return i - (code <= kBmpMax ? 1 : 2);
+                return strItr - 1; /* none matches */
             }
         } else {
-            for (j = firstPair; j < setLen;) {
-                other = set[j++];
-                if ((other & kSurrogateMask) == kSurrogateHigh && j < setLen &&
-                    ((next3 = set[j]) & kSurrogateMask) == kSurrogateLow) {
-                    j++;
-                    other = (other << 10) + next3 + kSurrogateBias;
-                }
-                if (code == other)
-                    goto nextChar;
+            /*
+             * No need to check for string length before U16_IS_TRAIL
+             * because c2 could at worst be the terminating NUL.
+             */
+            if (U16_IS_SURROGATE_LEAD(c) && U16_IS_TRAIL(c2 = string[strItr])) {
+                ++strItr;
+                stringCh = U16_GET_SUPPLEMENTARY(c, c2);
+            } else {
+                stringCh = c; /* unpaired trail surrogate */
             }
-            return i - (code <= kBmpMax ? 1 : 2);
+
+            if (polarity) {
+                for (matchItr = matchBMPLen; matchItr < matchLen;) {
+                    U16_NEXT(matchSet, matchItr, matchLen, matchCh);
+                    if (stringCh == matchCh) {
+                        return strItr - U16_LENGTH(stringCh); /* one matches */
+                    }
+                }
+            } else {
+                for (matchItr = matchBMPLen; matchItr < matchLen;) {
+                    U16_NEXT(matchSet, matchItr, matchLen, matchCh);
+                    if (stringCh == matchCh) {
+                        goto endloop;
+                    }
+                }
+                return strItr - U16_LENGTH(stringCh); /* none matches */
+            }
         }
-nextChar:
-        ;
+endloop:
+        /* wish C had continue with labels like Java... */;
     }
-    return -1 - i;
+
+    /* Didn't find it. */
+    return -strItr - 1;
 }
 
-/* unicode_strpbrk (strpbrk). STATE: MATCH 100%, exe 15 / obj 15, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c54a
-unsigned short *unicode_strpbrk(const unsigned short *s, const unsigned short *set)
+unsigned short *unicode_strpbrk(const unsigned short *string, const unsigned short *matchSet)
 {
-    int32_t i;
+    int32_t index = _unicode_findmatch(string, matchSet, true);
 
-    i = _unicode_findmatch(s, set, 1);
-    if (i >= 0)
-        return (unsigned short *)s + i;
+    if (index >= 0)
+        return (unsigned short *)string + index;
+    else
+        return 0;
+}
+
+int32_t unicode_strspn(const unsigned short *string, const unsigned short *matchSet)
+{
+    int32_t index = _unicode_findmatch(string, matchSet, false);
+
+    if (index >= 0)
+        return index;
+    else
+        return -index - 1; /* the length of string */
+}
+
+unsigned short *unicode_strtok_r(unsigned short *src, const unsigned short *delim, unsigned short **saveState)
+{
+    unsigned short *tokSource;
+    unsigned short *nextToken;
+    ULong nonDelimIdx;
+
+    /* If saveState is NULL, the user messed up. */
+    if (src != 0) {
+        tokSource = src;
+        *saveState = src; /* Set to "src" in case there are no delimiters */
+    } else if (*saveState) {
+        tokSource = *saveState;
+    } else {
+        /* src == NULL && *saveState == NULL */
+        /* This shouldn't happen. We already finished tokenizing. */
+        return 0;
+    }
+
+    /* Skip initial delimiters */
+    nonDelimIdx = unicode_strspn(tokSource, delim);
+    tokSource = &tokSource[nonDelimIdx];
+
+    if (*tokSource) {
+        nextToken = unicode_strpbrk(tokSource, delim);
+        if (nextToken != 0) {
+            /* Create a token */
+            *(nextToken++) = 0;
+            *saveState = nextToken;
+            return tokSource;
+        } else if (*saveState) {
+            /* Return the last token */
+            *saveState = 0;
+            return tokSource;
+        }
+    } else {
+        /* No tokens were found. Only delimiters were left. */
+        *saveState = 0;
+    }
     return 0;
 }
 
-/* _unicode_tocase. STATE: MATCH 100%, exe 102 / obj 102, byte-identical yes. OPEN: none */
-// FUNCTION: EVNOVA 0x0052c56c
-ULong _unicode_tocase(ULong c, const FoldRange *table, ULong n)
+int32_t unicode_isdigit(ULong c)
 {
-    ULong lo;
+    return c >= '0' && c <= '9';
+}
+
+int32_t unicode_char2digit(ULong c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : 0;
+}
+
+ULong unicode_digit2char(int32_t digit, int32_t base)
+{
+    if (base > 36 || digit >= base)
+        return 0;
+    return digit <= 9 ? digit + '0' : digit + 'A' - 10;
+}
+
+typedef struct FoldRange {
     ULong first;
     unsigned char count;
     unsigned char stride;
     short delta;
-#ifdef MAC1010 /* 1.0.10 spelling */
-    int32_t info;
-    const FoldRange *range;
-#else
-    unsigned short info;
-#endif
+} FoldRange;
+
+// FUNCTION: EVNOVA 0x0052c56c
+ULong _unicode_tocase(ULong c, const unsigned short *table, ULong n)
+{
+    FoldRange range;
+    ULong lo;
     ULong mid;
     ULong hi;
 
@@ -289,75 +352,60 @@ ULong _unicode_tocase(ULong c, const FoldRange *table, ULong n)
     hi = n - 1;
     for (mid = -1; lo <= hi; mid = -1) {
         mid = (lo + hi) >> 1;
-#ifdef MAC1010 /* 1.0.10 spelling */
-        range = &table[mid];
-        first = range->first;
-        if (c < first) {
+        range.first = table[mid * kFoldWords];
+        if (c < range.first) {
             hi = mid - 1;
             continue;
         }
-        info = range->info;
-#else
-        first = table[mid].first;
-        if (c < first) {
-            hi = mid - 1;
-            continue;
-        }
-        info = table[mid].info;
-#endif
-        count = info >> 8;
-        if (c > first + count) {
+        range.count = table[mid * kFoldWords + 1] >> 8;
+        if (c > range.first + range.count) {
             lo = mid + 1;
             continue;
         }
-        stride = info;
-        delta = table[mid].delta;
+        range.stride = table[mid * kFoldWords + 1];
+        range.delta = table[mid * kFoldWords + 2];
         break;
     }
     if (mid == -1) {
-        if (table == kUpperRanges) {
-            first = kDeseretLower;
-            count = kDeseretCount;
-            stride = 1;
-            delta = -kDeseretDelta;
+        if (table == gToUpper) {
+            range.first = kDeseretLower;
+            range.count = kDeseretCount;
+            range.stride = 1;
+            range.delta = -kDeseretDelta;
         } else {
-            first = kDeseretUpper;
-            count = kDeseretCount;
-            stride = 1;
-            delta = kDeseretDelta;
+            range.first = kDeseretUpper;
+            range.count = kDeseretCount;
+            range.stride = 1;
+            range.delta = kDeseretDelta;
         }
-        if (c >= first && c <= first + count)
+        if (c >= range.first && c <= range.first + range.count)
             mid = 0;
     }
-    if (mid != -1) {
-        if (count == 0)
-            return c + delta;
-        if ((c - first) % stride != 0)
-            return c;
-        return c + delta;
-    }
+    if (mid == -1)
+        return c;
+    if (range.count == 0)
+        return c + range.delta;
+    if (!((c - range.first) % range.stride))
+        return c + range.delta;
     return c;
 }
 
-/* unicode_toupper. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0052c6bd
 ULong unicode_toupper(ULong c)
 {
     if (c <= kAsciiMax) {
         if (c >= 'a' && c <= 'z')
-            c = c - kAsciiCaseDelta;
+            c += 'A' - 'a';
         return c;
     }
-    return _unicode_tocase(c, kUpperRanges, kUpperRangeCount);
+    return _unicode_tocase(c, gToUpper, kUpperRangeCount);
 }
 
-#define kBadCharMark        0x13
+#define kBadCharMark 0x13
 
-/* The UTF-8 / UTF-16 conversions of convertutf.c, retried past each illegal character: the
-   character is skipped and, when writing, replaced by kBadCharMark. */
+/* These go on behind an illegal character, which ConvertUTF stops at, and put kBadCharMark in its place. */
 
-/* count_UTF8_to_UTF16 (UTF-16 bytes a UTF-8 string needs: a conversion into a null-based
-   destination). STATE: MATCH 100%, exe 39 / obj 39, byte-identical yes. OPEN: none */
+/* the bytes needed: a conversion to address 0 only counts */
 // FUNCTION: EVNOVA 0x0052c6e5
 ULong count_UTF8_to_UTF16(const unsigned char *s, ULong limit)
 {
@@ -365,27 +413,25 @@ ULong count_UTF8_to_UTF16(const unsigned char *s, ULong limit)
     const unsigned char *srcEnd;
     unsigned short *d;
     unsigned short *end;
-    int32_t budget;
+    ULong budget;
 
     src = s;
-    srcEnd = (const unsigned char *)kNoLength;
+    srcEnd = (const unsigned char *)-1;
     d = 0;
-    end = (unsigned short *)kNoLength;
+    end = (unsigned short *)-1;
     budget = -1;
-    if (limit != kNoLength) {
+    if (limit != -1) {
         limit -= limit % sizeof(unsigned short);
         end = d + limit / sizeof(unsigned short) - 1;
     }
-    while (ConvertUTF8toUTF16(&src, srcEnd, &d, end, (UTFBudget *)&budget, kStrictConversion) == kSourceIllegal) {
+    while (ConvertUTF8toUTF16(&src, srcEnd, &d, end, &budget, kStrictConversion) == kSourceIllegal) {
         src++;
-        d++;
+        d++; /* BUG: d is no longer 0: the next call writes at that address */
         budget--;
     }
     return (ULong)d;
 }
 
-/* count_UTF16_to_UTF8 (UTF-8 bytes a UTF-16 string needs, as count_UTF8_to_UTF16). STATE: MATCH 100%,
-   exe 36 / obj 36, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052c753
 ULong count_UTF16_to_UTF8(const unsigned short *s, ULong limit)
 {
@@ -393,30 +439,28 @@ ULong count_UTF16_to_UTF8(const unsigned short *s, ULong limit)
     const unsigned short *srcEnd;
     unsigned char *d;
     unsigned char *end;
-    int32_t budget;
+    ULong budget;
 
     src = s;
-    srcEnd = (const unsigned short *)kNoLength;
+    srcEnd = (const unsigned short *)-1;
     d = 0;
-    end = (unsigned char *)kNoLength;
+    end = (unsigned char *)-1;
     budget = -1;
-    if (limit != kNoLength) {
+    if (limit != -1) {
         limit -= limit % sizeof(unsigned char);
         end = d + limit / sizeof(unsigned char) - 1;
     }
-    while (ConvertUTF16toUTF8(&src, srcEnd, &d, end, (UTFBudget *)&budget, kStrictConversion) == kSourceIllegal) {
+    while (ConvertUTF16toUTF8(&src, srcEnd, &d, end, &budget, kStrictConversion) == kSourceIllegal) {
         src++;
-        d++;
+        d++; /* BUG: d is no longer 0: the next call writes at that address */
         budget--;
     }
     return (ULong)d;
 }
 
-/* convert_UTF8_to_UTF16 (UTF-8 to UTF-16). STATE: MATCH 100%, exe 53 / obj 53, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c7b7
 unsigned short *convert_UTF8_to_UTF16(unsigned short *dst, const unsigned char *src, ULong dstBytes,
-                             int32_t budget, int32_t terminate)
+                             ULong budget, int32_t terminate)
 {
     const unsigned char *s;
     const unsigned char *sEnd;
@@ -424,18 +468,18 @@ unsigned short *convert_UTF8_to_UTF16(unsigned short *dst, const unsigned char *
     unsigned short *end;
 
     s = src;
-    sEnd = (const unsigned char *)kNoLength;
+    sEnd = (const unsigned char *)-1;
     d = dst;
-    end = (unsigned short *)kNoLength;
-    if (dstBytes != kNoLength) {
+    end = (unsigned short *)-1;
+    if (dstBytes != -1) {
         dstBytes -= dstBytes % sizeof(unsigned short);
         end = dst + dstBytes / sizeof(unsigned short);
         if (terminate != 0)
             end--;
     }
-    while (ConvertUTF8toUTF16(&s, sEnd, &d, end, (UTFBudget *)&budget, kStrictConversion) == kSourceIllegal) {
+    while (ConvertUTF8toUTF16(&s, sEnd, &d, end, &budget, kStrictConversion) == kSourceIllegal) {
         s++;
-        *d++ = kBadCharMark;
+        *d++ = kBadCharMark; /* BUG: end is not tested: one past the buffer */
         budget--;
     }
     if (terminate != 0)
@@ -443,11 +487,9 @@ unsigned short *convert_UTF8_to_UTF16(unsigned short *dst, const unsigned char *
     return dst;
 }
 
-/* convert_UTF16_to_UTF8 (UTF-16 to UTF-8). STATE: MATCH 100%, exe 50 / obj 50, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c842
 unsigned char *convert_UTF16_to_UTF8(unsigned char *dst, const unsigned short *src, ULong dstBytes,
-                            int32_t budget, int32_t terminate)
+                            ULong budget, int32_t terminate)
 {
     const unsigned short *s;
     const unsigned short *sEnd;
@@ -455,18 +497,18 @@ unsigned char *convert_UTF16_to_UTF8(unsigned char *dst, const unsigned short *s
     unsigned char *end;
 
     s = src;
-    sEnd = (const unsigned short *)kNoLength;
+    sEnd = (const unsigned short *)-1;
     d = dst;
-    end = (unsigned char *)kNoLength;
-    if (dstBytes != kNoLength) {
+    end = (unsigned char *)-1;
+    if (dstBytes != -1) {
         dstBytes -= dstBytes % sizeof(unsigned char);
         end = dst + dstBytes / sizeof(unsigned char);
         if (terminate != 0)
             end--;
     }
-    while (ConvertUTF16toUTF8(&s, sEnd, &d, end, (UTFBudget *)&budget, kStrictConversion) == kSourceIllegal) {
+    while (ConvertUTF16toUTF8(&s, sEnd, &d, end, &budget, kStrictConversion) == kSourceIllegal) {
         s++;
-        *d++ = kBadCharMark;
+        *d++ = kBadCharMark; /* BUG: end is not tested: one past the buffer */
         budget--;
     }
     if (terminate != 0)
@@ -480,30 +522,28 @@ ULong count_UTF32_to_UTF16(const ULong *s, ULong limit)
     const ULong *srcEnd;
     unsigned short *d;
     unsigned short *end;
-    int32_t budget;
+    ULong budget;
 
     src = s;
-    srcEnd = (const ULong *)kNoLength;
+    srcEnd = (const ULong *)-1;
     d = 0;
-    end = (unsigned short *)kNoLength;
+    end = (unsigned short *)-1;
     budget = -1;
-    if (limit != kNoLength) {
+    if (limit != -1) {
         limit -= limit % sizeof(unsigned short);
         end = d + limit / sizeof(unsigned short) - 1;
     }
-    while (ConvertUTF32toUTF16(&src, srcEnd, &d, end, (UTFBudget *)&budget, kStrictConversion) == kSourceIllegal) {
+    while (ConvertUTF32toUTF16(&src, srcEnd, &d, end, &budget, kStrictConversion) == kSourceIllegal) {
         src++;
-        d++;
+        d++; /* BUG: d is no longer 0: the next call writes at that address */
         budget--;
     }
     return (ULong)d;
 }
 
-/* convert_UTF32_to_UTF16 (UTF-32 to UTF-16). STATE: MATCH 100%, exe 53 / obj 53, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c8c1
 unsigned short *convert_UTF32_to_UTF16(unsigned short *dst, const ULong *src, ULong dstBytes,
-                             int32_t budget, int32_t terminate)
+                             ULong budget, int32_t terminate)
 {
     const ULong *s;
     const ULong *sEnd;
@@ -511,16 +551,16 @@ unsigned short *convert_UTF32_to_UTF16(unsigned short *dst, const ULong *src, UL
     unsigned short *end;
 
     s = src;
-    sEnd = (const ULong *)kNoLength;
+    sEnd = (const ULong *)-1;
     d = dst;
-    end = (unsigned short *)kNoLength;
-    if (dstBytes != kNoLength) {
+    end = (unsigned short *)-1;
+    if (dstBytes != -1) {
         dstBytes -= dstBytes % sizeof(unsigned short);
         end = dst + dstBytes / sizeof(unsigned short);
         if (terminate != 0)
             end--;
     }
-    while (ConvertUTF32toUTF16(&s, sEnd, &d, end, (UTFBudget *)&budget, kStrictConversion) == kSourceIllegal) {
+    while (ConvertUTF32toUTF16(&s, sEnd, &d, end, &budget, kStrictConversion) == kSourceIllegal) {
         s++;
         *d++ = kBadCharMark;
         budget--;

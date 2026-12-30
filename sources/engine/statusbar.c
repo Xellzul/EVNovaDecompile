@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* statusbar.c -- the status-bar driver pair (win link order 0x0045d0a0, 0x0045d320; mac 1.1.1 twins _RedrawStatus @0x4cac0, _DrawStatus @0x4c85d). Notes: Research/notes/statusbar.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the status bar: drawn whole, or the parts that have changed */
 #include "macport.h"
 #include "shipobj.h"
 #include "game.h"
@@ -10,29 +10,32 @@
 #include "burger.h"
 #include "cefix.h"
 
-ShipClassID lastTargetedShipClass;
-short lastTargetedShipShields;
-short radarCount;
-unsigned char lastDebugTargInfoState;
-unsigned char targKeyOnNow;
-#ifndef MACBUILD
-unsigned char DAT_007cab70[4];
+#define kNotDrawnYet 0x8001 /* no ship's class or shields */
+
+NOVA_STATIC short lastTargetedShipClass;
+NOVA_STATIC short lastTargetedShipShields;
+NOVA_STATIC short radarCount;
+NOVA_STATIC unsigned char lastDebugTargInfoState;
+NOVA_STATIC unsigned char targKeyOnNow;
+#if NOVA_VER > 10006
+uint32_t lastJumpFlash;
 #endif
-uint32_t lastRadarUpdateTime;
-#ifndef MACBUILD
-unsigned char DAT_007cab78[4];
+NOVA_STATIC uint32_t lastRadarUpdateTime;
+#if NOVA_VER > 10006
+uint32_t lastJumpHilite;
 #endif
 Boolean preventStatusCopy;
-RGBColor *statusBrightColor;
-RGBColor *statusDimColor;
-RGBColor *shieldStatusColor;
-RGBColor *armorStatusColor;
-RGBColor *fuelStatusColor[2];
-RGBColor *radarStatusColor[2];
-short interferenceThisFrame;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static short interferenceThisFrame; /* the first Windows port's order */
+#endif
+NOVA_STATIC RGBColor *statusBrightColor;
+NOVA_STATIC RGBColor *statusDimColor;
+NOVA_STATIC RGBColor *shieldStatusColor;
+NOVA_STATIC RGBColor *armorStatusColor;
+NOVA_STATIC RGBColor *fuelStatusColor[2];
+NOVA_STATIC RGBColor *radarStatusColor[2];
+NOVA_STATIC short interferenceThisFrame;
 
-
-/* RedrawStatus (mac _RedrawStatus). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0045d0a0
 // MAC: _RedrawStatus i386 0x0004cac0 ppc 0x00055a18
 void RedrawStatus(Boolean copyToScreen)
@@ -46,20 +49,23 @@ void RedrawStatus(Boolean copyToScreen)
     SetRect(&box, GetCWindowPortRect(gWind)->right - ceStatusBarWidth,
             GetCWindowPortRect(gWind)->top, GetCWindowPortRect(gWind)->right,
             GetCWindowPortRect(gWind)->bottom);
+#elif !TARGET_OS_MAC && NOVA_VER <= 10006
+    box = *GetCWindowPortRect((WindowRef)gWind);
+    box.left = box.right - kStatusBarWidth;
 #else
-    SetRect(&box, GetCWindowPortRect((WindowRef)gWind)->right - kTargPanelInset,
+    SetRect(&box, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth,
             GetCWindowPortRect((WindowRef)gWind)->top, GetCWindowPortRect((WindowRef)gWind)->right,
             GetCWindowPortRect((WindowRef)gWind)->bottom);
 #endif
-    CopyBits(GWorldContainerPixMap(&statusOffPort), (BitMapPtr)GWorldContainerBits(&loadPort),
-             &statusOffPort.bounds, &box, 0, 0);
+    CopyBits(GWorldContainerPixMap(&statusOffPort), GWorldContainerBits(&loadPort),
+             &statusOffPort.bounds, &box, srcCopy, NULL);
     if (HasIFF(shipData)) {
         SetGWorldContainer(&loadPort);
-        box2 = statusOffRect[0];
+        CopyRect(&box2, &statusOffRect[kRadarRect]);
 #ifdef CEFIX /* F14.04 */
         OffsetRect(&box, GetCWindowPortRect(gWind)->right - ceStatusBarWidth, 0);
 #else
-        OffsetRect(&box, GetCWindowPortRect((WindowRef)gWind)->right - kTargPanelInset, 0);
+        OffsetRect(&box, GetCWindowPortRect((WindowRef)gWind)->right - kStatusBarWidth, 0); /* BUG: box2 is meant */
 #endif
         ForeColor(blackColor);
         PaintRect(&box2);
@@ -72,47 +78,41 @@ void RedrawStatus(Boolean copyToScreen)
     statusRedraw[kRedrawFuel] = 1;
     statusRedraw[kRedrawRadar] = 1;
     statusRedraw[kRedrawTarg] = 1;
-    lastTargetedShipClass = 0x8001;
-    lastTargetedShipShields = 0x8001;
+    lastTargetedShipClass = kNotDrawnYet;
+    lastTargetedShipShields = kNotDrawnYet;
     lastDebugTargInfoState = 0;
     preventStatusCopy = 1;
     DrawStatus();
     preventStatusCopy = 0;
     if (copyToScreen) {
-        box = *GetCWindowPortRect((WindowRef)gWind);
+        CopyRect(&box, GetCWindowPortRect((WindowRef)gWind));
 #ifdef CEFIX /* F14.05 */
         box.left = box.right - ceStatusBarWidth;
 #else
-        box.left = box.right - kTargPanelInset;
+        box.left = box.right - kStatusBarWidth;
 #endif
         if (gSpriteWorld->fastBlit) {
             CopyBits(GWorldContainerBits(&loadPort),
                      GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
-                     &box, &box, 0, 0);
+                     &box, &box, srcCopy, NULL);
         } else {
             CopyBits(GWorldContainerBits(&loadPort),
                      GetPortBitMapForCopyBits(GetCWindowGrafPort((WindowRef)gWind)),
-                     &box, &box, 0, GetCWindowVisRgn((WindowRef)gWind));
+                     &box, &box, srcCopy, GetCWindowVisRgn((WindowRef)gWind));
         }
     }
-#if V111
+#if NOVA_VER > 10010
     if (!useLegacyRenderingPipeline)
         QDFlushPortBuffer(GetWindowPort(gWind), NULL);
 #endif
 }
 
-/* DrawStatus (mac _DrawStatus). STATE: MATCH 100.0%, exe 150 / obj 150, relocregcheck
-   0 of 59. The radar call's landed arm is written second (`!onPlanet && !playerIsLanded');
-   that arm order, not a spelling at the site, decided the lastRadarUpdateTime+15 register.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0045d320
 // MAC: _DrawStatus i386 0x0004c85d ppc 0x00055688
 void DrawStatus(void)
 {
-#ifdef MACBUILD
     Boolean drew;
 
-#endif
     if (fadePending[0] || fadePending[1] || creatingPilotFile)
         return;
     if (shipData[0].navTargetKind != -1 && ReadTick() % 30 == 0)
@@ -121,40 +121,30 @@ void DrawStatus(void)
         if (ReadTick() % 45 == 0)
             statusRedraw[kRedrawTarg] = statusRedraw[kRedrawCargo] = 1;
     }
-#ifdef MACBUILD
-    if (QuickKeyCheck(kScanControl))
-#else
-    if (QuickKeyCheck(kScanLCtrl) || QuickKeyCheck(kScanRCtrl))
-#endif
+    if (CtrlKeyQuick())
         targKeyOnNow = 1;
     else
         targKeyOnNow = 0;
-#ifdef MACBUILD
     drew = 0;
-#endif
-    if (ReadTick() >= lastRadarUpdateTime + 15) {
+    if (TicksReached(lastRadarUpdateTime, 15)) {
         lastRadarUpdateTime = ReadTick();
         radarCount = (radarCount + 1) % 2;
         if (shipData[0].targetShip != -1) {
             if (shipData[shipData[0].targetShip].shield != lastTargetedShipShields ||
-                (ShipClassID)shipData[shipData[0].targetShip].type != lastTargetedShipClass)
+                shipData[shipData[0].targetShip].type != lastTargetedShipClass)
                 statusRedraw[kRedrawTarg] = 1;
             if (lastDebugTargInfoState != targKeyOnNow || targKeyOnNow)
                 statusRedraw[kRedrawTarg] = 1;
         } else {
-            lastTargetedShipClass = lastTargetedShipShields = 0x8001;
+            lastTargetedShipClass = lastTargetedShipShields = kNotDrawnYet;
         }
         statusRedraw[kRedrawRadar] = 1;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
     if (statusRedraw[kRedrawTarg]) {
         DrawStatusTarg();
         statusRedraw[kRedrawTarg] = 0;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
     if (statusRedraw[kRedrawRadar]) {
         if (!onPlanet && !playerIsLanded)
@@ -162,46 +152,34 @@ void DrawStatus(void)
         else
             DrawStatusRadar(1);
         statusRedraw[kRedrawRadar] = 0;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
     if (statusRedraw[kRedrawWeap]) {
         DrawStatusWeap();
         statusRedraw[kRedrawWeap] = 0;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
     if (statusRedraw[kRedrawNav]) {
         DrawStatusNav();
         statusRedraw[kRedrawNav] = 0;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
     if (statusRedraw[kRedrawShield]) {
         DrawStatusShield();
         statusRedraw[kRedrawShield] = 0;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
     if (statusRedraw[kRedrawFuel]) {
         DrawStatusFuel();
         statusRedraw[kRedrawFuel] = 0;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
     if (statusRedraw[kRedrawCargo]) {
         DrawStatusCargo();
         statusRedraw[kRedrawCargo] = 0;
-#ifdef MACBUILD
         drew = 1;
-#endif
     }
-#ifdef MACBUILD
+#if TARGET_OS_MAC || NOVA_VER <= 10006
     if (drew)
         QDFlushPortBuffer(GetCWindowGrafPort(gWind), NULL);
 #endif

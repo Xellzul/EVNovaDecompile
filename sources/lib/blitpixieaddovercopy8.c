@@ -1,25 +1,21 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixieaddovercopy8.c -- BlitPixieAddOverCopy8 (win 0x00473fa0), inside the un-anchored BlitPixie block. Notes: Research/notes/blitpixieaddovercopy8.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* a row added over what is there: 8 bits, by table */
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
 
-/* BlitPixieAddOverCopy8 (mac _BlitPixieAddOverCopy8). STATE: MATCH, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x00473fa0
 // MAC: _BlitPixieAddOverCopy8 i386 0x000c1879 ppc 0x000cd8f4
-void BlitPixieAddOverCopy8(unsigned char *dstPixels, unsigned char *srcPixels,
-                  int32_t count)
+void BlitPixieAddOverCopy8(unsigned char *dst, unsigned char *src,
+                  int bytes)
 {
-    int32_t i;
-    unsigned char *s;
-    unsigned char *d;
+    int i;
+    unsigned char *srcTemp;
+    unsigned char *dstTemp;
 
-    /* s/d copies in exe load order; src-first increments -- same family
-       lever as the translucent-copy siblings. */
-    s = srcPixels;
-    d = dstPixels;
-    for (i = 0; i < count; i++) {
-        *d = alphaTable[4][*d][*s++];
-        d++;
+    srcTemp = src;
+    dstTemp = dst;
+    for (i = 0; i < bytes; i++) {
+        *dstTemp++ = alphaTable[4][*dstTemp][*srcTemp++];
     }
 }

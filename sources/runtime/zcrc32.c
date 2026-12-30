@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: zlib 1.2.1 on libjpeg's line and compiler (-align 8 is object-inert on all ten zlib TUs, Research/flag-census.md); build 335 has no -proc switch, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* zcrc32.c -- zlib 1.2.1 crc32.c with crc32.h, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h; altered: comments and DYNAMIC_CRC_TABLE/MAKECRCH removed (the unlinked get_crc_table stays, unmarked). Notes: Research/notes/zcrc32.md */
+// COMPILE-WHY: zlib's line
+/* zlib 1.2.1 crc32.c with crc32.h, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h; altered:
+   comments and DYNAMIC_CRC_TABLE/MAKECRCH removed (get_crc_table stays; the linker drops it) */
 
 #include "zutil.h"
 
@@ -458,7 +459,7 @@ local const uint32_t FAR crc_table[TBLS][256] = {  /* 0x0057d3f8 */
     }
 };
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 const uint32_t FAR * ZEXPORT get_crc_table(void)
 {
   return (const uint32_t FAR *)crc_table;
@@ -467,7 +468,6 @@ const uint32_t FAR * ZEXPORT get_crc_table(void)
 #define DO1 crc = crc_table[0][((int)crc ^ (*buf++)) & 0xff] ^ (crc >> 8)
 #define DO8 DO1; DO1; DO1; DO1; DO1; DO1; DO1; DO1
 
-/* crc32. STATE: MATCH 100%, exe 27 / obj 27, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052d4c8
 uint32_t ZEXPORT crc32(crc, buf, len)
     uint32_t crc;
@@ -501,7 +501,6 @@ uint32_t ZEXPORT crc32(crc, buf, len)
             crc_table[1][(c >> 16) & 0xff] ^ crc_table[0][c >> 24]
 #define DOLIT32 DOLIT4; DOLIT4; DOLIT4; DOLIT4; DOLIT4; DOLIT4; DOLIT4; DOLIT4
 
-/* crc32_little. STATE: MATCH 100%, exe 187 / obj 187, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052d1f8
 local uint32_t crc32_little(crc, buf, len)
     uint32_t crc;
@@ -541,7 +540,6 @@ local uint32_t crc32_little(crc, buf, len)
             crc_table[6][(c >> 16) & 0xff] ^ crc_table[7][c >> 24]
 #define DOBIG32 DOBIG4; DOBIG4; DOBIG4; DOBIG4; DOBIG4; DOBIG4; DOBIG4; DOBIG4
 
-/* crc32_big. STATE: MATCH 100%, exe 222 / obj 222, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052cec0
 local uint32_t crc32_big(crc, buf, len)
     uint32_t crc;

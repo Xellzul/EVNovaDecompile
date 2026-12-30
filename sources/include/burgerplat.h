@@ -1,89 +1,426 @@
-/* burgerplat.h -- BurgerLib's platform-layer records; types only. Notes: Research/notes/atplat.md */
+/* the library's records and its platform layer */
 #ifndef BURGERPLAT_H
 #define BURGERPLAT_H
 
 #include "burgertypes.h"
-
-/* the doubly-linked list */
-#ifndef MACBUILD
-typedef struct ListNode {
-    struct ListNode *next;                       /* +0x00 */
-    struct ListNode *prev;                       /* +0x04 */
-    void *data;                                  /* +0x08 */
-    void (*KillProc)(struct ListNode *);         /* +0x0c */
-} ListNode;
-
-typedef struct ListRec {
-    ListNode *head;                              /* +0x00 */
-    ListNode *tail;                              /* +0x04 */
-    ULong count;                                 /* +0x08 */
-} ListRec;
+#include "burger.h"
+#if !TARGET_OS_MAC
+#include "win32.h"
 #endif
 
+/* the records, by name */
+struct DigitalMusicReadState_t;
+struct MemBlock;
+struct ITElement;
+struct ITImage;
+struct WindowNode;
+struct ITControl;
+struct NetSocket;
+
+/* BurgerLib's records */
+#if !TARGET_OS_MAC
+/* the doubly-linked list */
+typedef struct LinkedListEntry_t {
+    struct LinkedListEntry_t *Next;
+    struct LinkedListEntry_t *Prev;
+    void *Data;
+    void (*KillProc)(struct LinkedListEntry_t *);
+} LinkedListEntry_t;
+
+typedef struct LinkedList_t {
+    LinkedListEntry_t *First;
+    LinkedListEntry_t *Last;
+    ULong Count;
+} LinkedList_t;
+#endif
+
+/* a file's local time stamp */
+typedef struct TimeDate_t {
+    Word32 Year;
+    Word16 Milliseconds;
+    Word8 Month;                                 /* 1-12 */
+    Word8 Day;                                   /* 1-31 */
+    Word8 DayOfWeek;                             /* 0-6 */
+    Word8 Hour;
+    Word8 Minute;
+    Word8 Second;
+} TimeDate_t;
+
+/* BurgerLib's directory walker, win32 flavour */
+typedef struct DirectorySearch_t {
+    Word32 FileSize;
+    TimeDate_t Create;
+    TimeDate_t Modify;
+    char Dir;
+    char System;
+    char Hidden;
+    char Locked;
+    char Name[256];
+    void *FindHandle;
+    Word HandleOk;
+    char MyFindT[320];
+} DirectorySearch_t;
+
+/* BurgerLib's parsed-audio descriptor */
+typedef struct RawSound_t {
+    Word8                  *SoundPtr;
+    ULong                  SoundLength;
+    ULong                  LoopStart;
+    ULong                  LoopEnd;
+    void                   (*Proc)(void *);
+    void                   *Data;
+    ULong                  DataType;
+    ULong                  SampleRate;
+    Word8                  *CompPtr;
+    ULong                  Extra1;
+    ULong                  Extra2;
+    ULong                  Extra3;
+    ULong                  SampleCount;
+    float                  TimeInSeconds;
+} RawSound_t;
+
+/* a streamed song's decoder state (SnDigitalSong) */
+typedef Word32 (*DecodeCallbackProc)(void *Data, Word8 *Buffer, Word32 Length);
+typedef Word32 (*DecodeCodecProc)(struct DigitalMusicReadState_t *State, Word Command,
+                                          Word8 *Buffer, Word32 Length);
+
+typedef struct DigitalMusicReadState_t {
+    DecodeCallbackProc ReadProc;                 /* pulls raw bytes from the stream */
+    void *CallBackParm;
+    DecodeCodecProc CodecProc;                   /* the decoder for DataType */
+    void *CompressStatePtr;                      /* the decoder's work buffer */
+    Word32 FileOffset;                           /* where the samples start in the file */
+    Word32 SoundLength;
+    Word32 BytesPlayed;
+    Word32 DataType;
+} DigitalMusicReadState_t;
+
+/* the MACE expanders' running state (PkMACE) */
+typedef struct MACEState_t {
+    int32_t Sample1;
+    int32_t Sample2;
+    int32_t PrevVal;
+    int32_t TableIndex;
+    int32_t LastAmplitude;
+    int32_t LastSlope;
+} MACEState_t;
+
+/* one MS ADPCM block to expand (PkADPCM) */
+typedef struct ADPCMUnpackState_t {
+    Word8 *SrcPtr;
+    Word32 SrcLength;
+    Word Channels;
+    Word BlockSize;
+    Word SamplesPerBlock;
+    short *OutputPtr;
+} ADPCMUnpackState_t;
+
+/* a text buffer that grows its handle */
+typedef struct StreamHandle_t {
+    char **DataHandle;                           /* a Handle */
+    ULong Mark;
+    ULong BufferSize;
+    ULong EOFMark;
+    int32_t ErrorFlag;
+} StreamHandle_t;
+
+/* the platform layer: memory, locks, lists, timers and threads */
 /* the singly-linked mutex list; each node points back at its list */
 typedef struct MutexNode {
-    struct MutexNode *next;                      /* +0x00 */
-    struct MutexList *owner;                     /* +0x04 */
+    struct MutexNode *next;
+    struct MutexList *owner;
+    int32_t unk8[2]; /* stand-in: only size and place known */
 } MutexNode;
 
 typedef struct MutexList {
-    MutexNode *head;                             /* +0x00 */
-    MutexNode *tail;                             /* +0x04 */
-    ULong count;                                 /* +0x08 */
-    void *mutex;                                 /* +0x0c */
+    MutexNode *head;
+    MutexNode *tail;
+    ULong count;
+    void *mutex;
 } MutexList;
 
 typedef struct PlatformTimer PlatformTimer;
 typedef void (*TimerProc)(PlatformTimer *timer, void *arg);
 
 typedef struct TimerThread {
-    void *mutex;                                 /* +0x00 */
-    void *event;                                 /* +0x04 */
-    void *thread;                                /* +0x08 */
-    ULong threadId;                              /* +0x0c */
-    int32_t period;                                 /* +0x10 */
-    ULong armedAt;                               /* +0x14 */
-    int32_t request;                                /* +0x18 */
-    unsigned char armed;                         /* +0x1c */
-    unsigned char quit;                          /* +0x1d */
+    void *mutex;
+    void *event;
+    void *thread;
+#if TARGET_OS_MAC || NOVA_VER > 10006
+    ULong threadId;
+#endif
+    int32_t period;
+    ULong armedAt;
+    int32_t request;
+    unsigned char armed;
+#if TARGET_OS_MAC || NOVA_VER > 10006
+    unsigned char quit;
+#endif
 } TimerThread;
 
 struct PlatformTimer {
-    TimerThread *thread;                         /* +0x00 */
-    TimerProc proc;                              /* +0x04 */
-    void *arg;                                   /* +0x08 */
-    int32_t reserved;                               /* +0x0c */
+    TimerThread *thread;
+    TimerProc proc;
+    void *arg;
+    unsigned char inProc; /* unused */
 };
 
-/* a file's local time stamp, 12 bytes */
-typedef struct TimeDate_t {
-    Word32 Year;                                 /* +0x00 */
-    Word16 Milliseconds;                         /* +0x04 */
-    Word8 Month;                                 /* +0x06 1-12 */
-    Word8 Day;                                   /* +0x07 1-31 */
-    Word8 DayOfWeek;                             /* +0x08 0-6 */
-    Word8 Hour;                                  /* +0x09 */
-    Word8 Minute;                                /* +0x0a */
-    Word8 Second;                                /* +0x0b */
-} TimeDate_t;
+/* a handle is a record pointer; the record's first word is the block */
+typedef struct MemRecord {
+    void *ptr;
+    ULong guard;
+    ULong size;
+    unsigned char locked;
+    unsigned char used;
+    struct MemBlock *block;
+} MemRecord;
 
-/* BurgerLib's directory walker, win32 flavour */
-typedef struct DirectorySearch_t {
-    Word32 FileSize;                             /* +0x00 */
-    TimeDate_t Create;                           /* +0x04 */
-    TimeDate_t Modify;                           /* +0x10 */
-    char Dir;                                    /* +0x1c */
-    char System;                                 /* +0x1d */
-    char Hidden;                                 /* +0x1e */
-    char Locked;                                 /* +0x1f */
-    char Name[256];                              /* +0x20 */
-    void *FindHandle;                            /* +0x120 */
-    Word HandleOk;                               /* +0x124 */
-    char MyFindT[320];                           /* +0x128 */
-} DirectorySearch_t;
+typedef struct MemBlock {
+    ULong count;
+    ULong reserved[2]; /* stand-in: only size and place known */
+    struct MemBlock *next;
+    MemRecord records[1];
+} MemBlock;
 
+#define kRecordGuard      0xdeadbeefUL
+
+/* one row of the character-set registry's per-code tables */
+typedef struct CharEntry {
+    unsigned short unicode;
+    unsigned char iso;                           /* ISO-8859-1 */
+    unsigned char win;                           /* Windows-1252 */
+    unsigned char mac;                           /* MacRoman */
+    char entity[7];
+} CharEntry;
+
+typedef struct UnicodeEntry {
+    unsigned short unicode;
+    unsigned char native;                        /* in the platform's own set */
+} UnicodeEntry;
+
+/* a condition stored as a byte flag */
+#define AsByte(c)           ((c) ? (unsigned char)1 : (unsigned char)0)
+typedef void (*PlatformCallback)(void);
+#define kCallbackSlots  50          /* idle procedures, and as many quit procedures */
+#define kSeedBits       32
+#define kMinStack       16384       /* a thread's */
+#define kMutexMagic     0xdead1ce5
+/* the bits of gThreadFlags */
+#define kThreadsMain    0
+#define kThreadsOpen    1
+#define kThreadsClosing 2
+#define kThreadsBusy    28
+#define kThreadsHeld    29
+#define kThreadsLocked  30
+#define kThreadsVM      31
+extern ULong gThreadFlags;
+extern AT_FUNC int32_t ThreadsPreflight(ULong count, ULong stackSize);
+#if TARGET_OS_MAC
+extern struct ThreadRec *gCurThread;
+extern struct ThreadRec gMainThread;
+extern void ThreadYield(void);
+extern AT_FUNC ULong ThreadCountActive(void);
+#define kFrameworksFolderType 'fram' /* Folders.h, later than these Interfaces */
+#endif
+
+typedef struct ZState {
+    ULong magic;
+    struct z_stream_s *strm;
+    int32_t reserved[2]; /* stand-in: only size and place known */
+} ZState;
+
+#if TARGET_OS_MAC
+extern unsigned char gMacOSXOrLater;
+extern unsigned char gHasThreads;
+#endif
+
+/* the network */
+#define kNetFamilyNone      0
+#define kNetFamilyInet      2
+#define kNetFamilyAppleTalk 0x100
+#define kDDPAddressLen      8
+#if TARGET_OS_MAC && NOVA_VER <= 10010
+#define kNetFamilyMask      0xfff
+#else
+#define kNetFamilyMask      0xff0fLL
+#endif
+#define kListResolver   1
+#define kListDatagram   2
+#define kListStream     3
+#define kOctets         4
+
+typedef struct NetAddress {
+    ULong length; /* of what follows, in bytes */
+    unsigned short family;
+    unsigned short port; /* AppleTalk: the network's number */
+    union {
+        ULong ip;
+        struct {
+            unsigned char node;
+            unsigned char socket;
+            unsigned char type;
+            unsigned char pad;
+        } atalk;
+        unsigned char bytes[0xfc];
+    } u;
+} NetAddress;
+
+typedef struct NetPacket {
+    MutexNode link;
+    void *refcon; /* the caller's own */
+    NetAddress address; /* where it goes, or where it came from */
+    ULong capacity;
+    ULong length;
+    char data[1];
+} NetPacket;
+
+typedef struct NetSocket {
+    struct NetSocket *next;
+    unsigned short kind;
+    unsigned short stack;
+    unsigned short state;
+    LockData lock;
+    NetProc proc;
+    void *refcon;
+#if TARGET_OS_MAC && NOVA_VER <= 10010
+    ULong flags;
+#endif
+    MutexList *sentList;
+    MutexList *freeList;
+    MutexList *recvList;
+    MutexList *expeditedList;
+    unsigned char waitRecv;
+    unsigned char waitSend;
+    int32_t socket;
+    NetAddress local;
+    NetAddress reset;
+    MutexList queue;
+    int32_t sendCount;
+    int32_t sendBytes;
+    void *sendThread;
+    void *recvThread;
+#if TARGET_OS_MAC || NOVA_VER > 10006
+    unsigned char quit;
+    unsigned char sendDone;
+    unsigned char recvDone;
+#endif
+    unsigned char reportReset;
+} NetSocket;
+
+typedef struct NetStream {
+    struct NetStream *next;
+    unsigned short kind;
+    unsigned short stack;
+    unsigned short state;
+    LockData lock;
+    NetProc proc;
+    void *refcon;
+#if TARGET_OS_MAC && NOVA_VER <= 10010
+    ULong flags;
+#endif
+    MutexList *sentList;
+    MutexList *freeList;
+    MutexList *recvList;
+    MutexList *expeditedList;
+    int32_t socket;
+    NetAddress local;
+    NetAddress remote;
+    int32_t connectError;
+    MutexList queue;
+    int32_t sendCount;
+    int32_t sendBytes;
+    void *sendThread;
+    void *recvThread;
+    void *event;
+    int32_t accepted;
+    NetAddress acceptedPeer;
+    unsigned char shutdownSend;
+#if TARGET_OS_MAC || NOVA_VER > 10006
+    unsigned char quit;
+    unsigned char sendDone;
+    unsigned char recvDone;
+#endif
+    unsigned char waitRecv;
+    unsigned char waitSend;
+} NetStream;
+
+typedef struct NetChunk {
+    MutexNode link;
+    void *refcon;
+    ULong size;
+    ULong length;
+    char data[256];
+} NetChunk;
+
+typedef struct NetFramed {
+    NetStream *stream; /* the framing procedure's first argument, left unset */
+    void *refcon;
+    FrameProc frame;
+    NetProc proc;
+    ULong flags;
+    NetChunk *partial;
+    NetChunk *expeditedPartial;
+    MutexList queue;
+    MutexList expeditedQueue;
+    MutexList *freeList;
+    MutexList *outList;
+    MutexList *expeditedOut;
+} NetFramed;
+
+typedef struct NetLookup {
+    MutexNode link;
+    void *refcon;
+    NetAddress address;
+    char name[0x100];
+} NetLookup;
+
+typedef struct NetResolver {
+    struct NetResolver *next;
+    unsigned short kind;
+    unsigned short stack;
+    unsigned short state;
+    LockData lock;
+    NetProc proc;
+    void *refcon;
+#if TARGET_OS_MAC && NOVA_VER <= 10010
+    ULong flags;
+#endif
+    MutexList *freeList;
+    MutexList *doneList;
+    int32_t wanted;
+    int32_t pending;
+    unsigned char waiting;
+    MutexList requests;
+    void *thread;
+    NetLookup *current;
+#if TARGET_OS_MAC || NOVA_VER > 10006
+    unsigned char quit;
+    unsigned char done;
+#endif
+} NetResolver;
+
+/* the file tool */
+typedef struct FTFileInfo {
+    char name[256];
+    unsigned char flags[8];     /* readable, writable, folder, hidden, archive */
+    ULong size;                 /* bytes, or a folder's entry count */
+    ULong created;
+    ULong modified;
+    ULong type;
+    ULong creator;
+} FTFileInfo;
+
+/* the file manager's extension to Mac type/creator map */
+typedef struct FileTypeMap {
+    ULong type;
+    ULong creator;
+    ULong extension;                             /* left-justified, NUL-padded */
+    ULong preferred;
+} FileTypeMap;
+
+/* the drawing tool */
 /* Win32's BITMAPINFOHEADER and BITMAPINFO (one RGBQUAD) */
-typedef struct BitmapInfoHeader {
+typedef struct BITMAPINFOHEADER {
     uint32_t biSize;
     int32_t biWidth;
     int32_t biHeight;                               /* negative means top-down */
@@ -95,128 +432,26 @@ typedef struct BitmapInfoHeader {
     int32_t biYPelsPerMeter;
     uint32_t biClrUsed;
     uint32_t biClrImportant;
-} BitmapInfoHeader;
+} BITMAPINFOHEADER;
 
 /* Win32's RGBQUAD */
-typedef struct RGBQuad {
-    unsigned char blue;                          /* +0 */
-    unsigned char green;                         /* +1 */
-    unsigned char red;                           /* +2 */
-    unsigned char reserved;                      /* +3 */
-} RGBQuad;
-
-typedef struct BitmapInfo {
-    BitmapInfoHeader bmiHeader;                  /* +0x00 */
-    uint32_t bmiColors[1];                  /* +0x28 */
-} BitmapInfo;
-
-/* BurgerLib's parsed-audio descriptor */
-typedef struct AudioDesc {
-    Word8                  *SoundPtr;                /* +0x00 */
-    ULong                  SoundLength;              /* +0x04 */
-    ULong                  LoopStart;                /* +0x08 */
-    ULong                  LoopEnd;                  /* +0x0c */
-    void                   (*Proc)(void *);          /* +0x10 */
-    void                   *Data;                    /* +0x14 */
-    ULong                  DataType;                 /* +0x18 */
-    ULong                  SampleRate;               /* +0x1c */
-    Word8                  *CompPtr;                 /* +0x20 */
-    ULong                  Extra1;                   /* +0x24 */
-    ULong                  Extra2;                   /* +0x28 */
-    ULong                  Extra3;                   /* +0x2c */
-    ULong                  SampleCount;              /* +0x30 */
-    float                  TimeInSeconds;            /* +0x34 */
-} AudioDesc;
-
-/* a streamed song's decoder state (SnDigitalSong) */
-struct DigitalMusicReadState_t;
-typedef Word32 (*DigitalMusicReadProcPtr)(void *Data, Word8 *Buffer, Word32 Length);
-typedef Word32 (*DigitalMusicDecodeProcPtr)(struct DigitalMusicReadState_t *State, Word Command,
-                                          Word8 *Buffer, Word32 Length);
-
-typedef struct DigitalMusicReadState_t {
-    DigitalMusicReadProcPtr ReadProc;            /* +0x00 pulls raw bytes from the stream */
-    void *CallBackParm;                          /* +0x04 */
-    DigitalMusicDecodeProcPtr CodecProc;         /* +0x08 the decoder for DataType */
-    void *CompressStatePtr;                      /* +0x0c the decoder's work buffer */
-    Word32 FileOffset;                           /* +0x10 where the samples start in the file */
-    Word32 SoundLength;                          /* +0x14 */
-    Word32 BytesPlayed;                          /* +0x18 */
-    Word32 DataType;                             /* +0x1c */
-} DigitalMusicReadState_t;
-
-/* the MACE expanders' running state (PkMACE) */
-typedef struct MACEState_t {
-    int32_t Sample1;                                /* +0x00 */
-    int32_t Sample2;                                /* +0x04 */
-    int32_t PrevVal;                                /* +0x08 */
-    int32_t TableIndex;                             /* +0x0c */
-    int32_t LastAmplitude;                          /* +0x10 */
-    int32_t LastSlope;                              /* +0x14 */
-} MACEState_t;
-
-/* one MS ADPCM block to expand (PkADPCM) */
-typedef struct ADPCMUnpackState_t {
-    Word8 *SrcPtr;                               /* +0x00 */
-    Word32 SrcLength;                            /* +0x04 */
-    Word Channels;                               /* +0x08 */
-    Word BlockSize;                              /* +0x0c */
-    Word SamplesPerBlock;                        /* +0x10 */
-    short *OutputPtr;                            /* +0x14 */
-} ADPCMUnpackState_t;
-
-/* a handle is a record pointer; the record's first word is the block */
-struct MemBlock;
-
-typedef struct MemRecord {
-    void *ptr;                                   /* +0x00 */
-    ULong guard;                                 /* +0x04 */
-    ULong size;                                  /* +0x08 */
-    unsigned char locked;                        /* +0x0c */
-    unsigned char used;                          /* +0x0d */
-    struct MemBlock *block;                      /* +0x10 */
-} MemRecord;
-
-typedef struct MemBlock {
-    ULong count;                                 /* +0x00 */
-    ULong reserved[2];                           /* +0x04 */
-    struct MemBlock *next;                       /* +0x0c */
-    MemRecord records[1];                        /* +0x10 */
-} MemBlock;
-
-#define kRecordGuard      0xdeadbeefUL
-
-/* a text buffer that grows its handle */
-typedef struct TextBuilder {
-    char **handle;                               /* +0x00, a Handle */
-    ULong length;                                /* +0x04 */
-    ULong capacity;                             /* +0x08 */
-    ULong extent;                                /* +0x0c */
-    int32_t failed;                                 /* +0x10 */
-} TextBuilder;
-
-struct ITElement;
-typedef struct ControlType {
-    struct ControlType *next;                    /* +0x00 */
-    int32_t (*proc)(void *hwnd, void *dc, struct ITElement *element, void **data, ULong msg,
-                 ULong a, void *b);              /* +0x04 an ITControlProc */
-    char name[0x100];                            /* +0x08 */
-} ControlType;
-
-/* one row of the character-set registry's per-code tables */
-typedef struct CharEntry {
-    unsigned short unicode;                      /* +0 */
-    unsigned char iso;                           /* +2 ISO-8859-1 */
-    unsigned char win;                           /* +3 Windows-1252 */
-    unsigned char mac;                           /* +4 MacRoman */
-    char entity[7];                              /* +5 */
-} CharEntry;
-
-typedef struct WinEntry {
-    unsigned short unicode;
-    unsigned char win;
+typedef struct RGBQUAD {
+    unsigned char blue;
+    unsigned char green;
+    unsigned char red;
     unsigned char reserved;
-} WinEntry;
+} RGBQUAD;
+
+typedef struct BITMAPINFO {
+    BITMAPINFOHEADER bmiHeader;
+    uint32_t bmiColors[1];
+} BITMAPINFO;
+
+/* BITMAPINFO with 256 colours, or the three masks of BI_BITFIELDS */
+typedef struct BitmapInfoPal8 {
+    BITMAPINFOHEADER bmiHeader;
+    RGBQUAD bmiColors[256];
+} BitmapInfoPal8;
 
 typedef struct ITPoint {
     int32_t h;
@@ -260,10 +495,17 @@ typedef struct ITBackground {
     ITColor color;
     unsigned char hasColor;                      /* 'bKGD' present */
     unsigned char interlaced;
-    unsigned char pad16;
+    unsigned char compression;                   /* for the savers: 0 best quality, 255 smallest */
 } ITBackground;
 
-/* a QuickDraw ColorTable as the PICT and ppat readers unpack it */
+/* QuickDraw's Rect and ColorTable as the PICT and ppat readers unpack them */
+typedef struct PictRect {
+    short top;
+    short left;
+    short bottom;
+    short right;
+} PictRect;
+
 typedef struct PictColorSpec {
     unsigned short value;
     unsigned short red;
@@ -278,28 +520,31 @@ typedef struct PictColorTable {
     PictColorSpec entry[256];
 } PictColorTable;
 
-struct ITImage;
-
 typedef struct ITPart {
     struct ITImage *owner;
     struct ITImage *owner2;
     struct ITImage *self;
 } ITPart;
 
-#ifdef MAC1010
-typedef struct ITPort {
-    ITPart link;
-    CGrafPtr dc;
-    void *window;
-    unsigned char savedDC;
-    int32_t textAlign;                              /* +0x18 */
+/* the port's font in pixels, DT_GetTextInfo's answer */
+typedef struct ITTextInfo {
     int32_t ascent;
     int32_t descent;
     int32_t leading;
     int32_t height;
     int32_t maxWidth;
+} ITTextInfo;
+
+#if TARGET_OS_MAC && NOVA_VER <= 10010
+typedef struct ITPort {
+    ITPart link;
+    CGrafPtr dc;
+    DTSysWindow window;
+    unsigned char savedDC;
+    int32_t textAlign;
+    ITTextInfo text;
     Str255 fontFace;
-    RgnHandle clip;                              /* +0x130 */
+    RgnHandle clip;
     RGBColor savedFore;
     RGBColor savedBack;
     PenState savedPen;
@@ -311,42 +556,44 @@ typedef struct ITPort {
 #else
 typedef struct ITPort {
     ITPart link;
-    void *dc;
-    void *window;
+    DTSysContext dc;
+    DTSysWindow window;
     unsigned char savedDC;
-    unsigned char pad15[2];
+    unsigned char hiliteOpen;                    /* between DT_HiliteRectBegin or RegionBegin and its End */
+    unsigned char regionOpen;                    /* between DT_DefineRegionBegin and its End */
     unsigned char ownPen;
     unsigned char ownFont;
     unsigned char ownBrush;
-    unsigned char pad1a[2];
-    const unsigned char *pattern;                /* +0x1c the 8 x 8 fill pattern */
-    const unsigned char *penPattern;             /* +0x20 NULL or the solid one: a plain pen */
-    int32_t penWidth;                               /* +0x24 */
-    int32_t fontId;                                 /* +0x28 a stock font number at reset */
+    const unsigned char *pattern;                /* the 8 x 8 fill pattern */
+    const unsigned char *penPattern;             /* NULL or the solid one: a plain pen */
+    int32_t penWidth;
+    int32_t fontId;                                 /* a stock font number at reset */
     int32_t fontSize;
     ULong fontStyle;
-    int32_t textAlign;                                  /* +0x34 the state 0x004ea43e swaps starts here */
-    int32_t ascent;                                 /* +0x38 GetTextMetricsA's, at reset */
-    int32_t descent;
-    int32_t leading;
-    int32_t height;
-    int32_t maxWidth;
-    char fontFace[0x100];                        /* +0x4c the installed family, or "" */
+    int32_t textAlign;
+    ITTextInfo text;                             /* GetTextMetricsA's, at reset */
+    char fontFace[0x100];                        /* the installed family, or "" */
     void *clip;
     int32_t savedIndex;
-    int32_t unk154;
-    ULong unk158;
+    ULong foreColor;                             /* what a hilite puts back */
+    ULong backColor;
 } ITPort;
 #endif
 
+#if !TARGET_OS_MAC
 typedef struct ITDib {
-    void *dc;
-    void *original;
+    HDC dc;
+    HGDIOBJ original;
     void *bits;
-    BitmapInfoHeader header;
-    RGBQuad colors[256];
+    BITMAPINFOHEADER header;
+    RGBQUAD colors[256];
     int32_t borrowedBits;
 } ITDib;
+#endif
+
+#define kDrawOffscreen 0     /* ITPixels.drawMethod: a GWorld copied to the window, */
+#define kDrawWindow    1     /* the buffered window itself, */
+#define kDrawScreen    2     /* a GWorld copied straight into the screen */
 
 typedef struct ITPixels {
     ITPart link;
@@ -359,24 +606,27 @@ typedef struct ITPixels {
     unsigned char bits[4];
     unsigned char shift[4];
     unsigned char mask[4];
-    unsigned char pad2d;
     unsigned short scale[4];
-    unsigned char pad36[2];
     ITRect bounds;
     ULong rowBytes;
-#ifdef MAC1010
-    ULong baseAddr;
+    unsigned char *baseAddr;                     /* while locked */
+#if TARGET_OS_MAC
+    PixMapHandle dib;
 #else
-    int32_t baseAddr;
-#endif
     ITDib *dib;
-    int32_t unk54;
-    void *window;
-    int32_t drawDC;
-#ifdef MAC1010
-    ULong info[2];
+#endif
+#if TARGET_OS_MAC && NOVA_VER <= 10010
+    GDHandle device;
 #else
-    ULong info[0x428 / 4];
+    DTSysWindow device;                          /* the window or 0 */
+#endif
+    DTSysWindow window;
+    DTSysContext drawDC;                         /* the Mac: a GWorld or a window's port */
+#if TARGET_OS_MAC && NOVA_VER <= 10010
+    ULong ctSeed;
+    ULong drawMethod;                   /* kDraw... */
+#else
+    BitmapInfoPal8 info;
 #endif
     ITPalette palette;
     unsigned char inverse[0x2000];
@@ -390,10 +640,24 @@ typedef struct ITPixelInfo {
     ITRect bounds;
     void *bits;
     void *otherBits;
+#if TARGET_OS_MAC
+    PixMapHandle dib;
+#else
     ITDib *dib;
+#endif
     struct ITImage *image;
-    void *dc;
+    DTSysContext dc;
     struct ITImage *portImage;
+#if NOVA_VER <= 10008
+    unsigned char formatFlag;
+    unsigned char channelBits[4];
+    unsigned char shift[4];
+    unsigned char mask[4];
+    unsigned short scale[4];
+    ITPalette *palette;
+    unsigned char *inverse;
+    ULong key;
+#else
     ITPalette *palette;
     unsigned char *inverse;
     ULong key;
@@ -402,32 +666,62 @@ typedef struct ITPixelInfo {
     unsigned char mask[4];
     unsigned short scale[4];
     unsigned char formatFlag;
-    unsigned char pad59[3];
+#endif
 } ITPixelInfo;
 
-#ifdef MAC1010
+#if TARGET_OS_MAC
 typedef struct ITDevice {
     ITPart link;
     CGrafPtr dc;
-    char unk10[0x20 - 0x10];
+    ITRect page;
     int32_t status;
-    char unk24[0x28 - 0x24];
+    int32_t pages;
     unsigned char docOpen;
     unsigned char pageOpen;
     void *record;                                /* a THPrint; Carbon's a PMPrintSession */
     void *printPort;
+#if TARGET_API_MAC_CARBON
+    void *settings;                              /* a PMPrintSettings */
+    void *format;                                /* a PMPageFormat */
+#endif
 } ITDevice;
 #else
+/* Win32's, in commdlg.h, which packs it */
+#pragma options align=packed
+typedef struct PRINTDLG {
+    uint32_t lStructSize;
+    HWND hwndOwner;
+    HGLOBAL hDevMode;
+    HGLOBAL hDevNames;
+    HDC hDC;
+    uint32_t Flags;
+    unsigned short nFromPage;
+    unsigned short nToPage;
+    unsigned short nMinPage;
+    unsigned short nMaxPage;
+    unsigned short nCopies;
+    HINSTANCE hInstance;
+    LPARAM lCustData;
+    HOOKPROC lpfnPrintHook;
+    HOOKPROC lpfnSetupHook;
+    LPCSTR lpPrintTemplateName;
+    LPCSTR lpSetupTemplateName;
+    HGLOBAL hPrintTemplate;
+    HGLOBAL hSetupTemplate;
+} PRINTDLG;
+#pragma options align=reset
+
 typedef struct ITDevice {
     ITPart link;
-    void *dc;
-    char unk10[0x20 - 0x10];
+    HDC dc;
+    ITRect page;
     int32_t status;
-    char unk24[0x30 - 0x24];
-    void *devMode;
-    char unk34[0x70 - 0x34];
-    unsigned char printing;
-    char unk71[0x7c - 0x71];
+    int32_t pages;
+    PRINTDLG dialog;
+    void *devMode;                               /* dialog.hDevMode, locked */
+    unsigned char docOpen;
+    int32_t width;                               /* of the sheet, in points */
+    int32_t height;
 } ITDevice;
 #endif
 
@@ -440,32 +734,67 @@ typedef struct ITImage {
     ITDevice *device;
 } ITImage;
 
-/* the interface tool's window (0x2a8) and control (0x2c) records; map: Research/notes/ittoolkit.md */
-struct WindowNode;
-struct ITControl;
+#if !TARGET_OS_MAC
+/* the caller's block for _DT_StuffMacPixMap */
+typedef struct ITImageBlock {
+    ITImage image;
+    ITPixels pixels;
+} ITImageBlock;
+#endif
 
-#ifdef MAC1010
+extern ITPalette gDT_DefaultPalette;
+
+/* the interface tool */
+typedef struct ControlType {
+    struct ControlType *next;
+    AT_FUNC int32_t (*proc)(void *hwnd, void *dc, struct ITElement *element, void **data, ULong msg,
+                         void *a, void *b);      /* an ITControlProc */
+    char name[0x100];
+} ControlType;
+
+#if TARGET_API_MAC_CARBON && NOVA_VER > 10008 && NOVA_VER <= 10010
+/* 1.0.10's Carbon toolkit also reads markup in Unicode and keeps an index of languages */
+#define IT_UNICODE
+#endif
+
+#if TARGET_OS_MAC && !TARGET_CPU_68K && NOVA_VER > 10008 && NOVA_VER <= 10010
 #pragma options align=mac68k
 #endif
+
 typedef struct ITElement {
     struct ITElement *next;
     struct ITElement *child;
     int32_t tag;
     char *name;
-    struct HashTable *attributes;
+#if NOVA_VER <= 10008
+    ULong order;
+    ULong sourceOffset;
+#endif
+    union {
+        struct HashTable *attributes;
+        char *text;                 /* of a text node */
+    };
+#if NOVA_VER > 10008
     ULong order;
     ULong sourceOffset;
     unsigned char wide;
+#endif
 } ITElement;
+
+#if NOVA_VER <= 10008    /* 1.0.8's markup is always narrow */
+#define NodeIsWide(node) 0
+#else
+#define NodeIsWide(node) ((node)->wide)
+#endif
 
 typedef struct ITPage {
     struct ITPage *next;
     struct ITPage *link;
-    ULong unk08;
+    ULong unk08; /* stand-in: only size and place known */
     ITElement *element;
     char name[0x100];
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-    char title[0x200];
+#ifdef IT_UNICODE
+    unsigned short title[0x100];
 #else
     char title[0x100];
 #endif
@@ -512,29 +841,35 @@ typedef struct ITFocus {
     struct WindowNode *root;
     struct WindowNode *window;
     struct ITControl *control;
-    int32_t index;
-    int32_t item;
+    ULong index;
+    void *item;                     /* the platform's control */
 } ITFocus;
 
 typedef struct ITInputEvent {
     ITPoint screen;
     ITPoint where;
-    void *hwnd;
+    DTSysWindow hwnd;
     ULong modifiers;
 } ITInputEvent;
 
 typedef struct ITKeyEvent {
-    unsigned char ch;
+    char ch;
     unsigned char key;
     unsigned char vk;
-    unsigned char pad03;
+#if NOVA_VER <= 10008
+    short code;
+#else
     ULong code;
+#endif
     ULong modifiers;
+#if TARGET_OS_MAC
+    short unk0c;                                 /* stand-in: only cleared */
+#endif
 } ITKeyEvent;
 
-typedef int32_t (*ITControlProc)(void *hwnd, void *dc, ITElement *element, void **data, ULong msg,
-                              ULong a, void *b);
-typedef int32_t (*ITWindowProc)(struct WindowNode *window, int32_t refcon, int32_t event, void *where,
+typedef AT_FUNC int32_t (*ITControlProc)(void *hwnd, void *dc, ITElement *element, void **data, ULong msg,
+                              void *a, void *b);
+typedef AT_FUNC int32_t (*ITWindowProc)(struct WindowNode *window, int32_t refcon, int32_t event, void *where,
                              int32_t index, const char *name);
 
 typedef struct ITControl {
@@ -546,7 +881,7 @@ typedef struct ITControl {
     ITControlProc proc;
     void *data;
     unsigned char ownsElement;
-    unsigned char active;
+    unsigned char visible;
 } ITControl;
 
 typedef struct WindowNode {
@@ -556,26 +891,24 @@ typedef struct WindowNode {
     int32_t refcon;
     ITRect bounds;
     unsigned char dirty;
-    unsigned char unk21;
+    unsigned char unk21; /* stand-in: only size and place known */
     unsigned char closing;
     unsigned char titled;
     unsigned char unbuffered;
     unsigned char visible;
     unsigned char enabled;
-    unsigned char pad27;
-    void *dc;
-    void *hwnd;
-#ifdef MAC1010
+    DTSysContext dc;
+    DTSysWindow hwnd;
+#if TARGET_OS_MAC && NOVA_VER <= 10010
     void *modal;                    /* the DialogPtr of a modal view */
 #else
     unsigned char modal;
-    unsigned char pad31[3];
 #endif
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
+#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
     short savedKind;
 #else
-    ULong tracking;
-#ifdef MAC1010
+    void *tracking;
+#if TARGET_OS_MAC && !TARGET_API_MAC_CARBON
     Handle colors;                  /* the window's 'wctb' */
     short savedKind;                /* its windowKind before the toolkit's */
 #endif
@@ -586,15 +919,18 @@ typedef struct WindowNode {
     struct ITPreload *preloads;
     ULong preloadTicks;
     char *result;
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-    ULong tracking;
-    char anchor[0x100];
-    char path[0x100];
+#if NOVA_VER <= 10008
+    struct HashTable *variables;
+    ITSource source;
 #else
-    char path[0x100];
+#ifdef IT_UNICODE
+    struct ITElement *localization; /* index.iml */
+    char languageHint[0x100];
 #endif
+    char path[0x100];
     ITSource source;
     struct HashTable *variables;
+#endif
     ITPageTable *pages;
     ITControlList *controls;
     ITPage *page;
@@ -605,15 +941,16 @@ typedef struct WindowNode {
     ITColor back;
     ITRect frame;                   /* the INTERFACE's RECT, or WIDTH x HEIGHT */
     ITImage *backdrop;
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
+#ifdef IT_UNICODE
     unsigned short title[0x100];
 #else
     char title[0x100];
 #endif
 } WindowNode;
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-void IT_ViewCheckWindows(WindowNode *window);
-#define CHECK_WINDOWS(w) IT_ViewCheckWindows(w)
+
+#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
+void _IT_CheckForMissingWindows(WindowNode *window);
+#define CHECK_WINDOWS(w) _IT_CheckForMissingWindows(w)
 #else
 #define CHECK_WINDOWS(w)
 #endif
@@ -623,231 +960,25 @@ typedef struct ITClick {
     unsigned char followed;
     WindowNode *window;
     struct ITControl *control;
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-    unsigned char hasAnchor;
-    char anchor[0x100];
+#ifdef IT_UNICODE
+    unsigned char hasLanguage;
+    char language[0x100];
 #endif
     char link[0x400];
 } ITClick;
-#ifdef MAC1010
+
+/* a node of the markup: a tag, as against text or a comment; <!..>, <?..> and the like have their character as the tag */
+#define NodeIsTag(node)     AsByte((node)->tag > 0)
+#define NodeIsSpecial(node) AsByte((node)->tag > 2 && (node)->tag < 0x7f)
+#if TARGET_OS_MAC && !TARGET_CPU_68K && NOVA_VER > 10008 && NOVA_VER <= 10010
 #pragma options align=reset
 #endif
 
-/* a condition stored as a byte flag: the exe builds it `mov al,1 / xor al,al`, not setcc */
-#define AsByte(c)           ((c) ? (unsigned char)1 : (unsigned char)0)
-
-/* the registration toolkit's license record and usage record; maps in the notes */
-typedef struct RT3License {
-    char name[256];
-    char code[256];
-    int32_t copies;
-    ULong machine;
-    ULong level;
-    ULong user;
-    ULong reserved[2];
-} RT3License;
-
-typedef struct RT3LogEntry {
-    char product[256];
-    ULong firstLaunch;
-    ULong secondsUsed;
-    ULong launches;
-    ULong closeStamp;
-    ULong saveStamp;
-    ULong reserved[2];
-} RT3LogEntry;
-
-typedef struct FTFileInfo {
-    char name[256];
-    unsigned char flags[5];     /* readable, writable, folder, hidden, archive */
-    ULong size;                 /* bytes, or a folder's entry count */
-    ULong created;
-    ULong modified;
-    ULong type;
-    ULong creator;
-} FTFileInfo;
-
-/* the file manager's extension to Mac type/creator map */
-typedef struct FileTypeMap {
-    ULong type;
-    ULong creator;
-    ULong extension;                             /* left-justified, NUL-padded */
-    ULong preferred;
-} FileTypeMap;
-
-#define kNetFamilyNone  0
-#define kNetFamilyInet  2
-#define kNetFamilyIPX   0x100
-#ifdef MAC1010
-#define kNetFamilyMask  0xfff
-#else
-#define kNetFamilyMask  0xff0fLL
+#if !TARGET_OS_MAC
+extern AT_FUNC unsigned char MacEventToMouseEvent(HWND hwnd, UINT msg, WPARAM unused, LPARAM lParam,
+                                                  ITInputEvent *event);
+extern AT_FUNC unsigned char MacEventToKeyEvent(HWND hwnd, UINT msg, WPARAM vk, ULong lParam,
+                                                ITKeyEvent *key);
 #endif
-
-#define kListResolver   1
-#define kListDatagram   2
-#define kListStream     3
-#define kNoSocket       (-1)
-#define kOctets         4
-
-typedef struct NetAddress {
-    int32_t kind;
-    unsigned short family;
-    unsigned short port;
-    unsigned char node[0xfc];
-} NetAddress;
-
-typedef struct NetPacket {
-    MutexNode link;
-    int32_t unk8[3];
-    NetAddress from;
-    ULong capacity;
-    ULong length;
-    char data[1];
-} NetPacket;
-
-struct NetSocket;
-typedef void (*NetProc)(struct NetSocket *s, void *ref, unsigned short event);
-
-typedef struct NetSocket {
-    struct NetSocket *next;
-    unsigned short kind;
-    unsigned short unk6;
-    unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
-    NetProc proc;
-    void *ref;
-#ifdef MAC1010
-    ULong flags;
-#endif
-    MutexList *sentList;
-    MutexList *freeList;
-    MutexList *recvList;
-    MutexList *recvList2;
-    unsigned char waitRecv;
-    unsigned char waitSend;
-    unsigned short pad36;
-    int32_t socket;
-    NetAddress local;
-    NetAddress reset;
-    MutexList queue;
-    int32_t sendCount;
-    int32_t sendBytes;
-    void *thread;
-    void *thread2;
-    unsigned char quit;
-    unsigned char done;
-    unsigned char done2;
-    unsigned char reportReset;
-} NetSocket;
-
-typedef struct NetStream {
-    struct NetStream *next;
-    unsigned short kind;
-    unsigned short unk6;
-    unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
-    NetProc proc;
-    void *ref;
-#ifdef MAC1010
-    ULong flags;
-#endif
-    MutexList *sentList;
-    MutexList *freeList;
-    MutexList *recvList;
-    MutexList *recvList2;
-    int32_t socket;
-    NetAddress local;
-    NetAddress remote;
-    int32_t connectError;
-    MutexList queue;
-    int32_t sendCount;
-    int32_t sendBytes;
-    void *thread;
-    void *thread2;
-    void *event;
-    int32_t accepted;
-    NetAddress acceptedPeer;
-    unsigned char shutdownSend;
-    unsigned char quit;
-    unsigned char done;
-    unsigned char done2;
-    unsigned char waitRecv;
-    unsigned char waitSend;
-    unsigned short pad376;
-} NetStream;
-
-typedef struct NetChunk {
-    MutexNode link;
-    int32_t unk8[3];
-    ULong size;
-    ULong length;
-    char data[1];
-} NetChunk;
-
-typedef ULong (*FrameProc)(int32_t unk0, void *ref, NetChunk *chunk, unsigned char second);
-
-typedef struct NetFramed {
-    int32_t unk0;
-    void *ref;
-    int32_t frameMode;
-    NetProc proc;
-    ULong flags;
-    NetChunk *partial;
-    NetChunk *partial2;
-    MutexList queue;
-    MutexList queue2;
-    MutexList *freeList;
-    MutexList *outList;
-    MutexList *outList2;
-} NetFramed;
-
-typedef struct NetLookup {
-    MutexNode link;
-    int32_t unk8[3];
-    NetAddress address;
-    char name[0x100];
-} NetLookup;
-
-typedef struct NetResolver {
-    struct NetResolver *next;
-    unsigned short kind;
-    unsigned short unk6;
-    unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
-    NetProc proc;
-    void *ref;
-#ifdef MAC1010
-    ULong flags;
-#endif
-    MutexList *freeList;
-    MutexList *doneList;
-    int32_t wanted;
-    int32_t pending;
-    unsigned char waiting;
-    unsigned char pad35[3];
-    MutexList requests;
-    void *thread;
-    NetLookup *current;
-    unsigned char quit;
-    unsigned char done;
-} NetResolver;
-
-typedef struct HostEnt {
-    char *name;
-    char **aliases;
-    short addrType;
-    short length;
-    char **addrList;
-} HostEnt;
-
-typedef struct ZState {
-    ULong magic;
-    struct z_stream_s *strm;
-    int32_t reserved[2];
-} ZState;
 
 #endif

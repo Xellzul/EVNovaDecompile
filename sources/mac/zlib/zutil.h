@@ -222,14 +222,14 @@ extern const char * const z_errmsg[10]; /* indexed by 2-zlib_error */
 #  define HAVE_MEMCPY
 #endif
 /* Altered for EV Nova 1.0.10: this zlib has a private runtime, z123_zlibcrt.c. */
-void *zlib_memcpy OF((void *dest, const void *source, size_t len));
-void *zlib_memset OF((void *dest, int c, size_t len));
-void *zlib_malloc OF((size_t size));
-void  zlib_free   OF((void *ptr));
-#define zmemcpy zlib_memcpy
-#define zmemzero(dest, len) zlib_memset(dest, 0, len)
-#define malloc zlib_malloc
-#define free   zlib_free
+void *__zlib_memcpy OF((void *dest, const void *source, size_t len));
+void *__zlib_memset OF((void *dest, int c, size_t len));
+void *__zlib_malloc OF((size_t size));
+void  __zlib_free   OF((void *ptr));
+#define zmemcpy __zlib_memcpy
+#define zmemzero(dest, len) __zlib_memset(dest, 0, len)
+#define malloc __zlib_malloc
+#define free   __zlib_free
 
 /* Diagnostic functions */
 #ifdef DEBUG

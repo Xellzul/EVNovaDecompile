@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgerrswin.c -- BurgerLib's threaded read-ahead file stream (rswin32): a reader thread fills a ring of chunks the music player drains. Notes: Research/notes/burgerrswin.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib rswin32: a thread reads a file ahead into a ring of chunks */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -12,42 +12,35 @@ extern "C" {
 
 #define kReaderStackSize        0x400
 #define kIdleSleepMs            16
-#define kMaxPathName            2048
-
-typedef struct CriticalSection {
-    ULong words[6];
-} CriticalSection;
 
 typedef struct ReadFileStream_t {
-    Word8 *StreamBuffer;                         /* +0x00 ChunkCount chunks of ChunkSize */
-    Word32 BufferSize;                           /* +0x04 */
-    Word32 ChunkSize;                            /* +0x08 a power of two */
-    Word32 ChunkCount;                           /* +0x0c a power of two */
-    Word32 ChunkSizeMask;                        /* +0x10 ChunkSize-1 */
-    Word32 ChunkCountMask;                       /* +0x14 ChunkCount-1 */
-    Word32 ChunkShift;                           /* +0x18 log2(ChunkSize) */
-    volatile Word32 CurrentIndex;                /* +0x1c the chunk the reader of the data is in */
-    volatile Word32 EndIndex;                    /* +0x20 the chunk the thread fills next */
-    Word32 CurrentOffset;                        /* +0x24 bytes the thread has read */
-    Word32 FileSize;                             /* +0x28 */
-    Word32 LastTaken;                            /* +0x2c within the CurrentIndex chunk */
-    Word32 LastLength;                           /* +0x30 handed out by the last GetData */
-    Word32 LastOffset;                           /* +0x34 */
-    Word32 FileOffset;                           /* +0x38 the OS file position */
-    void *FileRef;                               /* +0x3c */
-    void *ThreadHandle;                          /* +0x40 */
-    ULong ThreadID;                              /* +0x44 */
-    CriticalSection Block;                       /* +0x48 */
-    Word8 Stop;                                  /* +0x60 */
-    volatile Word8 PendingRead;                  /* +0x61 */
-    Word8 Exit;                                  /* +0x62 */
-    volatile Word8 ExitAck;                      /* +0x63 set by the thread as it exits */
+    Word8 *StreamBuffer;                         /* ChunkCount chunks of ChunkSize */
+    Word32 BufferSize;
+    Word32 ChunkSize;                            /* a power of two */
+    Word32 ChunkCount;                           /* a power of two */
+    Word32 ChunkSizeMask;
+    Word32 ChunkCountMask;
+    Word32 ChunkShift;                           /* log2(ChunkSize) */
+    volatile Word32 CurrentIndex;                /* the chunk being taken */
+    volatile Word32 EndIndex;                    /* the chunk the thread fills next */
+    Word32 CurrentOffset;                        /* bytes the thread has read */
+    Word32 FileSize;
+    Word32 LastTaken;                            /* within that chunk */
+    Word32 LastLength;                           /* handed out by the last GetData */
+    Word32 LastOffset;
+    Word32 FileOffset;                           /* the OS file position */
+    HANDLE FileRef;
+    HANDLE ThreadHandle;
+    ULong ThreadID;
+    CRITICAL_SECTION Block;
+    Word8 Stop;
+    volatile Word8 PendingRead;
+    Word8 Exit;
+    volatile Word8 ExitAck;                      /* set by the thread as it exits */
 } ReadFileStream_t;
 
-/* ReadFileStreamCallback (BurgerLib rswin32, static there). STATE: MATCH 100.0%, exe 99 /
-   obj 99, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0054d690
-static uint32_t __stdcall ReadFileStreamCallback(void *Data)
+static DWORD __stdcall ReadFileStreamCallback(void *Data)
 {
     ReadFileStream_t *Input;
     Word32 Length;
@@ -100,27 +93,25 @@ static uint32_t __stdcall ReadFileStreamCallback(void *Data)
     return 0;
 }
 
-/* ReadFileStreamNew (BurgerLib rswin32). STATE: MATCH 100%, exe 132 / obj 132, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0054d7e0
-ReadFileStream_t *ReadFileStreamNew(const char *FileName, Word32 ChunkCount, Word32 ChunkSize)
+ReadFileStream_t *ReadFileStreamNew(const char *FileName, Word32 Count, Word32 ChunkSize)
 {
     ReadFileStream_t *Output;
     Word8 *Buffer;
     Word32 Temp;
     Word32 Shift;
     ULong High;
-    char PathName[kMaxPathName];
+    char PathName[FULLPATHSIZE];
 
-    ChunkCount = PowerOf2(ChunkCount);
+    Count = PowerOf2(Count);
     ChunkSize = PowerOf2(ChunkSize);
-    if (ChunkCount && ChunkSize) {
+    if (Count && ChunkSize) {
         Output = (ReadFileStream_t *)AllocAPointerClear(sizeof(ReadFileStream_t));
         if (Output) {
             Output->ChunkSize = ChunkSize;
-            Output->ChunkCount = ChunkCount;
+            Output->ChunkCount = Count;
             Output->ChunkSizeMask = ChunkSize - 1;
-            Output->ChunkCountMask = ChunkCount - 1;
+            Output->ChunkCountMask = Count - 1;
             Temp = ChunkSize;
             Shift = -1;
             do {
@@ -133,7 +124,7 @@ ReadFileStream_t *ReadFileStreamNew(const char *FileName, Word32 ChunkCount, Wor
             Output->FileRef = CreateFileA(PathName, GENERIC_READ, 0, 0, OPEN_EXISTING,
                 FILE_ATTRIBUTE_NORMAL, 0);
             if (Output->FileRef != INVALID_HANDLE_VALUE) {
-                Temp = ChunkCount * ChunkSize;
+                Temp = Count * ChunkSize;
                 Output->BufferSize = Temp;
                 Buffer = (Word8 *)AllocAPointer(Temp);
                 if (Buffer) {
@@ -145,7 +136,7 @@ ReadFileStream_t *ReadFileStreamNew(const char *FileName, Word32 ChunkCount, Wor
                     Output->Stop = 1;
                     Output->ThreadHandle = CreateThread(0, kReaderStackSize,
                         ReadFileStreamCallback, Output, 0, &Output->ThreadID);
-                    if (Output->ThreadHandle != INVALID_HANDLE_VALUE) {
+                    if (Output->ThreadHandle != INVALID_HANDLE_VALUE) { /* BUG: CreateThread fails with 0 */
                         SetThreadPriority(Output->ThreadHandle, THREAD_PRIORITY_HIGHEST);
                         return Output;
                     }
@@ -160,8 +151,6 @@ ReadFileStream_t *ReadFileStreamNew(const char *FileName, Word32 ChunkCount, Wor
     return 0;
 }
 
-/* ReadFileStreamDelete (BurgerLib rswin32). STATE: MATCH 100%, exe 40 / obj 40, byte-identical
-   yes. OPEN: none; `volatile ExitAck' keeps the exe's reloading wait, see notes */
 // FUNCTION: EVNOVA 0x0054da00
 void ReadFileStreamDelete(ReadFileStream_t *Input)
 {
@@ -186,7 +175,6 @@ void ReadFileStreamDelete(ReadFileStream_t *Input)
     }
 }
 
-/* ReadFileStreamActive (BurgerLib rswin32). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0054da90
 Word ReadFileStreamActive(ReadFileStream_t *Input)
 {
@@ -195,8 +183,6 @@ Word ReadFileStreamActive(ReadFileStream_t *Input)
     return 0;
 }
 
-/* ReadFileStreamStop (BurgerLib rswin32). STATE: MATCH 100%, exe 18 / obj 18, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0054dac0
 void ReadFileStreamStop(ReadFileStream_t *Input)
 {
@@ -207,17 +193,11 @@ void ReadFileStreamStop(ReadFileStream_t *Input)
     }
 }
 
-/* ReadFileStreamStart (BurgerLib rswin32): the exe carries ReadFileStreamStop's body inline.
-   STATE: MATCH 100%, exe 38 / obj 38, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0054db00
 void ReadFileStreamStart(ReadFileStream_t *Input, Word32 Offset)
 {
     if (Input) {
-        if (Input && !Input->Stop) {
-            EnterCriticalSection(&Input->Block);
-            Input->Stop = 1;
-            LeaveCriticalSection(&Input->Block);
-        }
+        ReadFileStreamStop(Input);
         EnterCriticalSection(&Input->Block);
         Input->CurrentIndex = 0;
         Input->EndIndex = 0;
@@ -230,10 +210,8 @@ void ReadFileStreamStart(ReadFileStream_t *Input, Word32 Offset)
     }
 }
 
-/* ReadFileStreamGetData (BurgerLib rswin32): ReadFileStreamAcceptData's body inline.
-   STATE: MATCH 100.0%, exe 63 / obj 63, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0054db90
-Word8 *ReadFileStreamGetData(ReadFileStream_t *Input, Word32 *LengthPtr, Word32 Length)
+Word8 *ReadFileStreamGetData(ReadFileStream_t *Input, Word32 *ReadSizeOut, Word32 ReadSize)
 {
     Word32 Offset;
     Word32 Remaining;
@@ -254,16 +232,16 @@ Word8 *ReadFileStreamGetData(ReadFileStream_t *Input, Word32 *LengthPtr, Word32 
         Remaining = Input->FileSize - Input->LastOffset;
         if (Avail > Remaining)
             Avail = Remaining;
-        if (Length > Avail)
-            Length = Avail;
-        Input->LastLength = Length;
-        if (LengthPtr)
-            *LengthPtr = Length;
-        if (Length)
+        if (ReadSize > Avail)
+            ReadSize = Avail;
+        Input->LastLength = ReadSize;
+        if (ReadSizeOut)
+            *ReadSizeOut = ReadSize;
+        if (ReadSize)
             return Input->StreamBuffer + ((Input->CurrentIndex << Input->ChunkShift) + Input->LastTaken);
     }
-    if (LengthPtr)
-        *LengthPtr = 0;
+    if (ReadSizeOut)
+        *ReadSizeOut = 0;
     return 0;
 }
 

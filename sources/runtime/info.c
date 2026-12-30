@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; dropping -inline auto or -align 4 loses MATCHes here; inlined: _v_readstring and vorbis_comment_clear into _vorbis_unpack_comment); Research/notes/burgervorbis.md
-/* info.c -- libvorbis 1.0rc3 lib/info.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (oggpack_read1 for 1-bit reads, FastMemSet); altered: comments and the functions the exe does not link (the comment editor and the encoder's header packers) removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/info.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in
+   codec.h. BurgerLib's copy (oggpack_read1 for 1-bit reads, FastMemSet); altered: comments and the
+   unlinked functions (the comment editor and the encoder's header packers) removed */
 
 #include <stdlib.h>
 #include <string.h>
@@ -21,14 +23,12 @@ static void _v_readstring(oggpack_buffer *o,char *buf,int bytes){
   }
 }
 
-/* vorbis_comment_init. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00532d10
 void vorbis_comment_init(vorbis_comment *vc){
   FastMemSet(vc,0,sizeof(*vc));
 }
 
-/* not linked */
+/* dropped by the linker */
 void vorbis_comment_add_tag(vorbis_comment *vc,char *tag,char *contents){
   char *comment=(char *)alloca(strlen(tag)+strlen(contents)+2);
   strcpy(comment,tag);
@@ -37,8 +37,6 @@ void vorbis_comment_add_tag(vorbis_comment *vc,char *tag,char *contents){
   vorbis_comment_add(vc,comment);
 }
 
-/* vorbis_comment_clear. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00532d40
 void vorbis_comment_clear(vorbis_comment *vc){
   if(vc){
@@ -52,16 +50,12 @@ void vorbis_comment_clear(vorbis_comment *vc){
   FastMemSet(vc,0,sizeof(*vc));
 }
 
-/* vorbis_info_init. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00532de0
 void vorbis_info_init(vorbis_info *vi){
   FastMemSet(vi,0,sizeof(*vi));
   vi->codec_setup=_ogg_calloc(1,sizeof(codec_setup_info));
 }
 
-/* vorbis_info_clear. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00532e20
 void vorbis_info_clear(vorbis_info *vi){
   codec_setup_info     *ci=(codec_setup_info *)vi->codec_setup;
@@ -99,8 +93,6 @@ void vorbis_info_clear(vorbis_info *vi){
   FastMemSet(vi,0,sizeof(*vi));
 }
 
-/* _vorbis_unpack_info. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00532ff0
 static int _vorbis_unpack_info(vorbis_info *vi,oggpack_buffer *opb){
   codec_setup_info     *ci=(codec_setup_info *)vi->codec_setup;
@@ -132,8 +124,6 @@ static int _vorbis_unpack_info(vorbis_info *vi,oggpack_buffer *opb){
   return(OV_EBADHEADER);
 }
 
-/* _vorbis_unpack_comment. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00533150
 static int _vorbis_unpack_comment(vorbis_comment *vc,oggpack_buffer *opb){
   int i;
@@ -161,8 +151,6 @@ static int _vorbis_unpack_comment(vorbis_comment *vc,oggpack_buffer *opb){
   return(OV_EBADHEADER);
 }
 
-/* _vorbis_unpack_books. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00533370
 static int _vorbis_unpack_books(vorbis_info *vi,oggpack_buffer *opb){
   codec_setup_info     *ci=(codec_setup_info *)vi->codec_setup;
@@ -234,8 +222,6 @@ static int _vorbis_unpack_books(vorbis_info *vi,oggpack_buffer *opb){
   return(OV_EBADHEADER);
 }
 
-/* vorbis_synthesis_headerin. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005337c0
 int vorbis_synthesis_headerin(vorbis_info *vi,vorbis_comment *vc,ogg_packet *op){
   oggpack_buffer opb;
@@ -284,3 +270,54 @@ int vorbis_synthesis_headerin(vorbis_info *vi,vorbis_comment *vc,ogg_packet *op)
   }
   return(OV_EBADHEADER);
 }
+
+#if NOVA_VER <= 10006 /* the write half, libvorbis's; dropped by the linker */
+static void _v_writestring(oggpack_buffer *o,char *s){
+  while(*s){
+    oggpack_write(o,*s++,8);
+  }
+}
+
+static int _vorbis_pack_comment(oggpack_buffer *opb,vorbis_comment *vc){
+  char temp[]="Xiphophorus libVorbis I 20011231";
+
+  oggpack_write(opb,0x03,8);
+  _v_writestring(opb,"vorbis");
+
+  oggpack_write(opb,strlen(temp),32);
+  _v_writestring(opb,temp);
+
+  oggpack_write(opb,vc->comments,32);
+  if(vc->comments){
+    int i;
+    for(i=0;i<vc->comments;i++){
+      if(vc->user_comments[i]){
+	oggpack_write(opb,vc->comment_lengths[i],32);
+	_v_writestring(opb,vc->user_comments[i]);
+      }else{
+	oggpack_write(opb,0,32);
+      }
+    }
+  }
+  oggpack_write(opb,1,1);
+
+  return(0);
+}
+
+int vorbis_commentheader_out(vorbis_comment *vc,ogg_packet *op){
+  oggpack_buffer opb;
+
+  oggpack_writeinit(&opb);
+  if(_vorbis_pack_comment(&opb,vc)) return OV_EIMPL;
+
+  op->packet=(unsigned char *)_ogg_malloc(oggpack_bytes(&opb));
+  memcpy(op->packet,opb.buffer,oggpack_bytes(&opb));
+
+  op->bytes=oggpack_bytes(&opb);
+  op->b_o_s=0;
+  op->e_o_s=0;
+  op->granulepos=0;
+
+  return 0;
+}
+#endif

@@ -1,50 +1,11 @@
-/* atnetotresolver.c -- 1.0.10: the network layer on Open Transport: the resolver, an internet services provider or a mapper for NBP. Notes: Research/notes/maclibs.md */
-#include <OpenTransport.h>
-#include <OpenTptClient.h>
-#include <OpenTptInternet.h>
-#include <OpenTptAppleTalk.h>
+/* Open Transport: the name resolver */
+#include "atnetot.h"
+#include "atfilestr.h"
 
-#include "burgertypes.h"
-#include "burger.h"
-#include "ambrosia.h"
-#include "burgerplat.h"
-#include "atnetmac.h"
-#if TARGET_API_MAC_CARBON
-#include <Multiprocessing.h>
-#endif
-extern unsigned char _PlatformIsThreaded(void);
-
-extern int32_t CriticalCreateFromProvider(void *lock, ProviderRef provider);
-
-#if TARGET_API_MAC_CARBON
-#define OTOpenMapper(c, o, e) OTOpenMapperInContext(c, o, e, 0)
-#define MemoryClear(p, n) BlockZero(p, n)
-#define kResolverNotifier gResolverNotifierUPP
-#else
-#define kResolverNotifier ResolverNotifierOT
-#endif
-
-#define kNetErrConfig       -7100
-#define kErrGone            -3153
-#define kErrNoData          -3162
-#define kBadSyncState       -3155
-
-extern OTNotifyUPP gResolverNotifierUPP;
-
-#define kResolverBytes      0x284
-#define kResolverBuffer     0x1214
-#define kOTOpenFailed       -7102
-#define kFlagNoBuffer       4
-#define kFlagBusy           6
-#define kFlagMore           16
+#define kResolverBuffer     4628
+#define kFlagCurrentFree    16 /* no answer stands in current yet */
 #define kFlagInNotifier     17
-#define kNotOpen            -7109
-#define kEventResolved      8
-#define kEventLookupDone    9
-#define kEventNeedBuffers   14
-#define kOTLookupNameBytes  0x100
 
-#define kEventAborted       19
 #define kPrivateLookupDone  0x30000000
 
 /* the resolver on Open Transport: an internet services provider, or a mapper for NBP */
@@ -53,14 +14,13 @@ typedef struct OTResolver {
     unsigned short kind;
     unsigned short stack;
     unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
+    LockData lock;
     NetProc proc;
-    void *ref;
+    void *refcon;
     ULong flags;
     MutexList *freeList;
     MutexList *doneList;
-    int32_t unk30;
+    int32_t unk30; /* stand-in: only cleared */
     MutexList requests;
     ProviderRef provider;
     NetLookup *current;
@@ -73,91 +33,45 @@ typedef struct OTResolver {
             char *buffer;
             ULong bufferSize;
         } nbp;
-        InetHostInfo host;
+        struct {
+            InetHostInfo host;
+            ULong ip;
+            unsigned short port;
+        } inet;
     } u;
-    ULong ip;
-    unsigned short port;
-    char pad182[2];
-    char name[0x100];
+    char name[256];
 } OTResolver;
 
-extern pascal void ResolverNotifierOT(void *ref, OTEventCode code, OTResult result, void *cookie);
-static void ResolverNextOT(OTResolver *r, unsigned char start);
+static void _ResolverChainOT(OTResolver *r, unsigned char start);
 
-/* MSL's strcpy and strlen, which the exe has inline */
-static inline char *MslCopy(char *dst, const char *src)
+#line 50
+NetResolver *_ResolverCreateOT(NetStackID stack, void *refcon, NetProc proc, MutexList *doneList, MutexList *freeList)
 {
-    unsigned char *q = (unsigned char *)dst - 1;
-    const unsigned char *p = (const unsigned char *)src - 1;
-
-    while ((*++q = *++p) != 0)
-        ;
-    return dst;
-}
-
-static inline char *MslAppend(char *dst, const char *src)
-{
-    const unsigned char *p = (const unsigned char *)src - 1;
-    unsigned char *q = (unsigned char *)dst - 1;
-
-    while (*++q != 0)
-        ;
-    q--;
-    while ((*++q = *++p) != 0)
-        ;
-    return dst;
-}
-
-static inline int32_t MslLength(const char *s)
-{
-    int32_t n;
-    const unsigned char *p;
-
-    p = (const unsigned char *)s - 1;
-    n = -1;
-    do {
-        n++;
-    } while (*++p != 0);
-    return n;
-}
-
-NetResolver *ResolverCreateOT(NetStackID stack, void *ref, NetProc proc, MutexList *doneList, MutexList *freeList)
-{
-    int32_t err, e;
+    int32_t err;
     OTResolver *r;
 
     err = 0;
-    r = MemoryAllocate(kResolverBytes);
-    if (r == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    MemoryClear(r, kResolverBytes);
-    r->kind = 1;
+    r = MemoryAllocate(sizeof(OTResolver));
+    THROW_IF(r == 0, kATErrNoMemory);
+    MemoryClear(r, sizeof(OTResolver));
+    r->kind = kListResolver;
     r->stack = stack;
-    r->state = 0;
+    r->state = kStateClosed;
     r->proc = proc;
-    r->ref = ref;
+    r->refcon = refcon;
     r->flags = 0;
     r->freeList = freeList;
     r->doneList = doneList;
     r->wanted = 1;
     if (r->stack == kStackAppleTalk) {
         r->u.nbp.bufferSize = kResolverBuffer;
-        if ((r->u.nbp.buffer = MemoryAllocate(r->u.nbp.bufferSize)) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((r->u.nbp.buffer = MemoryAllocate(r->u.nbp.bufferSize)) == 0, kATErrNoMemory);
     }
     r->unk30 = 0;
-    e = QueueCreate(&r->requests);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    _EndpointRegister((NetSocket *)r, 1);
-    NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventCreated);
-    NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventClosed);
+    THROW_ERR(QueueCreate(&r->requests));
+    _EndpointRegister((NetSocket *)r, kListResolver);
+    NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventCreated);
+    NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventClosed);
 done:
     if (err != 0 && r != 0) {
         if (r->stack == kStackAppleTalk && r->u.nbp.buffer != 0) {
@@ -170,126 +84,95 @@ done:
     return (NetResolver *)r;
 }
 
-void ResolverTickleOT(NetSocket *s)
+void _ResolverTickleOT(NetSocket *s)
 {
-    int32_t state;
-
-    state = s->state;
-    if (state != 0)
-        NetworkMakeCallback(s->proc, s->ref, s, kEventConnected);
+    if (s->state != kStateClosed)
+        NetworkMakeCallback(s->proc, s->refcon, s, kNetEventTickle);
 }
 
-void ResolverDisposeOT(OTResolver *r)
+void _ResolverDisposeOT(OTResolver *r)
 {
-    ResolverCloseOT(r);
-    NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventDisposed);
+    _ResolverCloseOT(r);
+    NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventDisposed);
     QueueDispose(&r->requests);
     if (r->stack == kStackAppleTalk && r->u.nbp.buffer != 0) {
         MemoryDeallocate(r->u.nbp.buffer);
         r->u.nbp.buffer = 0;
     }
-    _EndpointUnregister((NetSocket *)r, 1);
+    _EndpointUnregister((NetSocket *)r, kListResolver);
     MemoryDeallocate(r);
 }
 
-int32_t ResolverOpenOT(void *ref)
+int32_t _ResolverOpenOT(void *ref)
 {
     OTResolver *r;
     int32_t err;
     OSStatus status;
-    int32_t e;
 
     r = ref;
     err = 0;
     status = 0;
     switch (r->stack) {
     case kStackInet:
-        if ((r->provider = OTOpenInternetServices(kDefaultInternetServicesPath, 0, &status)) == 0) {
-            err = kOTOpenFailed;
-            goto done;
-        }
+        THROW_IF((r->provider = OTOpenInternetServices(kDefaultInternetServicesPath, 0, &status)) == 0, kNetErrOpenFailed);
         break;
     case kStackAppleTalk: {
         OTConfigurationRef config;
 
         config = OTCreateConfiguration("nbp");
-        if (config == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        if ((r->provider = OTOpenMapper(config, 0, &status)) == 0) {
-            err = kOTOpenFailed;
-            goto done;
-        }
+        THROW_IF(config == 0, kATErrNoMemory);
+        THROW_IF((r->provider = OTOpenMapper(config, 0, &status)) == 0, kNetErrOpenFailed);
         break;
     }
     }
-    if (status != 0) {
-        err = kOTOpenFailed;
-        goto done;
-    }
-    e = CriticalCreateFromProvider(r->lock, r->provider);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    r->state = 4;
+    THROW_ERR_AS(status, kNetErrOpenFailed);
+    THROW_ERR(CriticalCreateFromOTProvider(r->lock, r->provider));
+    r->state = kStateOpen;
     AtomicMaskClear(&r->flags, kFlagNoBuffer);
     AtomicMaskClear(&r->flags, kFlagBusy);
-    AtomicMaskClear(&r->flags, kFlagMore);
-    if (OTInstallNotifier(r->provider, kResolverNotifier, r) != 0) {
-        err = kNetErrConfig;
-        goto done;
-    }
-    if (OTSetAsynchronous(r->provider) != 0)
-        err = kNetErrConfig;
+    AtomicMaskClear(&r->flags, kFlagCurrentFree);
+    THROW_ERR_AS(OTInstallNotifier(r->provider, kResolverNotifier, r), kNetErrUnexpected);
+    THROW_ERR_AS(OTSetAsynchronous(r->provider), kNetErrUnexpected);
 done:
     if (err != 0)
-        ResolverCloseOT(r);
+        _ResolverCloseOT(r);
     return err;
 }
 
-int32_t ResolverControlOT(void *ref, NetLookup *lookup)
+int32_t _ResolveNameOT(void *ref, NetLookup *lookup)
 {
     OTResolver *r;
     int32_t err;
     Boolean entered;
-    int32_t state;
 
     r = ref;
     err = 0;
-    state = r->state;
-    if (state == 0) {
-        err = kNotOpen;
-        goto done;
-    }
+    THROW_IF(r->state == kStateClosed, kNetErrNotOpen);
     AddressComposeEmpty(&lookup->address);
     QueueInsert(&r->requests, &lookup->link);
     entered = OTEnterNotifier(r->provider);
-    ResolverNextOT(r, 0);
+    _ResolverChainOT(r, 0);
     if (entered)
         OTLeaveNotifier(r->provider);
 done:
     return err;
 }
 
-void ResolverCloseOT(void *ref)
+void _ResolverCloseOT(void *ref)
 {
     OTResolver *r;
-    OSStatus status, e;
+    int32_t err;
 
     r = ref;
-    status = 0;
-    SystemCheckCallback();
+    err = 0;
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
     if (r->provider != 0) {
         OTRemoveNotifier(r->provider);
-        e = OTSetSynchronous(r->provider);
-        if (e != 0)
-            status = e;
-        if (status != kBadSyncState)
+        TRACE_ERR(OTSetSynchronous(r->provider));
+        if (err != kOTOutStateErr)
             OTCloseProvider(r->provider);
 #if TARGET_API_MAC_CARBON
-        if (_PlatformIsThreaded() && AtomicMaskTest(&r->flags, kFlagInNotifier)) {
+        if (SystemMacOSXOrLater() && AtomicMaskTest(&r->flags, kFlagInNotifier)) {
             do {
                 SystemIdle();
                 MPYield();
@@ -299,54 +182,54 @@ void ResolverCloseOT(void *ref)
     }
     r->provider = 0;
     CriticalDispose(r->lock);
-    r->state = 0;
+    r->state = kStateClosed;
     AtomicMaskClear(&r->flags, kFlagNoBuffer);
     AtomicMaskClear(&r->flags, kFlagBusy);
-    AtomicMaskClear(&r->flags, kFlagMore);
-    NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventClosed);
+    AtomicMaskClear(&r->flags, kFlagCurrentFree);
+    NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventClosed);
 }
 
-static void ResolverNextOT(OTResolver *r, unsigned char start)
+static void _ResolverChainOT(OTResolver *r, unsigned char start)
 {
     if (!start && !QueueIsEmpty(&r->requests) && !AtomicMaskApply(&r->flags, kFlagBusy))
         start = 1;
-    if (start && (r->current = (NetLookup *)NetworkQueuePoll(&r->requests)) != 0) {
+    if (start && (r->current = NetworkQueuePoll(&r->requests)) != 0) {
         OSStatus e;
 
-        AtomicMaskApply(&r->flags, kFlagMore);
+        AtomicMaskApply(&r->flags, kFlagCurrentFree);
         if (r->current->name[0] != 0) {
             switch (r->stack) {
             case kStackInet: {
                 char c;
                 ULong i;
 
-                r->ip = 0;
-                r->port = 0;
-                MslCopy(r->name, r->current->name);
+                r->u.inet.ip = 0;
+                r->u.inet.port = 0;
+                StringCopy(r->name, r->current->name);
                 r->left = r->wanted;
                 i = 0;
                 while ((c = r->name[i]) != 0 && c != ':' && c != ',' && c != ' ')
                     i++;
                 if (r->name[i] != 0) {
                     r->name[i++] = 0;
-                    r->port = StringToNumber(&r->name[i]);
+                    r->u.inet.port = StringToNumber(&r->name[i]);
                 }
-                e = OTInetStringToAddress(r->provider, r->name, &r->u.host);
+                e = OTInetStringToAddress(r->provider, r->name, &r->u.inet.host);
                 if (e != 0)
-                    ResolverNotifierOT(r, T_DNRSTRINGTOADDRCOMPLETE, e, r);
+                    _ResolverNotifyOT(r, T_DNRSTRINGTOADDRCOMPLETE, e, r);
                 break;
             }
             case kStackAppleTalk: {
                 ULong n;
 
-                MslCopy(r->name, r->current->name);
-                r->u.nbp.request.name.maxlen = kOTLookupNameBytes;
-                r->u.nbp.request.name.len = MslLength(r->name);
+                StringCopy(r->name, r->current->name);
+                r->u.nbp.request.name.maxlen = kNameBytes;
+                r->u.nbp.request.name.len = StringGetLength(r->name);
                 r->u.nbp.request.name.buf = (UInt8 *)r->name;
                 r->u.nbp.request.addr.maxlen = 0;
                 r->u.nbp.request.addr.len = 0;
                 r->u.nbp.request.addr.buf = 0;
-                n = r->wanted != 0 ? r->wanted : 0xffffffff;
+                n = r->wanted != 0 ? r->wanted : -1;
                 r->left = n;
                 r->u.nbp.request.maxcnt = n;
                 r->u.nbp.request.timeout = 0;
@@ -357,56 +240,56 @@ static void ResolverNextOT(OTResolver *r, unsigned char start)
                 r->u.nbp.reply.rspcount = 0;
                 e = OTLookupName(r->provider, &r->u.nbp.request,&r->u.nbp.reply);
                 if (e != 0)
-                    ResolverNotifierOT(r, T_LKUPNAMECOMPLETE, e, r);
+                    _ResolverNotifyOT(r, T_LKUPNAMECOMPLETE, e, r);
                 break;
             }
             }
         } else {
             switch (r->stack) {
             case kStackInet:
-                AddressDecomposeTCPIP(&r->current->address, &r->port, &r->ip);
+                AddressDecomposeTCPIP(&r->current->address, &r->u.inet.port, &r->u.inet.ip);
                 r->left = r->wanted;
-                e = OTInetAddressToName(r->provider, r->ip, r->name);
+                e = OTInetAddressToName(r->provider, r->u.inet.ip, r->name);
                 if (e != 0)
-                    ResolverNotifierOT(r, T_DNRADDRTONAMECOMPLETE, e, r);
+                    _ResolverNotifyOT(r, T_DNRADDRTONAMECOMPLETE, e, r);
                 break;
             case kStackAppleTalk:
                 AddressTranscribe(&r->current->address, r->current->name);
                 r->left = r->wanted;
-                ResolverNotifierOT(r, kPrivateLookupDone, 0, r);
+                _ResolverNotifyOT(r, kPrivateLookupDone, 0, r);
                 break;
             }
         }
     } else if (start) {
         AtomicMaskClear(&r->flags, kFlagBusy);
-        ResolverNextOT(r, 0);
+        _ResolverChainOT(r, 0);
     }
 }
 
-static unsigned char LookupReplyToName(const unsigned short *entry, NetLookup *lookup)
+static unsigned char _ResolverResultOT(const TLookupBuffer *entry, NetLookup *lookup)
 {
-    const unsigned short *addr;
+    const DDPAddress *ddp;
     const unsigned char *name;
     unsigned char ok;
     int32_t n;
 
-    addr = entry + 2;
-    n = entry[0];
-    name = (const unsigned char *)addr + n;
+    ddp = (const DDPAddress *)entry->fAddressBuffer;
+    n = entry->fAddressLength;
+    name = (const unsigned char *)ddp + n;
     ok = 0;
-    if (n == 8 && addr[0] == kNetFamilyIPX) {
-        AddressComposeAppleTalk(&lookup->address, addr[1], ((const unsigned char *)addr)[4], ((const unsigned char *)addr)[5], ((const unsigned char *)addr)[6]);
-        if (entry[1] != 0)
-            BlockMoveData(name, lookup->name, entry[1]);
-        lookup->name[entry[1]] = 0;
+    if (n == kDDPAddressLength && ddp->fAddressType == AF_ATALK_DDP) {
+        AddressComposeATalk(&lookup->address, ddp->fNetwork, ddp->fNodeID, ddp->fSocket, ddp->fDDPType);
+        if (entry->fNameLength != 0)
+            BlockMoveData(name, lookup->name, entry->fNameLength);
+        lookup->name[entry->fNameLength] = 0;
         ok = 1;
     }
     return ok;
 }
 
-pascal void ResolverNotifierOT(void *ref, OTEventCode code, OTResult result, void *cookie)
+pascal void _ResolverNotifyOT(void *ref, OTEventCode code, OTResult result, void *cookie)
 {
-    OSStatus status;
+    int32_t err;
     OTResolver *r;
     unsigned char posted;
     unsigned char ended;
@@ -416,206 +299,169 @@ pascal void ResolverNotifierOT(void *ref, OTEventCode code, OTResult result, voi
     unsigned char held;
 
     r = ref;
-    status = 0;
+    err = 0;
     posted = 0;
     ended = 0;
     next = 0;
     held = 0;
-    if (_PlatformIsThreaded())
+    if (SystemMacOSXOrLater())
         held = AtomicMaskApply(&r->flags, kFlagInNotifier);
     switch (result) {
-    case kErrGone:
+    case kOTBadReferenceErr:
         code = kOTProviderIsClosed;
         break;
-    case kErrNoData:
+    case kOTNoDataErr:
         code = kPrivateLookupDone;
         break;
     case 0:
         break;
     default:
         code = kPrivateLookupDone;
-        status = result;
+        TRACE_TEXT(result, 0);
         break;
     }
     switch (code) {
     case T_DNRSTRINGTOADDRCOMPLETE: {
         ULong i;
 
-        entered = OTEnterNotifier(r->provider);
-        SystemEnterCallback(0);
-        if (r->u.host.addrs[0] != 0)
-            AddressComposeTCPIP(&r->current->address, r->port, r->u.host.addrs[0]);
-        AtomicMaskClear(&r->flags, kFlagMore);
+        EnterNotifier(r->provider, entered);
+        if (r->u.inet.host.addrs[0] != 0)
+            AddressComposeTCPIP(&r->current->address, r->u.inet.port, r->u.inet.host.addrs[0]);
+        AtomicMaskClear(&r->flags, kFlagCurrentFree);
         QueueInsert(r->doneList, &r->current->link);
         r->current = 0;
-        NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventResolved);
-        for (i = 1; i < r->left && i < kMaxHostAddrs && r->u.host.addrs[i] != 0; i++) {
-            lookup = (NetLookup *)NetworkQueuePoll(r->freeList);
+        NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventResolved);
+        for (i = 1; i < r->left && i < kMaxHostAddrs && r->u.inet.host.addrs[i] != 0; i++) {
+            lookup = NetworkQueuePoll(r->freeList);
             if (lookup == 0 && !AtomicMaskApply(&r->flags, kFlagNoBuffer)) {
-                NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventNeedBuffers);
-                lookup = (NetLookup *)NetworkQueuePoll(r->freeList);
+                NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventNeedBuffers);
+                lookup = NetworkQueuePoll(r->freeList);
             }
             AtomicMaskClear(&r->flags, kFlagNoBuffer);
             if (lookup == 0)
                 break;
-            MslCopy(lookup->name, r->name);
-            AddressComposeTCPIP(&lookup->address, r->port, r->u.host.addrs[i]);
+            StringCopy(lookup->name, r->name);
+            AddressComposeTCPIP(&lookup->address, r->u.inet.port, r->u.inet.host.addrs[i]);
             QueueInsert(r->doneList, &lookup->link);
-            NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventResolved);
+            NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventResolved);
         }
         next = 1;
         ended = 1;
         posted = 0;
-        SystemLeaveCallback(0);
-        if (entered)
-            OTLeaveNotifier(r->provider);
+        LeaveNotifier(r->provider, entered);
         break;
     }
     case T_DNRADDRTONAMECOMPLETE: {
-        Boolean e2;
         ULong n;
-        char number[0x100];
+        char number[256];
 
-        e2 = OTEnterNotifier(r->provider);
-        SystemEnterCallback(0);
-        MslCopy(r->current->name, r->name);
-        n = MslLength(r->current->name);
+        EnterNotifier(r->provider, entered);
+        StringCopy(r->current->name, r->name);
+        n = StringGetLength(r->current->name);
         if (n != 0 && r->current->name[n - 1] == '.')
             r->current->name[n - 1] = 0;
-        if (r->port != 0) {
-            StringFromNumber(number, r->port);
-            MslAppend(r->current->name, ":");
-            MslAppend(r->current->name, number);
+        if (r->u.inet.port != 0) {
+            StringFromNumber(number, r->u.inet.port);
+            StringAppend(r->current->name, ":");
+            StringAppend(r->current->name, number);
         }
-        AtomicMaskClear(&r->flags, kFlagMore);
+        AtomicMaskClear(&r->flags, kFlagCurrentFree);
         QueueInsert(r->doneList, &r->current->link);
         r->current = 0;
         next = 1;
         ended = 1;
         posted = 1;
-        SystemLeaveCallback(0);
-        if (e2)
-            OTLeaveNotifier(r->provider);
+        LeaveNotifier(r->provider, entered);
         break;
     }
     case T_RESOLVEADDRCOMPLETE: {
-        Boolean e6;
-
-        e6 = OTEnterNotifier(r->provider);
-        SystemEnterCallback(0);
-        SystemLeaveCallback(0);
-        if (e6)
-            OTLeaveNotifier(r->provider);
+        EnterNotifier(r->provider, entered);
+        LeaveNotifier(r->provider, entered);
         break;
     }
     case T_LKUPNAMECOMPLETE:
     case T_LKUPNAMERESULT: {
-        const unsigned short *entry;
-        Boolean e3;
+        const TLookupBuffer *entry;
 
-        entry = (const unsigned short *)r->u.nbp.reply.names.buf;
-        e3 = OTEnterNotifier(r->provider);
-        SystemEnterCallback(0);
+        entry = (const TLookupBuffer *)r->u.nbp.reply.names.buf;
+        EnterNotifier(r->provider, entered);
         while (r->u.nbp.reply.rspcount != 0) {
-            lookup = AtomicMaskTest(&r->flags, kFlagMore) ? r->current : (NetLookup *)NetworkQueuePoll(r->freeList);
+            ULong bytes;
+
+            lookup = AtomicMaskTest(&r->flags, kFlagCurrentFree) ? r->current : NetworkQueuePoll(r->freeList);
             if (lookup == 0 && !AtomicMaskApply(&r->flags, kFlagNoBuffer)) {
-                NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventNeedBuffers);
-                lookup = (NetLookup *)NetworkQueuePoll(r->freeList);
+                NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventNeedBuffers);
+                lookup = NetworkQueuePoll(r->freeList);
             }
             AtomicMaskClear(&r->flags, kFlagNoBuffer);
             if (lookup == 0)
                 break;
-            if (LookupReplyToName(entry, lookup)) {
-                AtomicMaskClear(&r->flags, kFlagMore);
+            if (_ResolverResultOT(entry, lookup)) {
+                AtomicMaskClear(&r->flags, kFlagCurrentFree);
                 QueueInsert(r->doneList, &lookup->link);
-                NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventResolved);
-            } else if (!AtomicMaskTest(&r->flags, kFlagMore)) {
+                NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventResolved);
+            } else if (!AtomicMaskTest(&r->flags, kFlagCurrentFree)) {
                 QueueInsert(r->freeList, &lookup->link);
             }
             r->u.nbp.reply.rspcount--;
-            {
-                ULong bytes;
-
-                bytes = entry[0] + entry[1];
-                bytes = (bytes + 7) & ~3;
-                entry = (const unsigned short *)((const char *)entry + bytes);
-            }
+            bytes = entry->fAddressLength + entry->fNameLength;
+            bytes = (bytes + 7) & ~3;
+            entry = (const TLookupBuffer *)((const char *)entry + bytes);
         }
         if (code == T_LKUPNAMECOMPLETE) {
-            if (AtomicMaskClear(&r->flags, kFlagMore))
+            if (AtomicMaskClear(&r->flags, kFlagCurrentFree))
                 QueueInsert(r->doneList, &r->current->link);
             r->current = 0;
             next = 1;
             ended = 1;
             posted = 0;
         }
-        SystemLeaveCallback(0);
-        if (e3)
-            OTLeaveNotifier(r->provider);
+        LeaveNotifier(r->provider, entered);
         break;
     }
     case kOTProviderWillClose:
     case kOTProviderIsClosed: {
-        int32_t state;
-        OSStatus e;
-
-        state = r->state;
-        if (state != 0) {
-            r->state = 0;
-            NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventAborted);
-            status = kNotOpen;
+        if (r->state != kStateClosed) {
+            r->state = kStateClosed;
+            NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventAborted);
+            TRACE(kNetErrNotOpen);
         }
         if (r->provider != 0) {
             OTRemoveNotifier(r->provider);
-            e = OTSetSynchronous(r->provider);
-            if (e != 0)
-                status = e;
-            if (status != kBadSyncState)
+            TRACE_ERR(OTSetSynchronous(r->provider));
+            if (err != kOTOutStateErr)
                 OTCloseProvider(r->provider);
             r->provider = 0;
         }
         break;
     }
     case kPrivateLookupDone: {
-        Boolean e4;
-
-        e4 = OTEnterNotifier(r->provider);
-        SystemEnterCallback(0);
-        AtomicMaskClear(&r->flags, kFlagMore);
+        EnterNotifier(r->provider, entered);
+        AtomicMaskClear(&r->flags, kFlagCurrentFree);
         QueueInsert(r->doneList, &r->current->link);
         r->current = 0;
         next = 1;
         ended = 1;
         posted = 1;
-        SystemLeaveCallback(0);
-        if (e4)
-            OTLeaveNotifier(r->provider);
+        LeaveNotifier(r->provider, entered);
         break;
     }
     default: {
-        Boolean e5;
-
-        e5 = OTEnterNotifier(r->provider);
-        SystemEnterCallback(0);
-        SystemLeaveCallback(0);
-        if (e5)
-            OTLeaveNotifier(r->provider);
+        EnterNotifier(r->provider, entered);
+        LeaveNotifier(r->provider, entered);
         break;
     }
     }
     if (posted || ended || next) {
-        entered = OTEnterNotifier(r->provider);
-        SystemEnterCallback(0);
+        EnterNotifier(r->provider, entered);
         if (posted)
-            NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventResolved);
+            NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventResolved);
         if (ended)
-            NetworkMakeCallback(r->proc, r->ref, (NetSocket *)r, kEventLookupDone);
+            NetworkMakeCallback(r->proc, r->refcon, (NetSocket *)r, kNetEventLookupDone);
         if (next)
-            ResolverNextOT(r, 1);
-        SystemLeaveCallback(0);
-        if (entered)
-            OTLeaveNotifier(r->provider);
+            _ResolverChainOT(r, 1);
+        LeaveNotifier(r->provider, entered);
     }
-    if (_PlatformIsThreaded() && !held)
+    if (SystemMacOSXOrLater() && !held)
         AtomicMaskClear(&r->flags, kFlagInNotifier);
 }

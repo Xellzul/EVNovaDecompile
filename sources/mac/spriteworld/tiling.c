@@ -1,12 +1,10 @@
-/* tiling.c -- SpriteWorld 2.3.1's Tiling.c as the mac 1.1.1 fork built it (mac only; the win port has no tiles). Notes: Research/notes/spriteworld-mac.md */
+/* SpriteWorld 2.3.1's Tiling.c */
 #include "macport.h"
-#include "burger.h"
 #include "spriteworld.h"
 #include "render.h"
 
-/* SWInitTiling (mac _SWInitTiling, mac-only). STATE: see the mac gate. */
 // MAC: _SWInitTiling i386 0x000af116 ppc 0x000ba67c
-OSErr SWInitTiling(
+SW_FUNC OSErr SWInitTiling(
     SpriteWorldPtr  spriteWorldP,
     short           tileHeight,
     short           tileWidth,
@@ -69,9 +67,8 @@ OSErr SWInitTiling(
     return err;
 }
 
-/* SWExitTiling (mac _SWExitTiling, mac-only). STATE: see the mac gate. */
 // MAC: _SWExitTiling i386 0x000af95d ppc 0x000baf04
-void SWExitTiling(
+SW_FUNC void SWExitTiling(
     SpriteWorldPtr  spriteWorldP)
 {
     short   tileIndex;
@@ -101,9 +98,8 @@ void SWExitTiling(
     }
 }
 
-/* SWInitTilingCache (mac _SWInitTilingCache, mac-only). STATE: see the mac gate. */
 // MAC: _SWInitTilingCache i386 0x000aefa2 ppc 0x000ba4fc
-OSErr SWInitTilingCache(
+SW_FUNC OSErr SWInitTilingCache(
     SpriteWorldPtr  spriteWorldP)
 {
     short   row, col, numTilingCacheCols, numTilingCacheRows, *tilingCacheData;
@@ -168,9 +164,8 @@ OSErr SWInitTilingCache(
     return err;
 }
 
-/* SWCreateTileMap (mac _SWCreateTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWCreateTileMap i386 0x000af2d2 ppc 0x000ba870
-OSErr SWCreateTileMap(
+SW_FUNC OSErr SWCreateTileMap(
     TileMapStructPtr    *tileMapStructPP,
     short               numTileMapRows,
     short               numTileMapCols)
@@ -221,9 +216,8 @@ OSErr SWCreateTileMap(
     return err;
 }
 
-/* SWDisposeTileMap (mac _SWDisposeTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWDisposeTileMap i386 0x000af221 ppc 0x000ba774
-void SWDisposeTileMap(
+SW_FUNC void SWDisposeTileMap(
     TileMapStructPtr    *tileMapStructPP)
 {
     TileMapStructPtr    myTileMapStructP = *tileMapStructPP;
@@ -237,9 +231,8 @@ void SWDisposeTileMap(
     }
 }
 
-/* SWLockTileMap (mac _SWLockTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWLockTileMap i386 0x000af262 ppc 0x000ba7d0
-void SWLockTileMap(
+SW_FUNC void SWLockTileMap(
     TileMapStructPtr    tileMapStructP)
 {
     short       **arrayOfPointers;
@@ -263,9 +256,8 @@ void SWLockTileMap(
     tileMapStructP->isLocked = true;
 }
 
-/* SWUnlockTileMap (mac _SWUnlockTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWUnlockTileMap i386 0x000af3a6 ppc 0x000ba938
-void SWUnlockTileMap(
+SW_FUNC void SWUnlockTileMap(
     TileMapStructPtr    tileMapStructP)
 {
     SW_ASSERT(tileMapStructP != NULL, 367);
@@ -276,9 +268,8 @@ void SWUnlockTileMap(
     tileMapStructP->isLocked = false;
 }
 
-/* SWInstallTileMap (mac _SWInstallTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWInstallTileMap i386 0x000af3ef ppc 0x000ba990
-void SWInstallTileMap(
+SW_FUNC void SWInstallTileMap(
     SpriteWorldPtr      spriteWorldP,
     TileMapStructPtr    tileMapStructP,
     short               tileLayer)
@@ -307,9 +298,8 @@ void SWInstallTileMap(
     }
 }
 
-/* SWLoadTileMap (mac _SWLoadTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWLoadTileMap i386 0x000af486 ppc 0x000baa58
-OSErr SWLoadTileMap(
+SW_FUNC OSErr SWLoadTileMap(
     ResType             resType,
     TileMapStructPtr    *tileMapStructPP,
     short               resourceID)
@@ -365,9 +355,8 @@ OSErr SWLoadTileMap(
     return err;
 }
 
-/* SWSaveTileMap (mac _SWSaveTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWSaveTileMap i386 0x000af56a ppc 0x000bab4c
-OSErr SWSaveTileMap(
+SW_FUNC OSErr SWSaveTileMap(
     ResType             resType,
     TileMapStructPtr    tileMapStructP,
     short               destResID)
@@ -426,9 +415,8 @@ OSErr SWSaveTileMap(
     return err;
 }
 
-/* SWResizeTileMap (mac _SWResizeTileMap, mac-only). STATE: see the mac gate. */
 // MAC: _SWResizeTileMap i386 0x000af71f ppc 0x000baca0
-OSErr SWResizeTileMap(
+SW_FUNC OSErr SWResizeTileMap(
     TileMapStructPtr    oldTileMapStructP,
     short               numNewTileMapRows,
     short               numNewTileMapCols)
@@ -481,9 +469,8 @@ OSErr SWResizeTileMap(
     return err;
 }
 
-/* SWLoadTileFromCicnResource (mac _SWLoadTileFromCicnResource, mac-only). STATE: see the mac gate. */
 // MAC: _SWLoadTileFromCicnResource i386 0x000afa31 ppc 0x000bafcc
-OSErr SWLoadTileFromCicnResource(
+SW_FUNC OSErr SWLoadTileFromCicnResource(
     SpriteWorldPtr  spriteWorldP,
     short           tileID,
     short           cicnID,
@@ -592,9 +579,8 @@ OSErr SWLoadTileFromCicnResource(
     return err;
 }
 
-/* SWLoadTilesFromPictResource (mac _SWLoadTilesFromPictResource, mac-only). STATE: see the mac gate. */
 // MAC: _SWLoadTilesFromPictResource i386 0x000afcea ppc 0x000bb258
-OSErr SWLoadTilesFromPictResource(
+SW_FUNC OSErr SWLoadTilesFromPictResource(
     SpriteWorldPtr  spriteWorldP,
     short           startTileID,
     short           endTileID,
@@ -759,9 +745,8 @@ OSErr SWLoadTilesFromPictResource(
     return err;
 }
 
-/* SWDisposeTile (mac _SWDisposeTile, mac-only). STATE: see the mac gate. */
 // MAC: _SWDisposeTile i386 0x000af899 ppc 0x000bae28
-void SWDisposeTile(
+SW_FUNC void SWDisposeTile(
     SpriteWorldPtr  spriteWorldP,
     short           tileID)
 {
@@ -792,9 +777,8 @@ void SWDisposeTile(
     spriteWorldP->tileFrameArray[tileID] = NULL;
 }
 
-/* SWLockTiles (mac _SWLockTiles, mac-only). STATE: see the mac gate. */
 // MAC: _SWLockTiles i386 0x000b00ad ppc 0x000bb5c8
-void SWLockTiles(
+SW_FUNC void SWLockTiles(
     SpriteWorldPtr  spriteWorldP)
 {
     short       tileIndex;
@@ -811,9 +795,8 @@ void SWLockTiles(
     }
 }
 
-/* SWUnlockTiles (mac _SWUnlockTiles, mac-only). STATE: see the mac gate. */
 // MAC: _SWUnlockTiles i386 0x000b0108 ppc 0x000bb64c
-void SWUnlockTiles(
+SW_FUNC void SWUnlockTiles(
     SpriteWorldPtr  spriteWorldP)
 {
     short       tileIndex;
@@ -830,9 +813,8 @@ void SWUnlockTiles(
     }
 }
 
-/* SWCreateExtraBackFrame (mac _SWCreateExtraBackFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWCreateExtraBackFrame i386 0x000b0163 ppc 0x000bb6d0
-OSErr SWCreateExtraBackFrame(
+SW_FUNC OSErr SWCreateExtraBackFrame(
     SpriteWorldPtr  spriteWorldP,
     Rect            *frameRect)
 {
@@ -854,9 +836,8 @@ OSErr SWCreateExtraBackFrame(
     return err;
 }
 
-/* SWDisposeExtraBackFrame (mac _SWDisposeExtraBackFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWDisposeExtraBackFrame i386 0x000b0219 ppc 0x000bb790
-void SWDisposeExtraBackFrame(
+SW_FUNC void SWDisposeExtraBackFrame(
     SpriteWorldPtr  spriteWorldP)
 {
     SW_ASSERT(spriteWorldP != NULL, 1047);
@@ -864,9 +845,8 @@ void SWDisposeExtraBackFrame(
     spriteWorldP->extraBackFrameP = NULL;
 }
 
-/* SWSetPortToExtraBackFrame (mac _SWSetPortToExtraBackFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetPortToExtraBackFrame i386 0x000b0253 ppc 0x000bb7dc
-OSErr SWSetPortToExtraBackFrame(
+SW_FUNC OSErr SWSetPortToExtraBackFrame(
     SpriteWorldPtr  spriteWorldP)
 {
     OSErr   err = noErr;
@@ -885,9 +865,8 @@ OSErr SWSetPortToExtraBackFrame(
     return err;
 }
 
-/* SWSetTilingOn (mac _SWSetTilingOn, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetTilingOn i386 0x000b02b0 ppc 0x000bb854
-void SWSetTilingOn(
+SW_FUNC void SWSetTilingOn(
     SpriteWorldPtr  spriteWorldP,
     Boolean         tilingIsOn)
 {
@@ -895,9 +874,8 @@ void SWSetTilingOn(
     spriteWorldP->tilingIsOn = tilingIsOn;
 }
 
-/* SWChangeTileSize (mac _SWChangeTileSize, mac-only). STATE: see the mac gate. */
 // MAC: _SWChangeTileSize i386 0x000b02e8 ppc 0x000bb8a0
-OSErr SWChangeTileSize(
+SW_FUNC OSErr SWChangeTileSize(
     SpriteWorldPtr  spriteWorldP,
     short           tileHeight,
     short           tileWidth)
@@ -914,9 +892,8 @@ OSErr SWChangeTileSize(
     return err;
 }
 
-/* SWSetSpriteLayerUnderTileLayer (mac _SWSetSpriteLayerUnderTileLayer, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteLayerUnderTileLayer i386 0x000b033a ppc 0x000bb8f4
-void SWSetSpriteLayerUnderTileLayer(
+SW_FUNC void SWSetSpriteLayerUnderTileLayer(
     SpriteLayerPtr  spriteLayerP,
     short           tileLayer)
 {
@@ -924,9 +901,8 @@ void SWSetSpriteLayerUnderTileLayer(
     spriteLayerP->tileLayer = tileLayer;
 }
 
-/* SWSetTileMaskDrawProc (mac _SWSetTileMaskDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetTileMaskDrawProc i386 0x000b0370 ppc 0x000bb940
-OSErr SWSetTileMaskDrawProc(
+SW_FUNC OSErr SWSetTileMaskDrawProc(
     SpriteWorldPtr  spriteWorldP,
     DrawProcPtr     drawProc)
 {
@@ -960,9 +936,8 @@ OSErr SWSetTileMaskDrawProc(
     return err;
 }
 
-/* SWSetPartialMaskDrawProc (mac _SWSetPartialMaskDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetPartialMaskDrawProc i386 0x000b0414 ppc 0x000bba1c
-OSErr SWSetPartialMaskDrawProc(
+SW_FUNC OSErr SWSetPartialMaskDrawProc(
     SpriteWorldPtr  spriteWorldP,
     DrawProcPtr     drawProc)
 {
@@ -991,9 +966,8 @@ OSErr SWSetPartialMaskDrawProc(
     return err;
 }
 
-/* SWSetTileChangeProc (mac _SWSetTileChangeProc, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetTileChangeProc i386 0x000b04a1 ppc 0x000bbad0
-void SWSetTileChangeProc(
+SW_FUNC void SWSetTileChangeProc(
     SpriteWorldPtr      spriteWorldP,
     TileChangeProcPtr   tileChangeProc)
 {
@@ -1001,9 +975,8 @@ void SWSetTileChangeProc(
     spriteWorldP->tileChangeProc = tileChangeProc;
 }
 
-/* SWSetTileMaskSolidMode (mac _SWSetTileMaskSolidMode, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetTileMaskSolidMode i386 0x000b04d2 ppc 0x000bbb18
-void SWSetTileMaskSolidMode(
+SW_FUNC void SWSetTileMaskSolidMode(
     SpriteWorldPtr      spriteWorldP,
     short               tileID,
     Boolean             isSolid)
@@ -1019,9 +992,8 @@ void SWSetTileMaskSolidMode(
     tileFrameP->tileMaskIsSolid = isSolid;
 }
 
-/* SWDrawTilesInBackground (mac _SWDrawTilesInBackground, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawTilesInBackground i386 0x000b0542 ppc 0x000bbb98
-OSErr SWDrawTilesInBackground(
+SW_FUNC OSErr SWDrawTilesInBackground(
     SpriteWorldPtr  spriteWorldP)
 {
     GWorldPtr       holdGWorld;
@@ -1046,9 +1018,8 @@ OSErr SWDrawTilesInBackground(
     return err;
 }
 
-/* SWDrawTile (mac _SWDrawTile, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawTile i386 0x000b2197 ppc 0x000bd73c
-void SWDrawTile(
+SW_FUNC void SWDrawTile(
     SpriteWorldPtr  spriteWorldP,
     short           dstTileLayer,
     short           tileRow,
@@ -1267,9 +1238,8 @@ void SWDrawTile(
     SetGWorld( saveGWorld, NULL );
 }
 
-/* SWDrawTilesInRect (mac _SWDrawTilesInRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawTilesInRect i386 0x000b0b5a ppc 0x000bc254
-void SWDrawTilesInRect(
+SW_FUNC void SWDrawTilesInRect(
     SpriteWorldPtr  spriteWorldP,
     Rect*           updateRectP,
     Boolean         optimizingOn)
@@ -1450,9 +1420,8 @@ void SWDrawTilesInRect(
     }
 }
 
-/* SWDrawTileLayersInRect (mac _SWDrawTileLayersInRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawTileLayersInRect i386 0x000b12b3 ppc 0x000bc900
-void SWDrawTileLayersInRect(
+SW_FUNC void SWDrawTileLayersInRect(
     SpriteWorldPtr  spriteWorldP,
     Rect*           updateRectP,
     Boolean         optimizingOn)
@@ -1638,9 +1607,8 @@ void SWDrawTileLayersInRect(
     }
 }
 
-/* SWDrawTilesAboveSprite (mac _SWDrawTilesAboveSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawTilesAboveSprite i386 0x000b1a58 ppc 0x000bcfc8
-void SWDrawTilesAboveSprite(
+SW_FUNC void SWDrawTilesAboveSprite(
     SpriteWorldPtr  spriteWorldP,
     Rect*           updateRectP,
     short           startLayer)
@@ -1787,9 +1755,8 @@ void SWDrawTilesAboveSprite(
     }
 }
 
-/* SWResetTilingCache (mac _SWResetTilingCache, mac-only). STATE: see the mac gate. */
 // MAC: _SWResetTilingCache i386 0x000b1f1e ppc 0x000bd3ec
-void SWResetTilingCache(
+SW_FUNC void SWResetTilingCache(
     SpriteWorldPtr  spriteWorldP)
 {
     short   row, col;
@@ -1806,9 +1773,8 @@ void SWResetTilingCache(
     }
 }
 
-/* SWAddChangedRect (mac _SWAddChangedRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWAddChangedRect i386 0x000b1fa1 ppc 0x000bd494
-void SWAddChangedRect(
+SW_FUNC void SWAddChangedRect(
     SpriteWorldPtr  spriteWorldP,
     Rect            *changedRectP)
 {
@@ -1874,9 +1840,8 @@ void SWAddChangedRect(
     }
 }
 
-/* SWChangeTileImage (mac _SWChangeTileImage, mac-only). STATE: see the mac gate. */
 // MAC: _SWChangeTileImage i386 0x000b2a7e ppc 0x000bdffc
-void SWChangeTileImage(
+SW_FUNC void SWChangeTileImage(
     SpriteWorldPtr  spriteWorldP,
     short           tileID,
     short           newImage)
@@ -1890,9 +1855,8 @@ void SWChangeTileImage(
     SWUpdateTileOnScreen(spriteWorldP, tileID);
 }
 
-/* SWUpdateTileOnScreen (mac _SWUpdateTileOnScreen, mac-only). STATE: see the mac gate. */
 // MAC: _SWUpdateTileOnScreen i386 0x000b2936 ppc 0x000bdecc
-void SWUpdateTileOnScreen(
+SW_FUNC void SWUpdateTileOnScreen(
     SpriteWorldPtr  spriteWorldP,
     short           tileID)
 {
@@ -1922,9 +1886,8 @@ void SWUpdateTileOnScreen(
     }
 }
 
-/* SWResetCurrentTileImages (mac _SWResetCurrentTileImages, mac-only). STATE: see the mac gate. */
 // MAC: _SWResetCurrentTileImages i386 0x000b2b15 ppc 0x000be0a8
-void SWResetCurrentTileImages(
+SW_FUNC void SWResetCurrentTileImages(
     SpriteWorldPtr  spriteWorldP)
 {
     short   tileIndex;
@@ -1938,9 +1901,8 @@ void SWResetCurrentTileImages(
     }
 }
 
-/* SWReturnTileUnderPixel (mac _SWReturnTileUnderPixel, mac-only). STATE: see the mac gate. */
 // MAC: _SWReturnTileUnderPixel i386 0x000b2b6e ppc 0x000be124
-short SWReturnTileUnderPixel(
+SW_FUNC short SWReturnTileUnderPixel(
     SpriteWorldPtr  spriteWorldP,
     short   tileLayer,
     short   pixelCol,
@@ -1968,9 +1930,8 @@ short SWReturnTileUnderPixel(
     }
 }
 
-/* SWCheckSpriteWithTiles (mac _SWCheckSpriteWithTiles, mac-only). STATE: see the mac gate. */
 // MAC: _SWCheckSpriteWithTiles i386 0x000b2c41 ppc 0x000be200
-Boolean SWCheckSpriteWithTiles(
+SW_FUNC Boolean SWCheckSpriteWithTiles(
     SpriteWorldPtr  spriteWorldP,
     SpritePtr       srcSpriteP,
     SWTileSearchType searchType,
@@ -2013,7 +1974,7 @@ Boolean SWCheckSpriteWithTiles(
     if (oldFrameRect.bottom <= 0)
         oldFrameRect.bottom -= spriteWorldP->tileHeight;
 
-    if (oldFrameRect.left <= 0)
+    if (oldFrameRect.left <= 0) /* BUG: < 0 is meant */
         oldFrameRect.left -= spriteWorldP->tileWidth;
     if (oldFrameRect.right <= 0)
         oldFrameRect.right -= spriteWorldP->tileWidth;
@@ -2090,7 +2051,7 @@ Boolean SWCheckSpriteWithTiles(
     else
         colIncrement = -1;
 
-    for (tileLayer = startTileLayer; tileLayer <= endTileLayer; tileLayer++)
+    for (tileLayer = startTileLayer; tileLayer <= endTileLayer; tileLayer++) /* BUG: no map found is not handled */
     {
         if (spriteWorldP->tileLayerArray[tileLayer] != NULL)
             break;
@@ -2240,9 +2201,8 @@ exit:
     return foundTile;
 }
 
-/* SWWrapRectToWorkArea (mac _SWWrapRectToWorkArea, mac-only). STATE: see the mac gate. */
 // MAC: _SWWrapRectToWorkArea i386 0x000b34e0 ppc 0x000be898
-void SWWrapRectToWorkArea(
+SW_FUNC void SWWrapRectToWorkArea(
     SpriteWorldPtr  spriteWorldP,
     Rect*           destRectP)
 {
@@ -2342,9 +2302,8 @@ void SWWrapRectToWorkArea(
     }
 }
 
-/* SWWrapRectFromExtraBackFrame (mac _SWWrapRectFromExtraBackFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWWrapRectFromExtraBackFrame i386 0x000b05c6 ppc 0x000bbc28
-void SWWrapRectFromExtraBackFrame(
+SW_FUNC void SWWrapRectFromExtraBackFrame(
     SpriteWorldPtr  spriteWorldP,
     Rect            *dstRectP)
 {

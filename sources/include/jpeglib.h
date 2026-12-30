@@ -1,9 +1,9 @@
 /*
  * The Independent JPEG Group's JPEG software, release 6b of 27-Mar-1998.
  *
- * This copy was altered for the EV Nova decompilation: comments, the #if branches the
- * EV Nova build does not take and the declarations of functions these sources do not
- * define were removed (the functions it does not link stay, unmarked); jinclude.h routes MEMZERO, MEMCOPY, malloc and free to the private runtime the
+ * This copy was altered for the EV Nova decompilation: comments, other builds' #if branches and
+ * the declarations of functions outside these sources were removed (functions that the linker drops stay, marked so);
+ * jinclude.h routes MEMZERO, MEMCOPY, malloc and free to the private runtime the
  * exe links (jpegcrt.c). The LEGAL ISSUES section of the IJG README follows unaltered.
  *
  * LEGAL ISSUES
@@ -523,9 +523,12 @@ EXTERN(struct jpeg_error_mgr *) jpeg_std_error
 #define jpeg_create_decompress(cinfo) \
     jpeg_CreateDecompress((cinfo), JPEG_LIB_VERSION, \
 			  (size_t) sizeof(struct jpeg_decompress_struct))
+EXTERN(void) jpeg_CreateCompress JPP((j_compress_ptr cinfo,
+				      int version, size_t structsize));
 EXTERN(void) jpeg_CreateDecompress JPP((j_decompress_ptr cinfo,
 					int version, size_t structsize));
 
+EXTERN(void) jpeg_destroy_compress JPP((j_compress_ptr cinfo));
 EXTERN(void) jpeg_destroy_decompress JPP((j_decompress_ptr cinfo));
 
 EXTERN(void) jpeg_set_defaults JPP((j_compress_ptr cinfo));
@@ -544,8 +547,17 @@ EXTERN(void) jpeg_add_quant_table JPP((j_compress_ptr cinfo, int which_tbl,
 				       boolean force_baseline));
 EXTERN(int) jpeg_quality_scaling JPP((int quality));
 EXTERN(void) jpeg_simple_progression JPP((j_compress_ptr cinfo));
+EXTERN(void) jpeg_suppress_tables JPP((j_compress_ptr cinfo,
+				       boolean suppress));
 EXTERN(JQUANT_TBL *) jpeg_alloc_quant_table JPP((j_common_ptr cinfo));
 EXTERN(JHUFF_TBL *) jpeg_alloc_huff_table JPP((j_common_ptr cinfo));
+
+EXTERN(void) jpeg_start_compress JPP((j_compress_ptr cinfo,
+				      boolean write_all_tables));
+EXTERN(JDIMENSION) jpeg_write_scanlines JPP((j_compress_ptr cinfo,
+					     JSAMPARRAY scanlines,
+					     JDIMENSION num_lines));
+EXTERN(void) jpeg_finish_compress JPP((j_compress_ptr cinfo));
 
 EXTERN(int) jpeg_read_header JPP((j_decompress_ptr cinfo,
 				  boolean require_image));

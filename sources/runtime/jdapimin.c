@@ -1,14 +1,14 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdapimin.c -- IJG libjpeg 6b jdapimin.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdapimin.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h;
+   altered: comments and other builds' #if branches removed (functions that the linker drops stay,
+   marked so) */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
 #include "jpeglib.h"
 
-/* jpeg_CreateDecompress. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535193
 GLOBAL(void)
 jpeg_CreateDecompress (j_decompress_ptr cinfo, int version, size_t structsize)
@@ -52,8 +52,6 @@ jpeg_CreateDecompress (j_decompress_ptr cinfo, int version, size_t structsize)
   cinfo->global_state = DSTATE_START;
 }
 
-/* jpeg_destroy_decompress. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535188
 GLOBAL(void)
 jpeg_destroy_decompress (j_decompress_ptr cinfo)
@@ -61,15 +59,13 @@ jpeg_destroy_decompress (j_decompress_ptr cinfo)
   jpeg_destroy((j_common_ptr) cinfo);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(void)
 jpeg_abort_decompress (j_decompress_ptr cinfo)
 {
   jpeg_abort((j_common_ptr) cinfo);
 }
 
-/* default_decompress_parms. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00534ff1
 LOCAL(void)
 default_decompress_parms (j_decompress_ptr cinfo)
@@ -163,8 +159,6 @@ default_decompress_parms (j_decompress_ptr cinfo)
   cinfo->enable_2pass_quant = FALSE;
 }
 
-/* jpeg_read_header. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00534f7c
 GLOBAL(int)
 jpeg_read_header (j_decompress_ptr cinfo, boolean require_image)
@@ -196,8 +190,6 @@ jpeg_read_header (j_decompress_ptr cinfo, boolean require_image)
   return retcode;
 }
 
-/* jpeg_consume_input. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00534ee2
 GLOBAL(int)
 jpeg_consume_input (j_decompress_ptr cinfo)
@@ -240,7 +232,7 @@ jpeg_consume_input (j_decompress_ptr cinfo)
   return retcode;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(boolean)
 jpeg_input_complete (j_decompress_ptr cinfo)
 {
@@ -251,7 +243,7 @@ jpeg_input_complete (j_decompress_ptr cinfo)
   return cinfo->inputctl->eoi_reached;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(boolean)
 jpeg_has_multiple_scans (j_decompress_ptr cinfo)
 {
@@ -262,8 +254,6 @@ jpeg_has_multiple_scans (j_decompress_ptr cinfo)
   return cinfo->inputctl->has_multiple_scans;
 }
 
-/* jpeg_finish_decompress. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00534e3f
 GLOBAL(boolean)
 jpeg_finish_decompress (j_decompress_ptr cinfo)

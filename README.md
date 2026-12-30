@@ -1,15 +1,11 @@
 # EvNovaDecompile
 
-A matching decompilation of 
+A matching decompilation of Escape Velocity Nova
 
-**EV Nova 1.0.10 for Windows x86**
-
-**EV Nova 1.0.10 for Windows x86 Community Edition** (Not complete, not tested)
-
-**EV Nova 1.0.10 for Mac**
-
-**EV Nova 1.1.1 for Mac**
-
+Versions: 
+ - Community Edition (Win 1.0.10)
+ - Windows - 1.0.6, 1.0.6.1, 1.0.9, 1.0.10
+ - Mac - 1.0.0, 1.0.1, 1.0.2, 1.0.3, 1.0.4, 1.0.6, 1.0.8, 1.0.9, 1.0.10, 1.1.1
 
 You need:
 Provide files from input-files/README.md
@@ -23,28 +19,9 @@ Run build:
 
 `docker run --rm --platform linux/amd64 --security-opt seccomp=unconfined -v "$PWD":/repo evnova-buildkit   # = build.py all`
 
-Outputs file to: buildkit/out/
+# Code:
 
-Or targeted runs:
-
-`docker run --rm --platform linux/amd64 --security-opt seccomp=unconfined -v "$PWD":/repo evnova-buildkit python3 /repo/buildkit/build.py {TARGET} {{--OPTIONS}}`
-
-Target can be: all, win, ce, mac1010, mac111, check
-
-Options can be: --twice, --no-pin-date, --unsigned, --config FILE
+Possbile mistakes of the original are kept and marked `/* BUG: what goes wrong */`.
 
 ## Credits:
-andrews05 for CE patches - https://github.com/andrews05/EV-Nova-CE 
-
-## AI Use
-
-Claude
-- Opus 5
-- Opus 5.5
-- Sonnet 5.5
-- Fable 5.2
-- Fable 5.1
-- Fable 5
-- Sonnet 5
-Helped by:
-Claude Haiku 5.5, Claude Haiku 4.5, Alibaba Qwen 3.8 27B, Google Gemini 3.8 Flash, Google Gemini 3.7 Flash, Google Gemini 3.6 Flash and  Google Gemini 3.1 Pro
+andrews05 for CE patches - https://github.com/andrews05/EV-Nova-CE

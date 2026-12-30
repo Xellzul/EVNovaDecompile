@@ -1,9 +1,4 @@
-/*
- * missions.h -- missions, crons, mission bits and the comm traffic they drive.
- *
- * One declaration per name for the whole tree.
- * Addresses are the win 1.0.10 exe's.
- */
+/* missions, crons, mission bits and the comm traffic they drive */
 #ifndef MISSIONS_H
 #define MISSIONS_H
 #include "burger.h"
@@ -16,71 +11,101 @@
 extern "C" {
 #endif
 
-
-/* --- one declaration per name --- */
-extern Boolean CronDateInRange(CronRecord *cron);           /* 0x0046c800 */
-extern void CronEventHandler(void);                         /* 0x00439500 */
-extern void DisasterHandler(void);                         /* 0x00424f90 */
-extern Boolean DoMissionAccept(short mission);                    /* 0x0043f100 */
-extern void DoMissionFailure(short slot);                   /* 0x00440930 */
-extern void DoMissionSuccess(short slot);                 /* 0x00440410 */
-extern void DrawHighGoalAbbreviation(short state);       /* 0x0040db70 */
-extern void DrawLowGoalAbbreviation(short state);        /* 0x0040ddc0 */
-extern void EvalCurrentMissionBitSetString(char *expr, short mission); /* 0x00448050 */
-extern void EvalSetExp(void);     /* 0x00449370 */
-extern short EvalTestExp(short *err);  /* 0x00449020 */
-extern Boolean DoMissionCargoPickup(short cargo, short needed);        /* 0x00440370 cargo room */
-extern void ApplyMissionPay(int32_t amount);  /* 0x00440750 */
-extern void HandleComm(void);                  /* 0x0042f1b0 (gameloop.c; mac _HandleComm) */
-extern void LoadCurrentMissionData(short mission, short slot);   /* 0x0043f8c0 */
-extern void MissionHandler(void);                /* 0x00443760 */
+extern Boolean CronDateInRange(CronRecord *cron);
+extern void CronEventHandler(void);
+extern void DisasterHandler(void);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+extern Boolean DoMissionAccept(int mission);
+#else
+extern Boolean DoMissionAccept(short mission);
+#endif
+extern void DoMissionFailure(short slot);
+extern void DoMissionSuccess(short slot);
+extern void DrawHighGoalAbbreviation(short goal);
+extern void DrawLowGoalAbbreviation(short goal);
+extern void EvalCurrentMissionBitSetString(char *expr, short mission);
+extern void EvalSetExp(void);
+/* the integer of the mission bit expressions */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+typedef int ExpInt;
+#else
+typedef short ExpInt;
+#endif
+extern ExpInt EvalTestExp(ExpInt *pos);
+extern Boolean DoMissionCargoPickup(short unused, short needed);
+extern void ApplyMissionPay(int32_t amount);
+extern void HandleComm(void);
+extern void LoadCurrentMissionData(short mission, short slot);
+extern void MissionHandler(void);
 void MissionLandCargoCheck(short slot, short stel);
-extern void MissionLandCheck(void);                      /* 0x00443780 */
-extern void MissionObjectivesCheck(short slot);           /* 0x00443c60 */
-extern void MissionPostLoadValidCheck(void);     /* 0x0043c3e0 */
-extern short OfferOneMission(short mission);                  /* 0x00442510 */
-extern Boolean PlayerMeetsRequirements(uint32_t reqLo, uint32_t reqHi); /* 0x0046cd80 */
-extern void QuickMissionFailure(short mission);                  /* 0x00440bf0 */
-extern char *RT3_GetDisplayName(void);                       /* 0x004d45a0 */
-extern void RandomizeMissionData(void);                         /* 0x0043cf00 */
-extern void RandomizeOneMission(short mission);          /* 0x0043d240 mac _RandomizeOneMission */
-extern void RestoreBuffer(void *saved);                 /* 0x0044a9d0 */
-extern short SelectMissionStellar(short sel, short loc, short avoid, short mission); /* 0x0043d510 */
-extern short SelectMissionSystem(short which, short curSystem);  /* 0x0043e6f0 */
-extern void SetupMissionList(void);                            /* 0x0043cc20 */
+extern void MissionLandCheck(void);
+extern void MissionObjectivesCheck(short slot);
+extern void MissionPostLoadValidCheck(void);
+#if NOVA_VER <= 10000
+extern Boolean OfferOneMission(short mission);
+#else
+extern short OfferOneMission(short mission);
+#endif
+extern Boolean PlayerMeetsRequirements(uint32_t reqLo, uint32_t reqHi);
+extern void QuickMissionFailure(short slot);
+extern void RandomizeMissionData(void);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+extern void RandomizeOneMission(int mission);
+#else
+extern void RandomizeOneMission(short mission);
+#endif
+#if TARGET_OS_MAC || NOVA_VER > 10006
+extern void RestoreBuffer(void *saved);
+#endif
+extern short SelectMissionStellar(short sel, short loc, short avoid, short mission);
+extern short SelectMissionSystem(short sel, short curSystem);
+extern void SetupMissionList(void);
 #pragma cplusplus on
 EXTERN_CPP_BEGIN
-extern char commMsg[2048];                      /* 0x0073130c */
-extern short currentMissionIndexForSetParser; /* 0x00776b00 (mac name, 2 uses both sides) */
-extern short lastInteger;               /* 0x007caa10 mac _lastInteger */
-extern Handle missionFileHand;                  /* 0x0077efb8 (mac _missionFileHand) */
-extern unsigned char missionName[][256];        /* 0x007356e8 (mac _missionName) */
-extern Boolean offeringFromShip;                    /* 0x00773eea (mac name) */
-extern short offeringShipIndex;                    /* 0x0077430e (mac _offeringShipIndex) */
-extern Boolean playerKilledByHector;                /* 0x007354aa */
+extern char commMsg[2048];                    /* 0x0073130c */
+extern short currentMissionIndexForSetParser; /* 0x00776b00 */
+extern MissionRecord *currentMissions;               /* 0x005914b4 */
+extern ExpInt lastInteger;               /* 0x007caa10 */
+extern struct MisnRes **missionFileHand;           /* 0x0077efb8 */
+extern unsigned char missionName[][256]; /* 0x007356e8 */
+extern Boolean offeringFromShip;         /* 0x00773eea */
+extern short offeringShipIndex;          /* 0x0077430e */
+extern Boolean playerKilledByHector;     /* 0x007354aa */
 EXTERN_CPP_END
 #pragma cplusplus reset
 
-
-/* --- one declaration per name --- */
-extern Boolean IsMissionAvailable(short mission, Boolean offer); /* 0x00441b40 */
+#if NOVA_VER <= 10004
+extern Boolean IsMissionAvailable(short mission);
+#else
+extern Boolean IsMissionAvailable(short mission, Boolean offer);
+#endif
 #pragma cplusplus on
 EXTERN_CPP_BEGIN
-extern MissionAvailRec missionAvailData[];              /* 0x0077f62c (corroborated, matched-globals.csv) */
-extern short activeMissions[16];
+extern MissionAvailRec missionAvailData[]; /* 0x0077f62c */
+extern short activeMissions[kMaxActiveMissions];
 extern ScrollRec **missionInfoList;
 extern short tempMissions[];
 EXTERN_CPP_END
 #pragma cplusplus reset
 
-/* the two mission-list ModalDialog filter procs; MyModalDialog takes the address
-   as void *, so nothing at a call site checks these */
-extern Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit);      /* 0x00440c90 */
-extern Boolean SingleMissionFilter(int32_t unused, EventRecord *ev,
-                                short *itemHit);                              /* 0x00447170 */
+/* the active missions that the player's list shows, counted with i */
+#define CountListedMissions(count, i) \
+    { \
+        count = 0; \
+        for (i = 0; i < kMaxActiveMissions; i++) { \
+            if (currentMissionObjectives[i].active != 0 \
+                && (currentMissionObjectives[i].flags & kMissionHidden) == 0) \
+                count++; \
+        } \
+    }
+
+/* the mission lists' ModalDialog filters */
+extern pascal Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit);
+extern pascal Boolean SingleMissionFilter(int32_t unused, EventRecord *ev,
+                                short *itemHit);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* MISSIONS_H */
+#endif

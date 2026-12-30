@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* mission.c -- the mission object (tu-map O5, win 0x0043bbb0..0x00447f20). Notes: Research/notes/mission.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the missions: the mission computer, the offers, the goals, the pay and the briefings' text */
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -24,31 +24,47 @@
 #include "sound.h"
 #include "space.h"
 #include "stellar.h"
-#include "prototypes.h"
 #include "endianswap.h"
 
-#if V111 /* V111: the 1.1.1 source file is UTF-8 */
-#define kDudeResName "d\xc3\xbc" "de"
-#define kSpobResName "sp\xc3\xb6" "b"
-#else
-#define kDudeResName "d\x9f" "de"
-#define kSpobResName "sp\x9a" "b"
+/* travelStel and returnStel */
+#define kStellarNone        -1
+#define kStellarRandom      -2
+#define kStellarRandomUninh -3
+#define kStellarNoneAlt     -4
+
+/* shipSyst */
+#define kSystemCurrent       -1     /* where the mission is accepted */
+#define kSystemRandom        -2
+#define kSystemOfTravelStel  -3
+#define kSystemOfReturnStel  -4
+#define kSystemAdjacent      -5     /* one jump away */
+
+/* auxShipSyst counts the two stellars differently */
+#define kAuxSystOfTravelStel -2
+#define kAuxSystOfReturnStel -3
+
+/* a stellar or a system by its government: the base plus the govt's ID */
+#define kSelLinked          5000    /* next to the system of this ID */
+#define kSelIndependent     9999    /* kSelGovt + govt -1 */
+#define kSelGovt            10000
+#define kSelAllied          15000
+#define kSelNotGovt         20000
+#define kSelEnemy           25000
+#define kSelClass           30000
+#define kSelNotClass        31000
+#define kSelEnd             32000
+
+#define kNameMax            250     /* of a Str255 */
+#define kTokenMax           63      /* of a briefing's char[64] */
+
+#if TARGET_OS_MAC
+#include "../engine/missionglobals.inc"
 #endif
 
-/* the resource through the handle's own cast: 1.0.10 keeps one deref, win and 1.1.1 reread it */
-#ifdef MAC1010
-#define MisnFileRec rec
-#else
-#define MisnFileRec ((MisnRes *)*missionFileHand)
-#endif
-
-/* InitMissions (mac _InitMissions). STATE: MATCH 100.0%, exe 509 / obj 509
-   instrs, byte-identical yes. OPEN: nothing. */
 // FUNCTION: EVNOVA 0x0043bbb0
 // MAC: _InitMissions i386 0x00097b97 ppc 0x000a37ac
 void InitMissions(void)
 {
-    MisnRes *rec;
     short i;
     short j;
     short resID;
@@ -56,7 +72,6 @@ void InitMissions(void)
     short numLoaded;
     short numMisns;
     unsigned char name[256];
-    int32_t k;
 
     lastMissionStellar = -1;
     offeringFromShip = 0;
@@ -64,22 +79,22 @@ void InitMissions(void)
     missionDialog = NULL;
     greenMissionSyst = -1;
     multiArrowsOnSingleSystem = 1;
-    forceRandom = EVBugResourceFieldTest(15);
+    forceRandom = EVBugResourceFieldTest(kEBugForceRandom);
     currentMissionIndexForSetParser = -1;
-    if (EVBugResourceFieldTest(1))
+    if (EVBugResourceFieldTest(kEBugNoMissions))
         return;
 
-    if (!EVBugResourceFieldTest(9)) {
+    if (!EVBugResourceFieldTest(kEBugKeepMissionState)) {
         for (j = 0; j < kMaxActiveMissions; j++) {
             currentMissionObjectives[j].active = 0;
-            currentMissionObjectives[j].failed = 0;
+            currentMissionObjectives[j].missionFailed = 0;
         }
         for (i = 0; i < kMaxMissionBits; i++)
             missionBit[i] = 0;
         for (i = 0; i < kMaxMissions; i++) {
-            missionAvailData[i].availStel = -32000;
-            missionAvailData[i].sourceStellar = -1;
-            missionAvailData[i].destStellar = -1;
+            missionAvailData[i].availStel = kAvailStelSentinel;
+            missionAvailData[i].travelStel = -1;
+            missionAvailData[i].returnStel = -1;
             missionAvailData[i].availRandom = 0;
             missionAvailData[i].availLoc = -1;
             missionAvailData[i].availShipType = -1;
@@ -97,143 +112,125 @@ void InitMissions(void)
     numMisns = CountResources(kMisnType);
     for (i = 0; i < kMaxMissions; i++) {
         missionFileHand = NULL;
-        missionFileHand = GetResource(kMisnType, i + kFirstResourceID);
+        missionFileHand = (MisnRes **)GetResource(kMisnType, i + kFirstResourceID);
         if (missionFileHand != NULL) {
             numLoaded++;
-            rec = (MisnRes *)*missionFileHand;
-            missionAvailData[i].availStel = ((MisnRes *)*missionFileHand)->availStel;
-            missionAvailData[i].availLoc = MisnFileRec->availLoc;
-            missionAvailData[i].availRecord = MisnFileRec->availRecord;
-            missionAvailData[i].availRating = MisnFileRec->availRating;
-            missionAvailData[i].availRandom = MisnFileRec->availRandom;
-            missionAvailData[i].cargoQty = MisnFileRec->cargoQty;
-            missionAvailData[i].cargoType = MisnFileRec->cargoType;
-            missionAvailData[i].sourceStellar = MisnFileRec->travelStel;
-            missionAvailData[i].destStellar = MisnFileRec->returnStel;
-            missionAvailData[i].timeLimit = MisnFileRec->timeLimit;
-            missionAvailData[i].flags = MisnFileRec->flags;
-            missionAvailData[i].flags2 = MisnFileRec->flags2;
-            missionAvailData[i].availShipType = MisnFileRec->availShipType;
-            missionAvailData[i].requires[0] = MisnFileRec->require1;
-            missionAvailData[i].requires[1] = MisnFileRec->require2;
-            missionAvailData[i].payment = MisnFileRec->payVal;
-            missionAvailData[i].dispWeight = MisnFileRec->dispWeight;
+            missionAvailData[i].availStel = (*missionFileHand)->availStel;
+            missionAvailData[i].availLoc = (*missionFileHand)->availLoc;
+            missionAvailData[i].availRecord = (*missionFileHand)->availRecord;
+            missionAvailData[i].availRating = (*missionFileHand)->availRating;
+            missionAvailData[i].availRandom = (*missionFileHand)->availRandom;
+            missionAvailData[i].cargoQty = (*missionFileHand)->cargoQty;
+            missionAvailData[i].cargoType = (*missionFileHand)->cargoType;
+            missionAvailData[i].travelStel = (*missionFileHand)->travelStel;
+            missionAvailData[i].returnStel = (*missionFileHand)->returnStel;
+            missionAvailData[i].timeLimit = (*missionFileHand)->timeLimit;
+            missionAvailData[i].flags = (*missionFileHand)->flags;
+            missionAvailData[i].flags2 = (*missionFileHand)->flags2;
+            missionAvailData[i].availShipType = (*missionFileHand)->availShipType;
+            missionAvailData[i].requires[0] = (*missionFileHand)->require1;
+            missionAvailData[i].requires[1] = (*missionFileHand)->require2;
+            missionAvailData[i].payment = (*missionFileHand)->payVal;
+            missionAvailData[i].dispWeight = (*missionFileHand)->dispWeight;
+#if NOVA_VER > 10004
             if (missionAvailData[i].availStel < -1) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(i + kFirstResourceID);
-                crashlog_print(" has invalid AvailStel value\n");
+                LogWarning("mission", i, "has invalid AvailStel value\n");
                 missionAvailData[i].availStel = -1;
             }
-            if (((MisnRes *)*missionFileHand)->shipDude >= kFirstResourceID
-                    && ((MisnRes *)*missionFileHand)->shipDude < kFirstResourceID + kMaxDudes) {
-                if (dudeData[((MisnRes *)*missionFileHand)->shipDude - kFirstResourceID].loaded == 0) {
-                    crashlog_print("warning: mission ");
-                    crashlog_print_num(i + kFirstResourceID);
-                    crashlog_print(" makes reference to nonexistent " kDudeResName " resource ");
-                    crashlog_print_num(((MisnRes *)*missionFileHand)->shipDude);
-                    crashlog_print("\n");
+#endif
+            if ((*missionFileHand)->shipDude >= kFirstResourceID
+                    && (*missionFileHand)->shipDude < kFirstResourceID + kMaxDudes) {
+                if (dudeData[(*missionFileHand)->shipDude - kFirstResourceID].loaded == 0) {
+                    LogBadReference("mission", i, kDudeResName, (*missionFileHand)->shipDude);
                 }
-            } else if (((MisnRes *)*missionFileHand)->shipCount > 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(i + kFirstResourceID);
-                crashlog_print(" makes reference to nonexistent " kDudeResName " resource ");
-                crashlog_print_num(((MisnRes *)*missionFileHand)->shipDude);
-                crashlog_print("\n");
+#if NOVA_VER > 10001
+            } else if ((*missionFileHand)->shipCount > 0) {
+                LogBadReference("mission", i, kDudeResName, (*missionFileHand)->shipDude);
+#endif
             }
-            if (((MisnRes *)*missionFileHand)->auxShipDude >= kFirstResourceID
-                    && ((MisnRes *)*missionFileHand)->auxShipDude < kFirstResourceID + kMaxDudes) {
-                if (dudeData[((MisnRes *)*missionFileHand)->auxShipDude - kFirstResourceID].loaded == 0) {
-                    crashlog_print("warning: mission ");
-                    crashlog_print_num(i + kFirstResourceID);
-                    crashlog_print(" makes reference to nonexistent " kDudeResName " resource ");
-                    crashlog_print_num(((MisnRes *)*missionFileHand)->auxShipDude);
-                    crashlog_print("\n");
+            if ((*missionFileHand)->auxShipDude >= kFirstResourceID
+                    && (*missionFileHand)->auxShipDude < kFirstResourceID + kMaxDudes) {
+                if (dudeData[(*missionFileHand)->auxShipDude - kFirstResourceID].loaded == 0) {
+                    LogBadReference("mission", i, kDudeResName, (*missionFileHand)->auxShipDude);
                 }
-            } else if (*(short *)(*missionFileHand + 0x48) > 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(i + kFirstResourceID);
-                crashlog_print(" makes reference to nonexistent " kDudeResName " resource ");
-                crashlog_print_num(((MisnRes *)*missionFileHand)->auxShipDude);
-                crashlog_print("\n");
+#if NOVA_VER > 10001
+            } else if ((*missionFileHand)->auxShipCount > 0) {
+                LogBadReference("mission", i, kDudeResName, (*missionFileHand)->auxShipDude);
+#endif
             }
-            if (((MisnRes *)*missionFileHand)->travelStel >= kFirstResourceID
-                    && ((MisnRes *)*missionFileHand)->travelStel < kFirstResourceID + kMaxStellars) {
-                if (stellarData[((MisnRes *)*missionFileHand)->travelStel - kFirstResourceID].prepared == 0) {
-                    crashlog_print("warning: mission ");
-                    crashlog_print_num(i + kFirstResourceID);
-                    crashlog_print(" makes reference to nonexistent " kSpobResName " resource ");
-                    crashlog_print_num(((MisnRes *)*missionFileHand)->travelStel);
-                    crashlog_print("\n");
+#if NOVA_VER > 10000
+            if ((*missionFileHand)->travelStel >= kFirstResourceID
+                    && (*missionFileHand)->travelStel < kFirstResourceID + kMaxStellars) {
+                if (stellarData[(*missionFileHand)->travelStel - kFirstResourceID].prepared == 0) {
+                    LogBadReference("mission", i, kSpobResName, (*missionFileHand)->travelStel);
                 }
             }
-            if (((MisnRes *)*missionFileHand)->returnStel >= kFirstResourceID
-                    && ((MisnRes *)*missionFileHand)->returnStel < kFirstResourceID + kMaxStellars) {
-                if (stellarData[((MisnRes *)*missionFileHand)->returnStel - kFirstResourceID].prepared == 0) {
-                    crashlog_print("warning: mission ");
-                    crashlog_print_num(i + kFirstResourceID);
-                    crashlog_print(" makes reference to nonexistent " kSpobResName " resource ");
-                    crashlog_print_num(((MisnRes *)*missionFileHand)->returnStel);
-                    crashlog_print("\n");
+            if ((*missionFileHand)->returnStel >= kFirstResourceID
+                    && (*missionFileHand)->returnStel < kFirstResourceID + kMaxStellars) {
+                if (stellarData[(*missionFileHand)->returnStel - kFirstResourceID].prepared == 0) {
+                    LogBadReference("mission", i, kSpobResName, (*missionFileHand)->returnStel);
                 }
             }
-            strcpy(missionAvailData[i].availBits, ((MisnRes *)*missionFileHand)->availBits);
-            AdjustHandleSize(missionFileHand, kMisnResSize);
+#endif
+            strcpy(missionAvailData[i].availBits, (*missionFileHand)->availBits);
+            AdjustHandleSize((Handle)missionFileHand, sizeof(MisnRes));
             if (missionAvailData[i].availLoc < 0)
                 missionAvailData[i].availLoc = 0;
-            GetResInfo(missionFileHand, &resID, &resType, name);
+            GetResInfo((Handle)missionFileHand, &resID, &resType, name);
             TrimResourceName(name);
-            strncpy((char *)missionName[i], (char *)name, 250);
-            ReleaseResource(missionFileHand);
+            strncpy((char *)missionName[i], (char *)name, kNameMax);
+            ReleaseResource((Handle)missionFileHand);
             if (i % 5 == 0)
                 IterateInGameEventLoop(10);
         }
         if (numLoaded >= numMisns)
             break;
     }
+#if NOVA_VER > 10000
 
     for (i = 0; i < kMaxMissions; i++)
         suppressMissionOffer[i] = 0;
     lastPortMissionLoc = -1;
+#endif
 }
 
-#define kRandomStellarA  -2
-#define kRandomStellarB  -3
-
-/* MissionPostLoadValidCheck (mac _MissionPostLoadValidCheck). STATE: MATCH, byte-identical. OPEN: none */
+/* writes a warning into the log for each mission whose stellars are missing */
 // FUNCTION: EVNOVA 0x0043c3e0
 // MAC: _MissionPostLoadValidCheck i386 0x0009b8f2 ppc 0x000a78ec
 void MissionPostLoadValidCheck(void)
 {
     short i;
 
-    if (crashlog_isactive() != 0) {
+    if (crashlog_isactive()) {
         for (i = 0; i < kMaxMissions; i++) {
-            if (missionAvailData[i].sourceStellar == kRandomStellarA
-                    || missionAvailData[i].sourceStellar == kRandomStellarB
-                    || missionAvailData[i].sourceStellar > 0)
-                SelectMissionStellar(missionAvailData[i].sourceStellar, -1, -1, i);
-            if (missionAvailData[i].destStellar == kRandomStellarA
-                    || missionAvailData[i].destStellar == kRandomStellarB
-                    || missionAvailData[i].destStellar > 0)
-                SelectMissionStellar(missionAvailData[i].destStellar, -1, -1, i);
+            if (missionAvailData[i].travelStel == kStellarRandom
+                    || missionAvailData[i].travelStel == kStellarRandomUninh
+                    || missionAvailData[i].travelStel > 0)
+                SelectMissionStellar(missionAvailData[i].travelStel, -1, -1, i);
+            if (missionAvailData[i].returnStel == kStellarRandom
+                    || missionAvailData[i].returnStel == kStellarRandomUninh
+                    || missionAvailData[i].returnStel > 0)
+                SelectMissionStellar(missionAvailData[i].returnStel, -1, -1, i);
         }
     }
 }
 
-#define kStrTooManyA            351
-#define kStrTooManyB            352
-#define kStrNoMissions          353
-#define kMissionDlogID         1006
-#define kMissionPictID       0x2139
-#define kShowStringMax        0x0fa
+#define kMissionDlogID       1006
+#define kMissionPictID       8505
+#define kMissionLDEF         128
 
-#define kItemDone                 7
+/* DLOG 1006's items; 1 is kItemAccept */
+#define kItemMissionList          2
+#define kItemWideList             3     /* the list when it needs no scroll bar */
+#define kItemBriefing             4
+#define kItemMissionName          5
 #define kItemMap                  6
-#define kItemMissionInfo         10
+#define kItemDone                 7
+#define kItemListTitle            8
 #define kItemPlayerInfo           9
+#define kItemMissionInfo          10
+#define kItemDate                 11
 
-/* DoMissionDialog (mac _DoMissionDialog). STATE: MATCH 100.0%, exe 514 / obj 514, relocregcheck
-   0/183. OPEN: none -- one `count' serves the free-slot scan and the mission-info scan. */
 // FUNCTION: EVNOVA 0x0043c470
 // MAC: _DoMissionDialog i386 0x000a37cf ppc 0x000af2b8
 void DoMissionDialog(void)
@@ -245,7 +242,7 @@ void DoMissionDialog(void)
     short j;
     short count;
     short savedTarget;
-    short savedRoute;
+    short savedTargetKind;
     Boolean accepted;
     Boolean done;
 
@@ -261,18 +258,20 @@ void DoMissionDialog(void)
             reenterMissionDialog = 0;
         } else {
             strcpy((char *)msg, "");
-            StrcatIndCString((char *)msg, kGameStrList, kStrTooManyA);
+            StrcatIndCString((char *)msg, kGameStrList, kStrAlreadyOn);
             strcat((char *)msg, " ");
+#if NOVA_VER <= 10001
+            NumToString(count, numBuf); /* BUG: counts the free slots, so it always says 0 */
+#else
             NumToString(kMaxActiveMissions, numBuf);
+#endif
             PtoCstr(numBuf);
             strcat((char *)msg, (char *)numBuf);
             strcat((char *)msg, " ");
-            StrcatIndCString((char *)msg, kGameStrList, kStrTooManyB);
-            strncpy(textShowString, (char *)msg, kShowStringMax);
+            StrcatIndCString((char *)msg, kGameStrList, kStrTooManyMissions);
+            strncpy(textShowString, (char *)msg, kNameMax);
             ShowTextDialog(0, 0, 0);
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            RefreshBehindDialog();
             SetDialogGWorld(portDialog);
         }
         return;
@@ -281,8 +280,10 @@ void DoMissionDialog(void)
     multiArrowsOnSingleSystem = 1;
     count = 0;
     for (j = 0; j < kMaxMissions; j++) {
-        if (dockedPortMissions[0][j] != -1) {
-            if (IsMissionAvailable(dockedPortMissions[0][j], 1))
+        if (dockedPortMissions[kComputerMissions][j] != -1) {
+#if NOVA_VER > 10004
+            if (IsMissionAvailable(dockedPortMissions[kComputerMissions][j], 1))
+#endif
                 count++;
         }
     }
@@ -291,11 +292,9 @@ void DoMissionDialog(void)
             reenterMissionDialog = 0;
         } else {
             strcpy(textShowString, "");
-            StrcatIndCString(textShowString, kGameStrList, kStrNoMissions);
+            StrcatIndCString(textShowString, kGameStrList, kStrNoMissionsHere);
             ShowTextDialog(0, 0, 0);
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            RefreshBehindDialog();
         }
         SetDialogGWorld(portDialog);
         return;
@@ -318,9 +317,9 @@ void DoMissionDialog(void)
     strncpy(briefingTextPtr, "", 3);
     if (selMissionListItem != -1) {
         LoadDescription(briefingTextPtr,
-                        (dockedPortMissions[0][selMissionListItem]
+                        (dockedPortMissions[kComputerMissions][selMissionListItem]
                                 + kMissionDescBase));
-        MungeBriefing(1, dockedPortMissions[0][selMissionListItem]);
+        MungeBriefing(1, dockedPortMissions[kComputerMissions][selMissionListItem]);
     }
     MissionDialogUpdate();
     SelectWindow(FrontWindow(missionDialog));
@@ -330,26 +329,24 @@ void DoMissionDialog(void)
             done = 1;
         MyModalDialog(missionDialog, MissionFilter, &itemHit, 0);
         if (itemHit == kItemAccept) {
-            FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-            FlushEvents(5, 0);
-            FlushEvents(1, 0);
-            FlushEvents(2, 0);
+            FlushInput();
             if (selMissionListItem != -1)
                 accepted = DoMissionAccept(
-                    dockedPortMissions[0][selMissionListItem]);
+                    dockedPortMissions[kComputerMissions][selMissionListItem]);
             if (selMissionListItem != -1)
                 LoadDescription(briefingTextPtr,
-                                (dockedPortMissions[0][selMissionListItem]
+                                (dockedPortMissions[kComputerMissions][selMissionListItem]
                                         + kMissionDescBase));
-            if (accepted != 0) {
+            /* BUG: accepted is unset when no mission is selected */
+            if (accepted) {
                 reenterMissionDialog = 1;
                 done = 1;
             } else if (selMissionListItem != -1) {
                 LoadDescription(briefingTextPtr,
-                                (dockedPortMissions[0][selMissionListItem]
+                                (dockedPortMissions[kComputerMissions][selMissionListItem]
                                         + kMissionDescBase));
                 MungeBriefing(1,
-                              dockedPortMissions[0][selMissionListItem]);
+                              dockedPortMissions[kComputerMissions][selMissionListItem]);
             }
             MissionDialogUpdate();
         }
@@ -358,34 +355,31 @@ void DoMissionDialog(void)
             done = 1;
         }
         if (itemHit == kItemMap) {
-            FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-            FlushEvents(5, 0);
-            FlushEvents(1, 0);
-            FlushEvents(2, 0);
+            FlushInput();
             greenMissionSyst = -1;
             multiArrowsOnSingleSystem = 1;
             if (selMissionListItem != -1) {
-                if ((missionAvailData[dockedPortMissions[0][selMissionListItem]].flags
+                if ((missionAvailData[dockedPortMissions[kComputerMissions][selMissionListItem]].flags
                      & kMissionBriefingArrow) != 0) {
-                    if (briefMissionInfo[dockedPortMissions[0][selMissionListItem]].destStellar
+                    if (briefMissionInfo[dockedPortMissions[kComputerMissions][selMissionListItem]].destStellar
                         != -1) {
-                        greenMissionSyst = stellarData[
-                            briefMissionInfo[dockedPortMissions[0][selMissionListItem]].destStellar].system;
-                    } else if (briefMissionInfo[dockedPortMissions[0][selMissionListItem]].returnStellar
+                        greenMissionSyst = stellarData[briefMissionInfo[
+                            dockedPortMissions[kComputerMissions][selMissionListItem]].destStellar].system;
+                    } else if (briefMissionInfo[dockedPortMissions[kComputerMissions][selMissionListItem]].returnStellar
                                != -1) {
-                        greenMissionSyst = stellarData[
-                            briefMissionInfo[dockedPortMissions[0][selMissionListItem]].returnStellar].system;
+                        greenMissionSyst = stellarData[briefMissionInfo[
+                            dockedPortMissions[kComputerMissions][selMissionListItem]].returnStellar].system;
                     }
                 }
             }
             savedTarget = shipData->targetStellar;
-            savedRoute = shipData->navTargetKind;
+            savedTargetKind = shipData->navTargetKind;
             hypergateMapMode = 0;
             SetDialogGWorld(missionDialog);
             DoSystemMap();
             greenMissionSyst = -1;
             shipData->targetStellar = savedTarget;
-            shipData->navTargetKind = savedRoute;
+            shipData->navTargetKind = savedTargetKind;
             statusRedraw[kRedrawNav] = 1;
             DrawStatus();
             SetDialogGWorld(portDialog);
@@ -395,10 +389,7 @@ void DoMissionDialog(void)
             RedrawDialog(missionDialog);
         }
         if (itemHit == kItemMissionInfo) {
-            FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-            FlushEvents(5, 0);
-            FlushEvents(1, 0);
-            FlushEvents(2, 0);
+            FlushInput();
             count = 0;
             for (j = 0; j < kMaxActiveMissions; j++) {
                 if (currentMissionObjectives[j].active != 0) {
@@ -410,10 +401,10 @@ void DoMissionDialog(void)
                 DoMissionInfoDialog();
             if (selMissionListItem != -1) {
                 LoadDescription(briefingTextPtr,
-                                (dockedPortMissions[0][selMissionListItem]
+                                (dockedPortMissions[kComputerMissions][selMissionListItem]
                                         + kMissionDescBase));
                 MungeBriefing(1,
-                              dockedPortMissions[0][selMissionListItem]);
+                              dockedPortMissions[kComputerMissions][selMissionListItem]);
             }
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
@@ -422,10 +413,7 @@ void DoMissionDialog(void)
             RedrawDialog(missionDialog);
         }
         if (itemHit == kItemPlayerInfo) {
-            FlushEvents(3, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-            FlushEvents(5, 0);
-            FlushEvents(1, 0);
-            FlushEvents(2, 0);
+            FlushInput();
             DoPlayerInfoDialog();
             SetDialogGWorld(portDialog);
             RedrawDialog(portDialog);
@@ -433,7 +421,7 @@ void DoMissionDialog(void)
             SetDialogGWorld(missionDialog);
             RedrawDialog(missionDialog);
         }
-    } while (done == 0);
+    } while (!done);
     if (missionBackgroundPic[0] != NULL) {
         QDReleaseResource(missionBackgroundPic[0]);
         missionBackgroundPic[0] = NULL;
@@ -442,13 +430,10 @@ void DoMissionDialog(void)
         LDispose(missionList);
     DisposeDialogNoFlash(missionDialog);
     missionDialog = NULL;
-#ifdef MACBUILD
-    RefreshSAT();
-#endif
-    return;
+    RefreshBehindDialog();
 }
 
-/* SetupMissionList. STATE: MATCH, byte-identical. OPEN: none */
+/* fills the mission computer's list */
 // FUNCTION: EVNOVA 0x0043cc20
 // MAC: _SetupMissionList i386 0x000a069e ppc 0x000ac360
 void SetupMissionList(void)
@@ -456,38 +441,42 @@ void SetupMissionList(void)
     short i;
     short count;
     int32_t len;
-    Rect box3;
+    Rect wideBox;
     Rect box;
     Rect cellBounds;
     short itemType;
     Handle itemHandle;
+#if TARGET_OS_MAC
     Str255 buf;
-#ifdef MACBUILD
+    Point cellSize;
     FontInfo fontInfo;
 #if TARGET_API_MAC_CARBON
     ListDefSpec ldefSpec;
 #endif
 #endif
-    unsigned char visible;
+    unsigned char hasScrollbar;
+#if !TARGET_OS_MAC
     Point cellSize;
+    Str255 buf;
+#endif
     Point rowPt;
 
     selMissionListItem = 0;
 
     count = 0;
     for (i = 0; i < kMaxMissions; i++) {
-        if (dockedPortMissions[0][i] != -1)
+        if (dockedPortMissions[kComputerMissions][i] != -1)
             count++;
     }
 
     SetDialogGWorld(missionDialog);
-    GetDialogItem(missionDialog, 2, &itemType, &itemHandle, &box);
+    GetDialogItemRect(missionDialog, kItemMissionList, &itemType, &itemHandle, &box);
     SetRect(&cellBounds, 0, 0, 1, count);
 
     TextFont(smallTextFont);
     TextSize(smallTextSize);
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     GetFontInfo(&fontInfo);
     cellSize.v = fontInfo.ascent + fontInfo.descent + fontInfo.leading;
 #else
@@ -498,31 +487,32 @@ void SetupMissionList(void)
 #endif
 #endif
     if (cellSize.v * count <= box.bottom - box.top) {
-        visible = 0;
-        GetDialogItem(missionDialog, 3, &itemType, &itemHandle, &box3);
-        box.right = box3.right;
+        hasScrollbar = 0;
+        GetDialogItemRect(missionDialog, kItemWideList, &itemType, &itemHandle, &wideBox);
+        box.right = wideBox.right;
     } else {
-        visible = 1;
+        hasScrollbar = 1;
     }
     cellSize.h = box.right - box.left;
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 #if TARGET_API_MAC_OS8
-    missionList = LNew(&box, &cellBounds, cellSize, 128, missionDialog,
-                       false, false, false, visible);
+    missionList = LNew(&box, &cellBounds, cellSize, kMissionLDEF, missionDialog,
+                       false, false, false, hasScrollbar);
 #else
     ldefSpec.defType = kListDefUserProcType;
     ldefSpec.u.userProc = NewListDefUPP((ListDefProcPtr)MissionListDefinition);
     CreateCustomList(&box, &cellBounds, cellSize, &ldefSpec, GetDialogWindow(missionDialog),
-                     true, false, false, visible, &missionList);
+                     true, false, false, hasScrollbar, &missionList);
 #endif
     HLock((Handle)missionList);
     (*missionList)->selFlags = lOnlyOne;
     (*missionList)->refCon = (int32_t)ldefColors;
     HUnlock((Handle)missionList);
 #else
-    missionList = nv_NewDialog(&box, &cellBounds, cellSize,
-        (ListDrawProcPtr)MissionListDefinition, (CGrafPtr)missionDialog, visible);
+    missionList = LNew(&box, &cellBounds, cellSize,
+        (ListDrawProcPtr)MissionListDefinition, (CGrafPtr)missionDialog, hasScrollbar);
+    /* the Mac sets the list's fields here */
     LockAHandle((Handle)missionList);
     UnlockAHandle((Handle)missionList);
 #endif
@@ -530,12 +520,12 @@ void SetupMissionList(void)
 
     rowPt.h = 0;
     for (rowPt.v = 0; rowPt.v < count; rowPt.v++) {
-        if (dockedPortMissions[0][rowPt.v] != -1) {
-            strncpy((char *)buf, (char *)missionName[dockedPortMissions[0][rowPt.v]], 0xfa);
+        if (dockedPortMissions[kComputerMissions][rowPt.v] != -1) {
+            strncpy((char *)buf, (char *)missionName[dockedPortMissions[kComputerMissions][rowPt.v]], kNameMax);
             PtoCstr(buf);
-            strncpy(briefingTextPtr, (char *)buf, 0xfa);
-            MungeBriefing(1, dockedPortMissions[0][rowPt.v]);
-            strncpy((char *)buf, briefingTextPtr, 0xfa);
+            strncpy(briefingTextPtr, (char *)buf, kNameMax);
+            MungeBriefing(1, dockedPortMissions[kComputerMissions][rowPt.v]);
+            strncpy((char *)buf, briefingTextPtr, kNameMax);
         } else {
             strncpy((char *)buf, "", 3);
         }
@@ -549,77 +539,53 @@ void SetupMissionList(void)
     LAutoScroll(missionList);
 }
 
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -proc generic
-/* randmissions -- rebuild both mission-computer lists from scratch and sort; then the two choice resolvers SelectMissionCargoType/SelectMissionCargoQty. Notes: Research/notes/randmissions.md */
-
-/*
- * The generated half of one offered mission (mac _briefMissionInfo). Stride
- * 0x20, indexed by mission the same way missionAvailData is. The two stellar
- * fields are named because the code range-checks them against 2048 and then
- * indexes stellarData with them; the two system fields because they hold what
- * FindActiveCoLocatedSystem and 0x0046e790 return. The rest keep raw names.
- */
-
-
-/*
- * This TU declares its own types rather than including the shared headers, as
- * the three records above already do. Each window is padded to the record's
- * TRUE stride, because systemData and stellarData are both INDEXED here and a
- * short window would silently step by the wrong size.
- */
-
-/*
- * Four helpers of this TU's own, kept FUN_-named because the mac
- * correspondence is by call ORDER and not proven per address.
- */
-
-/* RandomizeMissionData (mac _RandomizeMissionData). STATE: MATCH, exe 186 / obj 186,
-   byte-identical. OPEN: none */
+/* which missions are offered here, in the bar and elsewhere, the greatest dispWeight first */
 // FUNCTION: EVNOVA 0x0043cf00
 // MAC: _RandomizeMissionData i386 0x000a1756 ppc 0x000ad45c
 void RandomizeMissionData(void)
 {
     short i;
-    short m;
-    short venue;
+    short j;
+    short list;
     short count;
     short saved;
     short best;
     short next;
     short n;
-    short j;
-    short v;
+    short place;
     Boolean hit;
-    short p;
-    short k;
 
     PropagateMissionBitEffects();
     saved = missionsOutside;
-    for (venue = 0; venue <= kMissionVenues - 1; venue++) {
-        missionsOutside = venue;
+    for (list = 0; list <= kMissionLists - 1; list++) {
+        missionsOutside = list;
         for (i = 0; i < kMaxMissions; i++)
-            dockedPortMissions[venue][i] = -1;
+            dockedPortMissions[list][i] = -1;
         count = 0;
-        for (m = 0; m < kMaxMissions; m++) {
+        for (i = 0; i < kMaxMissions; i++) {
             hit = 0;
             for (j = 0; j < kMaxActiveMissions; j++) {
                 if (currentMissionObjectives[j].active != 0) {
-                    if (currentMissions[j].misnIndex == m) {
+                    if (currentMissions[j].misnIndex == i) {
                         hit = 1;
                         break;
                     }
                 }
             }
             if (!hit) {
-                if (IsMissionAvailable(m, 0)) {
-                    dockedPortMissions[venue][count] = m;
+#if NOVA_VER <= 10004
+                if (IsMissionAvailable(i)) {
+#else
+                if (IsMissionAvailable(i, 0)) {
+#endif
+                    dockedPortMissions[list][count] = i;
                     count++;
                 }
             }
         }
         for (i = 0; i < kMaxMissions; i++) {
-            if (dockedPortMissions[venue][i] != -1)
-                RandomizeOneMission(dockedPortMissions[venue][i]);
+            if (dockedPortMissions[list][i] != -1)
+                RandomizeOneMission(dockedPortMissions[list][i]);
         }
     }
     missionsOutside = saved;
@@ -627,31 +593,29 @@ void RandomizeMissionData(void)
     for (i = 0; i < kMaxMissions; i++)
         tempMissions[i] = -1;
 
-    for (venue = 0; venue <= kMissionVenues - 1; venue++) {
+    for (list = 0; list <= kMissionLists - 1; list++) {
         n = 0;
         for (i = 0; i < kMaxMissions; i++) {
-            if (dockedPortMissions[venue][i] != -1) {
-                tempMissions[n] = dockedPortMissions[venue][i];
-                dockedPortMissions[venue][i] = -1;
+            if (dockedPortMissions[list][i] != -1) {
+                tempMissions[n] = dockedPortMissions[list][i];
+                dockedPortMissions[list][i] = -1;
                 /* BUG: the slot was just set to -1, so this reads missionAvailData[-1] */
-                if (missionAvailData[dockedPortMissions[venue][i]].dispWeight > best || n == 0)
-                    best = missionAvailData[dockedPortMissions[venue][i]].dispWeight;
+                if (missionAvailData[dockedPortMissions[list][i]].dispWeight > best || n == 0)
+                    best = missionAvailData[dockedPortMissions[list][i]].dispWeight;
                 n++;
             }
         }
-        k = 0;
+        place = 0;
         do {
             n = 0;
             for (i = 0; i < kMaxMissions; i++) {
-                v = tempMissions[i];
-                if (v != -1) {
-                    p = missionAvailData[v].dispWeight;
-                    if (p >= best) {
-                        dockedPortMissions[venue][k] = v;
-                        k++;
+                if (tempMissions[i] != -1) {
+                    if (missionAvailData[tempMissions[i]].dispWeight >= best) {
+                        dockedPortMissions[list][place] = tempMissions[i];
                         tempMissions[i] = -1;
-                    } else if (p > next || n == 0) {
-                        next = p;
+                        place++;
+                    } else if (missionAvailData[tempMissions[i]].dispWeight > next || n == 0) {
+                        next = missionAvailData[tempMissions[i]].dispWeight;
                     }
                     n++;
                 }
@@ -662,7 +626,7 @@ void RandomizeMissionData(void)
 
     n = 0;
     for (i = 0; i < kMaxMissions; i++) {
-        if (dockedPortMissions[1][i] != -1)
+        if (dockedPortMissions[kOutsideMissions][i] != -1)
             n++;
     }
     if (n > 0)
@@ -671,23 +635,18 @@ void RandomizeMissionData(void)
         nextPortMission = -1;
 }
 
-/*
- * The source and destination halves are NOT symmetric: the source stellar's
- * system goes through FindActiveCoLocatedSystem while the destination's is
- * read straight out of stellarData. The out-of-range arm skips the fallback,
- * which is why it is written as an else rather than as a pre-set.
- */
-/* RandomizeOneMission (mac _RandomizeOneMission). STATE: MATCH, byte-identical. 1.0.10 MATCH 150 of
-   150 on both fragments, padded. OPEN: none */
+/* rolls its stellars, cargo and deadline into briefMissionInfo[] */
 // FUNCTION: EVNOVA 0x0043d240
 // MAC: _RandomizeOneMission i386 0x000a14d1 ppc 0x000ad1ac
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+void RandomizeOneMission(int mission)
+#else
 void RandomizeOneMission(short mission)
+#endif
 {
+    short stellar;
     short i;
     short loc;
-#ifdef MAC1010
-    short s;
-#endif
 
     if (offeringFromShip != 0) {
         loc = 0;
@@ -701,12 +660,13 @@ void RandomizeOneMission(short mission)
         loc = shipData->targetStellar;
     }
 
-    if (missionAvailData[mission].sourceStellar == -1) {
+    stellar = missionAvailData[mission].travelStel;
+    if (stellar == -1) {
         briefMissionInfo[mission].destStellar = -1;
         briefMissionInfo[mission].destSystem = -1;
     } else {
         briefMissionInfo[mission].destStellar =
-            SelectMissionStellar(missionAvailData[mission].sourceStellar, loc, -1, mission);
+            SelectMissionStellar(stellar, loc, -1, mission);
         if (briefMissionInfo[mission].destStellar >= 0
                 && briefMissionInfo[mission].destStellar < kMaxStellars) {
             briefMissionInfo[mission].destSystem = FindActiveCoLocatedSystem(
@@ -719,24 +679,14 @@ void RandomizeOneMission(short mission)
         }
     }
 
-    if (missionAvailData[mission].destStellar == -1) {
+    stellar = missionAvailData[mission].returnStel;
+    if (stellar == -1) {
         briefMissionInfo[mission].returnStellar = briefMissionInfo[mission].destStellar;
     } else {
         briefMissionInfo[mission].returnStellar =
-            SelectMissionStellar(missionAvailData[mission].destStellar, loc,
+            SelectMissionStellar(stellar, loc,
                          briefMissionInfo[mission].destStellar, mission);
     }
-#ifdef MAC1010
-    s = briefMissionInfo[mission].returnStellar;
-    briefMissionInfo[mission].returnStellar = briefMissionInfo[mission].returnStellar; /* 1.0.10 pad: the address's second use, so it is the optimiser's temp and the arm's store does not share its add; deleted, no word */
-    if (s >= 0 && s < kMaxStellars) {
-        briefMissionInfo[mission].returnSystem = stellarData[s].system;
-        if (briefMissionInfo[mission].returnSystem == -1)
-            briefMissionInfo[mission].returnSystem = FindSystemFromStellar(s);
-    } else {
-        briefMissionInfo[mission].returnSystem = -1;
-    }
-#else
     if (briefMissionInfo[mission].returnStellar >= 0
             && briefMissionInfo[mission].returnStellar < kMaxStellars) {
         briefMissionInfo[mission].returnSystem =
@@ -747,7 +697,6 @@ void RandomizeOneMission(short mission)
     } else {
         briefMissionInfo[mission].returnSystem = -1;
     }
-#endif
 
     briefMissionInfo[mission].cargoType = SelectMissionCargoType(missionAvailData[mission].cargoType);
     briefMissionInfo[mission].cargoUnits = SelectMissionCargoQty(missionAvailData[mission].cargoQty);
@@ -756,20 +705,21 @@ void RandomizeOneMission(short mission)
                   missionAvailData[mission].timeLimit);
 }
 
-/* SelectMissionCargoType (mac _SelectMissionCargoType). STATE: MATCH, byte-identical. OPEN: none */
+#define kRandomCargo    1000
+
+/* kRandomCargo: any */
 // FUNCTION: EVNOVA 0x0043d490
 // MAC: _SelectMissionCargoType i386 0x000981d8 ppc 0x000a3e68
 short SelectMissionCargoType(short choice)
 {
-    if (choice >= 0 && choice < 1000)
+    if (choice >= 0 && choice < kRandomCargo)
         return choice;
-    if (choice == 1000)
+    if (choice == kRandomCargo)
         return Rand(kCargoTypes);
     return -1;
 }
 
-
-/* SelectMissionCargoQty (mac _SelectMissionCargoQty). STATE: MATCH, byte-identical. OPEN: none */
+/* below -1: around that many */
 // FUNCTION: EVNOVA 0x0043d4c0
 // MAC: _SelectMissionCargoQty i386 0x00098191 ppc 0x000a3e00
 short SelectMissionCargoQty(short choice)
@@ -780,35 +730,27 @@ short SelectMissionCargoQty(short choice)
         return choice;
     if (choice <= -2) {
         spread = abs(choice);
+#if NOVA_VER <= 10008
+        return Rand(spread) + spread;
+#else
         return Rand(spread) + spread / 2;
+#endif
     }
     return 0;
 }
 
-#define kStellarNone        -1
-#define kStellarRandom      -2
-#define kStellarRandomUninh -3
-#define kStellarNoneAlt     -4
+/* ends the warning: the stellar taken in place of the one asked for */
+#define LogFallbackStellar(stellar) \
+    { \
+        if ((stellar) != kStellarNone) { \
+            crashlog_print(", using "); \
+            crashlog_print_pstr((StringPtr)stellarData[stellar].name); \
+            crashlog_print(" instead"); \
+        } \
+        crashlog_print("\n"); \
+    }
 
-#define kStellarGovt        10000
-#define kStellarAllied      15000
-#define kStellarNotGovt     20000
-#define kStellarEnemy       25000
-#define kStellarClass       30000
-#define kStellarNotClass    31000
-
-#define kSystemRandom       -2
-#define kSystemAdjacent     -5      /* a random hyperlink out of `loc` (name TBC) */
-
-#define kSystemGovt         10000
-#define kSystemAllied       15000
-#define kSystemNotGovt      20000
-#define kSystemEnemy        25000
-#define kSystemClass        30000
-#define kSystemNotClass     31000
-#define kSystemBandLimit    32000
-
-/* SelectMissionStellar (mac _SelectMissionStellar). STATE: MATCH, byte-identical. OPEN: none */
+/* sel: as in the resource; loc: where it is offered, the answer when all others fail; avoid: the one to leave out */
 // FUNCTION: EVNOVA 0x0043d510
 // MAC: _SelectMissionStellar i386 0x0009a26a ppc 0x000a609c
 short SelectMissionStellar(short sel, short loc, short avoid, short mission)
@@ -821,7 +763,7 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
 
     stellar = loc;
     if (sel == kStellarNone || sel == kStellarNoneAlt) {
-        stellar = loc;
+        stellar = loc; /* again */
     } else {
         if (sel == kStellarRandom) {
             count = 0;
@@ -836,15 +778,8 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random stellar");
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogWarning("mission", mission, "failed to find a valid nontransient random stellar");
+                LogFallbackStellar(loc);
                 return loc;
             } else {
                 /* BUG: the distance term tests the scan's leftover i, not the rolled stellar */
@@ -869,20 +804,17 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                         && StellarIsNormalLandable(&stellarData[i])
                         && (stellarData[i].flags & kSpobIsStation) == 0
                         && StellarsAreDistant(i, loc))
+#if NOVA_VER <= 10002
+                    ; /* BUG: the stray semicolon counts every stellar */
+#endif
                     count++;
                 if (count >= 1)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random uninhabited stellar");
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogWarning("mission", mission,
+                           "failed to find a valid nontransient random uninhabited stellar");
+                LogFallbackStellar(loc);
                 return loc;
             } else {
                 do {
@@ -897,29 +829,26 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
             }
         }
         if (sel > 0 && sel < kFirstResourceID) {
-            crashlog_print("warning: mission ");
-            crashlog_print_num(mission + kFirstResourceID);
-            crashlog_print(" failed to find stellar with ID of ");
+            LogWarning("mission", mission, "failed to find stellar with ID of ");
             crashlog_print_num(sel);
             crashlog_print("\n");
             return loc;
         }
         if (sel >= kFirstResourceID && sel < kFirstResourceID + kMaxStellars) {
-            stellar = sel;
-            stellar -= kFirstResourceID;
+            stellar = sel - kFirstResourceID;
         }
-        /* BUG: off by one, 9999 enters the govt band as if it were one */
-        if (sel >= kStellarGovt - 1 && sel < kStellarAllied) {
+        /* 9999 is a stellar of no government */
+        if (sel >= kSelIndependent && sel < kSelAllied) {
             allowUninhabited = 0;
-            if (sel >= kStellarGovt
-                    && (govtData[sel - kStellarGovt].flags & kGovtAlwaysDisabled) != 0)
+            if (sel >= kSelGovt
+                    && (govtData[sel - kSelGovt].flags & kGovtAlwaysDisabled) != 0)
                 allowUninhabited = 1;
             count = 0;
             for (i = 0; i < kMaxStellars; i++) {
                 if (i != avoid && i != loc
                         && stellarData[i].loaded
                         && SystemVisible(stellarData[i].system)
-                        && stellarData[i].govt == sel - kStellarGovt
+                        && stellarData[i].govt == sel - kSelGovt
                         && ((stellarData[i].flags & kSpobUninhabited) == 0 || allowUninhabited)
                         && StellarIsNormalLandable(&stellarData[i])
                         && StellarsAreDistant(i, loc))
@@ -928,16 +857,9 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random stellar of govt ");
-                crashlog_print_num(sel - kStellarGovt + kFirstResourceID);
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogWarning("mission", mission, "failed to find a valid nontransient random stellar of govt ");
+                crashlog_print_num(sel - kSelGovt + kFirstResourceID);
+                LogFallbackStellar(loc);
                 return loc;
             } else {
                 do {
@@ -945,21 +867,21 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                 } while (stellar == avoid || stellar == loc
                         || !stellarData[stellar].loaded
                         || !SystemVisible(stellarData[stellar].system)
-                        || stellarData[stellar].govt != sel - kStellarGovt
+                        || stellarData[stellar].govt != sel - kSelGovt
                         || ((stellarData[stellar].flags & kSpobUninhabited) != 0 && !allowUninhabited)
                         || !StellarIsNormalLandable(&stellarData[stellar])
                         || !StellarsAreDistant(stellar, loc));
             }
         }
-        if (sel >= kStellarAllied && sel < kStellarNotGovt) {
+        if (sel >= kSelAllied && sel < kSelNotGovt) {
             count = 0;
             for (i = 0; i < kMaxStellars; i++) {
                 ok = 0;
                 if (stellarData[i].govt != -1
-                        && stellarData[i].govt != sel - kStellarAllied) {
-                    if (systemData[i].govt == sel - kStellarAllied)
+                        && stellarData[i].govt != sel - kSelAllied) {
+                    if (systemData[i].govt == sel - kSelAllied) /* BUG: i is a stellar, not a system */
                         ok = 1;
-                    if (GovtAllies(stellarData[i].govt, sel - kStellarAllied))
+                    if (GovtAllies(stellarData[i].govt, sel - kSelAllied))
                         ok = 1;
                 }
                 if (i != avoid && i != loc
@@ -974,26 +896,20 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random stellar allied with govt ");
-                crashlog_print_num(sel - kStellarAllied + kFirstResourceID);
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogWarning("mission", mission,
+                           "failed to find a valid nontransient random stellar allied with govt ");
+                crashlog_print_num(sel - kSelAllied + kFirstResourceID);
+                LogFallbackStellar(loc);
                 return loc;
             } else {
                 do {
                     stellar = Rand(kMaxStellars);
                     ok = 0;
                     if (stellarData[stellar].govt != -1
-                            && stellarData[stellar].govt != sel - kStellarAllied) {
-                        if (systemData[stellar].govt == sel - kStellarAllied)
+                            && stellarData[stellar].govt != sel - kSelAllied) {
+                        if (systemData[stellar].govt == sel - kSelAllied) /* BUG: a stellar, not a system */
                             ok = 1;
-                        if (GovtAllies(stellarData[stellar].govt, sel - kStellarAllied))
+                        if (GovtAllies(stellarData[stellar].govt, sel - kSelAllied))
                             ok = 1;
                     }
                 } while (stellar == avoid || stellar == loc
@@ -1005,13 +921,13 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                         || !StellarsAreDistant(stellar, loc));
             }
         }
-        if (sel >= kStellarNotGovt && sel < kStellarEnemy) {
+        if (sel >= kSelNotGovt && sel < kSelEnemy) {
             count = 0;
             for (i = 0; i < kMaxStellars; i++) {
                 if (i != avoid && i != loc
                         && stellarData[i].loaded
                         && SystemVisible(stellarData[i].system)
-                        && stellarData[i].govt != sel - kStellarNotGovt
+                        && stellarData[i].govt != sel - kSelNotGovt
                         && (stellarData[i].flags & kSpobUninhabited) == 0
                         && StellarIsNormalLandable(&stellarData[i])
                         && StellarsAreDistant(i, loc))
@@ -1020,16 +936,10 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random stellar not of govt ");
-                crashlog_print_num(sel - kStellarNotGovt + kFirstResourceID);
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogWarning("mission", mission,
+                           "failed to find a valid nontransient random stellar not of govt ");
+                crashlog_print_num(sel - kSelNotGovt + kFirstResourceID);
+                LogFallbackStellar(loc);
                 return loc;
             }
             do {
@@ -1037,18 +947,18 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
             } while (stellar == avoid
                     || !stellarData[stellar].loaded
                     || !SystemVisible(stellarData[stellar].system)
-                    || stellarData[stellar].govt == sel - kStellarNotGovt
+                    || stellarData[stellar].govt == sel - kSelNotGovt
                     || (stellarData[stellar].flags & kSpobUninhabited) != 0
                     || !StellarIsNormalLandable(&stellarData[stellar])
                     || !StellarsAreDistant(stellar, loc));
         }
-        if (sel >= kStellarEnemy && sel < kStellarClass) {
+        if (sel >= kSelEnemy && sel < kSelClass) {
             count = 0;
             for (i = 0; i < kMaxStellars; i++) {
                 ok = 0;
                 if (stellarData[i].govt != -1
-                        && stellarData[i].govt != sel - kStellarEnemy) {
-                    if (GovtEnemies(stellarData[i].govt, sel - kStellarEnemy))
+                        && stellarData[i].govt != sel - kSelEnemy) {
+                    if (GovtEnemies(stellarData[i].govt, sel - kSelEnemy))
                         ok = 1;
                 }
                 if (i != avoid && i != loc
@@ -1063,24 +973,18 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random stellar that is enemy of govt ");
-                crashlog_print_num(sel - kStellarEnemy + kFirstResourceID);
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogWarning("mission", mission,
+                           "failed to find a valid nontransient random stellar that is enemy of govt ");
+                crashlog_print_num(sel - kSelEnemy + kFirstResourceID);
+                LogFallbackStellar(loc);
                 return loc;
             } else {
                 do {
                     stellar = Rand(kMaxStellars);
                     ok = 0;
                     if (stellarData[stellar].govt != -1
-                            && stellarData[stellar].govt != sel - kStellarEnemy) {
-                        if (GovtEnemies(stellarData[stellar].govt, sel - kStellarEnemy))
+                            && stellarData[stellar].govt != sel - kSelEnemy) {
+                        if (GovtEnemies(stellarData[stellar].govt, sel - kSelEnemy))
                             ok = 1;
                     }
                 } while (stellar == avoid || stellar == loc
@@ -1092,14 +996,14 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                         || !StellarsAreDistant(stellar, loc));
             }
         }
-        if (sel >= kStellarClass && sel < kStellarNotClass) {
+        if (sel >= kSelClass && sel < kSelNotClass) {
             /* BUG: an exact govt match is rejected, so the band never picks the govt it names */
             count = 0;
             for (i = 0; i < kMaxStellars; i++) {
                 ok = 0;
                 if (stellarData[i].govt != -1
-                        && stellarData[i].govt != sel - kStellarClass) {
-                    if (GovtSharedClass(stellarData[i].govt, sel - kStellarClass))
+                        && stellarData[i].govt != sel - kSelClass) {
+                    if (GovtSharedClass(stellarData[i].govt, sel - kSelClass))
                         ok = 1;
                 }
                 if (i != avoid && i != loc
@@ -1114,25 +1018,18 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random stellar of govt ");
-                crashlog_print_num(sel - kStellarClass + kFirstResourceID);
+                LogWarning("mission", mission, "failed to find a valid nontransient random stellar of govt ");
+                crashlog_print_num(sel - kSelClass + kFirstResourceID);
                 crashlog_print(" or a govt of same class");
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogFallbackStellar(loc);
                 return loc;
             } else {
                 do {
                     stellar = Rand(kMaxStellars);
                     ok = 0;
                     if (stellarData[stellar].govt != -1
-                            && stellarData[stellar].govt != sel - kStellarClass) {
-                        if (GovtSharedClass(stellarData[stellar].govt, sel - kStellarClass))
+                            && stellarData[stellar].govt != sel - kSelClass) {
+                        if (GovtSharedClass(stellarData[stellar].govt, sel - kSelClass))
                             ok = 1;
                     }
                 } while (stellar == avoid || stellar == loc
@@ -1144,13 +1041,13 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                         || !StellarsAreDistant(stellar, loc));
             }
         }
-        if (sel >= kStellarNotClass && sel < 32000) {
+        if (sel >= kSelNotClass && sel < kSelEnd) {
             count = 0;
             for (i = 0; i < kMaxStellars; i++) {
                 ok = 0;
                 if (stellarData[i].govt != -1
-                        && stellarData[i].govt != sel - kStellarNotClass) {
-                    if (!GovtSharedClass(stellarData[i].govt, sel - kStellarNotClass))
+                        && stellarData[i].govt != sel - kSelNotClass) {
+                    if (!GovtSharedClass(stellarData[i].govt, sel - kSelNotClass))
                         ok = 1;
                 }
                 if (i != avoid && i != loc
@@ -1165,26 +1062,20 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
                     break;
             }
             if (count <= 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a valid nontransient random stellar not of govt ");
-                crashlog_print_num(sel - kStellarNotClass + kFirstResourceID);
+                LogWarning("mission", mission,
+                           "failed to find a valid nontransient random stellar not of govt ");
+                crashlog_print_num(sel - kSelNotClass + kFirstResourceID);
                 crashlog_print(" or a govt of same class");
-                if (loc != kStellarNone) {
-                    crashlog_print(", using ");
-                    crashlog_print_pstr(stellarData[loc].name);
-                    crashlog_print(" instead");
-                }
-                crashlog_print("\n");
+                LogFallbackStellar(loc);
                 return loc;
             }
             do {
                 stellar = Rand(kMaxStellars);
                 ok = 0;
                 if (stellarData[stellar].govt != -1
-                        && stellarData[stellar].govt != sel - kStellarNotClass) {
+                        && stellarData[stellar].govt != sel - kSelNotClass) {
                     if (!GovtSharedClass(stellarData[stellar].govt,
-                            sel - kStellarNotClass))
+                            sel - kSelNotClass))
                         ok = 1;
                 }
             } while (stellar == avoid || stellar == loc
@@ -1199,228 +1090,193 @@ short SelectMissionStellar(short sel, short loc, short avoid, short mission)
     return stellar;
 }
 
-/* SelectMissionSystem. STATE: MATCH, byte-identical. OPEN: none */
+/* the same question twice: SystemVisible answers loaded */
+#define IsActiveSystem(sys) (systemData[sys].loaded && SystemVisible(sys))
+#define IsAwayFromPlayer(sys) \
+    (FindFirstCoLocatedSystem(sys) != FindFirstCoLocatedSystem(shipData->curSystem))
+#if NOVA_VER <= 10002
+#define kNoSystem /* BUG: no value is returned */
+#else
+#define kNoSystem -1
+#endif
+
+/* sel: as in the resource */
 // FUNCTION: EVNOVA 0x0043e6f0
 // MAC: _SelectMissionSystem i386 0x0009b993 ppc 0x000a7998
-short SelectMissionSystem(short sel, short loc)
+short SelectMissionSystem(short sel, short curSystem)
 {
     short sys;
     short i;
     short count;
     Boolean ok;
     short link;
+    short j;
 
-    sys = loc;
+    sys = curSystem;
     if (sel == kSystemRandom) {
         count = 0;
-        for (sys = 0; sys < kMaxSystems; sys++) {
-            if (systemData[sys].loaded
-                    && SystemVisible(sys)
-                    && FindFirstCoLocatedSystem(sys)
-                        != FindFirstCoLocatedSystem(shipData->curSystem))
+        for (i = 0; i < kMaxSystems; i++) {
+            if (IsActiveSystem(i) && IsAwayFromPlayer(i))
                 count++;
             if (count >= 1)
                 break;
         }
         if (count <= 0) {
-            return -1;
+            return kNoSystem;
         } else {
             do {
                 sys = Rand(kMaxSystems);
-            } while (!systemData[sys].loaded
-                    || !SystemVisible(sys)
-                    || FindFirstCoLocatedSystem(sys)
-                        == FindFirstCoLocatedSystem(shipData->curSystem));
+            } while (!IsActiveSystem(sys) || !IsAwayFromPlayer(sys));
         }
     } else if (sel == kSystemAdjacent) {
-        do {
-            i = Rand(kMaxSystemLinks);
-        } while (systemData[loc].links[i] == -1
-                || (link = FindActiveCoLocatedSystem(systemData[loc].links[i])) == -1
-                || !SystemVisible(link));
+        /* BUG: hangs when no adjacent system is visible */
+        while (1) {
+            j = Rand(kMaxSystemLinks);
+            if (systemData[curSystem].links[j] != -1) {
+                link = FindActiveCoLocatedSystem(systemData[curSystem].links[j]);
+                if (link != -1 && SystemVisible(link))
+                    break;
+            }
+        }
         sys = link;
     } else if (sel >= kFirstResourceID && sel < kFirstResourceID + kMaxSystems) {
-        sys = sel;
-        sys -= kFirstResourceID;
-    } else if (sel >= kSystemGovt - 1 && sel < kSystemAllied) {
-        /* BUG: off by one, 9999 enters the govt band as if it were one */
+        sys = sel - kFirstResourceID;
+    } else if (sel >= kSelIndependent && sel < kSelAllied) {
         count = 0;
         for (i = 0; i < kMaxSystems; i++) {
-            if (systemData[i].loaded
-                    && SystemVisible(i)
-                    && systemData[i].govt == sel - kSystemGovt
-                    && FindFirstCoLocatedSystem(i)
-                        != FindFirstCoLocatedSystem(shipData->curSystem))
+            if (IsActiveSystem(i) && systemData[i].govt == sel - kSelGovt && IsAwayFromPlayer(i))
                 count++;
             if (count >= 1)
                 break;
         }
         if (count <= 0) {
-            return -1;
+            return kNoSystem;
         } else {
             do {
                 sys = Rand(kMaxSystems);
-            } while (!systemData[sys].loaded
-                    || !SystemVisible(sys)
-                    || systemData[sys].govt != sel - kSystemGovt
-                    || FindFirstCoLocatedSystem(sys)
-                        == FindFirstCoLocatedSystem(shipData->curSystem));
+            } while (!IsActiveSystem(sys) || systemData[sys].govt != sel - kSelGovt
+                     || !IsAwayFromPlayer(sys));
         }
-    } else if (sel >= kSystemAllied && sel < kSystemNotGovt) {
+    } else if (sel >= kSelAllied && sel < kSelNotGovt) {
         count = 0;
         for (i = 0; i < kMaxSystems; i++) {
             ok = 0;
-            if (GovtAllies(systemData[i].govt, sel - kSystemAllied))
+            if (GovtAllies(systemData[i].govt, sel - kSelAllied))
                 ok = 1;
-            if (systemData[i].loaded
-                    && SystemVisible(i)
-                    && ok
-                    && FindFirstCoLocatedSystem(i)
-                        != FindFirstCoLocatedSystem(shipData->curSystem))
+            if (IsActiveSystem(i) && ok && IsAwayFromPlayer(i))
                 count++;
             if (count >= 1)
                 break;
         }
         if (count <= 0) {
-            return -1;
+            return kNoSystem;
         } else {
             do {
                 sys = Rand(kMaxSystems);
                 ok = 0;
                 if (systemData[sys].govt >= 0
-                        && systemData[sys].govt != sel - kSystemAllied) {
-                    if (GovtAllies(systemData[sys].govt, sel - kSystemAllied))
+                        /* BUG: the count above takes the government's own systems too: hangs when there are no others */
+                        && systemData[sys].govt != sel - kSelAllied) {
+                    if (GovtAllies(systemData[sys].govt, sel - kSelAllied))
                         ok = 1;
                 }
-            } while (!systemData[sys].loaded
-                    || !SystemVisible(sys)
-                    || !ok
-                    || FindFirstCoLocatedSystem(sys)
-                        == FindFirstCoLocatedSystem(shipData->curSystem));
+            } while (!IsActiveSystem(sys) || !ok || !IsAwayFromPlayer(sys));
         }
-    } else if (sel >= kSystemNotGovt && sel < kSystemEnemy) {
+    } else if (sel >= kSelNotGovt && sel < kSelEnemy) {
         count = 0;
         for (i = 0; i < kMaxSystems; i++) {
-            if (systemData[i].loaded
-                    && SystemVisible(i)
-                    && systemData[i].govt != sel - kSystemNotGovt
-                    && FindFirstCoLocatedSystem(i)
-                        != FindFirstCoLocatedSystem(shipData->curSystem))
+            if (IsActiveSystem(i) && systemData[i].govt != sel - kSelNotGovt && IsAwayFromPlayer(i))
                 count++;
             if (count >= 1)
                 break;
         }
         if (count <= 0) {
-            return -1;
-        } else {
-            do {
-                sys = Rand(kMaxSystems);
-            } while (!systemData[sys].loaded
-                    || !SystemVisible(sys)
-                    || systemData[sys].govt == sel - kSystemNotGovt
-                    || FindFirstCoLocatedSystem(sys)
-                        == FindFirstCoLocatedSystem(shipData->curSystem));
-        }
-    } else if (sel >= kSystemEnemy && sel < kSystemClass) {
-        count = 0;
-        for (i = 0; i < kMaxSystems; i++) {
-            ok = 0;
-            if (GovtEnemies(systemData[i].govt, sel - kSystemEnemy))
-                ok = 1;
-            if (systemData[i].loaded
-                    && SystemVisible(i)
-                    && ok
-                    && FindFirstCoLocatedSystem(i)
-                        != FindFirstCoLocatedSystem(shipData->curSystem))
-                count++;
-            if (count >= 1)
-                break;
-        }
-        if (count <= 0) {
-            return -1;
+            return kNoSystem;
         } else {
             do {
                 sys = Rand(kMaxSystems);
                 ok = 0;
-                if (GovtEnemies(systemData[sys].govt, sel - kSystemEnemy))
-                    ok = 1;
-            } while (!systemData[sys].loaded
-                    || !SystemVisible(sys)
-                    || !ok
-                    || FindFirstCoLocatedSystem(sys)
-                        == FindFirstCoLocatedSystem(shipData->curSystem));
+            } while (!IsActiveSystem(sys) || systemData[sys].govt == sel - kSelNotGovt
+                     || !IsAwayFromPlayer(sys));
         }
-    } else if (sel >= kSystemClass && sel < kSystemNotClass) {
+    } else if (sel >= kSelEnemy && sel < kSelClass) {
         count = 0;
         for (i = 0; i < kMaxSystems; i++) {
             ok = 0;
-            if (GovtSharedClass(systemData[i].govt, sel - kSystemClass))
+            if (GovtEnemies(systemData[i].govt, sel - kSelEnemy))
                 ok = 1;
-            if (systemData[i].loaded
-                    && SystemVisible(i)
-                    && ok
-                    && FindFirstCoLocatedSystem(i)
-                        != FindFirstCoLocatedSystem(shipData->curSystem))
+            if (IsActiveSystem(i) && ok && IsAwayFromPlayer(i))
                 count++;
             if (count >= 1)
                 break;
         }
         if (count <= 0) {
-            return -1;
+            return kNoSystem;
         } else {
             do {
                 sys = Rand(kMaxSystems);
                 ok = 0;
-                if (GovtSharedClass(systemData[sys].govt, sel - kSystemClass))
+                if (GovtEnemies(systemData[sys].govt, sel - kSelEnemy))
                     ok = 1;
-            } while (!systemData[sys].loaded
-                    || !SystemVisible(sys)
-                    || !ok
-                    || FindFirstCoLocatedSystem(sys)
-                        == FindFirstCoLocatedSystem(shipData->curSystem));
+            } while (!IsActiveSystem(sys) || !ok || !IsAwayFromPlayer(sys));
         }
-    } else if (sel >= kSystemNotClass && sel < kSystemBandLimit) {
+    } else if (sel >= kSelClass && sel < kSelNotClass) {
         count = 0;
         for (i = 0; i < kMaxSystems; i++) {
             ok = 0;
-            if (!GovtSharedClass(systemData[i].govt, sel - kSystemNotClass))
+            if (GovtSharedClass(systemData[i].govt, sel - kSelClass))
                 ok = 1;
-            if (systemData[i].loaded
-                    && SystemVisible(i)
-                    && ok
-                    && FindFirstCoLocatedSystem(i)
-                        != FindFirstCoLocatedSystem(shipData->curSystem))
+            if (IsActiveSystem(i) && ok && IsAwayFromPlayer(i))
                 count++;
             if (count >= 1)
                 break;
         }
         if (count <= 0) {
-            return -1;
+            return kNoSystem;
         } else {
             do {
                 sys = Rand(kMaxSystems);
                 ok = 0;
-                if (!GovtSharedClass(systemData[sys].govt, sel - kSystemNotClass))
+                if (GovtSharedClass(systemData[sys].govt, sel - kSelClass))
                     ok = 1;
-            } while (!systemData[sys].loaded
-                    || !SystemVisible(sys)
-                    || !ok
-                    || FindFirstCoLocatedSystem(sys)
-                        == FindFirstCoLocatedSystem(shipData->curSystem));
+            } while (!IsActiveSystem(sys) || !ok || !IsAwayFromPlayer(sys));
+        }
+    } else if (sel >= kSelNotClass && sel < kSelEnd) {
+        count = 0;
+        for (i = 0; i < kMaxSystems; i++) {
+            ok = 0;
+            if (!GovtSharedClass(systemData[i].govt, sel - kSelNotClass))
+                ok = 1;
+            if (IsActiveSystem(i) && ok && IsAwayFromPlayer(i))
+                count++;
+            if (count >= 1)
+                break;
+        }
+        if (count <= 0) {
+            return kNoSystem;
+        } else {
+            do {
+                sys = Rand(kMaxSystems);
+                ok = 0;
+                if (!GovtSharedClass(systemData[sys].govt, sel - kSelNotClass))
+                    ok = 1;
+            } while (!IsActiveSystem(sys) || !ok || !IsAwayFromPlayer(sys));
         }
     }
     return sys;
 }
 
-/* the date `days` days from today; nothing is written for a non-positive count */
-
-/* SetMissionDeadline. STATE: MATCH, byte-identical. OPEN: none */
+/* days of 0 or below leave out as it is */
 // FUNCTION: EVNOVA 0x0043f080
 // MAC: _SetMissionDeadline i386 0x00098226 ppc 0x000a3ec4
 void SetMissionDeadline(DateTimeRec *out, short days)
 {
-    DateTimeRec d;
+    GameDate d;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     d.month = gameTime.month;
     d.day = gameTime.day;
@@ -1434,18 +1290,28 @@ void SetMissionDeadline(DateTimeRec *out, short days)
     out->year = d.year;
 }
 
-#define kStrNoHoldsAtAll       355
-#define kStrHoldsAreFull       356
-#define kBriefingTextMax    0x1ffe
-#define kMissionNameMax       0x7f
+#define kBriefingTextMax    8190
+#define kMissionNameMax     127
 
-/* mission Pay values below this encode a COST of (kMissionCostFloor - pay) */
-#define kMissionCostFloor   (-50000L)
+/* a text of the active mission in slot, by the ID of its description */
+#define ShowMissionText(slot, desc) \
+    (strncpy(briefingTextPtr, "", 3), \
+     LoadDescription(briefingTextPtr, desc), \
+     MungeBriefing(0, slot), \
+     strncpy(textShowString, briefingTextPtr, kBriefingTextMax), \
+     ShowTextDialog(0, 0, 1))
 
-/* DoMissionAccept (mac _DoMissionAccept). STATE: MATCH, byte-identical. OPEN: none */
+/* pay below this takes the rest from the player */
+#define kMissionCostFloor   (-50000)
+
+/* false: no free slot or no room for the cargo */
 // FUNCTION: EVNOVA 0x0043f100
 // MAC: _DoMissionAccept i386 0x000a1b11 ppc 0x000ad8bc
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+Boolean DoMissionAccept(int mission)
+#else
 Boolean DoMissionAccept(short mission)
+#endif
 {
     short i;
     short n;
@@ -1466,28 +1332,24 @@ Boolean DoMissionAccept(short mission)
     if (briefMissionInfo[mission].cargoUnits > 0) {
         if (ShipTotalHolds() < briefMissionInfo[mission].cargoUnits) {
             strcpy(textShowString, "");
-            StrcatIndCString(textShowString, kGameStrList, kStrNoHoldsAtAll);
+            StrcatIndCString(textShowString, kGameStrList, kStrAcceptNoCargoSpace);
             ShowTextDialog(0, 0, 0);
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            RefreshBehindDialog();
             return 0;
         }
         if (TotalMissionCargoSpace() < briefMissionInfo[mission].cargoUnits) {
             strcpy(textShowString, "");
-            StrcatIndCString(textShowString, kGameStrList, kStrHoldsAreFull);
+            StrcatIndCString(textShowString, kGameStrList, kStrAcceptNoFreeSpace);
             ShowTextDialog(0, 0, 0);
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            RefreshBehindDialog();
             return 0;
         }
     }
 
     currentMissionObjectives[slot].active = 1;
-    currentMissionObjectives[slot].failed = 0;
-    currentMissionObjectives[slot].returnDone = 0;
-    currentMissionObjectives[slot].objectivesDone = 0;
+    currentMissionObjectives[slot].missionFailed = 0;
+    currentMissionObjectives[slot].travelObjComplete = 0;
+    currentMissionObjectives[slot].shipObjComplete = 0;
     currentMissions[slot].specialShipsKilled = 0;
     currentMissions[slot].specialShipsJumpedOut = 0;
     currentMissions[slot].specialShipsJumpedIn = 0;
@@ -1496,15 +1358,15 @@ Boolean DoMissionAccept(short mission)
     strncpy(currentMissions[slot].name, (char *)missionName[mission], kMissionNameMax);
     LoadCurrentMissionData(mission, slot);
     currentMissions[slot].misnIndex = mission;
-    if (currentMissions[slot].timeLimit > 0)
-        SetMissionDeadline(&currentMissionObjectives[slot].dueDate, currentMissions[slot].timeLimit);
+    if (currentMissions[slot].timeLeft > 0)
+        SetMissionDeadline(&currentMissionObjectives[slot].dueDate, currentMissions[slot].timeLeft);
     currentMissionObjectives[slot].flags = currentMissions[slot].flags;
     crashlog_mission_bit_set("beginning mission", currentMissions[slot].name, 1,
                              currentMissions[slot].misnIndex + kFirstResourceID,
                              currentMissions[slot].beginSetString);
     EvalCurrentMissionBitSetString(currentMissions[slot].beginSetString, slot);
-    if (currentMissions[slot].payment < kMissionCostFloor) {
-        shipData->credits -= kMissionCostFloor - currentMissions[slot].payment;
+    if (currentMissions[slot].pay < kMissionCostFloor) {
+        shipData->credits -= kMissionCostFloor - currentMissions[slot].pay;
         if (shipData->credits < 0)
             shipData->credits = 0;
         statusRedraw[kRedrawCargo] = 1;
@@ -1521,40 +1383,58 @@ Boolean DoMissionAccept(short mission)
         greenMissionSyst = -1;
         multiArrowsOnSingleSystem = 1;
         if (currentMissions[slot].flags & kMissionBriefingArrow) {
-            if (currentMissions[slot].travelStellar != -1)
-                greenMissionSyst = stellarData[currentMissions[slot].travelStellar].system;
+            if (currentMissions[slot].destStellar != -1)
+                greenMissionSyst = stellarData[currentMissions[slot].destStellar].system;
             else if (currentMissions[slot].returnStellar != -1)
                 greenMissionSyst = stellarData[currentMissions[slot].returnStellar].system;
         }
         if (portDialog != NULL && !offeringFromShip)
             PortDialogUpdate();
         ShowTextDialog(1, 0, 1);
-#ifdef MACBUILD
-        RefreshSAT();
-#endif
+        RefreshBehindDialog();
         greenMissionSyst = -1;
     }
-    if (currentMissions[slot].pickupMode == 0) {
-        currentMissions[slot].hasCargo = 1;
+    if (currentMissions[slot].pickupMode == kPickupAtStart) {
+        currentMissions[slot].cargoLoaded = 1;
+#if NOVA_VER > 10004
         if (currentMissions[slot].loadCargoDesc != -1) {
-            strncpy(briefingTextPtr, "", 3);
-            LoadDescription(briefingTextPtr, currentMissions[slot].loadCargoDesc);
-            MungeBriefing(0, slot);
-            strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
-            ShowTextDialog(0, 0, 1);
+            ShowMissionText(slot, currentMissions[slot].loadCargoDesc);
             RefreshSAT();
         }
+#endif
     }
-    if ((currentMissions[slot].travelStellar == shipData->targetStellar && missionDialog != NULL)
-        || currentMissions[slot].travelStellar == -1)
-        currentMissionObjectives[slot].returnDone = 1;
+    if ((currentMissions[slot].destStellar == shipData->targetStellar && missionDialog != NULL)
+        || currentMissions[slot].destStellar == -1)
+        currentMissionObjectives[slot].travelObjComplete = 1;
     if (!offeringFromShip && missionDialog != NULL) {
         savedVenue = missionsOutside;
-        for (missionsOutside = 0; missionsOutside <= 1; missionsOutside++) {
+        for (missionsOutside = 0; missionsOutside <= kMissionLists - 1; missionsOutside++) {
             n = 0;
             for (i = 0; i < kMaxMissions; i++)
                 list[i] = -1;
             for (i = 0; i < kMaxMissions; i++) {
+#if NOVA_VER <= 10004
+                if (mission != dockedPortMissions[missionsOutside][i]
+                    && dockedPortMissions[missionsOutside][i] != -1) {
+                    if (IsMissionAvailable(dockedPortMissions[missionsOutside][i])) {
+                        list[n] = dockedPortMissions[missionsOutside][i];
+                        n++;
+                    }
+                }
+#elif !TARGET_OS_MAC && NOVA_VER <= 10006
+                if (mission != dockedPortMissions[missionsOutside][i]
+                    && dockedPortMissions[missionsOutside][i] != -1) {
+                    if (IsMissionAvailable(dockedPortMissions[missionsOutside][i], 1)) {
+                        list[n] = dockedPortMissions[missionsOutside][i];
+                        n++;
+                    }
+                } else {
+                    /* BUG: the outer test's else: names the empty slots and this mission */
+                    crashlog_print("suppressing previously available mission ");
+                    crashlog_print_num(dockedPortMissions[missionsOutside][i] + kFirstResourceID);
+                    crashlog_print("\n");
+                }
+#else
                 if (mission != dockedPortMissions[missionsOutside][i]
                     && dockedPortMissions[missionsOutside][i] != -1) {
                     if (IsMissionAvailable(dockedPortMissions[missionsOutside][i], 1)) {
@@ -1566,6 +1446,7 @@ Boolean DoMissionAccept(short mission)
                         crashlog_print("\n");
                     }
                 }
+#endif
             }
             for (i = 0; i < kMaxMissions; i++)
                 dockedPortMissions[missionsOutside][i] = list[i];
@@ -1574,73 +1455,77 @@ Boolean DoMissionAccept(short mission)
     }
     if (playerIsLanded && !offeringFromShip
         && (currentMissions[slot].flags & kMissionAutoAbort)
-        && currentMissionObjectives[slot].returnDone
-        && currentMissions[slot].shipCount == 0
+        && currentMissionObjectives[slot].travelObjComplete
+        && currentMissions[slot].specialShipCount == 0
         && currentMissions[slot].returnStellar == -1)
         AutoAbortMission(slot);
     missionRandom[mission] = 0;
     return 1;
 }
 
-/* LoadCurrentMissionData (mac _LoadCurrentMissionData). STATE: MATCH, exe 692 / obj 692,
-   relocregcheck 195 rows 0 differ. OPEN: none */
+/* copies the resource and what was rolled into slot */
 // FUNCTION: EVNOVA 0x0043f8c0
 // MAC: _LoadCurrentMissionData i386 0x000a0a38 ppc 0x000ac638
 void LoadCurrentMissionData(short mission, short slot)
 {
+    short strCount;
     Str255 buf;
     Handle h;
-    short strCount;
     short n;
 
-    currentMissions[slot].travelStellar = briefMissionInfo[mission].destStellar;
+    currentMissions[slot].destStellar = briefMissionInfo[mission].destStellar;
     currentMissions[slot].returnStellar = briefMissionInfo[mission].returnStellar;
     currentMissions[slot].cargoType = briefMissionInfo[mission].cargoType;
     currentMissions[slot].cargoQty = briefMissionInfo[mission].cargoUnits;
 
-    missionFileHand = GetResource(kMisnType, mission + kFirstResourceID);
+    missionFileHand = (MisnRes **)GetResource(kMisnType, mission + kFirstResourceID);
     if (missionFileHand != NULL) {
-        LockAHandle(missionFileHand);
-        currentMissions[slot].flags = ((MisnRes *)*missionFileHand)->flags;
-        currentMissions[slot].flags2 = ((MisnRes *)*missionFileHand)->flags2;
-        currentMissions[slot].pickupMode = ((MisnRes *)*missionFileHand)->pickupMode;
-        currentMissions[slot].dropoffMode = ((MisnRes *)*missionFileHand)->dropOffMode;
-        currentMissions[slot].scanMask = ((MisnRes *)*missionFileHand)->scanMask;
-        currentMissions[slot].payment = ((MisnRes *)*missionFileHand)->payVal;
-        currentMissions[slot].shipCount = ((MisnRes *)*missionFileHand)->shipCount;
-        currentMissions[slot].initialShipCount = currentMissions[slot].shipCount;
-        currentMissions[slot].shipDude = ((MisnRes *)*missionFileHand)->shipDude;
-        if (currentMissions[slot].shipDude > 0)
-            currentMissions[slot].shipDude -= kFirstResourceID;
-        currentMissions[slot].shipGoal = ((MisnRes *)*missionFileHand)->shipGoal;
-        currentMissions[slot].shipBehav = ((MisnRes *)*missionFileHand)->shipBehav;
-        currentMissions[slot].shipStart = ((MisnRes *)*missionFileHand)->shipStart;
+        LockAHandle((Handle)missionFileHand);
+        currentMissions[slot].flags = (*missionFileHand)->flags;
+        currentMissions[slot].flags2 = (*missionFileHand)->flags2;
+        currentMissions[slot].pickupMode = (*missionFileHand)->pickupMode;
+        currentMissions[slot].dropoffMode = (*missionFileHand)->dropOffMode;
+        currentMissions[slot].scanMask = (*missionFileHand)->scanMask;
+        currentMissions[slot].pay = (*missionFileHand)->payVal;
+        currentMissions[slot].specialShipCount = (*missionFileHand)->shipCount;
+        currentMissions[slot].initialShipCount = currentMissions[slot].specialShipCount;
+        currentMissions[slot].specialShipDude = (*missionFileHand)->shipDude;
+        if (currentMissions[slot].specialShipDude > 0)
+            currentMissions[slot].specialShipDude -= kFirstResourceID;
+        currentMissions[slot].specialShipGoal = (*missionFileHand)->shipGoal;
+        currentMissions[slot].specialShipBehavior = (*missionFileHand)->shipBehav;
+        currentMissions[slot].specialShipStart = (*missionFileHand)->shipStart;
         if ((currentMissions[slot].flags & kMissionFixedShipType)
-                && currentMissions[slot].shipDude >= 0) {
-            currentMissions[slot].shipTypeIndex = SelectShipFieldFromDude(&dudeData[currentMissions[slot].shipDude], 0);
-            if (currentMissions[slot].shipTypeIndex == -1)
-                currentMissions[slot].shipTypeIndex = SelectShipFieldFromDude(&dudeData[currentMissions[slot].shipDude], 1);
+                && currentMissions[slot].specialShipDude >= 0) {
+            currentMissions[slot].specialShipPreselectType =
+                SelectShipFieldFromDude(&dudeData[currentMissions[slot].specialShipDude], 0);
+#if NOVA_VER > 10000
+            if (currentMissions[slot].specialShipPreselectType == -1)
+                currentMissions[slot].specialShipPreselectType =
+                    SelectShipFieldFromDude(&dudeData[currentMissions[slot].specialShipDude], 1);
+#endif
         } else {
-            currentMissions[slot].shipTypeIndex = -1;
+            currentMissions[slot].specialShipPreselectType = -1;
         }
-        currentMissions[slot].compGovt = ((MisnRes *)*missionFileHand)->compGovt;
-        currentMissions[slot].compReward = ((MisnRes *)*missionFileHand)->compReward;
-        if (currentMissions[slot].compGovt >= kFirstResourceID && currentMissions[slot].compGovt < kFirstResourceID + kMaxGovts)
+        currentMissions[slot].compGovt = (*missionFileHand)->compGovt;
+        currentMissions[slot].compReward = (*missionFileHand)->compReward;
+        if (currentMissions[slot].compGovt >= kFirstResourceID
+            && currentMissions[slot].compGovt < kFirstResourceID + kMaxGovts)
             currentMissions[slot].compGovt -= kFirstResourceID;
         else
             currentMissions[slot].compGovt = -1;
         if (currentMissions[slot].compGovt < 0 || currentMissions[slot].compGovt >= kMaxGovts)
             currentMissions[slot].compReward = 0;
-        currentMissions[slot].briefDesc = ((MisnRes *)*missionFileHand)->briefText;
-        currentMissions[slot].quickBriefDesc = ((MisnRes *)*missionFileHand)->quickBrief;
-        currentMissions[slot].loadCargoDesc = ((MisnRes *)*missionFileHand)->loadCargText;
-        currentMissions[slot].dropCargoDesc = ((MisnRes *)*missionFileHand)->dumpCargoText;
-        currentMissions[slot].compDesc = ((MisnRes *)*missionFileHand)->compText;
-        currentMissions[slot].failDesc = ((MisnRes *)*missionFileHand)->failText;
-        currentMissions[slot].shipDoneDesc = ((MisnRes *)*missionFileHand)->shipDoneText;
-        currentMissions[slot].refuseDesc = ((MisnRes *)*missionFileHand)->refuseText;
-        currentMissions[slot].timeLimit = ((MisnRes *)*missionFileHand)->timeLimit;
-        currentMissions[slot].datePostIncrement = ((MisnRes *)*missionFileHand)->datePostInc;
+        currentMissions[slot].briefDesc = (*missionFileHand)->briefText;
+        currentMissions[slot].quickBriefDesc = (*missionFileHand)->quickBrief;
+        currentMissions[slot].loadCargoDesc = (*missionFileHand)->loadCargText;
+        currentMissions[slot].dropCargoDesc = (*missionFileHand)->dumpCargoText;
+        currentMissions[slot].compDesc = (*missionFileHand)->compText;
+        currentMissions[slot].failDesc = (*missionFileHand)->failText;
+        currentMissions[slot].shipDoneDesc = (*missionFileHand)->shipDoneText;
+        currentMissions[slot].refuseDesc = (*missionFileHand)->refuseText;
+        currentMissions[slot].timeLeft = (*missionFileHand)->timeLimit;
+        currentMissions[slot].datePostIncrement = (*missionFileHand)->datePostInc;
         if (currentMissions[slot].briefDesc <= 0)
             currentMissions[slot].briefDesc = -1;
         if (currentMissions[slot].quickBriefDesc <= 0)
@@ -1657,92 +1542,108 @@ void LoadCurrentMissionData(short mission, short slot)
             currentMissions[slot].shipDoneDesc = -1;
         if (currentMissions[slot].refuseDesc <= 0)
             currentMissions[slot].refuseDesc = -1;
-        currentMissions[slot].auxShipDude = ((MisnRes *)*missionFileHand)->auxShipDude;
-        currentMissions[slot].auxShipCount = ((MisnRes *)*missionFileHand)->auxShipCount;
-        currentMissions[slot].auxShipSyst = ((MisnRes *)*missionFileHand)->auxShipSyst;
-        currentMissions[slot].auxShipDelay = Rand(70) + 70;
+#if NOVA_VER <= 10008
+        currentMissions[slot].auxShipCount = (*missionFileHand)->auxShipCount;
+        currentMissions[slot].auxShipDude = (*missionFileHand)->auxShipDude;
+#else
+        currentMissions[slot].auxShipDude = (*missionFileHand)->auxShipDude;
+        currentMissions[slot].auxShipCount = (*missionFileHand)->auxShipCount;
+#endif
+        currentMissions[slot].auxShipSyst = (*missionFileHand)->auxShipSyst;
+        currentMissions[slot].auxShipDelay = RollAuxShipDelay();
         currentMissions[slot].auxShipsLeft = currentMissions[slot].auxShipCount;
-        if (currentMissions[slot].auxShipDude >= kFirstResourceID && currentMissions[slot].auxShipDude < kFirstResourceID + kMaxDudes) {
+#if NOVA_VER <= 10008
+        /* BUG: an ID above 255 becomes another dude */
+        while (currentMissions[slot].auxShipDude >= kFirstResourceID)
+            currentMissions[slot].auxShipDude -= kFirstResourceID;
+#else
+        if (currentMissions[slot].auxShipDude >= kFirstResourceID
+            && currentMissions[slot].auxShipDude < kFirstResourceID + kMaxDudes) {
             currentMissions[slot].auxShipDude -= kFirstResourceID;
         } else {
             currentMissions[slot].auxShipDude = -1;
             currentMissions[slot].auxShipCount = 0;
         }
+#endif
         if (currentMissions[slot].auxShipCount <= 0) {
             currentMissions[slot].auxShipCount = -1;
             currentMissions[slot].auxShipsLeft = -1;
         }
-        if (currentMissions[slot].shipStart > 0) {
-            if (currentMissions[slot].shipBehav == kMissionModeEscort && currentMissions[slot].shipGoal == kMissionGoalEscort)
+        if (currentMissions[slot].specialShipStart > 0) {
+#if NOVA_VER > 10001
+            if (currentMissions[slot].specialShipBehavior == kShipBehavProtectPlayer
+                && currentMissions[slot].specialShipGoal == kMissionGoalEscort)
                 currentMissions[slot].shipDelay = 30;
             else
+#endif
                 currentMissions[slot].shipDelay = Rand(100) + 100;
         } else {
             currentMissions[slot].shipDelay = -1;
         }
-        currentMissions[slot].destStrList = -1;
-        currentMissions[slot].destStrIndex = -1;
-        currentMissions[slot].shipStrList = -1;
-        currentMissions[slot].shipStrIndex = -1;
-        if (currentMissions[slot].timeLimit <= 0)
-            currentMissions[slot].timeLimit = -32000;
-        if (((MisnRes *)*missionFileHand)->canAbort != 0)
+        currentMissions[slot].specialShipNameStrID = -1;
+        currentMissions[slot].specialShipNameIndex = -1;
+        currentMissions[slot].specialShipSubtitleStrID = -1;
+        currentMissions[slot].specialShipSubtitleIndex = -1;
+        if (currentMissions[slot].timeLeft <= 0)
+            currentMissions[slot].timeLeft = kNoTimeLimit;
+        if ((*missionFileHand)->canAbort != 0)
             currentMissions[slot].canAbort = 1;
         else
             currentMissions[slot].canAbort = 0;
-        n = ((MisnRes *)*missionFileHand)->shipSyst;
-        if (n == -1) {
-            currentMissions[slot].shipSyst = shipData->curSystem;
+        n = (*missionFileHand)->shipSyst;
+        if (n == kSystemCurrent) {
+            currentMissions[slot].specialShipSyst = shipData->curSystem;
         } else if (n == kSystemRandom) {
-            currentMissions[slot].shipSyst = SelectMissionSystem(n, shipData->curSystem);
-        } else if (n == -3) {
+            currentMissions[slot].specialShipSyst = SelectMissionSystem(n, shipData->curSystem);
+        } else if (n == kSystemOfTravelStel) {
             if (briefMissionInfo[mission].destStellar >= 0
                     && briefMissionInfo[mission].destStellar < kMaxStellars) {
-                currentMissions[slot].shipSyst =
+                currentMissions[slot].specialShipSyst =
                     stellarData[briefMissionInfo[mission].destStellar].system;
             } else if (briefMissionInfo[mission].returnStellar >= 0
                     && briefMissionInfo[mission].returnStellar < kMaxStellars) {
-                currentMissions[slot].shipSyst =
+                currentMissions[slot].specialShipSyst =
                     stellarData[briefMissionInfo[mission].returnStellar].system;
             } else {
-                currentMissions[slot].shipSyst = -1;
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a suitable system for special ships (TravelStel doesn't exist!)\n");
+                currentMissions[slot].specialShipSyst = -1;
+                LogWarning("mission", mission,
+                           "failed to find a suitable system for special ships (TravelStel doesn't exist!)\n");
             }
-        } else if (n == -4) {
+        } else if (n == kSystemOfReturnStel) {
             if (briefMissionInfo[mission].returnStellar >= 0
                     && briefMissionInfo[mission].returnStellar < kMaxStellars) {
-                currentMissions[slot].shipSyst =
+                currentMissions[slot].specialShipSyst =
                     stellarData[briefMissionInfo[mission].returnStellar].system;
             } else {
-                currentMissions[slot].shipSyst = -1;
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" failed to find a suitable system for special ships (ReturnStel doesn't exist!)\n");
+                currentMissions[slot].specialShipSyst = -1;
+                LogWarning("mission", mission,
+                           "failed to find a suitable system for special ships (ReturnStel doesn't exist!)\n");
             }
-        } else if (n == -6) {
-            currentMissions[slot].shipSyst = -6;
-        } else if (n == kSystemAdjacent || n >= kSystemGovt - 1) {
-            currentMissions[slot].shipSyst = SelectMissionSystem(n, shipData->curSystem);
+        } else if (n == kSystemWithPlayer) {
+            currentMissions[slot].specialShipSyst = kSystemWithPlayer;
+        } else if (n == kSystemAdjacent || n >= kSelIndependent) {
+            currentMissions[slot].specialShipSyst = SelectMissionSystem(n, shipData->curSystem);
         } else if (n >= kFirstResourceID) {
-            currentMissions[slot].shipSyst = n - kFirstResourceID;
+            currentMissions[slot].specialShipSyst = n - kFirstResourceID;
         } else {
-            if (currentMissions[slot].shipCount > 0) {
-                crashlog_print("warning: mission ");
-                crashlog_print_num(mission + kFirstResourceID);
-                crashlog_print(" contained invalid special ship system reference\n");
+            if (currentMissions[slot].specialShipCount > 0) {
+                LogWarning("mission", mission, "contained invalid special ship system reference\n");
             }
-            currentMissions[slot].shipSyst = -1;
+            currentMissions[slot].specialShipSyst = -1;
         }
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        CStr2PStr(currentMissions[slot].shipName, "");
+        CStr2PStr(currentMissions[slot].shipSubtitle, "");
+#else
         strncpy(currentMissions[slot].shipName, (char *)"\p", 3);
         strncpy(currentMissions[slot].shipSubtitle, (char *)"\p", 3);
-        if (((MisnRes *)*missionFileHand)->shipNameID != -1) {
-            currentMissions[slot].destStrList = ((MisnRes *)*missionFileHand)->shipNameID;
-            h = GetResource(kStringListType, currentMissions[slot].destStrList);
+#endif
+        if ((*missionFileHand)->shipNameID != -1) {
+            currentMissions[slot].specialShipNameStrID = (*missionFileHand)->shipNameID;
+            h = GetResource(kStringListType, currentMissions[slot].specialShipNameStrID);
             if (h != NULL) {
                 LockAHandle(h);
-#ifdef MACBUILD
+#if TARGET_OS_MAC
                 BlockMove(*h, &strCount, sizeof(strCount));
                 UnlockAHandle(h);
                 HPurge(h);
@@ -1752,17 +1653,17 @@ void LoadCurrentMissionData(short mission, short slot)
 #endif
                 ReleaseResource(h);
                 n = Rand(strCount) + 1;
-                GetIndString(buf, ((MisnRes *)*missionFileHand)->shipNameID, n);
-                strncpy(currentMissions[slot].shipName, (char *)buf, 0x3f);
-                currentMissions[slot].destStrIndex = n;
+                GetIndString(buf, (*missionFileHand)->shipNameID, n);
+                strncpy(currentMissions[slot].shipName, (char *)buf, kTokenMax);
+                currentMissions[slot].specialShipNameIndex = n;
             }
         }
-        if (((MisnRes *)*missionFileHand)->shipSubtitle != -1) {
-            currentMissions[slot].shipStrList = ((MisnRes *)*missionFileHand)->shipSubtitle;
-            h = GetResource(kStringListType, currentMissions[slot].shipStrList);
+        if ((*missionFileHand)->shipSubtitle != -1) {
+            currentMissions[slot].specialShipSubtitleStrID = (*missionFileHand)->shipSubtitle;
+            h = GetResource(kStringListType, currentMissions[slot].specialShipSubtitleStrID);
             if (h != NULL) {
                 LockAHandle(h);
-#ifdef MACBUILD
+#if TARGET_OS_MAC
                 BlockMove(*h, &strCount, sizeof(strCount));
                 UnlockAHandle(h);
                 HPurge(h);
@@ -1772,42 +1673,37 @@ void LoadCurrentMissionData(short mission, short slot)
 #endif
                 ReleaseResource(h);
                 n = Rand(strCount) + 1;
-                GetIndString(buf, ((MisnRes *)*missionFileHand)->shipSubtitle, n);
-                strncpy(currentMissions[slot].shipSubtitle, (char *)buf, 0x3f);
-                currentMissions[slot].shipStrIndex = n;
+                GetIndString(buf, (*missionFileHand)->shipSubtitle, n);
+                strncpy(currentMissions[slot].shipSubtitle, (char *)buf, kTokenMax);
+                currentMissions[slot].specialShipSubtitleIndex = n;
             }
         }
-        strcpy(currentMissions[slot].beginSetString, ((MisnRes *)*missionFileHand)->onAccept);
-        strcpy(currentMissions[slot].setString2, ((MisnRes *)*missionFileHand)->onRefuse);
-        strcpy(currentMissions[slot].succSetString, ((MisnRes *)*missionFileHand)->onSuccess);
-        strcpy(currentMissions[slot].failSetString, ((MisnRes *)*missionFileHand)->onFailure);
-        strcpy(currentMissions[slot].abortSetString, ((MisnRes *)*missionFileHand)->onAbort);
-        strcpy(currentMissions[slot].shipDoneSetString, ((MisnRes *)*missionFileHand)->onShipDone);
-        currentMissions[slot].hasCargo = 0;
+        strcpy(currentMissions[slot].beginSetString, (*missionFileHand)->onAccept);
+        strcpy(currentMissions[slot].refuseSetString, (*missionFileHand)->onRefuse);
+        strcpy(currentMissions[slot].succSetString, (*missionFileHand)->onSuccess);
+        strcpy(currentMissions[slot].failSetString, (*missionFileHand)->onFailure);
+        strcpy(currentMissions[slot].abortSetString, (*missionFileHand)->onAbort);
+        strcpy(currentMissions[slot].shipDoneSetString, (*missionFileHand)->onShipDone);
+        currentMissions[slot].cargoLoaded = 0;
         currentMissions[slot].specialShipsKilled = 0;
         currentMissions[slot].specialShipsBoarded = 0;
         currentMissions[slot].specialShipsDisabled = 0;
         currentMissions[slot].specialShipsJumpedOut = 0;
-        if (currentMissions[slot].shipStart == 1)
+        if (currentMissions[slot].specialShipStart == kShipStartJumpIn)
             currentMissions[slot].specialShipsJumpedIn = 0;
         else
             currentMissions[slot].specialShipsJumpedIn = currentMissions[slot].initialShipCount;
         currentMissions[slot].auxShipsSpawned = 0;
-        UnlockAHandle(missionFileHand);
-#ifdef MACBUILD
-        HPurge(missionFileHand);
+        UnlockAHandle((Handle)missionFileHand);
+#if TARGET_OS_MAC
+        HPurge((Handle)missionFileHand);
 #endif
-        ReleaseResource(missionFileHand);
+        ReleaseResource((Handle)missionFileHand);
     }
     currentMissions[slot].misnIndex = mission;
 }
 
-/* the capacity gate a mission offer has to clear before it can be accepted.
-   Both callers pass the mission's +0x12 and +0x14 counts, but only the second
-   is ever read -- both free-space figures are checked against it, and each
-   shortfall has its own STR# 2002 line. */
-
-/* DoMissionCargoPickup (mac _DoMissionCargoPickup). STATE: MATCH, byte-identical. OPEN: none */
+/* may the mission's cargo come aboard? If it must stay behind, says why */
 // FUNCTION: EVNOVA 0x00440370
 // MAC: _DoMissionCargoPickup i386 0x00098292 ppc 0x000a3f50
 Boolean DoMissionCargoPickup(short unused, short needed)
@@ -1815,20 +1711,16 @@ Boolean DoMissionCargoPickup(short unused, short needed)
     if (needed > 0) {
         if (ShipTotalHolds() < needed) {
             strcpy(textShowString, "");
-            StrcatIndCString(textShowString, kGameStrList, 357);
+            StrcatIndCString(textShowString, kGameStrList, kStrLoadNoCargoSpace);
             ShowTextDialog(0, 0, 0);
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            RefreshBehindDialog();
             return 0;
         }
         if (TotalMissionCargoSpace() < needed) {
             strcpy(textShowString, "");
-            StrcatIndCString(textShowString, kGameStrList, 358);
+            StrcatIndCString(textShowString, kGameStrList, kStrLoadNoFreeSpace);
             ShowTextDialog(0, 0, 0);
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            RefreshBehindDialog();
             return 0;
         }
     }
@@ -1837,66 +1729,61 @@ Boolean DoMissionCargoPickup(short unused, short needed)
     return 1;
 }
 
-/* DoMissionSuccess (mac _DoMissionSuccess). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00440410
 // MAC: _DoMissionSuccess i386 0x000a03fc ppc 0x000abff8
-void DoMissionSuccess(short mission)
+void DoMissionSuccess(short slot)
 {
     short i;
 
-    if (currentMissions[mission].compDesc != -1) {
+    if (currentMissions[slot].compDesc != -1) {
         ShowTheCursor();
-        strncpy(briefingTextPtr, "", 3);
-        LoadDescription(briefingTextPtr, currentMissions[mission].compDesc);
-        MungeBriefing(0, mission);
-        strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
-        ShowTextDialog(0, 0, 1);
-#ifdef MACBUILD
-        RefreshSAT();
-#endif
+        ShowMissionText(slot, currentMissions[slot].compDesc);
+        RefreshBehindDialog();
     }
-    currentMissionObjectives[mission].active = 0;
-    crashlog_mission_bit_set("mission success", currentMissions[mission].name, 1,
-                             currentMissions[mission].misnIndex + kFirstResourceID,
-                             currentMissions[mission].succSetString);
-    EvalCurrentMissionBitSetString(currentMissions[mission].succSetString, mission);
-    if (currentMissions[mission].datePostIncrement > 0) {
+    currentMissionObjectives[slot].active = 0;
+    crashlog_mission_bit_set("mission success", currentMissions[slot].name, 1,
+                             currentMissions[slot].misnIndex + kFirstResourceID,
+                             currentMissions[slot].succSetString);
+    EvalCurrentMissionBitSetString(currentMissions[slot].succSetString, slot);
+    if (currentMissions[slot].datePostIncrement > 0) {
         crashlog_print_mdy(&gameTime);
         crashlog_print(": incrementing date ");
-        crashlog_print_num(currentMissions[mission].datePostIncrement);
+        crashlog_print_num(currentMissions[slot].datePostIncrement);
         crashlog_print(" days for mission ");
-        crashlog_print_num(currentMissions[mission].misnIndex + kFirstResourceID);
+        crashlog_print_num(currentMissions[slot].misnIndex + kFirstResourceID);
         crashlog_print(" completion post increment\n");
-        for (i = 0; i < currentMissions[mission].datePostIncrement; i++)
+        for (i = 0; i < currentMissions[slot].datePostIncrement; i++)
             IncrementGameTime();
     }
-    if (currentMissions[mission].compGovt >= 0 && currentMissions[mission].compGovt < kMaxGovts) {
+    if (currentMissions[slot].compGovt >= 0 && currentMissions[slot].compGovt < kMaxGovts) {
         for (i = 0; i < kMaxSystems; i++) {
-            if (systemData[i].govt == currentMissions[mission].compGovt)
-                playerRecord[i] += currentMissions[mission].compReward;
+            if (systemData[i].govt == currentMissions[slot].compGovt)
+                playerRecord[i] += currentMissions[slot].compReward;
             else if (systemData[i].govt != -1) {
-                if (GovtEnemies(systemData[i].govt, currentMissions[mission].compGovt))
-                    playerRecord[i] -= currentMissions[mission].compReward * 0.5;
-                else if (GovtAllies(systemData[i].govt, currentMissions[mission].compGovt))
-                    playerRecord[i] += currentMissions[mission].compReward * 0.5;
+                if (GovtEnemies(systemData[i].govt, currentMissions[slot].compGovt))
+                    playerRecord[i] -= currentMissions[slot].compReward * 0.5;
+                else if (GovtAllies(systemData[i].govt, currentMissions[slot].compGovt))
+                    playerRecord[i] += currentMissions[slot].compReward * 0.5;
             }
         }
     }
-    ApplyMissionPay(currentMissions[mission].payment);
+    ApplyMissionPay(currentMissions[slot].pay);
     lastMissionStellar = -1;
 }
 
-#define kPayClearGovt   10000   /* pay -(10000 + id): clear the record with govt id */
+/* pay -(10000 + govt's ID) clears the legal record there */
+#if NOVA_VER <= 10000 /* an int, 16 bits on the 68k */
+#define kPayClearGovt   10000
 #define kPayClearAllies 20000
 #define kPayClearClass  30000
-#define kPctOfCashBase  40000   /* pay -40001..-40099 is N% of the player's cash */
+#else
+#define kPayClearGovt   10000L
+#define kPayClearAllies 20000L
+#define kPayClearClass  30000L
+#endif
+#define kPctOfCashBase  40000   /* pay -40001 to -40099 takes 1% to 99% of the player's cash */
 
-/* The mission payment field doubles as a command channel. Positive values are
-   cash; four negative bands instead clear the player's criminal record -- with
-   one government, with its allies, with the third relation -- or write a
-   percentage off their money. Government ids arrive biased by the resource
-   base, which is where the 10128/20128/30128 constants come from. */
-/* ApplyMissionPay (mac _ApplyMissionPay). STATE: MATCH, byte-identical. OPEN: none */
+/* credits; the ranges below 0 clear the legal record with governments or take a share */
 // FUNCTION: EVNOVA 0x00440750
 // MAC: _ApplyMissionPay i386 0x00098326 ppc 0x000a3ffc
 void ApplyMissionPay(int32_t amount)
@@ -1927,57 +1814,63 @@ void ApplyMissionPay(int32_t amount)
         }
     } else if (amount <= -(kPctOfCashBase + 1) && amount > -(kPctOfCashBase + 100)) {
         i = abs(amount) - kPctOfCashBase;
+#if NOVA_VER <= 10002
+#if NOVA_VER <= 10000
+        shipData[0].credits -= shipData[0].credits * (i * 0.01);
+#else
+        shipData[0].credits -= shipData[0].credits * (int32_t)(i * 0.01); /* BUG: the fraction is cut to 0 */
+#endif
+#else
         shipData[0].credits -= shipData[0].credits * ((float)i * 0.01);
+#endif
     }
 }
 
-/* a failed mission costs legal standing in every system of the offended
-   government, then shows its failure desc and aborts itself */
-/* DoMissionFailure (mac _DoMissionFailure). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00440930
 // MAC: _DoMissionFailure i386 0x000a0285 ppc 0x000abe54
-void DoMissionFailure(short mission)
+void DoMissionFailure(short slot)
 {
     short i;
 
-    crashlog_mission_bit_set("mission failure", currentMissions[mission].name, 1,
-                             currentMissions[mission].misnIndex + kFirstResourceID,
-                             currentMissions[mission].failSetString);
-    EvalCurrentMissionBitSetString(currentMissions[mission].failSetString, mission);
-    if (currentMissions[mission].compGovt != -1) {
+    crashlog_mission_bit_set("mission failure", currentMissions[slot].name, 1,
+                             currentMissions[slot].misnIndex + kFirstResourceID,
+                             currentMissions[slot].failSetString);
+    EvalCurrentMissionBitSetString(currentMissions[slot].failSetString, slot);
+    if (currentMissions[slot].compGovt != -1) {
         for (i = 0; i < kMaxSystems; i++) {
-            if (systemData[i].govt == currentMissions[mission].compGovt)
-                playerRecord[i] -= currentMissions[mission].compReward / 2;
+            if (systemData[i].govt == currentMissions[slot].compGovt)
+                playerRecord[i] -= currentMissions[slot].compReward / 2;
         }
     }
-    currentMissionObjectives[mission].active = 0;
-    if (currentMissions[mission].failDesc != -1) {
+    currentMissionObjectives[slot].active = 0;
+    if (currentMissions[slot].failDesc != -1) {
         ShowTheCursor();
-        strncpy(briefingTextPtr, "", 3);
-        LoadDescription(briefingTextPtr, currentMissions[mission].failDesc);
-        MungeBriefing(0, mission);
-        strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
-        ShowTextDialog(0, 0, 1);
-#ifdef MACBUILD
-        RefreshSAT();
-#endif
+        ShowMissionText(slot, currentMissions[slot].failDesc);
+        RefreshBehindDialog();
     }
-    AbortMission(mission, 0);
+#if NOVA_VER > 10000
+    AbortMission(slot, 0);
+#else
+    AbortMission(slot);
+#endif
     lastMissionStellar = -1;
 }
 
-/* the ships an aborted mission owned are detached and sent away; `evalBits`
-   is what a deliberate abort passes to run the mission's abort expression,
-   and a failure path passes 0 so that only the failure expression runs */
-/* AbortMission (mac _AbortMission). STATE: MATCH, byte-identical. OPEN: none */
+/* ends it as aborted; evalBits: abortSetString is carried out */
 // FUNCTION: EVNOVA 0x00440aa0
 // MAC: _AbortMission i386 0x00099a92 ppc 0x000a57c4
-void AbortMission(short mission, Boolean evalBits)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+void AbortMission(int slot, Boolean evalBits)
+#elif NOVA_VER > 10000
+void AbortMission(short slot, Boolean evalBits)
+#else
+void AbortMission(short slot)
+#endif
 {
     short i;
 
     for (i = 1; i < kMaxShips; i++) {
-        if (shipData[i].active != 0 && shipData[i].specialMission == mission) {
+        if (shipData[i].active != 0 && shipData[i].specialMission == slot) {
             shipData[i].specialMission = -1;
             if (shipData[i].parentShip != -1) {
                 shipData[i].aiType = shipClass[shipData[i].type].inherentAI;
@@ -1988,56 +1881,50 @@ void AbortMission(short mission, Boolean evalBits)
                 shipData[i].active = 0;
         }
     }
-    if (evalBits != 0) {
-        crashlog_mission_bit_set("aborting mission", currentMissions[mission].name, 1,
-                                 currentMissions[mission].misnIndex + kFirstResourceID,
-                                 currentMissions[mission].abortSetString);
-        EvalCurrentMissionBitSetString(currentMissions[mission].abortSetString, mission);
+#if NOVA_VER > 10000
+    if (evalBits) {
+        crashlog_mission_bit_set("aborting mission", currentMissions[slot].name, 1,
+                                 currentMissions[slot].misnIndex + kFirstResourceID,
+                                 currentMissions[slot].abortSetString);
+#if NOVA_VER > 10001 /* BUG: 1.0.1 logs the abort set string and does not run it */
+        EvalCurrentMissionBitSetString(currentMissions[slot].abortSetString, slot);
+#endif
     }
-    currentMissions[mission].hasCargo = 0;
-    currentMissionObjectives[mission].active = 0;
+#endif
+    currentMissions[slot].cargoLoaded = 0;
+    currentMissionObjectives[slot].active = 0;
     lastMissionStellar = -1;
 }
 
-/* QuickMissionFailure (mac _QuickMissionFailure). STATE: MATCH, byte-identical. OPEN: none */
+/* DoMissionFailure in silence */
 // FUNCTION: EVNOVA 0x00440bf0
 // MAC: _QuickMissionFailure i386 0x00099d1b ppc 0x000a5ac8
-void QuickMissionFailure(short mission)
+void QuickMissionFailure(short slot)
 {
-    crashlog_mission_bit_set("quick mission failure", currentMissions[mission].name, 1,
-                             currentMissions[mission].misnIndex + kFirstResourceID,
-                             currentMissions[mission].failSetString);
-    EvalCurrentMissionBitSetString(currentMissions[mission].failSetString, mission);
-    currentMissionObjectives[mission].failed = 1;
-    if (currentMissions[mission].canAbort != 0)
-        AbortMission(mission, 0);
+    crashlog_mission_bit_set("quick mission failure", currentMissions[slot].name, 1,
+                             currentMissions[slot].misnIndex + kFirstResourceID,
+                             currentMissions[slot].failSetString);
+    EvalCurrentMissionBitSetString(currentMissions[slot].failSetString, slot);
+    currentMissionObjectives[slot].missionFailed = 1;
+    if (currentMissions[slot].canAbort != 0)
+#if NOVA_VER > 10000
+        AbortMission(slot, 0);
+#else
+        AbortMission(slot);
+#endif
     lastMissionStellar = -1;
 }
 
-/* the port's scrolling list */
-
-#define kListCaptionIdx  0x167
-
-/* the port's own codes */
-
-
-/* the port's list entry points */
-
-/* MissionFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00440c90
 // MAC: _MissionFilter i386 0x0009f7a9 ppc 0x000ab3fc
-Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
-    EventKeyByte key;
+    EventChar key;
     Rect box;
     short itemType;
     Point where;
     Point cell;
-#ifdef MACBUILD
     Handle item;
-#else
-    void *item;
-#endif
     short old;
     short button;
 
@@ -2046,7 +1933,7 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
         *itemHit = kItemDone;
         return 1;
     }
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
+    if (ev->what == kKeyDown || ev->what == kAutoKey) {
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map) && mapDialog == NULL) {
             *itemHit = kItemMap;
@@ -2060,42 +1947,25 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
             *itemHit = kItemMissionInfo;
             return 1;
         }
-#if V111
-        key = (ev->message & kKeyCodeMask) >> 8;
-        if ((int)ev->what == kKeyDown) {
-            if (key == kReturnKeyCode || key == kEnterKeyCode || key == kEscapeKeyCode) {
-                *itemHit = kItemDone;
-                return 1;
-            }
-            if (key == kLKeyCode) {
-                *itemHit = kItemDone;
-                return 1;
-            }
-            if (key == kAKeyCode && selMissionListItem != -1) {
-                *itemHit = kItemAccept;
-                return 1;
-            }
-        }
-        if (key == kTabKeyCode) {
-#else
-        key = EventCharOf(ev);
+        key = FilterKeyOf(ev);
+#if NOVA_VER <= 10010
         key = tolower(key);
-        if ((int)ev->what == kKeyDown) {
-            if (IsReturnChar(key) || key == kEscapeChar) {
+#endif
+        if (ev->what == kKeyDown) {
+            if (IsDoneKey(key)) {
                 *itemHit = kItemDone;
                 return 1;
             }
-            if (key == 'l') {
+            if (key == kLKey) {
                 *itemHit = kItemDone;
                 return 1;
             }
-            if (key == 'a' && selMissionListItem != -1) {
+            if (key == kAKey && selMissionListItem != -1) {
                 *itemHit = kItemAccept;
                 return 1;
             }
         }
-        if (key == kTabChar) {
-#endif
+        if (key == kTabKey) {
             cell.h = 0;
             cell.v = selMissionListItem;
             if (selMissionListItem != -1) {
@@ -2109,7 +1979,7 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
             if (dockedPortMissions[missionsOutside][selMissionListItem] == -1)
                 selMissionListItem = 0;
             strncpy(briefingTextPtr, "", 3);
-            if (selMissionListItem != -1) {
+            if (selMissionListItem != -1) { /* always; the next arm too */
                 LoadDescription(briefingTextPtr,
                                 dockedPortMissions[missionsOutside][selMissionListItem]
                                     + kMissionDescBase);
@@ -2120,25 +1990,14 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
                 LAutoScroll(missionList);
             }
             if (selMissionListItem != old) {
-#ifdef MACBUILD
-                GetDialogItem(missionDialog, 4, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionDialog), &box);
-                GetDialogItem(missionDialog, 5, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionDialog), &box);
-#else
-                InvalDialogItem(missionDialog, 4);
-                InvalDialogItem(missionDialog, 5);
-#endif
+                InvalDialogItem(missionDialog, kItemBriefing);
+                InvalDialogItem(missionDialog, kItemMissionName);
             }
-            cell.v = selMissionListItem;
+            cell.v = selMissionListItem; /* again */
             LSetSelect(1, cell, missionList);
             LAutoScroll(missionList);
         }
-#if V111
-        if (key == kDownArrowKeyCode) {
-#else
-        if (key == kDownArrowChar) {
-#endif
+        if (key == kDownArrowKey) {
             if (selMissionListItem + 1 < kMaxMissions) {
                 cell.h = 0;
                 cell.v = selMissionListItem;
@@ -2166,23 +2025,12 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
                     LAutoScroll(missionList);
                 }
                 if (selMissionListItem != old) {
-#ifdef MACBUILD
-                    GetDialogItem(missionDialog, 4, &itemType, &item, &box);
-                    InvalWindowRect(FrontWindow(missionDialog), &box);
-                    GetDialogItem(missionDialog, 5, &itemType, &item, &box);
-                    InvalWindowRect(FrontWindow(missionDialog), &box);
-#else
-                    InvalDialogItem(missionDialog, 4);
-                    InvalDialogItem(missionDialog, 5);
-#endif
+                    InvalDialogItem(missionDialog, kItemBriefing);
+                    InvalDialogItem(missionDialog, kItemMissionName);
                 }
             }
         }
-#if V111
-        if (key == kUpArrowKeyCode) {
-#else
-        if (key == kUpArrowChar) {
-#endif
+        if (key == kUpArrowKey) {
             if (selMissionListItem == -1) {
                 selMissionListItem = kMaxMissions - 1;
                 while (dockedPortMissions[missionsOutside]
@@ -2193,7 +2041,7 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
             if (selMissionListItem != -1) {
                 cell.h = 0;
                 cell.v = selMissionListItem;
-                if (selMissionListItem != -1) {
+                if (selMissionListItem != -1) { /* always */
                     LSetSelect(0, cell, missionList);
                     GetListCellRect(&box, cell, missionList);
                     if (box.top <= (*missionList)->rView.top)
@@ -2225,29 +2073,17 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
                     LAutoScroll(missionList);
                 }
                 if (selMissionListItem != old) {
-#ifdef MACBUILD
-                    GetDialogItem(missionDialog, 4, &itemType, &item, &box);
-                    InvalWindowRect(FrontWindow(missionDialog), &box);
-                    GetDialogItem(missionDialog, 5, &itemType, &item, &box);
-                    InvalWindowRect(FrontWindow(missionDialog), &box);
-#else
-                    InvalDialogItem(missionDialog, 4);
-                    InvalDialogItem(missionDialog, 5);
-#endif
+                    InvalDialogItem(missionDialog, kItemBriefing);
+                    InvalDialogItem(missionDialog, kItemMissionName);
                 }
             }
         }
     }
-    if ((int)ev->what == kMouseDown) {
-        where = ev->where;
-#ifdef MACBUILD
+    if (ev->what == kMouseDown) {
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-        GetDialogItem(missionDialog, 2, &itemType, &item, &box);
-        if ((PtInRect)(where, &box)) {
-#else
-        GetDialogItem(missionDialog, 2, &itemType, (Handle *)&item, &box);
-        if (PtInRect(where.h, where.v, &box)) {
-#endif
+        GetDialogItemRect(missionDialog, kItemMissionList, &itemType, &item, &box);
+        if (PtInRectPoint(where, &box)) {
             LClick(where, ev->modifiers, missionList);
             old = selMissionListItem;
             selMissionListItem = -1;
@@ -2267,23 +2103,12 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
                               dockedPortMissions[missionsOutside][selMissionListItem]);
             }
             if (selMissionListItem != old) {
-#ifdef MACBUILD
-                GetDialogItem(missionDialog, 4, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionDialog), &box);
-                GetDialogItem(missionDialog, 5, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionDialog), &box);
-#else
-                InvalDialogItem(missionDialog, 4);
-                InvalDialogItem(missionDialog, 5);
-#endif
+                InvalDialogItem(missionDialog, kItemBriefing);
+                InvalDialogItem(missionDialog, kItemMissionName);
             }
         }
-        GetDialogItem(missionDialog, 3, &itemType, (Handle *)&item, &box);
-#ifdef MACBUILD
-        if ((PtInRect)(where, &box))
-#else
-        if (PtInRect(where.h, where.v, &box))
-#endif
+        GetDialogItemRect(missionDialog, kItemWideList, &itemType, &item, &box);
+        if (PtInRectPoint(where, &box))
             LClick(where, ev->modifiers, missionList);
         MissionDialogUpdate();
         button = TrackMissionButtons(where);
@@ -2298,44 +2123,32 @@ Boolean MissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
         *itemHit = -1;
         return 1;
     }
-    if ((int)ev->what == kUpdateEvt) {
+    if (ev->what == kUpdateEvt) {
         SetDialogGWorld(missionDialog);
-#ifdef MACBUILD
         BeginUpdate(FrontWindow(missionDialog));
-#endif
         MissionDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(FrontWindow(missionDialog));
-#endif
     }
     return 0;
 }
 
-/* MissionDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
+#define kBriefingSize 8192
+
 // FUNCTION: EVNOVA 0x00441620
 // MAC: _MissionDialogUpdate i386 0x0009f156 ppc 0x000aaf3c
 void MissionDialogUpdate(void)
 {
-#ifdef MACBUILD
-    char savedBriefing[0x2000];
-    Handle item;
+    char savedBriefing[kBriefingSize];
     short itemType;
     Str255 text;
     Rect box;
-#else
-    char savedBriefing[0x2000];
-    void *item;
-    short itemType;
-    char text[256];
-    Rect box;
-#endif
+    Handle item;
+    Rect bounds;
 
     SetGWorldContainer(&loadPort);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(missionDialog));
-    if (missionBackgroundPic[0] != NULL)
-        DrawPicHandle(missionBackgroundPic[0], GetDialogPortRect(missionDialog));
-    GetDialogItem(missionDialog, 8, &itemType, (Handle *)&item, &box);
+    PaintDialogBackground(missionDialog, missionBackgroundPic[0], &bounds);
+    GetDialogItemRect(missionDialog, kItemListTitle, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(missionDialog)))) {
         TextFont(smallTextFont);
         TextSize(smallTextSize);
@@ -2345,10 +2158,10 @@ void MissionDialogUpdate(void)
 #else
         MoveTo(box.left, (box.top + 12));
 #endif
-        DrawIndString(kGameStrList, kListCaptionIdx);
+        DrawIndString(kGameStrList, kStrMissionsAvailable);
         ForeColor(blackColor);
     }
-    GetDialogItem(missionDialog, 5, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(missionDialog, kItemMissionName, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(missionDialog)))) {
         if (selMissionListItem != -1) {
 #ifdef CEFIX /* F23.01 */
@@ -2356,22 +2169,22 @@ void MissionDialogUpdate(void)
 #else
             ForeColor(blackColor);
 #endif
-            TextFont(gTimesFont);
+            TextFont(timesFont);
             TextSize(18);
             strncpy((char *)text, (char *)missionName[dockedPortMissions[missionsOutside]
-                                                               [selMissionListItem]], 0xfa);
-#ifdef MACBUILD
+                                                               [selMissionListItem]], kNameMax);
+#if TARGET_OS_MAC && NOVA_VER > 10001
             TruncString(box.right - box.left - 1, text, smTruncEnd);
 #endif
             PtoCstr((unsigned char *)text);
             strncpy(savedBriefing, briefingTextPtr, kBriefingTextMax);
-            strncpy(briefingTextPtr, (char *)text, 0xfa);
+            strncpy(briefingTextPtr, (char *)text, kNameMax);
             MungeBriefing(1, dockedPortMissions[missionsOutside][selMissionListItem]);
-            strncpy((char *)text, briefingTextPtr, 0xfa);
+            strncpy((char *)text, briefingTextPtr, kNameMax);
             strncpy(briefingTextPtr, savedBriefing, kBriefingTextMax);
 #ifdef CEFIX /* F23.02-03 */
             CE_SetPen(box.left, box.top + CurrentGrafPort->txSize);
-            DrawTextRun(text, strlen(text), NULL, 0, 0);
+            DrawTextRun(text, strlen((char *)text), NULL, 0, 0);
 #else
             TETextBox(text, strlen((char *)text), &box, 0);
             InvertRect(&box);
@@ -2381,7 +2194,7 @@ void MissionDialogUpdate(void)
             PaintRect(&box);
         }
     }
-    GetDialogItem(missionDialog, 4, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(missionDialog, kItemBriefing, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(missionDialog)))) {
         if (selMissionListItem != -1) {
             ForeColor(blackColor);
@@ -2394,7 +2207,7 @@ void MissionDialogUpdate(void)
             PaintRect(&box);
         }
     }
-    GetDialogItem(missionDialog, 11, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(missionDialog, kItemDate, &itemType, &item, &box);
     RGBForeColor(&rgbDarkGrey);
     DateToMedString(gameTime, (char *)text);
     CtoPstr((char *)text);
@@ -2407,55 +2220,51 @@ void MissionDialogUpdate(void)
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(missionDialog);
     ForeColor(blackColor);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(missionDialog)),
-             GetDialogPortRect(missionDialog), GetDialogPortRect(missionDialog), 0,
-             GetWindowVisRgn(FrontWindow(missionDialog)));
+    CopyLoadPortToDialog(missionDialog, GetWindowVisRgn(FrontWindow(missionDialog)), &bounds);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
     if (missionList != NULL) {
         SetDialogGWorld(missionDialog);
         ListUpdate(GetWindowVisRgn(FrontWindow(missionDialog)), missionList);
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         DrawControls(FrontWindow(missionDialog));
 #endif
     }
 }
 
+/* what a mission asks before it is offered */
+#define kCondStellar         0
+#define kCondBits            1
+#define kCondRecord          2
+#define kCondRating          3
+#define kCondRandom          4
+#define kCondCargo           5
+#define kCondRequire         6
+#define kCondShipType        7
+#define kCondShipAI          8
+#define kCondCredits         9
 #define kMissionConds        10
 
-#define kAvailStelSentinel  -32000  /* availStel at or below this is "never" */
-#define kAvailLocShip            2  /* availLoc: offered by a ship, not a place */
-
-#define kAvailLinkBase        5000
-#define kAvailOwnerBase      10000  /* 10000 + govt; 9999 is the independent govt, -1 */
-#define kAvailAlliedBase     15000
-#define kAvailGovtBase       20000
-#define kAvailEnemyBase      25000
-#define kAvailClassBase      30000
-#define kAvailNotClassBase   31000
-
-#define kMinFuelForMission 100.0f
-#define kLargeShipClass          3
+/* availRecord: the player dominates */
+#define kRecordDominatedHere -32000
+#define kRecordDominatedAny  -32001
 
 /* mïsn ship-type requirement classes (ResClassBase) */
-#define kReqNotShipType     1
-#define kReqShipGovt        2
-#define kReqNotShipGovt     3
+#define kAvailNotShipType   1
+#define kAvailShipGovt      2
+#define kAvailNotShipGovt   3
 
-#define kCostFloor          -50000
-
-/* IsMissionAvailable (mac _IsMissionAvailable). STATE: MATCH 100.0%, exe 649 / obj 649
-   instrs, byte-identical yes (2507 bytes, 88 relocs masked).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00441b40
 // MAC: _IsMissionAvailable i386 0x0009b152 ppc 0x000a7000
+#if NOVA_VER <= 10004
+Boolean IsMissionAvailable(short mission)
+#else
 Boolean IsMissionAvailable(short mission, Boolean offer)
+#endif
 {
     Boolean cond[kMissionConds];
     short n;
     short syst;
-    short loc;
 
     if (missionAvailData[mission].availStel <= kAvailStelSentinel)
         return 0;
@@ -2463,7 +2272,7 @@ Boolean IsMissionAvailable(short mission, Boolean offer)
         return 0;
     if (missionAvailData[mission].availLoc == -1)
         return 0;
-    if (missionAvailData[mission].availLoc != kAvailLocShip) {
+    if (missionAvailData[mission].availLoc != kShipVenue) {
         if (offeringFromShip != 0)
             return 0;
         if (missionsOutside != 0 && missionAvailData[mission].availLoc == 0)
@@ -2477,24 +2286,24 @@ Boolean IsMissionAvailable(short mission, Boolean offer)
 
     if (missionAvailData[mission].availStel < kFirstResourceID
         || missionAvailData[mission].availStel >= kFirstResourceID + kMaxStellars) {
-        if (missionAvailData[mission].sourceStellar >= kFirstResourceID
-            && missionAvailData[mission].sourceStellar < kFirstResourceID + kMaxStellars) {
-            syst = stellarData[missionAvailData[mission].sourceStellar - kFirstResourceID].system;
+        if (missionAvailData[mission].travelStel >= kFirstResourceID
+            && missionAvailData[mission].travelStel < kFirstResourceID + kMaxStellars) {
+            syst = stellarData[missionAvailData[mission].travelStel - kFirstResourceID].system;
             if (syst < 0 || syst >= kMaxSystems)
                 syst = FindSystemFromStellar(
-                    missionAvailData[mission].sourceStellar - kFirstResourceID);
+                    missionAvailData[mission].travelStel - kFirstResourceID);
             if (syst >= 0 && syst < kMaxSystems) {
                 if (FindFirstCoLocatedSystem(syst)
                     == FindFirstCoLocatedSystem(shipData->curSystem))
                     return 0;
             }
         }
-        if (missionAvailData[mission].destStellar >= kFirstResourceID
-            && missionAvailData[mission].destStellar < kFirstResourceID + kMaxStellars) {
-            syst = stellarData[missionAvailData[mission].destStellar - kFirstResourceID].system;
+        if (missionAvailData[mission].returnStel >= kFirstResourceID
+            && missionAvailData[mission].returnStel < kFirstResourceID + kMaxStellars) {
+            syst = stellarData[missionAvailData[mission].returnStel - kFirstResourceID].system;
             if (syst < 0 || syst >= kMaxSystems)
                 syst = FindSystemFromStellar(
-                    missionAvailData[mission].destStellar - kFirstResourceID);
+                    missionAvailData[mission].returnStel - kFirstResourceID);
             if (syst >= 0 && syst < kMaxSystems) {
                 if (FindFirstCoLocatedSystem(syst)
                     == FindFirstCoLocatedSystem(shipData->curSystem))
@@ -2504,71 +2313,78 @@ Boolean IsMissionAvailable(short mission, Boolean offer)
     }
 
     if ((missionAvailData[mission].flags & kMissionTakesFuel) != 0
-        && shipData->fuel < kMinFuelForMission)
+        && shipData->fuel < kHyperFuelUnitF)
         return 0;
 
     for (n = 0; n < kMissionConds; n++)
         cond[n] = 0;
 
-    loc = missionAvailData[mission].availStel;
-    if (loc == -1 || offeringFromShip != 0) {
-        cond[0] = 1;
-    } else if (loc >= kFirstResourceID && loc < kAvailLinkBase) {
+    if (missionAvailData[mission].availStel == -1 || offeringFromShip != 0) {
+        cond[kCondStellar] = 1;
+    } else if (missionAvailData[mission].availStel >= kFirstResourceID && missionAvailData[mission].availStel < kSelLinked) {
         if (missionAvailData[mission].availStel - kFirstResourceID == shipData->targetStellar)
-            cond[0] = 1;
-    } else if (loc >= kAvailLinkBase && loc < kAvailOwnerBase - 1) {
-        for (n = 0; n < kNavSlots; n++) {
+            cond[kCondStellar] = 1;
+    } else if (missionAvailData[mission].availStel >= kSelLinked && missionAvailData[mission].availStel < kSelIndependent) {
+        for (n = 0; n < kMaxSystemLinks; n++) {
             if (systemData[shipData->curSystem].links[n]
-                == missionAvailData[mission].availStel - kAvailLinkBase) {
-                cond[0] = 1;
+                == missionAvailData[mission].availStel - kSelLinked) {
+                cond[kCondStellar] = 1;
                 break;
             }
         }
-    } else if (missionAvailData[mission].availStel >= kAvailOwnerBase - 1
-               && missionAvailData[mission].availStel < kAvailAlliedBase) {
-        if (missionAvailData[mission].availStel - kAvailOwnerBase == dockedPort->govt)
-            cond[0] = 1;
-    } else if (loc >= kAvailAlliedBase && loc < kAvailGovtBase) {
+    } else if (missionAvailData[mission].availStel >= kSelIndependent
+               && missionAvailData[mission].availStel < kSelAllied) {
+        if (missionAvailData[mission].availStel - kSelGovt == dockedPort->govt)
+            cond[kCondStellar] = 1;
+    } else if (missionAvailData[mission].availStel >= kSelAllied && missionAvailData[mission].availStel < kSelNotGovt) {
         if (dockedPort->govt != -1
-            && GovtAllies(loc - kAvailAlliedBase, dockedPort->govt) != 0)
-            cond[0] = 1;
-    } else if (missionAvailData[mission].availStel >= kAvailGovtBase
-               && missionAvailData[mission].availStel < kAvailEnemyBase) {
-        if (missionAvailData[mission].availStel - kAvailGovtBase != dockedPort->govt)
-            cond[0] = 1;
-    } else if (loc >= kAvailEnemyBase && loc < kAvailClassBase) {
+            && GovtAllies(missionAvailData[mission].availStel - kSelAllied, dockedPort->govt))
+            cond[kCondStellar] = 1;
+    } else if (missionAvailData[mission].availStel >= kSelNotGovt
+#if NOVA_VER <= 10004
+               /* BUG: takes the enemy band too, so the next arm is never reached */
+               && missionAvailData[mission].availStel < kSelClass) {
+#else
+               && missionAvailData[mission].availStel < kSelEnemy) {
+#endif
+        if (missionAvailData[mission].availStel - kSelNotGovt != dockedPort->govt)
+            cond[kCondStellar] = 1;
+    } else if (missionAvailData[mission].availStel >= kSelEnemy && missionAvailData[mission].availStel < kSelClass) {
         if (dockedPort->govt != -1
-            && GovtEnemies(loc - kAvailEnemyBase, dockedPort->govt) != 0)
-            cond[0] = 1;
-    } else if (loc >= kAvailClassBase && loc < kAvailNotClassBase) {
-        if (GovtSharedClass(loc - kAvailClassBase, dockedPort->govt) != 0)
-            cond[0] = 1;
-    } else if (loc >= kAvailNotClassBase && loc < 32000) {
+            && GovtEnemies(missionAvailData[mission].availStel - kSelEnemy, dockedPort->govt))
+            cond[kCondStellar] = 1;
+    } else if (missionAvailData[mission].availStel >= kSelClass && missionAvailData[mission].availStel < kSelNotClass) {
+        if (GovtSharedClass(missionAvailData[mission].availStel - kSelClass, dockedPort->govt))
+            cond[kCondStellar] = 1;
+    } else if (missionAvailData[mission].availStel >= kSelNotClass && missionAvailData[mission].availStel < kSelEnd) {
         if (dockedPort->govt != -1
-            && GovtSharedClass(loc - kAvailClassBase, dockedPort->govt) == 0)
-            cond[0] = 1;
+            /* BUG: kSelNotClass is meant: the class asked for is 1000 too high, so every government passes */
+            && !GovtSharedClass(missionAvailData[mission].availStel - kSelClass, dockedPort->govt))
+            cond[kCondStellar] = 1;
     }
 
-    if (offer != 0)
+#if NOVA_VER > 10004
+    if (offer)
         missionAvailData[mission].avail =
             EvalMissionBitTestString(missionAvailData[mission].availBits);
+#endif
     if (missionAvailData[mission].avail != 0)
-        cond[1] = 1;
+        cond[kCondBits] = 1;
 
-    cond[6] = PlayerMeetsRequirements(missionAvailData[mission].requires[0],
-                                      missionAvailData[mission].requires[1]);
+    cond[kCondRequire] = PlayerMeetsRequirements(missionAvailData[mission].requires[0],
+                                                 missionAvailData[mission].requires[1]);
 
     if (missionAvailData[mission].availRecord == 0) {
-        cond[2] = 1;
-    } else if (missionAvailData[mission].availRecord <= kAvailStelSentinel
+        cond[kCondRecord] = 1;
+    } else if (missionAvailData[mission].availRecord <= kRecordDominatedHere
                && offeringFromShip == 0) {
-        if (missionAvailData[mission].availRecord == kAvailStelSentinel
+        if (missionAvailData[mission].availRecord == kRecordDominatedHere
             && stellarData[shipData->targetStellar].dominated != 0) {
-            cond[2] = 1;
-        } else if (missionAvailData[mission].availRecord == kAvailStelSentinel - 1) {
-            for (n = 0; n < kMaxSystems; n++) {
+            cond[kCondRecord] = 1;
+        } else if (missionAvailData[mission].availRecord == kRecordDominatedAny) {
+            for (n = 0; n < kMaxStellars; n++) {
                 if (stellarData[n].loaded != 0 && stellarData[n].dominated != 0) {
-                    cond[2] = 1;
+                    cond[kCondRecord] = 1;
                     break;
                 }
             }
@@ -2576,83 +2392,87 @@ Boolean IsMissionAvailable(short mission, Boolean offer)
     } else if (missionAvailData[mission].availRecord > 0) {
         if (playerRecord[shipData->curSystem]
             >= missionAvailData[mission].availRecord)
-            cond[2] = 1;
+            cond[kCondRecord] = 1;
     } else if (playerRecord[shipData->curSystem]
                <= missionAvailData[mission].availRecord) {
-        cond[2] = 1;
+        cond[kCondRecord] = 1;
     }
 
     if (missionAvailData[mission].availRating <= 0)
-        cond[3] = 1;
+        cond[kCondRating] = 1;
+#if NOVA_VER <= 10000
+    else if (playerKills >= missionAvailData[mission].availRating * shipClass->strength)
+#else
     else if (playerKills >= missionAvailData[mission].availRating)
-        cond[3] = 1;
+#endif
+        cond[kCondRating] = 1;
 
     if (missionAvailData[mission].availRandom >= kDailyRollRange)
-        cond[4] = 1;
+        cond[kCondRandom] = 1;
     else if (missionRandom[mission] <= missionAvailData[mission].availRandom)
-        cond[4] = 1;
+        cond[kCondRandom] = 1;
 
     if (offeringFromShip != 0) {
         if (missionAvailData[mission].cargoQty <= 0)
-            cond[5] = 1;
+            cond[kCondCargo] = 1;
         else if (TotalMissionCargoSpace() < missionAvailData[mission].cargoQty)
-            cond[5] = 0;
+            cond[kCondCargo] = 0;
         else
-            cond[5] = 1;
+            cond[kCondCargo] = 1;
     } else if ((missionAvailData[mission].flags2 & kMissionNeedsCargoSpace) != 0) {
         if (TotalMissionCargoSpace() < missionAvailData[mission].cargoQty)
-            cond[5] = 0;
+            cond[kCondCargo] = 0;
         else
-            cond[5] = 1;
+            cond[kCondCargo] = 1;
     } else {
-        cond[5] = 1;
+        cond[kCondCargo] = 1;
     }
 
     if (forceRandom != 0)
-        cond[4] = 1;
+        cond[kCondRandom] = 1;
 
     if (missionAvailData[mission].availShipType >= kFirstResourceID
         && missionAvailData[mission].availShipType <= kFirstResourceID + kMaxShipTypes) {
         if (shipData->type == missionAvailData[mission].availShipType - kFirstResourceID)
-            cond[7] = 1;
-    } else if (missionAvailData[mission].availShipType >= ResClassBase(kReqNotShipType)
+            cond[kCondShipType] = 1;
+    } else if (missionAvailData[mission].availShipType >= ResClassBase(kAvailNotShipType)
                && missionAvailData[mission].availShipType
-                  <= ResClassBase(kReqNotShipType) + kMaxShipTypes) {
-        if (shipData->type != missionAvailData[mission].availShipType - ResClassBase(kReqNotShipType))
-            cond[7] = 1;
-    } else if (missionAvailData[mission].availShipType >= ResClassBase(kReqShipGovt)
-               && missionAvailData[mission].availShipType <= ResClassBase(kReqShipGovt) + kMaxGovts) {
+                  <= ResClassBase(kAvailNotShipType) + kMaxShipTypes) {
+        if (shipData->type != missionAvailData[mission].availShipType - ResClassBase(kAvailNotShipType))
+            cond[kCondShipType] = 1;
+    } else if (missionAvailData[mission].availShipType >= ResClassBase(kAvailShipGovt)
+               && missionAvailData[mission].availShipType <= ResClassBase(kAvailShipGovt) + kMaxGovts) {
         if (shipClass[shipData->type].inherentGovt
-                == missionAvailData[mission].availShipType - ResClassBase(kReqShipGovt)
+                == missionAvailData[mission].availShipType - ResClassBase(kAvailShipGovt)
             || shipClass[shipData->type].inherentGovtB
-                == missionAvailData[mission].availShipType - ResClassBase(kReqShipGovt))
-            cond[7] = 1;
-    } else if (missionAvailData[mission].availShipType >= ResClassBase(kReqNotShipGovt)
-               && missionAvailData[mission].availShipType <= ResClassBase(kReqNotShipGovt) + kMaxGovts) {
+                == missionAvailData[mission].availShipType - ResClassBase(kAvailShipGovt))
+            cond[kCondShipType] = 1;
+    } else if (missionAvailData[mission].availShipType >= ResClassBase(kAvailNotShipGovt)
+               && missionAvailData[mission].availShipType <= ResClassBase(kAvailNotShipGovt) + kMaxGovts) {
         if (shipClass[shipData->type].inherentGovt
-                != missionAvailData[mission].availShipType - ResClassBase(kReqNotShipGovt)
+                != missionAvailData[mission].availShipType - ResClassBase(kAvailNotShipGovt)
             && shipClass[shipData->type].inherentGovtB
-                != missionAvailData[mission].availShipType - ResClassBase(kReqNotShipGovt))
-            cond[7] = 1;
+                != missionAvailData[mission].availShipType - ResClassBase(kAvailNotShipGovt))
+            cond[kCondShipType] = 1;
     } else {
-        cond[7] = 1;
+        cond[kCondShipType] = 1;
     }
 
-    cond[8] = 1;
+    cond[kCondShipAI] = 1;
     if ((missionAvailData[mission].flags & kMissionNotForFreighters) != 0
-        && shipClass[shipData->type].inherentAI <= kLargeShipClass - 1)
-        cond[8] = 0;
+        && shipClass[shipData->type].inherentAI <= kAITypeBraveTrader)
+        cond[kCondShipAI] = 0;
     if ((missionAvailData[mission].flags & kMissionNotForWarships) != 0
-        && shipClass[shipData->type].inherentAI >= kLargeShipClass)
-        cond[8] = 0;
+        && shipClass[shipData->type].inherentAI >= kAITypeWarship)
+        cond[kCondShipAI] = 0;
 
-    if (missionAvailData[mission].payment < kCostFloor) {
-        if (shipData->credits >= kCostFloor - missionAvailData[mission].payment)
-            cond[9] = 1;
+    if (missionAvailData[mission].payment < kMissionCostFloor) {
+        if (shipData->credits >= kMissionCostFloor - missionAvailData[mission].payment)
+            cond[kCondCredits] = 1;
         else
-            cond[9] = 0;
+            cond[kCondCredits] = 0;
     } else {
-        cond[9] = 1;
+        cond[kCondCredits] = 1;
     }
 
     for (n = 0; n < kMissionConds; n++) {
@@ -2660,16 +2480,16 @@ Boolean IsMissionAvailable(short mission, Boolean offer)
             return 0;
     }
 
-    if ((missionAvailData[mission].sourceStellar == -2
-         || missionAvailData[mission].sourceStellar == -3
-         || missionAvailData[mission].sourceStellar > 0)
-        && SelectMissionStellar(missionAvailData[mission].sourceStellar,
+    if ((missionAvailData[mission].travelStel == kStellarRandom
+         || missionAvailData[mission].travelStel == kStellarRandomUninh
+         || missionAvailData[mission].travelStel > 0)
+        && SelectMissionStellar(missionAvailData[mission].travelStel,
                                 -1, -1, mission) == -1)
         return 0;
-    if ((missionAvailData[mission].destStellar == -2
-         || missionAvailData[mission].destStellar == -3
-         || missionAvailData[mission].destStellar > 0)
-        && SelectMissionStellar(missionAvailData[mission].destStellar,
+    if ((missionAvailData[mission].returnStel == kStellarRandom
+         || missionAvailData[mission].returnStel == kStellarRandomUninh
+         || missionAvailData[mission].returnStel > 0)
+        && SelectMissionStellar(missionAvailData[mission].returnStel,
                                 -1, -1, mission) == -1)
         return 0;
 
@@ -2681,22 +2501,17 @@ Boolean IsMissionAvailable(short mission, Boolean offer)
     return 1;
 }
 
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -proc generic
-/* offeronemission -- the mission BRIEFING/offer dialog (win 0x00442510, mac _OfferOneMission). Notes: Research/notes/offeronemission.md */
-
-
-#define kWideDlogID               0x03fc
-#define kNarrowDlogID             0x03f8
-#define kWidePictID               0x2150
-#define kNarrowPictBase           0x2149
-#define kMissionPictCount              3
+#define kWideDlogID               1020
+#define kNarrowDlogID             1016
+#define kWidePictID               8528
+#define kNarrowPictBase           8521
 
 #define kStrAcceptRefusable           50
 #define kStrAcceptOnly                27
 #define kStrRefuse                    51
 #define kButtonPadding                40
-#define kMinButtonWidth              100
-#define kMinTextHeight              0x30
+#define kMinButtonWidth               100
+#define kMinTextHeight                48
 #define kTextMargin                   16
 
 #define kItemRefuse                    2
@@ -2705,22 +2520,20 @@ Boolean IsMissionAvailable(short mission, Boolean offer)
 #define kBriefItemPlayerInfo           5
 #define kItemDivider                   6
 #define kBriefItemMissionInfo          7
+#define kItemOfferPict                 8
 #define kItemScrollUp                  9
-#define kItemScrollDown               10
+#define kItemScrollDown                10
+#define kScrollStep                    250
 
 #define kBriefScrollStep               10
 
-
-#ifndef MAC1010
-/* OfferOneMission (mac _OfferOneMission). STATE: MATCH, 1186/1186, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00442510
 // MAC: _OfferOneMission i386 0x000a21ac ppc 0x000adfd8
+#if !TARGET_OS_MAC
 short OfferOneMission(short mission)
 #include "../engine/offeronemission.inc"
 #endif
 
-/* MissionHandler (mac _MissionHandler). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00443760
 // MAC: _MissionHandler i386 0x0009eda8 ppc 0x000aab58
 void MissionHandler(void)
@@ -2731,7 +2544,7 @@ void MissionHandler(void)
         MissionObjectivesCheck(i);
 }
 
-/* MissionLandCheck (mac _MissionLandCheck). STATE: MATCH, byte-identical. OPEN: none */
+/* at each landing: all missions */
 // FUNCTION: EVNOVA 0x00443780
 // MAC: _MissionLandCheck i386 0x000a19cc ppc 0x000ad724
 void MissionLandCheck(void)
@@ -2741,24 +2554,27 @@ void MissionLandCheck(void)
     Boolean anySuccess;
 
     anySuccess = 0;
+#if NOVA_VER > 10000
     lastPortMissionLoc = -1;
+#endif
     stel = shipData[0].targetStellar;
     for (i = 0; i < kMaxActiveMissions; i++) {
         if (currentMissionObjectives[i].active != 0) {
             MissionObjectivesCheck(i);
             MissionLandCargoCheck(i, stel);
             if (StellarsAreIdentical(currentMissions[i].returnStellar, stel)) {
-                if (currentMissions[i].returnStellar == currentMissions[i].travelStellar)
-                    currentMissionObjectives[i].returnDone = 1;
-                if (currentMissions[i].travelStellar == -1)
-                    currentMissionObjectives[i].returnDone = 1;
-                if (currentMissionObjectives[i].failed != 0) {
+                if (currentMissions[i].returnStellar == currentMissions[i].destStellar)
+                    currentMissionObjectives[i].travelObjComplete = 1;
+                if (currentMissions[i].destStellar == -1)
+                    currentMissionObjectives[i].travelObjComplete = 1;
+                if (currentMissionObjectives[i].missionFailed != 0) {
                     DoMissionFailure(i);
                 } else {
-                    if (currentMissions[i].shipGoal == kMissionGoalEscort && currentMissions[i].specialShipsKilled <= 0)
-                        currentMissionObjectives[i].objectivesDone = 1;
-                    if (currentMissionObjectives[i].returnDone != 0
-                            && currentMissionObjectives[i].objectivesDone != 0) {
+                    if (currentMissions[i].specialShipGoal == kMissionGoalEscort
+                        && currentMissions[i].specialShipsKilled <= 0)
+                        currentMissionObjectives[i].shipObjComplete = 1;
+                    if (currentMissionObjectives[i].travelObjComplete != 0
+                            && currentMissionObjectives[i].shipObjComplete != 0) {
                         DoMissionSuccess(i);
                         anySuccess = 1;
                     }
@@ -2772,72 +2588,56 @@ void MissionLandCheck(void)
         RandomizeMissionData();
 }
 
-/* MissionLandCargoCheck (mac _MissionLandCargoCheck). STATE: MATCH, byte-identical. OPEN: none */
+/* loads or unloads what belongs to this stellar */
 // FUNCTION: EVNOVA 0x004438d0
 // MAC: _MissionLandCargoCheck i386 0x0009edc5 ppc 0x000aab94
 void MissionLandCargoCheck(short slot, short stel)
 {
-    if (StellarsAreIdentical(currentMissions[slot].travelStellar, stel)) {
-        if (currentMissions[slot].pickupMode == 1 && currentMissions[slot].hasCargo == 0) {
+    if (StellarsAreIdentical(currentMissions[slot].destStellar, stel)) {
+        if (currentMissions[slot].pickupMode == kPickupAtTravelStel && currentMissions[slot].cargoLoaded == 0) {
             if (DoMissionCargoPickup(currentMissions[slot].cargoType, currentMissions[slot].cargoQty)) {
-                currentMissions[slot].hasCargo = 1;
-                currentMissionObjectives[slot].returnDone = 1;
+                currentMissions[slot].cargoLoaded = 1;
+                currentMissionObjectives[slot].travelObjComplete = 1;
                 crashlog_mission_bit_set("doing mission cargo pickup",
                                          currentMissions[slot].name, 1,
                                          currentMissions[slot].misnIndex + kFirstResourceID, "");
                 if (currentMissions[slot].loadCargoDesc != -1) {
                     ShowTheCursor();
-                    strncpy(briefingTextPtr, "", 3);
-                    LoadDescription(briefingTextPtr, currentMissions[slot].loadCargoDesc);
-                    MungeBriefing(0, slot);
-                    strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
-                    ShowTextDialog(0, 0, 1);
-#ifdef MACBUILD
-                    RefreshSAT();
-#endif
+                    ShowMissionText(slot, currentMissions[slot].loadCargoDesc);
+                    RefreshBehindDialog();
                 }
             }
         } else {
-            currentMissionObjectives[slot].returnDone = 1;
+            currentMissionObjectives[slot].travelObjComplete = 1;
         }
-        if (currentMissions[slot].dropoffMode == 0 && currentMissions[slot].hasCargo != 0) {
-            currentMissions[slot].hasCargo = 0;
+        if (currentMissions[slot].dropoffMode == kDropOffAtTravelStel && currentMissions[slot].cargoLoaded != 0) {
+            currentMissions[slot].cargoLoaded = 0;
             crashlog_mission_bit_set("doing mission cargo dropoff",
                                      currentMissions[slot].name, 1,
                                      currentMissions[slot].misnIndex + kFirstResourceID, "");
             if (currentMissions[slot].dropCargoDesc != -1) {
                 ShowTheCursor();
-                strncpy(briefingTextPtr, "", 3);
-                LoadDescription(briefingTextPtr, currentMissions[slot].dropCargoDesc);
-                MungeBriefing(0, slot);
-                strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
-                ShowTextDialog(0, 0, 1);
+                ShowMissionText(slot, currentMissions[slot].dropCargoDesc);
                 ResetPlayerPrecalcedValues();
-#ifdef MACBUILD
-                RefreshSAT();
-#endif
+                RefreshBehindDialog();
             }
             statusRedraw[kRedrawCargo] = 1;
         }
     }
     if (StellarsAreIdentical(currentMissions[slot].returnStellar, stel)) {
-        if (currentMissions[slot].dropoffMode == 1 && currentMissions[slot].hasCargo != 0) {
-            if (currentMissionObjectives[slot].objectivesDone != 0 || currentMissions[slot].shipGoal == kMissionGoalNone
-                    || (currentMissions[slot].shipGoal == kMissionGoalEscort && currentMissions[slot].specialShipsKilled <= 0)) {
-                currentMissions[slot].hasCargo = 0;
+        if (currentMissions[slot].dropoffMode == kDropOffAtMissionEnd && currentMissions[slot].cargoLoaded != 0) {
+            if (currentMissionObjectives[slot].shipObjComplete != 0
+                || currentMissions[slot].specialShipGoal == kMissionGoalNone
+                || (currentMissions[slot].specialShipGoal == kMissionGoalEscort
+                    && currentMissions[slot].specialShipsKilled <= 0)) {
+                currentMissions[slot].cargoLoaded = 0;
                 crashlog_mission_bit_set("doing mission cargo dropoff",
                                          currentMissions[slot].name, 1,
                                          currentMissions[slot].misnIndex + kFirstResourceID, "");
                 if (currentMissions[slot].dropCargoDesc != -1) {
                     ShowTheCursor();
-                    strncpy(briefingTextPtr, "", 3);
-                    LoadDescription(briefingTextPtr, currentMissions[slot].dropCargoDesc);
-                    MungeBriefing(0, slot);
-                    strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
-                    ShowTextDialog(0, 0, 1);
-#ifdef MACBUILD
-                    RefreshSAT();
-#endif
+                    ShowMissionText(slot, currentMissions[slot].dropCargoDesc);
+                    RefreshBehindDialog();
                 }
                 statusRedraw[kRedrawCargo] = 1;
             }
@@ -2845,11 +2645,7 @@ void MissionLandCargoCheck(short slot, short stel)
     }
 }
 
-/* MissionObjectivesCheck (mac _MissionObjectivesCheck). STATE: MATCH 100.0%, exe 477
-   / obj 477, 385 exact + 92 reloc-equivalent, 0 mismatched; blind LCS 477 (100.0%), 0 clusters,
-   relocregcheck 0 of 92 rows differ. Closed by nesting the chain under an initialShipCount > 0
-   guard with a TRAILING else, which queues arm 2's block after the big arm as the exe does.
-   OPEN: none. see notes */
+/* what is reached, what has failed */
 // FUNCTION: EVNOVA 0x00443c60
 // MAC: _MissionObjectivesCheck i386 0x0009e79e ppc 0x000aa434
 void MissionObjectivesCheck(short slot)
@@ -2864,40 +2660,43 @@ void MissionObjectivesCheck(short slot)
 
     if (currentMissionObjectives[slot].active == 0)
         return;
-    if (currentMissions[slot].shipGoal == kMissionGoalNone && currentMissions[slot].shipCount > 0
+    if (currentMissions[slot].specialShipGoal == kMissionGoalNone
+            && currentMissions[slot].specialShipCount > 0
             && currentMissions[slot].specialShipsJumpedIn <= 0
             && (currentMissions[slot].flags & kMissionAutoAbort) != 0)
-        currentMissionObjectives[slot].objectivesDone = 0;
-    prevDone = currentMissionObjectives[slot].objectivesDone;
-    if (currentMissions[slot].shipGoal == kMissionGoalNone && currentMissions[slot].initialShipCount <= 0) {
-        currentMissionObjectives[slot].objectivesDone = 1;
+        currentMissionObjectives[slot].shipObjComplete = 0;
+    prevDone = currentMissionObjectives[slot].shipObjComplete;
+    if (currentMissions[slot].specialShipGoal == kMissionGoalNone
+            && currentMissions[slot].initialShipCount <= 0) {
+        currentMissionObjectives[slot].shipObjComplete = 1;
     } else if (currentMissions[slot].initialShipCount > 0) {
-        if (currentMissions[slot].shipGoal == kMissionGoalNone) {
+        if (currentMissions[slot].specialShipGoal == kMissionGoalNone) {
             if ((currentMissions[slot].flags & kMissionAutoAbort) != 0) {
                 if (currentMissions[slot].specialShipsJumpedIn > 0
-                        || currentMissions[slot].shipStart != 1)
-                    currentMissionObjectives[slot].objectivesDone = 1;
+                        || currentMissions[slot].specialShipStart != kShipStartJumpIn)
+                    currentMissionObjectives[slot].shipObjComplete = 1;
             } else {
-                currentMissionObjectives[slot].objectivesDone = 1;
+                currentMissionObjectives[slot].shipObjComplete = 1;
             }
         } else if (currentMissions[slot].specialShipsJumpedIn >= currentMissions[slot].initialShipCount
-                || currentMissions[slot].shipCount == 0) {
-            if (currentMissions[slot].shipGoal == kMissionGoalDestroy
+                || currentMissions[slot].specialShipCount == 0) {
+            if (currentMissions[slot].specialShipGoal == kMissionGoalDestroy
                     && currentMissions[slot].specialShipsKilled >= currentMissions[slot].initialShipCount)
-                currentMissionObjectives[slot].objectivesDone = 1;
-            if (currentMissions[slot].shipGoal == kMissionGoalDisable) {
+                currentMissionObjectives[slot].shipObjComplete = 1;
+            if (currentMissions[slot].specialShipGoal == kMissionGoalDisable) {
                 if (currentMissions[slot].specialShipsKilled > 0)
-                    currentMissionObjectives[slot].failed = 1;
+                    currentMissionObjectives[slot].missionFailed = 1;
                 else if (currentMissions[slot].specialShipsDisabled >= currentMissions[slot].initialShipCount)
-                    currentMissionObjectives[slot].objectivesDone = 1;
+                    currentMissionObjectives[slot].shipObjComplete = 1;
             }
-            if ((currentMissions[slot].shipGoal == kMissionGoalBoard || currentMissions[slot].shipGoal == kMissionGoalRescue)
+            if ((currentMissions[slot].specialShipGoal == kMissionGoalBoard
+                 || currentMissions[slot].specialShipGoal == kMissionGoalRescue)
                     && currentMissions[slot].specialShipsBoarded >= currentMissions[slot].initialShipCount)
-                currentMissionObjectives[slot].objectivesDone = 1;
-            if (currentMissions[slot].shipGoal == kMissionGoalEscort) {
+                currentMissionObjectives[slot].shipObjComplete = 1;
+            if (currentMissions[slot].specialShipGoal == kMissionGoalEscort) {
                 if (currentMissions[slot].specialShipsKilled > 0
                         || currentMissions[slot].specialShipsDisabled > 0) {
-                    currentMissionObjectives[slot].failed = 1;
+                    currentMissionObjectives[slot].missionFailed = 1;
                 } else {
                     count = 0;
                     for (i = 1; i < kMaxShips; i++) {
@@ -2906,83 +2705,82 @@ void MissionObjectivesCheck(short slot)
                             count++;
                     }
                     if (count == 0)
-                        currentMissionObjectives[slot].objectivesDone = 0;
+                        currentMissionObjectives[slot].shipObjComplete = 0;
                     else
-                        currentMissionObjectives[slot].objectivesDone = 1;
+                        currentMissionObjectives[slot].shipObjComplete = 1;
                 }
             }
-            if (currentMissions[slot].shipGoal == kMissionGoalObserve
-                    && currentMissionObjectives[slot].objectivesDone == 0
+            if (currentMissions[slot].specialShipGoal == kMissionGoalObserve
+                    && currentMissionObjectives[slot].shipObjComplete == 0
                     && gPause == 0) {
-                syst = currentMissions[slot].shipSyst;
-                if (syst >= 0 && syst < kMaxSystems)
-                    syst = FindActiveCoLocatedSystem(syst);
+                if (currentMissions[slot].specialShipSyst >= 0
+                        && currentMissions[slot].specialShipSyst < kMaxSystems)
+                    syst = FindActiveCoLocatedSystem(currentMissions[slot].specialShipSyst);
                 else
                     syst = -1;
                 if ((syst == shipData[0].curSystem
-                        || currentMissions[slot].shipSyst == -6)
-                        && currentMissions[slot].specialShipsJumpedIn >= currentMissions[slot].shipCount) {
+                        || currentMissions[slot].specialShipSyst == kSystemWithPlayer)
+                        && currentMissions[slot].specialShipsJumpedIn
+                            >= currentMissions[slot].specialShipCount) {
                     for (i = 1; i < kMaxShips; i++) {
                         if (shipData[i].active != 0
                                 && slot == shipData[i].specialMission
                                 && shipData[i].sprite != 0
-                                && ShipVisibleToShip(&shipData[i], shipData) != 0) {
-                            if (ShipCanCloak(&shipData[i]) != 0) {
+                                && ShipVisibleToShip(&shipData[i], shipData)) {
+#if NOVA_VER > 10000
+                            if (ShipCanCloak(&shipData[i])) {
+#endif
                                 vis = gSpriteWorld->windRect;
                                 shipRect = shipData[i].sprite->destFrameRect;
                                 InsetRect(&vis,
                                           ((shipRect.right - shipRect.left) * 0.75),
                                           ((shipRect.bottom - shipRect.top) * 0.75));
                                 if (SectRect(&vis, &shipRect, &shipRect) != 0) {
-                                    currentMissionObjectives[slot].objectivesDone = 1;
+                                    currentMissionObjectives[slot].shipObjComplete = 1;
                                     break;
                                 }
+#if NOVA_VER > 10000
                             } else {
-                                currentMissionObjectives[slot].objectivesDone = 1;
+                                currentMissionObjectives[slot].shipObjComplete = 1;
                                 break;
                             }
+#endif
                         }
                     }
                 }
             }
-            if (currentMissions[slot].shipGoal == kMissionGoalChaseOff) {
+            if (currentMissions[slot].specialShipGoal == kMissionGoalChaseOff) {
                 if (currentMissions[slot].specialShipsKilled + currentMissions[slot].specialShipsJumpedOut
                         >= currentMissions[slot].initialShipCount)
-                    currentMissionObjectives[slot].objectivesDone = 1;
+                    currentMissionObjectives[slot].shipObjComplete = 1;
                 else
-                    currentMissionObjectives[slot].objectivesDone = 0;
+                    currentMissionObjectives[slot].shipObjComplete = 0;
             }
         } else {
-            currentMissionObjectives[slot].objectivesDone = 0;
+            currentMissionObjectives[slot].shipObjComplete = 0;
         }
     } else {
-        currentMissionObjectives[slot].objectivesDone = 1;
+        currentMissionObjectives[slot].shipObjComplete = 1;
     }
-    if (currentMissionObjectives[slot].failed == 0 && currentMissions[slot].timeLimit <= 0
-            && currentMissions[slot].timeLimit > -32000 && portDialog == 0) {
-        currentMissionObjectives[slot].failed = 1;
+    if (currentMissionObjectives[slot].missionFailed == 0 && currentMissions[slot].timeLeft <= 0
+            && currentMissions[slot].timeLeft > kNoTimeLimit && portDialog == 0) {
+        currentMissionObjectives[slot].missionFailed = 1;
         if ((currentMissionObjectives[slot].flags & kMissionHidden) == 0) {
-            PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-            GetIndString(buf, kGameStrList, 285);
-            DisplayComm((PStrChar *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+            PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+            GetIndString(buf, kGameStrList, kStrTimeLimitExceeded);
+            DisplayComm((char *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
         }
         QuickMissionFailure(slot);
     }
-    if (currentMissionObjectives[slot].failed == 0
-            && currentMissionObjectives[slot].objectivesDone != 0
-            && prevDone != currentMissionObjectives[slot].objectivesDone) {
+    if (currentMissionObjectives[slot].missionFailed == 0
+            && currentMissionObjectives[slot].shipObjComplete != 0
+            && prevDone != currentMissionObjectives[slot].shipObjComplete) {
         if (currentMissions[slot].shipDoneDesc != -1) {
             ShowTheCursor();
-            strncpy(briefingTextPtr, "", 3);
-            LoadDescription(briefingTextPtr, currentMissions[slot].shipDoneDesc);
-            MungeBriefing(0, slot);
-            strncpy(textShowString, briefingTextPtr, kBriefingTextMax);
-            ShowTextDialog(0, 0, 1);
-#ifdef MACBUILD
-            RefreshSAT();
-#endif
+            ShowMissionText(slot, currentMissions[slot].shipDoneDesc);
+            RefreshBehindDialog();
         }
-        if (currentMissions[slot].shipGoal != kMissionGoalNone) {
+        if (currentMissions[slot].specialShipGoal != kMissionGoalNone) {
             crashlog_mission_bit_set("mission ship goal complete",
                                      currentMissions[slot].name, 1,
                                      currentMissions[slot].misnIndex + kFirstResourceID,
@@ -2994,21 +2792,7 @@ void MissionObjectivesCheck(short slot)
     }
 }
 
-/* Mac OS DateTimeRec: 14 bytes, passed to DateToLongString BY VALUE, which is
-   why the exe pushes three dwords and one word for it. */
-
-/* the offered-mission summary, stride 0x20 */
-
-
-
-#define kBriefingSize   0x2000
-#define kNameLen        0x3f    /* strncpy budget for a 64-byte token buffer */
-#define kNoRankIndex    341
-#define kOwedBase       50000   /* pay below -50000 is a debt of the excess */
-
-/* MungeBriefing (mac _MungeBriefing). STATE: MATCH 100.0%, exe 1523 / obj 1523 instrs,
-   byte-identical (masked, 6268 bytes). OPEN: none.
-   see notes */
+/* puts names, cargo and dates in place of <DST>, <RST> and the like; briefing: which is on offer, else a slot */
 // FUNCTION: EVNOVA 0x004444f0
 // MAC: _MungeBriefing i386 0x0009c11d ppc 0x000a81c0
 void MungeBriefing(Boolean briefing, short which)
@@ -3030,27 +2814,31 @@ void MungeBriefing(Boolean briefing, short which)
     char prkStr[64];
     char srkStr[64];
     char payStr[64];
-    char rank3Str[64];
-    char rank4Str[64];
+    char prkGovtStr[64];
+    char srkGovtStr[64];
     char rrkStr[128];
     Str255 numStr;
     short i;
     short sys;
+    short misn;
     short bestIdx;
     short bestVal;
+    short len;
     int32_t pay;
-    int32_t pct;
 
     stringHandle = NULL;
     stringHandle = (Handle)AllocAHandle2(strlen(briefingTextPtr), 0);
     if (stringHandle == NULL)
         return;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     BlockMoveData(briefingTextPtr, *stringHandle, GetAHandleSize(stringHandle));
+#elif NOVA_VER <= 10006
+    memcpy(*stringHandle, briefingTextPtr, GetAHandleSize(stringHandle));
 #else
     memmove(*stringHandle, briefingTextPtr, GetAHandleSize(stringHandle));
 #endif
-    for (i = 0; i < kBriefingSize; i++)
+    len = kBriefingSize;
+    for (i = 0; i < len; i++)
         briefingTextPtr[i] = '\0';
 
     strncpy(destStelStr, "[Error]", 10);
@@ -3065,128 +2853,119 @@ void MungeBriefing(Boolean briefing, short which)
     strncpy(shipTypeStr, "[Error]", 10);
     strncpy(prkStr, "[Error]", 10);
     strncpy(srkStr, "[Error]", 10);
-    strncpy(rank3Str, "[Error]", 10);
-    strncpy(rank4Str, "[Error]", 10);
+#if NOVA_VER > 10004
+    strncpy(prkGovtStr, "[Error]", 10);
+    strncpy(srkGovtStr, "[Error]", 10);
+#endif
     strncpy(rrkStr, "[Error]", 10);
     strncpy(payStr, "[Error]", 10);
 
-    if (briefing != 0) {
-        if (which == -1)
-            goto tokens;
-
-        if (briefMissionInfo[which].destStellar >= 0 &&
-            briefMissionInfo[which].destStellar < kMaxStellars) {
-            strncpy(destStelStr,
-                    (char *)stellarData[briefMissionInfo[which].destStellar].name, kNameLen);
-            PtoCstr((unsigned char *)destStelStr);
-        }
-        if (briefMissionInfo[which].destSystem >= 0 &&
-            briefMissionInfo[which].destSystem < kMaxSystems) {
-            sys = FindActiveCoLocatedSystem(briefMissionInfo[which].destSystem);
-            if (sys == -1)
-                sys = FindFirstCoLocatedSystem(briefMissionInfo[which].destSystem);
-            if (sys != -1) {
-                strncpy(destSysStr, (char *)systemData[sys].name, kNameLen);
-                PtoCstr((unsigned char *)destSysStr);
+    if (briefing) {
+        misn = which;
+        if (misn != -1) {
+            if (briefMissionInfo[misn].destStellar >= 0 &&
+                briefMissionInfo[misn].destStellar < kMaxStellars) {
+                strncpy(destStelStr, stellarData[briefMissionInfo[misn].destStellar].name, kTokenMax);
+                PtoCstr((unsigned char *)destStelStr);
             }
-        }
-        if (briefMissionInfo[which].returnStellar >= 0 &&
-            briefMissionInfo[which].returnStellar < kMaxStellars) {
-            strncpy(retStelStr,
-                    (char *)stellarData[briefMissionInfo[which].returnStellar].name, kNameLen);
-            PtoCstr((unsigned char *)retStelStr);
-        }
-        if (briefMissionInfo[which].returnSystem >= 0 &&
-            briefMissionInfo[which].returnSystem < kMaxSystems) {
-            sys = FindActiveCoLocatedSystem(briefMissionInfo[which].returnSystem);
-            if (sys == -1)
-                sys = FindFirstCoLocatedSystem(briefMissionInfo[which].returnSystem);
-            if (sys != -1) {
-                strncpy(retSysStr, (char *)systemData[sys].name, kNameLen);
-                PtoCstr((unsigned char *)retSysStr);
+            if (briefMissionInfo[misn].destSystem >= 0 &&
+                briefMissionInfo[misn].destSystem < kMaxSystems) {
+                sys = FindActiveCoLocatedSystem(briefMissionInfo[misn].destSystem);
+                if (sys == -1)
+                    sys = FindFirstCoLocatedSystem(briefMissionInfo[misn].destSystem);
+                if (sys != -1) {
+                    strncpy(destSysStr, (char *)systemData[sys].name, kTokenMax);
+                    PtoCstr((unsigned char *)destSysStr);
+                }
             }
-        }
-
-        if (strcmp(destStelStr, "[Error]") == 0) {
-            if (strcmp(retStelStr, "[Error]") != 0)
-                strcpy(destStelStr, retStelStr);
-        }
-        if (strcmp(destSysStr, "[Error]") == 0) {
-            if (strcmp(retSysStr, "[Error]") != 0)
-                strcpy(destSysStr, retSysStr);
-        }
-
-        if (briefMissionInfo[which].cargoType >= 0 &&
-            briefMissionInfo[which].cargoType < kMaxCargo) {
-            strncpy(cargoStr, (char *)lcCargoName[briefMissionInfo[which].cargoType], kNameLen);
-            PtoCstr((unsigned char *)cargoStr);
-            if (cargoStr[0] == '*') {
-                sys = strlen(cargoStr);
-                for (i = 0; i < sys; i++)
-                    cargoStr[i] = cargoStr[i + 1];
+            if (briefMissionInfo[misn].returnStellar >= 0 &&
+                briefMissionInfo[misn].returnStellar < kMaxStellars) {
+                strncpy(retStelStr, stellarData[briefMissionInfo[misn].returnStellar].name, kTokenMax);
+                PtoCstr((unsigned char *)retStelStr);
             }
-            NumToString(briefMissionInfo[which].cargoUnits, numStr);
-            strncpy(cargoQtyStr, (char *)numStr, kNameLen);
-            PtoCstr((unsigned char *)cargoQtyStr);
-        }
+            if (briefMissionInfo[misn].returnSystem >= 0 &&
+                briefMissionInfo[misn].returnSystem < kMaxSystems) {
+                sys = FindActiveCoLocatedSystem(briefMissionInfo[misn].returnSystem);
+                if (sys == -1)
+                    sys = FindFirstCoLocatedSystem(briefMissionInfo[misn].returnSystem);
+                if (sys != -1) {
+                    strncpy(retSysStr, (char *)systemData[sys].name, kTokenMax);
+                    PtoCstr((unsigned char *)retSysStr);
+                }
+            }
 
-        if (briefMissionInfo[which].dueDate.month != gameTime.month ||
-            briefMissionInfo[which].dueDate.day != gameTime.day ||
-            briefMissionInfo[which].dueDate.year != gameTime.year)
-            DateToLongString(briefMissionInfo[which].dueDate, deadlineStr);
+            if (strcmp(destStelStr, "[Error]") == 0) {
+                if (strcmp(retStelStr, "[Error]") != 0)
+                    strcpy(destStelStr, retStelStr);
+            }
+            if (strcmp(destSysStr, "[Error]") == 0) {
+                if (strcmp(retSysStr, "[Error]") != 0)
+                    strcpy(destSysStr, retSysStr);
+            }
 
-        pay = 0;
-        if (briefMissionInfo[which].payment > 0) {
-            pay = briefMissionInfo[which].payment;
-        } else if (briefMissionInfo[which].payment <= -(kPctOfCashBase + 1) &&
-                   briefMissionInfo[which].payment > -(kPctOfCashBase + 100)) {
-#ifdef MAC1010
-            pay = abs(briefMissionInfo[which].payment) - kPctOfCashBase;
-            pay = (shipData[0].credits * (pay * 0.01));
+            if (briefMissionInfo[misn].cargoType >= 0 &&
+                briefMissionInfo[misn].cargoType < kMaxCargo) {
+                strncpy(cargoStr, (char *)lcCargoName[briefMissionInfo[misn].cargoType], kTokenMax);
+                PtoCstr((unsigned char *)cargoStr);
+                if (cargoStr[0] == '*') {
+                    sys = strlen(cargoStr);
+                    for (i = 0; i < sys; i++)
+                        cargoStr[i] = cargoStr[i + 1];
+                }
+                NumToString(briefMissionInfo[misn].cargoUnits, numStr);
+                strncpy(cargoQtyStr, (char *)numStr, kTokenMax);
+                PtoCstr((unsigned char *)cargoQtyStr);
+            }
+
+            if (briefMissionInfo[misn].dueDate.month != gameTime.month ||
+                briefMissionInfo[misn].dueDate.day != gameTime.day ||
+                briefMissionInfo[misn].dueDate.year != gameTime.year)
+                DueDateToLongString(briefMissionInfo[misn].dueDate, deadlineStr);
+
+            pay = 0;
+            if (briefMissionInfo[misn].payment > 0) {
+                pay = briefMissionInfo[misn].payment;
+            } else if (briefMissionInfo[misn].payment <= -(kPctOfCashBase + 1) &&
+                       briefMissionInfo[misn].payment > -(kPctOfCashBase + 100)) {
+                pay = abs(briefMissionInfo[misn].payment) - kPctOfCashBase;
+#if NOVA_VER <= 10004
+                pay = (shipData[0].credits * (i * 0.01)); /* BUG: i is only the last index used */
 #else
-            pct = abs(briefMissionInfo[which].payment);
-            pct -= kPctOfCashBase;
-            pay = (shipData[0].credits * (pct * 0.01));
+                pay = (shipData[0].credits * (pay * 0.01));
 #endif
-        } else if (briefMissionInfo[which].payment < -kOwedBase) {
-            pay = -kOwedBase - briefMissionInfo[which].payment;
+            } else if (briefMissionInfo[misn].payment < kMissionCostFloor) {
+                pay = kMissionCostFloor - briefMissionInfo[misn].payment;
+            }
+            if (pay >= 0) {
+                payStr[0] = '\0';
+                StrcatCommaNumber(pay, payStr);
+            }
         }
-        if (pay >= 0) {
-            payStr[0] = '\0';
-            StrcatCommaNumber(pay, payStr);
-        }
-    } else {
-        if (which == -1)
-            goto tokens;
-        if (currentMissionObjectives[which].active == 0)
-            goto tokens;
-
-        if (currentMissions[which].travelStellar >= 0 &&
-            currentMissions[which].travelStellar < kMaxStellars) {
-            strncpy(destStelStr,
-                    (char *)stellarData[currentMissions[which].travelStellar].name, kNameLen);
+    } else if (which != -1 && currentMissionObjectives[which].active != 0) {
+        if (currentMissions[which].destStellar >= 0 &&
+            currentMissions[which].destStellar < kMaxStellars) {
+            strncpy(destStelStr, stellarData[currentMissions[which].destStellar].name, kTokenMax);
             PtoCstr((unsigned char *)destStelStr);
-            if (stellarData[currentMissions[which].travelStellar].system >= 0 &&
-                stellarData[currentMissions[which].travelStellar].system < kMaxSystems) {
+            if (stellarData[currentMissions[which].destStellar].system >= 0 &&
+                stellarData[currentMissions[which].destStellar].system < kMaxSystems) {
                 sys = FindActiveCoLocatedSystem(
-                          stellarData[currentMissions[which].travelStellar].system);
+                          stellarData[currentMissions[which].destStellar].system);
                 if (sys == -1)
                     sys = FindFirstCoLocatedSystem(
-                              stellarData[currentMissions[which].travelStellar].system);
+                              stellarData[currentMissions[which].destStellar].system);
             } else {
                 sys = -1;
             }
             if (sys == -1)
-                sys = FindSystemFromStellar(currentMissions[which].travelStellar);
+                sys = FindSystemFromStellar(currentMissions[which].destStellar);
             if (sys != -1) {
-                strncpy(destSysStr, (char *)systemData[sys].name, kNameLen);
+                strncpy(destSysStr, (char *)systemData[sys].name, kTokenMax);
                 PtoCstr((unsigned char *)destSysStr);
             }
         }
         if (currentMissions[which].returnStellar >= 0 &&
             currentMissions[which].returnStellar < kMaxStellars) {
-            strncpy(retStelStr,
-                    (char *)stellarData[currentMissions[which].returnStellar].name, kNameLen);
+            strncpy(retStelStr, stellarData[currentMissions[which].returnStellar].name, kTokenMax);
             PtoCstr((unsigned char *)retStelStr);
             if (stellarData[currentMissions[which].returnStellar].system >= 0 &&
                 stellarData[currentMissions[which].returnStellar].system < kMaxSystems) {
@@ -3201,7 +2980,7 @@ void MungeBriefing(Boolean briefing, short which)
             if (sys == -1)
                 sys = FindSystemFromStellar(currentMissions[which].returnStellar);
             if (sys != -1) {
-                strncpy(retSysStr, (char *)systemData[sys].name, kNameLen);
+                strncpy(retSysStr, (char *)systemData[sys].name, kTokenMax);
                 PtoCstr((unsigned char *)retSysStr);
             }
         }
@@ -3217,7 +2996,7 @@ void MungeBriefing(Boolean briefing, short which)
 
         if (currentMissions[which].cargoType >= 0 &&
             currentMissions[which].cargoType < kMaxCargo) {
-            strncpy(cargoStr, (char *)lcCargoName[currentMissions[which].cargoType], kNameLen);
+            strncpy(cargoStr, (char *)lcCargoName[currentMissions[which].cargoType], kTokenMax);
             PtoCstr((unsigned char *)cargoStr);
             if (cargoStr[0] == '*') {
                 sys = strlen(cargoStr);
@@ -3225,32 +3004,31 @@ void MungeBriefing(Boolean briefing, short which)
                     cargoStr[i] = cargoStr[i + 1];
             }
             NumToString(currentMissions[which].cargoQty, numStr);
-            strncpy(cargoQtyStr, (char *)numStr, kNameLen);
+            strncpy(cargoQtyStr, (char *)numStr, kTokenMax);
             PtoCstr((unsigned char *)cargoQtyStr);
         }
 
         if (currentMissionObjectives[which].dueDate.month != gameTime.month ||
             currentMissionObjectives[which].dueDate.day != gameTime.day ||
             currentMissionObjectives[which].dueDate.year != gameTime.year)
-            DateToLongString(currentMissionObjectives[which].dueDate, deadlineStr);
+            DueDateToLongString(currentMissionObjectives[which].dueDate, deadlineStr);
 
-        strncpy(shipMsgStr, currentMissions[which].shipName, kNameLen);
+        strncpy(shipMsgStr, currentMissions[which].shipName, kTokenMax);
         PtoCstr((unsigned char *)shipMsgStr);
 
-        if (currentMissions[which].payment > 0) {
-            pay = currentMissions[which].payment;
-        } else if (currentMissions[which].payment <= -(kPctOfCashBase + 1) &&
-                   currentMissions[which].payment > -(kPctOfCashBase + 100)) {
-#ifdef MAC1010
-            pay = abs(currentMissions[which].payment) - kPctOfCashBase;
-            pay = (shipData[0].credits * (pay * 0.01));
+        /* BUG: pay is unset when the mission pays nothing: <PAY> shows a stray number */
+        if (currentMissions[which].pay > 0) {
+            pay = currentMissions[which].pay;
+        } else if (currentMissions[which].pay <= -(kPctOfCashBase + 1) &&
+                   currentMissions[which].pay > -(kPctOfCashBase + 100)) {
+            pay = abs(currentMissions[which].pay) - kPctOfCashBase;
+#if NOVA_VER <= 10004
+            pay = (shipData[0].credits * (i * 0.01)); /* BUG: i is only the last index used */
 #else
-            pct = abs(currentMissions[which].payment);
-            pct -= kPctOfCashBase;
-            pay = (shipData[0].credits * (pct * 0.01));
+            pay = (shipData[0].credits * (pay * 0.01));
 #endif
-        } else if (currentMissions[which].payment < -kOwedBase) {
-            pay = -kOwedBase - currentMissions[which].payment;
+        } else if (currentMissions[which].pay < kMissionCostFloor) {
+            pay = kMissionCostFloor - currentMissions[which].pay;
         }
         if (pay >= 0) {
             payStr[0] = '\0';
@@ -3258,32 +3036,34 @@ void MungeBriefing(Boolean briefing, short which)
         }
     }
 
-tokens:
     if (offeringShipIndex >= 0 && offeringShipIndex < kMaxShips &&
         (shipData[offeringShipIndex].persType >= 0 &&
          shipData[offeringShipIndex].persType < kMaxPersons)) {
         strncpy(personStr,
-                personData[shipData[offeringShipIndex].persType].name, kNameLen);
+                personData[shipData[offeringShipIndex].persType].name, kTokenMax);
         PtoCstr((unsigned char *)personStr);
     }
 
-    strncpy(playerNameStr, (char *)playerName, kNameLen);
+    strncpy(playerNameStr, (char *)playerName, kTokenMax);
     PtoCstr((unsigned char *)playerNameStr);
     if (playerNickname[0] != 0) {
-        strncpy(nickStr, (char *)playerNickname, kNameLen);
+        strncpy(nickStr, (char *)playerNickname, kTokenMax);
         PtoCstr((unsigned char *)nickStr);
     } else {
-        strncpy(nickStr, (char *)playerName, kNameLen);
+        strncpy(nickStr, (char *)playerName, kTokenMax); /* BUG: no PtoCstr: the length byte shows */
     }
-    strncpy(playerShipStr, (char *)shipName, kNameLen);
+    strncpy(playerShipStr, (char *)shipName, kTokenMax);
     PtoCstr((unsigned char *)playerShipStr);
-    strncpy(shipTypeStr, (char *)shipClass[shipData[0].type].name, kNameLen);
+    strncpy(shipTypeStr, (char *)shipClass[shipData[0].type].name, kTokenMax);
     PtoCstr((unsigned char *)shipTypeStr);
 
     bestIdx = -1;
     for (i = 0; i < kMaxRanks; i++) {
         if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
             strlen(rankData[i].convName) != 0 &&
+#if NOVA_VER <= 10004
+            (descRankGovt[0] == -1 || descRankGovt[0] == rankData[i].govt) &&
+#endif
             (rankData[i].priority > bestVal || bestIdx == -1)) {
             bestIdx = i;
             bestVal = rankData[i].priority;
@@ -3293,13 +3073,16 @@ tokens:
         strcpy(prkStr, rankData[bestIdx].convName);
     } else {
         strcpy(prkStr, "");
-        StrcatIndCString(prkStr, kGameStrList, kNoRankIndex);
+        StrcatIndCString(prkStr, kGameStrList, kStrCaptain);
     }
 
     bestIdx = -1;
     for (i = 0; i < kMaxRanks; i++) {
         if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
             strlen(rankData[i].shortName) != 0 &&
+#if NOVA_VER <= 10004
+            (descRankGovt[0] == -1 || descRankGovt[0] == rankData[i].govt) &&
+#endif
             (rankData[i].priority > bestVal || bestIdx == -1)) {
             bestIdx = i;
             bestVal = rankData[i].priority;
@@ -3309,10 +3092,16 @@ tokens:
         strcpy(srkStr, rankData[bestIdx].shortName);
     } else {
         strcpy(srkStr, "");
-        StrcatIndCString(srkStr, kGameStrList, kNoRankIndex);
+#if NOVA_VER <= 10004
+        StrcatIndCString(prkStr, kGameStrList, kStrCaptain); /* BUG: srkStr stays empty */
+#else
+        StrcatIndCString(srkStr, kGameStrList, kStrCaptain);
+#endif
     }
 
+#if NOVA_VER > 10004
     bestIdx = -1;
+    /* BUG: the two are swapped: <PRKn> shows the rank of <SRKn>'s government, or "captain" */
     if (descRankGovt[0] != -1) {
         for (i = 0; i < kMaxRanks; i++) {
             if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
@@ -3325,10 +3114,10 @@ tokens:
         }
     }
     if (bestIdx != -1) {
-        strcpy(rank3Str, rankData[bestIdx].shortName);
+        strcpy(prkGovtStr, rankData[bestIdx].shortName);
     } else {
-        strcpy(rank3Str, "");
-        StrcatIndCString(rank3Str, kGameStrList, kNoRankIndex);
+        strcpy(prkGovtStr, "");
+        StrcatIndCString(prkGovtStr, kGameStrList, kStrCaptain);
     }
 
     bestIdx = -1;
@@ -3344,17 +3133,18 @@ tokens:
         }
     }
     if (bestIdx != -1) {
-        strcpy(rank4Str, rankData[bestIdx].shortName);
+        strcpy(srkGovtStr, rankData[bestIdx].shortName);
     } else {
-        strcpy(rank4Str, "");
-        StrcatIndCString(rank4Str, kGameStrList, kNoRankIndex);
+        strcpy(srkGovtStr, "");
+        StrcatIndCString(srkGovtStr, kGameStrList, kStrCaptain);
     }
+#endif
 
     if (recentActivatedRank != -1) {
         strcpy(rrkStr, rankData[recentActivatedRank].name);
     } else {
         strcpy(rrkStr, "");
-        StrcatIndCString(rrkStr, kGameStrList, kNoRankIndex);
+        StrcatIndCString(rrkStr, kGameStrList, kStrCaptain);
     }
 
     MungeForSymbol("<DST>", destStelStr);
@@ -3376,14 +3166,16 @@ tokens:
     MungeForSymbol("<PAY>", payStr);
     MungeForSymbol("<REG>", RT3_GetDisplayName());
 
+#if NOVA_VER > 10004
     if (descRankGovt[0] != -1) {
         sprintf(tokenStr, "<PRK%i>", descRankGovt[0] + kFirstResourceID);
-        MungeForSymbol(tokenStr, rank4Str);
+        MungeForSymbol(tokenStr, srkGovtStr);
     }
     if (descRankGovt[1] != -1) {
         sprintf(tokenStr, "<SRK%i>", descRankGovt[1] + kFirstResourceID);
-        MungeForSymbol(tokenStr, rank3Str);
+        MungeForSymbol(tokenStr, prkGovtStr);
     }
+#endif
 
     if (leetMode != 0) {
         MungeForSymbol("you", "j00");
@@ -3397,13 +3189,19 @@ tokens:
         MungeForSymbol("L", "7");
     }
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     if ((uint32_t)GetAHandleSize(stringHandle) <= kBriefingSize) {
         BlockMoveData(*stringHandle, briefingTextPtr, GetAHandleSize(stringHandle));
     } else {
         BlockMoveData(*stringHandle, briefingTextPtr, kBriefingSize);
     }
     HPurge(stringHandle);
+#elif NOVA_VER <= 10006
+    if (GetAHandleSize(stringHandle) <= kBriefingSize) {
+        memcpy(briefingTextPtr, *stringHandle, GetAHandleSize(stringHandle));
+    } else {
+        memcpy(briefingTextPtr, *stringHandle, kBriefingSize);
+    }
 #else
     if (GetAHandleSize(stringHandle) <= kBriefingSize) {
         memmove(briefingTextPtr, *stringHandle, GetAHandleSize(stringHandle));
@@ -3415,7 +3213,7 @@ tokens:
     stringHandle = NULL;
 }
 
-/* MungeForSymbol. STATE: MATCH, byte-identical. OPEN: none */
+/* each needle in stringHandle becomes replacement */
 // FUNCTION: EVNOVA 0x00445d70
 // MAC: _MungeForSymbol i386 0x000984a3 ppc 0x000a4230
 void MungeForSymbol(char *needle, char *replacement)
@@ -3432,36 +3230,24 @@ void MungeForSymbol(char *needle, char *replacement)
     } while (at >= 0);
 }
 
-/* the port's scrolling list */
+#define kMissionInfoDlogID   1012
+#define kMissionInfoPictID   8517
 
+/* DLOG 1012's items */
+#define kInfoItemDone        1
+#define kInfoItemList        2
+#define kInfoItemTitle       3
+#define kInfoItemBriefing    4
+#define kInfoItemAbort       5
+#define kInfoItemMap         6
+#define kInfoItemDate        7
 
-
-
-/* both of these take an argument in this TU that their own bodies ignore */
-
-
-/* the port's list entry points */
-
-
-#define kDateCaptionIdx     0x168
-
-/* the port's own codes */
-
-#define kScrollStep   250
-
-/* MissionState fields beyond +0x00, from SetupMissionInfoList (TBC per its
-   header): +0x03 gates the bullet prefix, +0x04 bit 0x400 excludes. */
-
-
-#define kMissionInfoTextSize 0xfa
-
-/* SetupMissionInfoList (mac _SetupMissionInfoList). STATE: MATCH 100.0%, exe 225 / obj 225,
-   relocregcheck 0 of 52; the scrollbar test is written <= first. OPEN: none */
+/* fills the list of missions under way */
 // FUNCTION: EVNOVA 0x00445dc0
 // MAC: _SetupMissionInfoList i386 0x0009de7a ppc 0x000a9a9c
 void SetupMissionInfoList(void)
 {
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
     char marker[256];
     char nameBuf[255];
     short i;
@@ -3472,13 +3258,13 @@ void SetupMissionInfoList(void)
 #if TARGET_API_MAC_CARBON
     ListDefSpec ldefSpec;
 #endif
-    FontInfo fontInfo;
-    Handle itemHandle;
-    unsigned char hasScrollbar;
-    Point cellSize;
-    Point rowPt;
     short itemType;
-#elif defined(MACBUILD)
+    Handle itemHandle;
+    Point cellSize;
+    FontInfo fontInfo;
+    unsigned char hasScrollbar;
+    Point rowPt;
+#elif TARGET_OS_MAC
     char bullet[2];
     short i;
     short count;
@@ -3492,17 +3278,17 @@ void SetupMissionInfoList(void)
     Point cellSize;
     Point rowPt;
 #else
-    char marker[256];
     char nameBuf[256];
+    char marker[256];
     short i;
     short count;
     short itemType;
-    void *itemHandle;
-    Rect cellBounds;
-    Rect box;
+    Handle itemHandle;
     unsigned char hasScrollbar;
     Point cellSize;
+    Rect box;
     Point rowPt;
+    Rect cellBounds;
     int32_t len;
 #endif
 
@@ -3519,24 +3305,32 @@ void SetupMissionInfoList(void)
     }
 
     SetDialogGWorld(missionInfoDialog);
-    GetDialogItem(missionInfoDialog, 2, &itemType, (Handle *)&itemHandle, &box);
+    GetDialogItemRect(missionInfoDialog, kInfoItemList, &itemType, &itemHandle, &box);
     SetRect(&cellBounds, 0, 0, 1, count);
 
     TextFont(smallTextFont);
     TextSize(smallTextSize);
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     GetFontInfo(&fontInfo);
     cellSize.v = fontInfo.ascent + fontInfo.descent + fontInfo.leading;
+#else
+#ifdef CEFIX /* F12.03 */
+    cellSize.v = (ceListItemBaseHeight * 1.5);
+#else
+    cellSize.v = (smallTextSize * 1.5);
+#endif
+#endif
     if (cellSize.v * count <= box.bottom - box.top) {
         hasScrollbar = 0;
     } else {
-        box.right -= 15;
+        box.right -= kScrollBarWidth;
         hasScrollbar = 1;
     }
     cellSize.h = box.right - box.left;
+#if TARGET_OS_MAC
 #if TARGET_API_MAC_OS8
-    missionInfoList = LNew(&box, &cellBounds, cellSize, 128, missionInfoDialog,
+    missionInfoList = LNew(&box, &cellBounds, cellSize, kMissionLDEF, missionInfoDialog,
                            false, false, false, hasScrollbar);
 #else
     ldefSpec.defType = kListDefUserProcType;
@@ -3548,6 +3342,13 @@ void SetupMissionInfoList(void)
     (*missionInfoList)->selFlags = lOnlyOne;
     (*missionInfoList)->refCon = (int32_t)ldefColors;
     HUnlock((Handle)missionInfoList);
+#else
+    missionInfoList = LNew(&box, &cellBounds, cellSize,
+        (ListDrawProcPtr)MissionListDefinition, (CGrafPtr)missionInfoDialog, hasScrollbar);
+    /* the Mac sets the list's fields here */
+    LockAHandle((Handle)missionInfoList);
+    UnlockAHandle((Handle)missionInfoList);
+#endif
 
     rowPt.h = rowPt.v = 0;
     for (i = 0; i < kMaxActiveMissions; i++) {
@@ -3555,22 +3356,22 @@ void SetupMissionInfoList(void)
                 || (currentMissionObjectives[i].flags & kMissionHidden) != 0)
             continue;
 
-#ifdef MAC1010
+#if NOVA_VER <= 10010
         strncpy(marker, "", 3);
-        if (currentMissionObjectives[i].failed != 0)
+        if (currentMissionObjectives[i].missionFailed != 0)
             strncpy(marker, "\xa5 ", 4);
 
-        strncpy(nameBuf, currentMissions[i].name, kMissionInfoTextSize);
+        strncpy(nameBuf, currentMissions[i].name, kNameMax);
         PtoCstr((unsigned char *)nameBuf);
-        strncpy(briefingTextPtr, nameBuf, kMissionInfoTextSize);
+        strncpy(briefingTextPtr, nameBuf, kNameMax);
         MungeBriefing(0, i);
-        strncpy(nameBuf, briefingTextPtr, kMissionInfoTextSize);
+        strncpy(nameBuf, briefingTextPtr, kNameMax);
         strcat(marker, nameBuf);
         len = strlen(marker);
         LSetCell(marker, len, rowPt, missionInfoList);
 #else
         LClrCell(rowPt, missionInfoList);
-        if (currentMissionObjectives[i].failed != 0) {
+        if (currentMissionObjectives[i].missionFailed != 0) {
             bullet[0] = '\xa5';
             bullet[1] = ' ';
             LAddToCell(bullet, 2, rowPt, missionInfoList);
@@ -3582,46 +3383,6 @@ void SetupMissionInfoList(void)
 #endif
         rowPt.v++;
     }
-#else
-#ifdef CEFIX /* F12.03 */
-    cellSize.v = (ceListItemBaseHeight * 1.5);
-#else
-    cellSize.v = (smallTextSize * 1.5);
-#endif
-
-    if (cellSize.v * count <= box.bottom - box.top) {
-        hasScrollbar = 0;
-    } else {
-        box.right -= 15;
-        hasScrollbar = 1;
-    }
-    cellSize.h = box.right - box.left;
-    missionInfoList = nv_NewDialog(&box, &cellBounds, cellSize,
-        (ListDrawProcPtr)MissionListDefinition, (CGrafPtr)missionInfoDialog, hasScrollbar);
-    LockAHandle((Handle)missionInfoList);
-    UnlockAHandle((Handle)missionInfoList);
-
-    rowPt.h = rowPt.v = 0;
-    for (i = 0; i < kMaxActiveMissions; i++) {
-        if (currentMissionObjectives[i].active == 0
-                || (currentMissionObjectives[i].flags & kMissionHidden) != 0)
-            continue;
-
-        strncpy(marker, "", 3);
-        if (currentMissionObjectives[i].failed != 0)
-            strncpy(marker, "\xa5 ", 4);
-
-        strncpy(nameBuf, currentMissions[i].name, kMissionInfoTextSize);
-        PtoCstr((unsigned char *)nameBuf);
-        strncpy(briefingTextPtr, nameBuf, kMissionInfoTextSize);
-        MungeBriefing(0, i);
-        strncpy(nameBuf, briefingTextPtr, kMissionInfoTextSize);
-        strcat(marker, nameBuf);
-        len = strlen(marker);
-        LSetCell(marker, len, rowPt, missionInfoList);
-        rowPt.v++;
-    }
-#endif
 
     rowPt.h = rowPt.v = 0;
     LSetSelect(1, rowPt, missionInfoList);
@@ -3629,19 +3390,6 @@ void SetupMissionInfoList(void)
     LAutoScroll(missionInfoList);
 }
 
-/* --- DoMissionInfoDialog (0x00446150) --- */
-
-/* the stellar record, stride 0x498; only the field the map jump reads */
-
-/* the system record, stride 0x1fc; only the id this scan matches on */
-
-/* the player ship, only the two screen-position fields the map disturbs */
-
-
-#define kMissionInfoDlogID   0x3f4
-#define kMissionInfoPictID   0x2145
-
-/* DoMissionInfoDialog. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00446150
 // MAC: _DoMissionInfoDialog i386 0x0009e19b ppc 0x000a9dd4
 void DoMissionInfoDialog(void)
@@ -3651,17 +3399,18 @@ void DoMissionInfoDialog(void)
     short i;
     short count;
     short n;
-    short stellar;
-    short savedX;
-    short savedY;
+    short savedStellar;
+    short savedTargetKind;
     Boolean done;
-    short halfW;
     short halfH;
+    short unused;
+    Rect bounds;
 
     done = 0;
     if (screenFaded != 0)
         return;
-    PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
+    PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
+    unused = 0;
     missionInfoDialog = NULL;
     missionInfoDialog = GetNewDialog(kMissionInfoDlogID, MissionInfoDialogUpdate,
                                      MissionInfoFilter);
@@ -3687,29 +3436,31 @@ void DoMissionInfoDialog(void)
         if (gQuit != 0)
             done = 1;
         MyModalDialog(missionInfoDialog, MissionInfoFilter, &itemHit, 0);
-        if (itemHit == 1)
+        if (itemHit == kInfoItemDone)
             done = 1;
-        if (itemHit == 6 && missionDialog == NULL) {
+        if (itemHit == kInfoItemMap && missionDialog == NULL) {
             greenMissionSyst = -1;
             multiArrowsOnSingleSystem = 0;
             if (selMissionInfoListItem != -1) {
-                if ((currentMissions[activeMissions[selMissionInfoListItem]].flags & kMissionBriefingArrow) != 0) {
-                    if (currentMissions[activeMissions[selMissionInfoListItem]].travelStellar != -1) {
-                        stellar = currentMissions[activeMissions[selMissionInfoListItem]].travelStellar;
-                        greenMissionSyst = stellarData[stellar].system;
+                if ((currentMissions[activeMissions[selMissionInfoListItem]].flags & kMissionBriefingArrow)
+                    != 0) {
+                    if (currentMissions[activeMissions[selMissionInfoListItem]].destStellar != -1) {
+                        greenMissionSyst = stellarData[
+                            currentMissions[activeMissions[selMissionInfoListItem]].destStellar].system;
                     } else if (currentMissions[activeMissions[selMissionInfoListItem]].returnStellar != -1) {
-                        stellar = currentMissions[activeMissions[selMissionInfoListItem]].returnStellar;
-                        greenMissionSyst = stellarData[stellar].system;
+                        greenMissionSyst = stellarData[
+                            currentMissions[activeMissions[selMissionInfoListItem]].returnStellar].system;
                     }
                 }
             }
-            savedX = shipData[0].targetStellar;
-            savedY = shipData[0].navTargetKind;
+            savedStellar = shipData[0].targetStellar;
+            savedTargetKind = shipData[0].navTargetKind;
             hypergateMapMode = 0;
             DoSystemMap();
+            /* BUG: never true here, so a route picked on the map replaces the docked stellar */
             if (missionDialog != NULL) {
-                shipData[0].targetStellar = savedX;
-                shipData[0].navTargetKind = savedY;
+                shipData[0].targetStellar = savedStellar;
+                shipData[0].navTargetKind = savedTargetKind;
             }
             if (portDialog != NULL) {
                 SetDialogGWorld(portDialog);
@@ -3722,21 +3473,26 @@ void DoMissionInfoDialog(void)
             RedrawDialog(missionInfoDialog);
             MissionInfoDialogUpdate();
         }
-        if (itemHit == 5) {
+        if (itemHit == kInfoItemAbort) {
             if (selMissionInfoListItem == -1) {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                 DrawMissionInfoButtons(-1);
             } else {
                 if (currentMissions[activeMissions[selMissionInfoListItem]].canAbort != 0) {
-                    if ((currentMissions[activeMissions[selMissionInfoListItem]].flags & kMissionAbortPenalty) != 0
-                        && currentMissions[activeMissions[selMissionInfoListItem]].compGovt != -1) {
+                    if ((currentMissions[activeMissions[selMissionInfoListItem]].flags & kMissionAbortPenalty)
+                        != 0 && currentMissions[activeMissions[selMissionInfoListItem]].compGovt != -1) {
                         for (i = 0; i < kMaxSystems; i++) {
-                            if (systemData[i].govt == currentMissions[activeMissions[selMissionInfoListItem]].compGovt)
+                            if (systemData[i].govt
+                                == currentMissions[activeMissions[selMissionInfoListItem]].compGovt)
                                 playerRecord[i] -=
                                     currentMissions[activeMissions[selMissionInfoListItem]].compReward * 5;
                         }
                     }
+#if NOVA_VER > 10000
                     AbortMission(activeMissions[selMissionInfoListItem], 1);
+#else
+                    AbortMission(activeMissions[selMissionInfoListItem]);
+#endif
                     count = 0;
                     for (i = 0; i < kMaxActiveMissions; i++) {
                         if (currentMissionObjectives[i].active != 0)
@@ -3758,6 +3514,7 @@ void DoMissionInfoDialog(void)
                             activeMissions[i] = -1;
                         n = 0;
                         for (i = 0; i < kMaxActiveMissions; i++) {
+                            /* BUG: takes the hidden ones too: the rows of the list no longer agree */
                             if (currentMissionObjectives[i].active != 0) {
                                 activeMissions[n] = i;
                                 n++;
@@ -3771,71 +3528,52 @@ void DoMissionInfoDialog(void)
                 }
             }
         }
-    } while (done == 0);
+    } while (!done);
     if (missionInfoList != NULL)
         LDispose(missionInfoList);
-    halfW = (GetDialogPortRect(missionInfoDialog)->right - GetDialogPortRect(missionInfoDialog)->left) / 2;
-    halfH = (GetDialogPortRect(missionInfoDialog)->bottom - GetDialogPortRect(missionInfoDialog)->top) / 2;
+    GetDialogHalfSize(missionInfoDialog, count, halfH, &bounds);
     DisposeDialogNoFlash(missionInfoDialog);
     missionInfoDialog = NULL;
     if (missionInfoBackgroundPic != NULL) {
         QDReleaseResource(missionInfoBackgroundPic);
         missionInfoBackgroundPic = NULL;
     }
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     RefreshSAT();
 #else
     RedrawDialogs(1);
 #endif
-    PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+    PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
 }
 
-/* MissionInfoFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00446770
 // MAC: _MissionInfoFilter i386 0x0009d6e5 ppc 0x000a9304
-Boolean MissionInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean MissionInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
     Rect box;
     short itemType;
     Point where;
     Point cell;
-#ifdef MACBUILD
     Handle item;
-#else
-    void *item;
-#endif
-    EventKeyByte c;
+    EventChar c;
     short old;
     short i;
     short count;
-    short button;
 
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
+    if (ev->what == kKeyDown || ev->what == kAutoKey) {
         QuickKeyCheckHandler();
         if (QuickKeyCheck(keyPrefs.map)) {
-            *itemHit = 6;
+            *itemHit = kInfoItemMap;
             return 1;
         }
-#if V111
-        c = (ev->message & kKeyCodeMask) >> 8;
-        if ((int)ev->what == kKeyDown) {
-            if (c == kReturnKeyCode || c == kEnterKeyCode || c == kEscapeKeyCode
-                    || KeyCheck(keyPrefs.missions)) {
-                *itemHit = 1;
+        c = FilterKeyOf(ev);
+        if (ev->what == kKeyDown) {
+            if (IsDoneKey(c) || KeyCheck(keyPrefs.missions)) {
+                *itemHit = kInfoItemDone;
                 return 1;
             }
         }
-        if (c == kTabKeyCode || c == kDownArrowKeyCode) {
-#else
-        c = EventCharOf(ev);
-        if ((int)ev->what == kKeyDown) {
-            if (IsReturnChar(c) || c == kEscapeChar || KeyCheck(keyPrefs.missions)) {
-                *itemHit = 1;
-                return 1;
-            }
-        }
-        if (c == kTabChar || c == kDownArrowChar) {
-#endif
+        if (c == kTabKey || c == kDownArrowKey) {
             cell.h = 0;
             cell.v = selMissionInfoListItem;
             if (selMissionInfoListItem != -1) {
@@ -3871,22 +3609,11 @@ Boolean MissionInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
                 showAbortMissionButton = 0;
             }
             if (selMissionInfoListItem != old) {
-#ifdef MACBUILD
-                GetDialogItem(missionInfoDialog, 4, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionInfoDialog), &box);
-                GetDialogItem(missionInfoDialog, 5, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionInfoDialog), &box);
-#else
-                InvalDialogItem(missionInfoDialog, 4);
-                InvalDialogItem(missionInfoDialog, 5);
-#endif
+                InvalDialogItem(missionInfoDialog, kInfoItemBriefing);
+                InvalDialogItem(missionInfoDialog, kInfoItemAbort);
             }
         }
-#if V111
-        if (c == kUpArrowKeyCode) {
-#else
-        if (c == kUpArrowChar) {
-#endif
+        if (c == kUpArrowKey) {
             cell.h = 0;
             cell.v = selMissionInfoListItem;
             if (selMissionInfoListItem != -1) {
@@ -3922,34 +3649,21 @@ Boolean MissionInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
                 showAbortMissionButton = 0;
             }
             if (selMissionInfoListItem != old) {
-#ifdef MACBUILD
-                GetDialogItem(missionInfoDialog, 4, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionInfoDialog), &box);
-                GetDialogItem(missionInfoDialog, 5, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionInfoDialog), &box);
-#else
-                InvalDialogItem(missionInfoDialog, 4);
-                InvalDialogItem(missionInfoDialog, 5);
-#endif
+                InvalDialogItem(missionInfoDialog, kInfoItemBriefing);
+                InvalDialogItem(missionInfoDialog, kInfoItemAbort);
             }
         }
     }
-    if ((int)ev->what == kMouseDown) {
-        where = ev->where;
-#ifdef MACBUILD
+    if (ev->what == kMouseDown) {
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-        GetDialogItem(missionInfoDialog, 2, &itemType, &item, &box);
-        if ((PtInRect)(where, &box)) {
-#else
-        GetDialogItem(missionInfoDialog, 2, &itemType, (Handle *)&item, &box);
-        if (PtInRect(where.h, where.v, &box)) {
-#endif
+        GetDialogItemRect(missionInfoDialog, kInfoItemList, &itemType, &item, &box);
+        if (PtInRectPoint(where, &box)) {
             LClick(where, ev->modifiers, missionInfoList);
             old = selMissionInfoListItem;
             selMissionInfoListItem = -1;
             cell.h = 0;
-            cell.v = 0;
-            for (; cell.v < (*missionInfoList)->dataBounds.bottom; cell.v++) {
+            for (cell.v = 0; cell.v < (*missionInfoList)->dataBounds.bottom; cell.v++) {
                 if (LGetSelect(0, &cell, missionInfoList)) {
                     selMissionInfoListItem = cell.v;
                     break;
@@ -3966,77 +3680,57 @@ Boolean MissionInfoFilter(int32_t unused, EventRecord *ev, short *itemHit)
                 showAbortMissionButton = 0;
             }
             if (selMissionInfoListItem != old) {
-#ifdef MACBUILD
-                GetDialogItem(missionInfoDialog, 4, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionInfoDialog), &box);
-                GetDialogItem(missionInfoDialog, 5, &itemType, &item, &box);
-                InvalWindowRect(FrontWindow(missionInfoDialog), &box);
-#else
-                InvalDialogItem(missionInfoDialog, 4);
-                InvalDialogItem(missionInfoDialog, 5);
-#endif
+                InvalDialogItem(missionInfoDialog, kInfoItemBriefing);
+                InvalDialogItem(missionInfoDialog, kInfoItemAbort);
             }
         }
         MissionInfoDialogUpdate();
-        button = TrackMissionInfoButtons(where);
-        if (button == 0) {
-            *itemHit = 1;
+        count = TrackMissionInfoButtons(where);
+        if (count == 0) {
+            *itemHit = kInfoItemDone;
             return 1;
         }
-        if (button == 1) {
-            *itemHit = 5;
+        if (count == 1) {
+            *itemHit = kInfoItemAbort;
             return 1;
         }
         *itemHit = -1;
         return 1;
     }
-    if ((int)ev->what == kUpdateEvt) {
+    if (ev->what == kUpdateEvt) {
         SetDialogGWorld(missionInfoDialog);
-#ifdef MACBUILD
         BeginUpdate(FrontWindow(missionInfoDialog));
-#endif
         MissionInfoDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(FrontWindow(missionInfoDialog));
-#endif
     }
     return 0;
 }
 
-/* MissionInfoDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00446e00
 // MAC: _MissionInfoDialogUpdate i386 0x00098508 ppc 0x000a42a0
 void MissionInfoDialogUpdate(void)
 {
-#ifdef MACBUILD
     short itemType;
     Handle item;
     char text[256];
     Rect box;
-#else
-    short itemType;
-    void *item;
-    char text[256];
-    Rect box;
-#endif
+    Rect bounds;
 
     SetGWorldContainer(&loadPort);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(missionInfoDialog));
-    if (missionInfoBackgroundPic != NULL)
-        DrawPicHandle(missionInfoBackgroundPic, GetDialogPortRect(missionInfoDialog));
+    PaintDialogBackground(missionInfoDialog, missionInfoBackgroundPic, &bounds);
     ForeColor(blackColor);
-    GetDialogItem(missionInfoDialog, 3, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(missionInfoDialog, kInfoItemTitle, &itemType, &item, &box);
     RGBForeColor(&rgbMedGrey);
     MoveTo(box.left, box.bottom);
-    DrawIndString(kGameStrList, kDateCaptionIdx);
+    DrawIndString(kGameStrList, kStrActiveMissions);
     ForeColor(blackColor);
     RGBForeColor(&rgbDarkGrey);
     DateToMedString(gameTime, text);
     CtoPstr(text);
-    GetDialogItem(missionInfoDialog, 7, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(missionInfoDialog, kInfoItemDate, &itemType, &item, &box);
 #ifdef CEFIX /* F12.04 */
     CE_SetPen((box.right + box.left) / 2 - StringWidth((unsigned char *)text) / 2,
               box.top + smallTextSize - 9 + CE_Scale(9));
@@ -4047,7 +3741,7 @@ void MissionInfoDialogUpdate(void)
 #endif
     DrawString((unsigned char *)text);
     ForeColor(blackColor);
-    GetDialogItem(missionInfoDialog, 4, &itemType, (Handle *)&item, &box);
+    GetDialogItemRect(missionInfoDialog, kInfoItemBriefing, &itemType, &item, &box);
     if (RectInRgn(&box, GetWindowVisRgn(FrontWindow(missionInfoDialog)))) {
         if (selMissionInfoListItem != -1) {
             ForeColor(blackColor);
@@ -4065,11 +3759,7 @@ void MissionInfoDialogUpdate(void)
         ListUpdate(NULL, missionInfoList);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(missionInfoDialog);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(missionInfoDialog)),
-             GetDialogPortRect(missionInfoDialog),
-             GetDialogPortRect(missionInfoDialog), 0,
-             GetWindowVisRgn(FrontWindow(missionInfoDialog)));
+    CopyLoadPortToDialog(missionInfoDialog, GetWindowVisRgn(FrontWindow(missionInfoDialog)), &bounds);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
     ForeColor(blackColor);
@@ -4079,38 +3769,25 @@ void MissionInfoDialogUpdate(void)
     }
 }
 
-#ifdef MAC1010
+#if TARGET_OS_MAC
+#if NOVA_VER <= 10000
+Boolean OfferOneMission(short mission)
+#else
 short OfferOneMission(short mission)
+#endif
 #include "../engine/offeronemission.inc"
 #endif
 
-/* SingleMissionFilter. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00447170
 // MAC: _SingleMissionFilter i386 0x00098d9a ppc 0x000a4984
-Boolean SingleMissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
+pascal Boolean SingleMissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
 {
-#if V111
     Rect box;
     short itemType;
     Point where;
-#ifdef MACBUILD
     Handle item;
-#else
-    void *item;
-#endif
     short button;
-    char c;
-#else
-    Rect box;
-    short itemType;
-    Point where;
-    void *item;
-    short button;
-    int acceptKey;
-    int refuseKey;
     EventChar c;
-    int what;
-#endif
 
     QuickKeyCheckHandler();
     if (QuickKeyCheck(keyPrefs.map) && mapDialog == NULL) {
@@ -4125,11 +3802,13 @@ Boolean SingleMissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
         *itemHit = kBriefItemMissionInfo;
         return 1;
     }
-#if V111
     if (ev->what == kKeyDown || ev->what == kAutoKey) {
-        c = tolower((char)EventCharOf(ev));
+        c = EventCharOf(ev);
+        c = tolower(c);
+#if NOVA_VER > 10000
         if (ev->what == kKeyDown) {
-            if (c == kReturnChar || c == kEnterChar) {
+#endif
+            if (IsReturnChar(c)) {
                 *itemHit = kItemAccept;
                 return 1;
             }
@@ -4143,33 +3822,7 @@ Boolean SingleMissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
                     return 1;
                 }
             }
-        }
-#else
-    what = ev->what;
-    if ((int)ev->what == kKeyDown || (int)ev->what == kAutoKey) {
-        c = EventCharOf(ev);
-        c = tolower(c);
-        if (what == kKeyDown) {
-            if (IsReturnChar(c)) {
-                *itemHit = kItemAccept;
-                return 1;
-            }
-            refuseKey = missionButtonLabel[1][1];
-#ifdef MAC1010 /* 1.0.10 spelling */
-            if (tolower(acceptKey = missionButtonLabel[0][1]) != tolower(refuseKey)) {
-#else
-            acceptKey = missionButtonLabel[0][1];
-            if (tolower(acceptKey) != tolower(refuseKey)) {
-#endif
-                if (c == tolower(acceptKey)) {
-                    *itemHit = kItemAccept;
-                    return 1;
-                }
-                if (canRefuseMission != 0 && c == tolower(refuseKey)) {
-                    *itemHit = kItemRefuse;
-                    return 1;
-                }
-            }
+#if NOVA_VER > 10000
         }
 #endif
         if (canScrollTextUp != 0) {
@@ -4207,22 +3860,12 @@ Boolean SingleMissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
             }
         }
     }
-#if V111
     if (ev->what == kMouseDown) {
-#else
-    if (what == kMouseDown) {
-#endif
-        where = ev->where;
-#ifdef MACBUILD
+        CopyPoint(where, ev->where);
         GlobalToLocal(&where);
-#endif
         if (canScrollTextUp != 0) {
-            GetDialogItem(missionDialog, kItemScrollUp, &itemType, (Handle *)&item, &box);
-#ifdef MACBUILD
-            if ((PtInRect)(where, &box) && canScrollTextUp != 0) {
-#else
-            if (PtInRect(where.h, where.v, &box) && canScrollTextUp != 0) {
-#endif
+            GetDialogItemRect(missionDialog, kItemScrollUp, &itemType, &item, &box);
+            if (PtInRectPoint(where, &box) && canScrollTextUp != 0) {
                 lastTextScrollTime = ReadTick();
                 while (StillDown()) {
                     BusyIdle();
@@ -4239,12 +3882,8 @@ Boolean SingleMissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
             }
         }
         if (canScrollTextDown != 0) {
-            GetDialogItem(missionDialog, kItemScrollDown, &itemType, (Handle *)&item, &box);
-#ifdef MACBUILD
-            if ((PtInRect)(where, &box) && canScrollTextDown != 0) {
-#else
-            if (PtInRect(where.h, where.v, &box) && canScrollTextDown != 0) {
-#endif
+            GetDialogItemRect(missionDialog, kItemScrollDown, &itemType, &item, &box);
+            if (PtInRectPoint(where, &box) && canScrollTextDown != 0) {
                 lastTextScrollTime = ReadTick();
                 while (StillDown()) {
                     BusyIdle();
@@ -4273,47 +3912,36 @@ Boolean SingleMissionFilter(int32_t unused, EventRecord *ev, short *itemHit)
         *itemHit = -1;
         return 1;
     }
-#if V111
     if (ev->what == kUpdateEvt) {
-#else
-    if (what == kUpdateEvt) {
-#endif
         SetDialogGWorld(missionDialog);
-#ifdef MACBUILD
         BeginUpdate(FrontWindow(missionDialog));
-#endif
         SingleMissionDialogUpdate();
-#ifdef MACBUILD
         EndUpdate(FrontWindow(missionDialog));
-#endif
     }
     return 0;
 }
-/* SingleMissionDialogUpdate. STATE: MATCH, byte-identical. OPEN: none */
+
 // FUNCTION: EVNOVA 0x00447680
 // MAC: _SingleMissionDialogUpdate i386 0x00098950 ppc 0x000a45e0
 void SingleMissionDialogUpdate(void)
 {
-    Boolean inside;
     PicHandle loaded;
-    PicHandle pic;
     Rect r;
     Rect r2;
     short itemType;
-    void *item;
+    Handle item;
 
     SetGWorldContainer(&loadPort);
     TextFont(smallTextFont);
     TextSize(smallTextSize);
     ForeColor(blackColor);
-    PaintRect(GetDialogPortRect(missionDialog));
+    PaintRect(DialogPortRect(missionDialog, &r2));
     if (descResourcePictId < kFirstResourceID) {
-        pic = missionBackgroundPic[1];
-        if (pic != NULL) {
-            QDGetPictureBounds(pic, &r);
+        if (missionBackgroundPic[kBackdropMiddle] != NULL) {
+            QDGetPictureBounds(missionBackgroundPic[kBackdropMiddle], &r);
             OffsetRect(&r, -r.left, -r.top);
-            if (missionBackgroundPic[0] != NULL) {
-                QDGetPictureBounds(missionBackgroundPic[0], &r2);
+            if (missionBackgroundPic[kBackdropTop] != NULL) {
+                QDGetPictureBounds(missionBackgroundPic[kBackdropTop], &r2);
                 OffsetRect(&r2, -r2.left, -r2.top);
                 OffsetRect(&r, 0, r2.bottom);
             }
@@ -4321,44 +3949,39 @@ void SingleMissionDialogUpdate(void)
             CE_ScaleOffsetRect(&r, GetDialogPortRect(missionDialog)->left,
                                GetDialogPortRect(missionDialog)->top);
 #else
-            OffsetRect(&r, GetDialogPortRect(missionDialog)->left,
-                       GetDialogPortRect(missionDialog)->top);
+            OffsetRectToDialog(&r, missionDialog, &r2);
 #endif
-            DrawPicHandle(missionBackgroundPic[1], &r);
+            DrawPicHandle(missionBackgroundPic[kBackdropMiddle], &r);
         }
-        if (missionBackgroundPic[0] != NULL) {
-            QDGetPictureBounds(missionBackgroundPic[0], &r);
+        if (missionBackgroundPic[kBackdropTop] != NULL) {
+            QDGetPictureBounds(missionBackgroundPic[kBackdropTop], &r);
             OffsetRect(&r, -r.left, -r.top);
 #ifdef CEFIX /* F12.06 */
             CE_ScaleOffsetRect(&r, GetDialogPortRect(missionDialog)->left,
                                GetDialogPortRect(missionDialog)->top);
 #else
-            OffsetRect(&r, GetDialogPortRect(missionDialog)->left,
-                       GetDialogPortRect(missionDialog)->top);
+            OffsetRectToDialog(&r, missionDialog, &r2);
 #endif
-            DrawPicHandle(missionBackgroundPic[0], &r);
+            DrawPicHandle(missionBackgroundPic[kBackdropTop], &r);
         }
-        pic = missionBackgroundPic[2];
-        if (pic != NULL) {
-            QDGetPictureBounds(pic, &r);
+        if (missionBackgroundPic[kBackdropBottom] != NULL) {
+            QDGetPictureBounds(missionBackgroundPic[kBackdropBottom], &r);
             OffsetRect(&r, -r.left, -r.top);
 #ifdef CEFIX /* F12.07 */
             CE_ScaleOffsetRectBottom(&r, GetDialogPortRect(missionDialog)->left,
                                      GetDialogPortRect(missionDialog)->bottom - (r.bottom - r.top));
 #else
-            OffsetRect(&r, GetDialogPortRect(missionDialog)->left,
-                       GetDialogPortRect(missionDialog)->bottom - (r.bottom - r.top));
+            OffsetRectToDialogBottom(&r, missionDialog, &r2);
 #endif
-            DrawPicHandle(missionBackgroundPic[2], &r);
+            DrawPicHandle(missionBackgroundPic[kBackdropBottom], &r);
         }
     } else if (missionBackgroundPic[0] != NULL) {
-        DrawPicHandle(missionBackgroundPic[0], GetDialogPortRect(missionDialog));
+        DrawPicHandle(missionBackgroundPic[0], DialogPortRect(missionDialog, &r2));
     }
     DrawSingleMissionButtons(-1);
     if (descResourcePictId >= kFirstResourceID) {
-        GetDialogItem(missionDialog, 8, &itemType, (Handle *)&item, &r);
-        inside = RectInRgn(&r, GetWindowVisRgn(FrontWindow(missionDialog)));
-        if (inside) {
+        GetDialogItemRect(missionDialog, kItemOfferPict, &itemType, &item, &r);
+        if (RectInRgn(&r, GetWindowVisRgn(FrontWindow(missionDialog)))) {
             loaded = GetPicture(descResourcePictId);
             if (loaded != NULL) {
                 DrawPicHandle(loaded, &r);
@@ -4367,7 +3990,7 @@ void SingleMissionDialogUpdate(void)
         }
     }
     (*offerTextHandle)->inPort = (GrafPtr)loadPort.world;
-    GetDialogItem(missionDialog, kItemBriefText, &itemType, (Handle *)&item, &r);
+    GetDialogItemRect(missionDialog, kItemBriefText, &itemType, &item, &r);
     ForeColor(whiteColor);
     BackColor(blackColor);
     TEUpdate(&r, offerTextHandle);
@@ -4376,40 +3999,30 @@ void SingleMissionDialogUpdate(void)
     (*offerTextHandle)->inPort = (GrafPtr)GetDialogPort(missionDialog);
     SWSetPortToWindow(gSpriteWorld);
     SetDialogGWorld(missionDialog);
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortBitMapForCopyBits(GetDialogPort(missionDialog)),
-             GetDialogPortRect(missionDialog), GetDialogPortRect(missionDialog), 0,
-             GetWindowVisRgn(FrontWindow(missionDialog)));
+    CopyLoadPortToDialog(missionDialog, GetWindowVisRgn(FrontWindow(missionDialog)),
+                         DialogPortRect(missionDialog, &r2));
 }
 
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -proc generic
-/* validauxsys -- may a mission's auxiliary ships appear in this system? (win 0x00447a30, mac twin _ValidAuxShipSystem @ 0x000992b5). Notes: Research/notes/validauxsys.md */
-
-/* mïsn runtime record window, stride 0x8e6; byte-packed, since the exe reads
-   a word at the odd offset 0x65 (mission.c's copy carries the full layout) */
-
-/* only the player slot is read, so no stride is needed here */
-
-/* ValidAuxShipSystem. STATE: MATCH, byte-identical. OPEN: none */
+/* the auxiliary ships of the mission belong into sys */
 // FUNCTION: EVNOVA 0x00447a30
 // MAC: _ValidAuxShipSystem i386 0x000992b5 ppc 0x000a4e60
-Boolean ValidAuxShipSystem(short sys, short mission)
+Boolean ValidAuxShipSystem(short sys, short slot)
 {
     short spec;
     short i;
 
-    spec = currentMissions[mission].auxShipSyst;
-    if (spec == -1 || spec == -6) {
+    spec = currentMissions[slot].auxShipSyst;
+    if (spec == kSystemCurrent || spec == kSystemWithPlayer) {
         if (sys == shipData->curSystem)
             return 1;
-    } else if (spec == -2) {
-        if (currentMissions[mission].travelStellar != -1) {
-            if (sys == stellarData[currentMissions[mission].travelStellar].system)
+    } else if (spec == kAuxSystOfTravelStel) {
+        if (currentMissions[slot].destStellar != -1) {
+            if (sys == stellarData[currentMissions[slot].destStellar].system)
                 return 1;
         }
-    } else if (spec == -3) {
-        if (currentMissions[mission].returnStellar != -1) {
-            if (sys == stellarData[currentMissions[mission].returnStellar].system)
+    } else if (spec == kAuxSystOfReturnStel) {
+        if (currentMissions[slot].returnStellar != -1) {
+            if (sys == stellarData[currentMissions[slot].returnStellar].system)
                 return 1;
         }
     } else if (spec >= kFirstResourceID && spec < kFirstResourceID + kMaxSystems) {
@@ -4417,79 +4030,88 @@ Boolean ValidAuxShipSystem(short sys, short mission)
             return 1;
         if (sys == FindActiveCoLocatedSystem(spec - kFirstResourceID))
             return 1;
-    } else if (spec >= kAvailLinkBase && spec < kSystemGovt - 1) {
-        if (sys == spec - kAvailLinkBase)
+#if NOVA_VER <= 10004
+    } else if (spec >= kSelLinked && spec < kSelGovt) {
+#else
+    } else if (spec >= kSelLinked && spec < kSelIndependent) {
+#endif
+        if (sys == spec - kSelLinked)
             return 1;
-        for (i = 0; i < kNavSlots; i++) {
-            if (sys == systemData[spec - kAvailLinkBase].links[i])
+        for (i = 0; i < kMaxSystemLinks; i++) {
+            if (sys == systemData[spec - kSelLinked].links[i])
                 return 1;
         }
-    } else if (spec >= kSystemGovt - 1 && spec < kSystemAllied) {
-        if (systemData[sys].govt == spec - kSystemGovt)
+    } else if (spec >= kSelIndependent && spec < kSelAllied) {
+        if (systemData[sys].govt == spec - kSelGovt)
             return 1;
-    } else if (spec >= kSystemAllied && spec < kSystemNotGovt) {
+    } else if (spec >= kSelAllied && spec < kSelNotGovt) {
         if (systemData[sys].govt >= 0) {
-            if (systemData[sys].govt == spec - kSystemAllied)
+            if (systemData[sys].govt == spec - kSelAllied)
                 return 1;
-            if (GovtAllies(systemData[sys].govt, spec - kSystemAllied))
+            if (GovtAllies(systemData[sys].govt, spec - kSelAllied))
                 return 1;
         }
-    } else if (spec >= kSystemNotGovt && spec < kSystemEnemy) {
-        if (systemData[sys].govt != spec - kSystemNotGovt)
+    } else if (spec >= kSelNotGovt && spec < kSelEnemy) {
+        if (systemData[sys].govt != spec - kSelNotGovt)
             return 1;
-    } else if (spec >= kSystemEnemy && spec < kSystemClass) {
+    } else if (spec >= kSelEnemy && spec < kSelClass) {
         if (systemData[sys].govt >= 0) {
-            if ((govtData[spec - kSystemEnemy].flags & kGovtXenophobic) > 0U && systemData[sys].govt != spec - kSystemEnemy &&
-                !GovtAllies(systemData[sys].govt, spec - kSystemEnemy))
+            if ((govtData[spec - kSelEnemy].flags & kGovtXenophobic) > 0U &&
+                systemData[sys].govt != spec - kSelEnemy &&
+                !GovtAllies(systemData[sys].govt, spec - kSelEnemy))
                 return 1;
-            if (GovtEnemies(systemData[sys].govt, spec - kSystemEnemy))
-                return 1;
-        }
-    } else if (spec >= kSystemClass && spec < kSystemNotClass) {
-        if (systemData[sys].govt >= 0) {
-            if (GovtSharedClass(systemData[sys].govt, spec - kSystemClass))
+            if (GovtEnemies(systemData[sys].govt, spec - kSelEnemy))
                 return 1;
         }
-    } else if (spec >= kSystemNotClass && spec < kSystemBandLimit) {
+    } else if (spec >= kSelClass && spec < kSelNotClass) {
         if (systemData[sys].govt >= 0) {
-            if (!GovtSharedClass(systemData[sys].govt, spec - kSystemNotClass))
+            if (GovtSharedClass(systemData[sys].govt, spec - kSelClass))
+                return 1;
+        }
+    } else if (spec >= kSelNotClass && spec < kSelEnd) {
+        if (systemData[sys].govt >= 0) {
+            if (!GovtSharedClass(systemData[sys].govt, spec - kSelNotClass))
                 return 1;
         }
     }
     return 0;
 }
 
-/* AutoAbortMission (mac _AutoAbortMission). STATE: MATCH, byte-identical. OPEN: none */
+/* one that ends by itself as soon as it has begun, for its strings alone */
 // FUNCTION: EVNOVA 0x00447d90
 // MAC: _AutoAbortMission i386 0x00099bdc ppc 0x000a5954
-void AutoAbortMission(short mission)
+void AutoAbortMission(short slot)
 {
     short i;
 
-    crashlog_mission_bit_set("auto-aborting mission", currentMissions[mission].name, 1,
-                             currentMissions[mission].misnIndex + kFirstResourceID,
-                             currentMissions[mission].abortSetString);
-    EvalCurrentMissionBitSetString(currentMissions[mission].abortSetString, mission);
-    if (currentMissions[mission].datePostIncrement > 0) {
+    crashlog_mission_bit_set("auto-aborting mission", currentMissions[slot].name, 1,
+                             currentMissions[slot].misnIndex + kFirstResourceID,
+                             currentMissions[slot].abortSetString);
+    EvalCurrentMissionBitSetString(currentMissions[slot].abortSetString, slot);
+    if (currentMissions[slot].datePostIncrement > 0) {
         crashlog_print_mdy(&gameTime);
         crashlog_print(": incrementing date ");
-        crashlog_print_num(currentMissions[mission].datePostIncrement);
+        crashlog_print_num(currentMissions[slot].datePostIncrement);
         crashlog_print(" days for mission ");
-        crashlog_print_num(currentMissions[mission].misnIndex + kFirstResourceID);
+        crashlog_print_num(currentMissions[slot].misnIndex + kFirstResourceID);
         crashlog_print(" auto-abort post increment\n");
-        for (i = 0; i < currentMissions[mission].datePostIncrement; i++)
+        for (i = 0; i < currentMissions[slot].datePostIncrement; i++)
             IncrementGameTime();
     }
-    if (currentMissions[mission].flags & kMissionTakesFuel) {
-        shipData[0].fuel -= 100.0f;
+    if (currentMissions[slot].flags & kMissionTakesFuel) {
+        shipData[0].fuel -= kHyperFuelUnitF;
         statusRedraw[kRedrawFuel] = 1;
     }
-    if (currentMissions[mission].flags2 & kMissionPaysOnAbort)
-        ApplyMissionPay(currentMissions[mission].payment);
-    AbortMission(mission, 0);
+    if (currentMissions[slot].flags2 & kMissionPaysOnAbort)
+        ApplyMissionPay(currentMissions[slot].pay);
+#if NOVA_VER > 10000
+    AbortMission(slot, 0);
+#else
+    AbortMission(slot);
+#endif
 }
 
-/* SystemVisible. STATE: MATCH, byte-identical. OPEN: none */
+/* it exists now */
 // FUNCTION: EVNOVA 0x00447f00
 // MAC: _SystemVisible i386 0x00098207 ppc 0x000a3ea8
 Boolean SystemVisible(short sys)
@@ -4497,16 +4119,17 @@ Boolean SystemVisible(short sys)
     return systemData[sys].loaded;
 }
 
-/* EvalMissionBitTestString. STATE: MATCH, byte-identical. OPEN: none */
+/* true if expr is empty */
 // FUNCTION: EVNOVA 0x00447f20
 // MAC: _EvalMissionBitTestString i386 0x0009959e ppc 0x000a5160
 Boolean EvalMissionBitTestString(char *expr)
 {
-    short i;
-    short out;
-    short len;
+    ExpInt i;
+    ExpInt out;
+    ExpInt len;
     char prev;
-    short err;
+    ExpInt err;
+    ExpInt result;
 
     if (strlen(expr) == 0)
         return 1;
@@ -4528,5 +4151,6 @@ Boolean EvalMissionBitTestString(char *expr)
     }
     parseBuffer[out] = 0;
     err = 0;
-    return (EvalTestExp(&err) == 1) ? true : false;
+    result = EvalTestExp(&err);
+    return (result == 1) ? true : false;
 }

@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdsample.c -- IJG libjpeg 6b jdsample.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdsample.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -29,8 +30,6 @@ typedef struct {
 
 typedef my_upsampler * my_upsample_ptr;
 
-/* start_pass_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005643fc
 METHODDEF(void)
 start_pass_upsample (j_decompress_ptr cinfo)
@@ -42,8 +41,6 @@ start_pass_upsample (j_decompress_ptr cinfo)
   upsample->rows_to_go = cinfo->output_height;
 }
 
-/* sep_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00564325
 METHODDEF(void)
 sep_upsample (j_decompress_ptr cinfo,
@@ -90,8 +87,6 @@ sep_upsample (j_decompress_ptr cinfo,
     (*in_row_group_ctr)++;
 }
 
-/* fullsize_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0056431a
 METHODDEF(void)
 fullsize_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -100,8 +95,6 @@ fullsize_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   *output_data_ptr = input_data;
 }
 
-/* noop_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00564311
 METHODDEF(void)
 noop_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -110,8 +103,6 @@ noop_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   *output_data_ptr = NULL;
 }
 
-/* int_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0056425c
 METHODDEF(void)
 int_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -151,8 +142,6 @@ int_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   }
 }
 
-/* h2v1_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0056421c
 METHODDEF(void)
 h2v1_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -176,8 +165,6 @@ h2v1_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   }
 }
 
-/* h2v2_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005641af
 METHODDEF(void)
 h2v2_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -206,8 +193,6 @@ h2v2_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   }
 }
 
-/* h2v1_fancy_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00564119
 METHODDEF(void)
 h2v1_fancy_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -240,8 +225,6 @@ h2v1_fancy_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   }
 }
 
-/* h2v2_fancy_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563fc4
 METHODDEF(void)
 h2v2_fancy_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -285,8 +268,6 @@ h2v2_fancy_upsample (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   }
 }
 
-/* jinit_upsampler. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563dd9
 GLOBAL(void)
 jinit_upsampler (j_decompress_ptr cinfo)

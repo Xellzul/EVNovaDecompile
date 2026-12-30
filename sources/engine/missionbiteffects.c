@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* missionbiteffects.c -- PropagateMissionBitEffects (win 0x00448090-0x0044864c). Notes: Research/notes/missionbiteffects.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* what the mission bits switch on and off: systems, ships, persons and more */
 #include "space.h"
 #include "gametypes.h"
 #include "shipobj.h"
@@ -8,19 +8,14 @@
 #include "game.h"
 #include "stellar.h"
 #include "crashlog.h"
-#include "prototypes.h"
 #include "missions.h"
 
-/* PropagateMissionBitEffects (mac _PropagateMissionBitEffects). STATE: MATCH 100.0%, exe 345 /
-   obj 345, byte-identical yes.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00448090
 // MAC: _PropagateMissionBitEffects i386 0x00099676 ppc 0x000a52a0
 void PropagateMissionBitEffects(void)
 {
     short i;
     short j;
-    short k;
     short navDest;
     Boolean seen[kMaxSystems];
 
@@ -45,9 +40,9 @@ void PropagateMissionBitEffects(void)
         if (seen[i])
             continue;
         for (navDest = 0; navDest < kNavSlots; navDest++) {
-            k = systemData[i].navDefault[navDest];
-            if (k != -1 && stellarData[k].system == -1)
-                stellarData[k].system = i;
+            if (systemData[i].navDefault[navDest] != -1
+                    && stellarData[systemData[i].navDefault[navDest]].system == -1)
+                stellarData[systemData[i].navDefault[navDest]].system = i;
         }
         navDest = systemData[i].colocNext;
         seen[i] = 1;
@@ -79,7 +74,7 @@ void PropagateMissionBitEffects(void)
     }
 
     for (i = 0; i < kMaxMissions; i++) {
-        if (missionAvailData[i].availStel != (short)0x8300)
+        if (missionAvailData[i].availStel != kAvailStelSentinel)
             missionAvailData[i].avail = EvalMissionBitTestString(missionAvailData[i].availBits);
         else
             missionAvailData[i].avail = 0;
@@ -100,9 +95,9 @@ void PropagateMissionBitEffects(void)
             if (navDest == -1)
                 navDest = shipData[0].curSystem;
             crashlog_print("warning: player is in inactive system ");
-            crashlog_print_num(shipData[0].curSystem + 128);
+            crashlog_print_num(shipData[0].curSystem + kFirstResourceID);
             crashlog_print(" and no active equivalent could be found - reactivating system ");
-            crashlog_print_num(navDest + 128);
+            crashlog_print_num(navDest + kFirstResourceID);
             crashlog_print(" instead\n");
             systemData[navDest].loaded = 1;
         }
@@ -113,7 +108,7 @@ void PropagateMissionBitEffects(void)
                     shipData[j].curSystem = navDest;
             }
             for (j = 0; j < kMaxShots; j++) {
-                if (shotData[j].life > -2.0f)
+                if (shotData[j].life > kShotDeadLife)
                     shotData[j].curSystem = navDest;
             }
             for (j = 0; j < kMaxBoxes; j++) {

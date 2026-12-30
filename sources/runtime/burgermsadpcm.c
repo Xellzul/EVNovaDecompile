@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); its one body is a call-free leaf the band census cannot class, 16-aligned between burgermace.c's and framing.c's P bodies; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgermsadpcm.c -- BurgerLib's Microsoft ADPCM block expander (PkADPCM). Notes: Research/notes/burgermsadpcm.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib PkADPCM: the Microsoft ADPCM block expander */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -28,7 +28,6 @@ static const int32_t gaiP4[46] = {
     0, -256, 0, 64, 0, -208, -232
 };
 
-/* One channel's decoder state (the modern BurgerLib's ADPCMState_t). */
 typedef struct ADPCMState_t {
     int32_t sample1;                                /* the older of the two */
     int32_t sample2;
@@ -37,7 +36,7 @@ typedef struct ADPCMState_t {
     int32_t index;                                  /* the adaptive step */
 } ADPCMState_t;
 
-/* One nibble through one channel's predictor; the decoded sample. */
+/* the next sample from one nibble */
 static inline int32_t ADPCMDecode(ADPCMState_t *State, Word DeltaCode)
 {
     int32_t Index;
@@ -65,8 +64,6 @@ static inline int32_t ADPCMDecode(ADPCMState_t *State, Word DeltaCode)
     return Index;
 }
 
-/* ADPCMDecodeBlock (BurgerLib PkADPCM). STATE: MATCH 100.0%, exe 327 / obj 327,
-   byte-identical yes (1208 bytes). OPEN: none */
 // FUNCTION: EVNOVA 0x00530b90
 Word ADPCMDecodeBlock(ADPCMUnpackState_t *StatePtr)
 {
@@ -87,8 +84,7 @@ Word ADPCMDecodeBlock(ADPCMUnpackState_t *StatePtr)
     if (Temp < StatePtr->BlockSize) {
         if (Temp < StatePtr->Channels * kMonoHeader)
             return 0;
-        /* BUG: a short final block is sized from the full BlockSize, not the bytes present
-           (exe 0x00530be6) */
+        /* BUG: a short final block is sized from the full BlockSize, not the bytes present */
         samplesThisBlock = StatePtr->BlockSize - StatePtr->Channels * 6;
     } else {
         samplesThisBlock = StatePtr->SamplesPerBlock;

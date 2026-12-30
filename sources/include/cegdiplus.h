@@ -1,7 +1,4 @@
-/* cegdiplus.h -- the part of the GDI+ flat API that the CE blitters call (sources/cefix/ceblit.c),
-   declared by hand because the SDK's GdiPlus.h is C++ only. Values from the 418 SDK's
-   GdiPlusFlat.h, GdiPlusInit.h, GdiPlusEnums.h and GdiPlusPixelFormats.h; imports from its
-   GdiPlus.lib (tools/link.ps1 -Cefix). Declares nothing outside #ifdef CEFIX. */
+/* the part of the GDI+ flat API the CE blitters call: the SDK's GdiPlus.h is C++ only */
 #ifndef CEGDIPLUS_H
 #define CEGDIPLUS_H
 
@@ -47,6 +44,6 @@ __declspec(dllimport) int __stdcall GdipDrawImageRectRectI(GpGraphics *graphics,
 __declspec(dllimport) int __stdcall GdipDeleteGraphics(GpGraphics *graphics);
 __declspec(dllimport) int __stdcall GdipDisposeImage(GpImage *image);
 
-#endif /* CEFIX */
+#endif
 
-#endif /* CEGDIPLUS_H */
+#endif

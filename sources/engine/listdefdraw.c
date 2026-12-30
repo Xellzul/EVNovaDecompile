@@ -1,11 +1,12 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* listdefdraw.c -- the mission-list TU: per-arrival mission housekeeping and the mission list's LDEF (win 0x00448910..0x00448b85), then CrtInitHook2, the .CRT hook that ends the object. Notes: Research/notes/listdefdraw.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the drawing of the lists of missions, and the globals of the missions */
+#include <stddef.h>
+
 #include "macport.h"
 #include "gametypes.h"
 #include "shipobj.h"
 #include "render.h"
 #include "gameutil.h"
-#include "prototypes.h"
 #include "stellar.h"
 #include "gameconst.h"
 #include "dialogs.h"
@@ -13,54 +14,16 @@
 #include "missions.h"
 #include "cefix.h"
 
-/* the mission object's globals; this file ends that object (the .CRT hook) */
-unsigned char missionName[1000][256];
-Boolean forceRandom;
-Boolean canRefuseMission;
-Boolean offeringFromShip;
-Boolean showAbortMissionButton;
-Boolean reenterMissionDialog;
-Boolean suppressMissionOffer[1000];
-PicHandle missionBackgroundPic[3];
-PicHandle missionInfoBackgroundPic;
-short activeMissions[16];
-short missionsOutside;
-short selMissionListItem;
-short selMissionInfoListItem;
-short offeringShipIndex;
-short tempMissions[kMaxMissions];
-short nextPortMission;
-short lastPortMissionLoc;
-DialogPtr missionDialog = NULL;
-DialogPtr missionInfoDialog;
-ScrollRec **missionList;
-ScrollRec **missionInfoList;
-char briefingTextPtr[0x2000];
-uint32_t missionOfferTime;
-Handle stringHandle;
-TEHandle offerTextHandle;
-short currentMissionIndexForSetParser;
-#ifndef MACBUILD
-BriefMissionRec briefMissionInfo[1000];
-unsigned char DAT_0077e804[1972];
-Handle missionFileHand;
-unsigned char DAT_0077efbc[1648];
-MissionAvailRec missionAvailData[kMaxMissions];
-#else
-/* tentative here too; ResourceTypes.o's equal-size definitions come later in link order and win */
-BriefMissionRec briefMissionInfo[1000];
-Handle missionFileHand;
-MissionAvailRec missionAvailData[kMaxMissions];
+#if !TARGET_OS_MAC
+#define lDrawMsg    1
+#define lHiliteMsg  2
 #endif
 
-/*
- * Per-arrival mission housekeeping (win 0x00448910). A mission wanting the
- * system the player just reached -- or the wildcard -6 -- has its shipDelay countdown
- * restarted, short for the one kind that asks for it and random otherwise, and
- * every active mission gets a fresh auxShipDelay.
- */
+#if !TARGET_OS_MAC
+#include "../engine/missionglobals.inc"
+#endif
 
-/* MissionHandlePlayerEnteredNewSystem. STATE: MATCH, byte-identical. OPEN: none */
+/* sets the countdowns of the missions' ships for a system the player enters */
 // FUNCTION: EVNOVA 0x00448910
 // MAC: _MissionHandlePlayerEnteredNewSystem i386 0x00099f11 ppc 0x000a5d14
 void MissionHandlePlayerEnteredNewSystem(void)
@@ -68,51 +31,59 @@ void MissionHandlePlayerEnteredNewSystem(void)
     short i;
     short sys;
 
-    for (i = 0; i < 16; i++) {
+    for (i = 0; i < kMaxActiveMissions; i++) {
         if (currentMissionObjectives[i].active != 0) {
-            if (currentMissions[i].shipSyst >= 0 && currentMissions[i].shipSyst < 2048)
-                sys = FindActiveCoLocatedSystem(currentMissions[i].shipSyst);
+            if (currentMissions[i].specialShipSyst >= 0 && currentMissions[i].specialShipSyst < kMaxSystems)
+                sys = FindActiveCoLocatedSystem(currentMissions[i].specialShipSyst);
             else
                 sys = -1;
-            if (currentMissions[i].shipCount > 0) {
+            if (currentMissions[i].specialShipCount > 0) {
                 if (sys == shipData[0].curSystem ||
-                    currentMissions[i].shipSyst == -6) {
-                    if (currentMissions[i].shipStart == 1) {
-                        if (currentMissions[i].shipBehav == kMissionModeEscort && currentMissions[i].shipGoal == kMissionGoalEscort)
+                    currentMissions[i].specialShipSyst == kSystemWithPlayer) {
+                    if (currentMissions[i].specialShipStart == kShipStartJumpIn) {
+#if NOVA_VER <= 10001
+                        currentMissions[i].shipDelay = Rand(100) + 100;
+#else
+                        if (currentMissions[i].specialShipBehavior == kShipBehavProtectPlayer
+                            && currentMissions[i].specialShipGoal == kMissionGoalEscort)
                             currentMissions[i].shipDelay = 30;
                         else
                             currentMissions[i].shipDelay = Rand(100) + 100;
+#endif
                         currentMissions[i].specialShipsJumpedIn = 0;
                     }
                 }
             }
             if ((currentMissions[i].flags & kMissionInfiniteAuxShips) != 0)
                 currentMissions[i].auxShipsLeft = currentMissions[i].auxShipCount;
-            currentMissions[i].auxShipDelay = Rand(70) + 70;
+            currentMissions[i].auxShipDelay = RollAuxShipDelay();
             currentMissions[i].auxShipsSpawned = 0;
         }
     }
 }
 
-/* MissionListDefinition (mac _MissionListDefinition). STATE: MATCH, byte-identical.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00448a30
 // MAC: _MissionListDefinition i386 0x0009a018 ppc 0x000a5e68
-void MissionListDefinition(short lMessage, Boolean lSelect, Rect *lRect, int32_t lCell,
+pascal void MissionListDefinition(short lMessage, Boolean lSelect, Rect *lRect, int32_t lCell,
                    short lDataOffset, short lDataLen, ScrollRec **lHandle)
 {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     SInt32 penMode;
+#endif
     short h;
     void *text;
     short v;
+#if TARGET_OS_MAC
     FontInfo fontInfo;
     GrafPtr port;
+#endif
 
     text = *(*lHandle)->cells;
     switch (lMessage) {
     case lDrawMsg:
+#if TARGET_OS_MAC
         GetFontInfo(&fontInfo);
+#endif
         if (lSelect)
             RGBForeColor((RGBColor *)&ldefColors[2]);
         else
@@ -123,18 +94,31 @@ void MissionListDefinition(short lMessage, Boolean lSelect, Rect *lRect, int32_t
             break;
         h = lRect->left + (*lHandle)->indent.h + 4;
         v = lRect->top + (*lHandle)->indent.v;
+#if TARGET_OS_MAC
         GetFontInfo(&fontInfo);
         MoveTo(h, v + fontInfo.ascent);
+#else
+#ifdef CEFIX /* F12.08 */
+        CE_SetPen(lRect->left + (*lHandle)->indent.h + CE_Scale(4),
+                  v + smallTextSize - 9 + CE_Scale(9));
+#else
+        MoveTo(h, v + smallTextSize);
+#endif
+#endif
         TextFace(0);
+#if TARGET_OS_MAC
         if (TextWidth(text, lDataOffset, lDataLen) > lRect->right - h)
             TextFace(condense);
+#endif
         RGBForeColor((RGBColor *)&ldefColors[0]);
         DrawText(text, lDataOffset, lDataLen);
         ForeColor(blackColor);
         break;
     case lHiliteMsg:
+#if TARGET_OS_MAC
         GetPort(&port);
         penMode = GetPortPenMode((CGrafPtr)port);
+#endif
         if (lSelect)
             RGBForeColor((RGBColor *)&ldefColors[2]);
         else
@@ -144,81 +128,37 @@ void MissionListDefinition(short lMessage, Boolean lSelect, Rect *lRect, int32_t
         if (lDataLen > 0) {
             h = lRect->left + (*lHandle)->indent.h + 4;
             v = lRect->top + (*lHandle)->indent.v;
+#if TARGET_OS_MAC
             GetFontInfo(&fontInfo);
             MoveTo(h, v + fontInfo.ascent);
+#else
+#ifdef CEFIX /* F12.09 */
+            CE_SetPen(lRect->left + (*lHandle)->indent.h + CE_Scale(4),
+                      v + smallTextSize - 9 + CE_Scale(9));
+#else
+            MoveTo(h, v + smallTextSize);
+#endif
+#endif
             TextFace(0);
+#if TARGET_OS_MAC
             if (TextWidth(text, lDataOffset, lDataLen) > lRect->right - h)
                 TextFace(condense);
+#endif
             RGBForeColor((RGBColor *)&ldefColors[0]);
             DrawText(text, lDataOffset, lDataLen);
             ForeColor(blackColor);
         }
+#if TARGET_OS_MAC
         SetPortPenMode((CGrafPtr)port, penMode);
+#endif
         break;
     }
-#else
-    void *text;
-    short v;
-
-    text = *(*lHandle)->cells;
-    switch (lMessage) {
-    case 1:
-        if (lSelect)
-            RGBForeColor(&ldefColors[2]);
-        else
-            RGBForeColor(&ldefColors[1]);
-        PaintRect(lRect);
-        ForeColor(blackColor);
-        if (lDataLen <= 0)
-            break;
-        v = lRect->top + (*lHandle)->indent.v;
-#ifdef CEFIX /* F12.08 */
-        CE_SetPen(lRect->left + (*lHandle)->indent.h + CE_Scale(4),
-                  v + smallTextSize - 9 + CE_Scale(9));
-#else
-        MoveTo(lRect->left + (*lHandle)->indent.h + 4, v + smallTextSize);
-#endif
-        TextFace(0);
-        RGBForeColor(&ldefColors[0]);
-        DrawText(text, lDataOffset, lDataLen);
-        ForeColor(blackColor);
-        break;
-    case 2:
-        if (lSelect)
-            RGBForeColor(&ldefColors[2]);
-        else
-            RGBForeColor(&ldefColors[1]);
-        PaintRect(lRect);
-        ForeColor(blackColor);
-        if (lDataLen <= 0)
-            break;
-        v = lRect->top + (*lHandle)->indent.v;
-#ifdef CEFIX /* F12.09 */
-        CE_SetPen(lRect->left + (*lHandle)->indent.h + CE_Scale(4),
-                  v + smallTextSize - 9 + CE_Scale(9));
-#else
-        MoveTo(lRect->left + (*lHandle)->indent.h + 4, v + smallTextSize);
-#endif
-        TextFace(0);
-        RGBForeColor(&ldefColors[0]);
-        DrawText(text, lDataOffset, lDataLen);
-        ForeColor(blackColor);
-        break;
-    }
-#endif
 }
 
-#ifndef MACBUILD
-/* CrtInitHook2. STATE: MATCH, byte-identical. OPEN: none */
+#ifdef __cplusplus
+/* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x00448b90
 void CrtInitHook2(void)
 {
 }
-#endif
-
-/* The exe ends this object with a C++ static initializer, reached through .CRT$XCU; its body
-   is the function above.  An empty constructor makes the compiler emit the hook. */
-#ifndef MACBUILD
-struct CrtHook { CrtHook() {} };
-static CrtHook crtHook;
 #endif

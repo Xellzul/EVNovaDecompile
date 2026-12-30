@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* handleplayer.c -- the player-ship object (tu-map O7, win 0x0044aa70..0x0045c880). Notes: Research/notes/handleplayer.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the player's ship */
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -10,13 +10,13 @@
 #include "shipobj.h"
 #include "resources.h"
 #include "gameconst.h"
+#include "piratedcodes.h"
 #include "ai.h"
 #include "dialogs.h"
 #include "game.h"
 #include "sound.h"
 #include "space.h"
 #include "stellar.h"
-#include "prototypes.h"
 #include "gameutil.h"
 #include "missions.h"
 #include "player.h"
@@ -26,49 +26,37 @@
 #include "burger.h"
 #include "crashlog.h"
 #include "cefix.h"
-
-#ifdef MACBUILD
-#ifdef MAC1010
-#define RT3_HELPERS_IN_UNIT
-#endif
 #include "../mac/include/rt3_ev_nova.h"
-#ifdef MAC1010
-/* -inline auto expands the call; this copy ranks `table` ahead of the unit's globals, and the linker strips it */
-static void RegScramB2(unsigned char x)
-{
-    static unsigned char table[256];
+/* this file's copies of the static steps in rt3_ev_nova.h */
+// FUNCTION: EVNOVA 0x0044aa10 RegScramA
+// FUNCTION: EVNOVA 0x0044aa20 RegScramB
+// FUNCTION: EVNOVA 0x0044aa30 RegScramC
+// FUNCTION: EVNOVA 0x0044aa50 RegScramD
+// FUNCTION: EVNOVA 0x0044aa60 RegScramE
 
-    table[x]++;
-}
-#endif
-
-extern void SetRetainedWindow(WindowRef window, Boolean retained);
-extern void AIShipBoardedByPlayer(ShipObj *ship);
-extern void FadeWhiteOut(void);
-extern void FadeWhiteIn(void);
-extern Boolean QuickKeyCheckPlusEscorts(short code);
+#if TARGET_OS_MAC
+#include "../mac/include/macengine.h"
 #else
 /* the port keeps no retained-window state */
 #define SetRetainedWindow(window, retained) ((void)(window))
 #endif
 
+#define kAfterburnerSpeed   1.8
+#define kAfterburnerThrust  2.75
+#define kTargetExpandStart  256.0f  /* the brackets close in on a new target from here */
+#define kDockPermissionRange 250    /* pixels, on each axis */
+#define kLandRangeScale     1.75    /* times the stellar's width */
+#define kNoSpriteLandRange  75
+
 /* keys HandlePlayer reads by code: win scan codes, mac virtual key codes */
-#ifdef MACBUILD
-#define kScanKey1           MacKey(0x12)
-#define kScanKey2           MacKey(0x13)
-#define kScanKey3           MacKey(0x14)
-#define kScanKey4           MacKey(0x15)
-#define kScanKey5           MacKey(0x17)
-#define kScanF5             MacKey(0x60)
-#define kScanShift          MacKey(0x38)
-#define kScanCommand        MacKey(0x37)
+#if TARGET_OS_MAC
 #define kScanExploreCheat   MacKey(0x51)
 #define kScanAttackCheat    MacKey(0x4b)
 #define kScanWarpCheat      MacKey(0x41)
 #define kScanSpawnCheat     MacKey(0x61)
-#define kScanFleetCheat     kScanCommand
+#define kScanFleetCheat     SC_LEFTALT
 #define kScanKillCheat      MacKey(0x62)
-#ifdef MAC1010
+#if NOVA_VER <= 10010
 #define kScanKillCheat2     MacKey(0x47)
 #else
 #define kScanKillCheat2     MacKey(0x33)
@@ -77,21 +65,7 @@ extern Boolean QuickKeyCheckPlusEscorts(short code);
 #define kScanDamageCheat    MacKey(0x65)
 #define kScanCheatsOff      MacKey(0x69)
 #define kScanInfoCheat      MacKey(0x6d)
-#define kScanMinus          MacKey(0x1b)
-#define kScanPadMinus       MacKey(0x4e)
-#define kScanEquals         MacKey(0x18)
-#define kScanPadPlus        MacKey(0x45)
-#define AltKeyQuick()       QuickKeyCheck(kScanOption)
-#define CmdKeyQuick()       QuickKeyCheck(kScanCommand)
-#define ShiftKeyQuick()     QuickKeyCheck(kScanShift)
-#define CtrlKeyQuick()      QuickKeyCheck(kScanControl)
 #else
-#define kScanKey1           0x02
-#define kScanKey2           0x03
-#define kScanKey3           0x04
-#define kScanKey4           0x05
-#define kScanKey5           0x06
-#define kScanF5             0x3f
 #define kScanExploreCheat   0x72
 #define kScanAttackCheat    0x6c
 #define kScanWarpCheat      0x53
@@ -102,117 +76,123 @@ extern Boolean QuickKeyCheckPlusEscorts(short code);
 #define kScanArmorCheat     0x42
 #define kScanDamageCheat    0x43
 #define kScanCheatsOff      0x6d
-#define kScanMinus          0x0c
-#define kScanPadMinus       0x4a
-#define kScanEquals         0x0d
-#define kScanPadPlus        0x4e
-#define AltKeyQuick()       (QuickKeyCheck(kScanLAlt) || QuickKeyCheck(kScanRAlt))
-#define CmdKeyQuick()       (QuickKeyCheck(kScanLAlt) || QuickKeyCheck(kScanRAlt))
-#define ShiftKeyQuick()     (QuickKeyCheck(kScanLShift) || QuickKeyCheck(kScanRShift))
-#define CtrlKeyQuick()      (QuickKeyCheck(kScanLCtrl) || QuickKeyCheck(kScanRCtrl))
 #endif
 
 Boolean warpSoundDone;
-Boolean playerTurnedThisFrame;
+NOVA_STATIC Boolean playerTurnedThisFrame;
 Boolean dontMovePlayerAfterLanding;
+#if NOVA_VER > 10004
 Boolean abOn;
+#endif
 short newbieFlag;
 float sabotageCounter;
-#ifndef MACBUILD
-unsigned char DAT_007cab24[4];
+#if NOVA_VER > 10006
+int32_t bankCounter;
 #endif
-Boolean dockLand;
-Boolean dockTryFlag;
-Boolean boardTryFlag;
-#ifndef MACBUILD
-Boolean DAT_007cab2b;
+NOVA_STATIC Boolean dockLand;
+NOVA_STATIC Boolean dockTryFlag;
+NOVA_STATIC Boolean boardTryFlag;
+NOVA_STATIC FloatPoint wrapDelta;
+NOVA_STATIC Boolean lastJumpDistOk;
+NOVA_STATIC Boolean ackCommFlag;
+NOVA_STATIC Boolean navModeSelectFlag;
+NOVA_STATIC Boolean navTargetSelectFlag;
+NOVA_STATIC Boolean navDefaultSelectFlag;
+NOVA_STATIC Boolean helpKeyFlag;
+NOVA_STATIC Boolean cloakFlag;
+NOVA_STATIC Boolean fighterCommandFlag;
+NOVA_STATIC Boolean weapModeSelectFlag;
+NOVA_STATIC Boolean weapTargetSelectFlag;
+NOVA_STATIC Boolean weapDefaultSelectFlag;
+NOVA_STATIC Boolean playerInfoFlag;
+NOVA_STATIC Boolean mapTryFlag;
+NOVA_STATIC Boolean jumpTryFlag;
+NOVA_STATIC Boolean weapSelectFlag;
+NOVA_STATIC Boolean spawnShipFlag;
+NOVA_STATIC Boolean weapCloseTargFlag;
+NOVA_STATIC Boolean missionInfoFlag;
+NOVA_STATIC Boolean commTryFlag;
+#if NOVA_VER > 10000
+NOVA_STATIC Boolean mapZoomFlag;
 #endif
-FloatPoint wrapDelta;
-Boolean lastJumpDistOk;
-Boolean ackCommFlag;
-Boolean navModeSelectFlag;
-Boolean navTargetSelectFlag;
-Boolean navDefaultSelectFlag;
-Boolean helpKeyFlag;
-Boolean cloakFlag;
-Boolean fighterCommandFlag;
-Boolean weapModeSelectFlag;
-Boolean weapTargetSelectFlag;
-Boolean weapDefaultSelectFlag;
-Boolean playerInfoFlag;
-Boolean mapTryFlag;
-Boolean jumpTryFlag;
-Boolean weapSelectFlag;
-Boolean spawnShipFlag;
-Boolean weapCloseTargFlag;
-Boolean missionInfoFlag;
-Boolean commTryFlag;
-Boolean mapZoomFlag;
-Boolean framerateFlag;
-Boolean escortMenuFlag;
-Boolean escortGroupFlag[5];
-Boolean escortCommandFlag[4];
+NOVA_STATIC Boolean framerateFlag;
+NOVA_STATIC Boolean escortMenuFlag;
+NOVA_STATIC Boolean escortGroupFlag[kEscortTypes + 1];
+NOVA_STATIC Boolean escortCommandFlag[kEscortOrderKeys];
 Boolean pauseKeyFlag;
 short selEscortGroup;
-short lastEscortCount;
-#ifndef MACBUILD
-unsigned char DAT_007cab58[16];
-#endif
+NOVA_STATIC short lastEscortCount;
 
 EXTERN_C_BEGIN
 
-/* the sprite record the engine hangs off ShipObj.unk0 and stellarSprite[];
-   gameloop.c's CursorSpriteRec is the same object -- only the three fields
-   this TU hit-tests are transcribed */
+#define kEscapePodDesc        13999
+#define kMaxCredits           1610612735 /* 0x5fffffff */
 
-/* SpriteWorldRec +0x1c is the third SWFrameRec in the arrival blit, so the
-   macro casts it. */
-#define SWWindowFrame(sw)   ((sw)->windowFrameP)
-#define SWWindowRect(sw)    (&(sw)->windRect)
+/* takes the message back if it still stands there */
+#define EraseCommMessage(string) \
+    { \
+        GetIndString(msg, kGameStrList, string); \
+        if (pstrcmp(msg, (unsigned char *)commMsg) == 0) \
+            DisplayCommLiteral("", 1, 0, kCommTextSize, &rgbWhite, 0, 0); \
+    }
 
-#define kOutfModType47      0x2f
-#define kOutfModType50      0x32
+/* joins a Pascal string to the C string in msg, by way of name */
+#define AppendPString(string) \
+    { \
+        pstrcpy(name, string); \
+        PtoCstr(name); \
+        strcat((char *)msg, (char *)name); \
+    }
 
-                                                            /* 0x004b8ca0 */
-                                                            /* 0x0046aad0 */
-                                                            /* 0x004192d0 */
-                                                            /* 0x0046eeb0 */
-                                                            /* 0x0041ad50 */
-                                                            /* 0x0046ef00 */
-                                                            /* 0x00465d90 */
-                                                            /* 0x00413990 */
-                                                            /* 0x004254b0 */
-                                                            /* 0x00475f70 */
-                                                            /* 0x00475830 */
-                                                            /* 0x00470220 */
-
-#ifdef MACBUILD
-#define mapLink i
+#if TARGET_OS_MAC
+#define AppendKeyName(code) \
+    { \
+        GetIndString(name, kKeyNameStrList, code + 1); \
+        PtoCstr(name); \
+        strcat((char *)msg, (char *)name); \
+    }
 #else
-#define mapLink j
+#define AppendKeyName(code) \
+    { \
+        KeyboardScanCodeToString((char *)name, sizeof(name), code); \
+        strcat((char *)msg, (char *)name); \
+    }
 #endif
 
-/* HandlePlayer (mac _HandlePlayer). STATE: win MATCH 100%, exe 9548 / obj 9548, frame 0x29c,
-   byte-identical yes (relocregcheck 0). mac MATCH on both slices.
-   OPEN: none; the V111 `ammo` in the third ammo loop is a spelling with no witness (notes). */
+#define kNavNearest 16 /* behind the presets */
+#define kBeyondSafeRangeSq 2000000.0
+#define kNothingHereRangeSq 10000000.0
+
+/* "Your .. has exploded" */
+#define MakeExplodedMessage(outfitName, verb) \
+    { \
+        strcpy((char *)msg, ""); \
+        StrcatIndCString((char *)msg, kGameStrList, kStrYour); \
+        strcat((char *)msg, " "); \
+        AppendPString(outfitName); \
+        strcat((char *)msg, " "); \
+        StrcatIndCString((char *)msg, kGameStrList, verb); \
+        CtoPstr((char *)msg); \
+    }
+
+/* one frame of the player's ship: keys, clicks, movement, weapons, jumps */
 // FUNCTION: EVNOVA 0x0044aa70
 // MAC: _HandlePlayer i386 0x00068390 ppc 0x00070b28
 void HandlePlayer(ShipObj *player)
 {
-    Boolean jumping;
+    short fuelCap;
     short i;
     short j;
     short n;
+    short sys;
     short count;
     short days;
-    short fuelCap;
+    short num;
+    Boolean jumping;
     short turnStep;
-    float turnLim;
-    float dist;
-    float heading;
-    float angle;
     Point pt;
-    float dmg;
+    float dist;
+    float angle;
     Boolean ok;
     Rect box;
     Rect hit;
@@ -221,37 +201,50 @@ void HandlePlayer(ShipObj *player)
     FloatPoint pos;
     FloatPoint dest;
     FloatPoint origin;
-    short groupCount[4];
-    float step;
+    short groupCount[kEscortTypes];
+    float speed;
+    float oldHeading;
     Boolean linked[kNavSlots];
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
     Rect *portRect;
+#endif
     Boolean canJump;
-    short lost;
     short dir;
-    short k;
+    short val;
     Boolean found;
-    Boolean escortHit;
-    Boolean turned;
-    Boolean targetUncloaked;
-    Boolean targetCloaked;
+    Boolean closeEscortMenu;
+    Boolean autoTurn;
+    Boolean seesUntargetable;
+    Boolean seesCloaked;
     Boolean disabled;
     Boolean dying;
-    Boolean routeDone;
-    Boolean flag;
+#if NOVA_VER <= 10004
+    Boolean abOn;
+#endif
     Boolean destructing;
-    short sys;
-    short waiting;
-    short rank;
-    double span;
+    Boolean routeDone;
+    Boolean hasEscorts;
 
+#if NOVA_VER > 10000
     quickKeyCheckResult = 0;
+#endif
+#if NOVA_VER <= 10000
+    if (settings.windowed == 0 && ignoreKeys == 0) {
+#else
     if (settings.windowed == 0 && settings.noHyperGamma == 0 && ignoreKeys == 0) {
+#endif
         if (player->jumpTimer > 0.0f) {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            if (hyperGamma < 0.0f)
+                hyperGamma = 0;
+            if (hyperGamma > 100.0f)
+#else
             if (hyperGamma < 0.0)
                 hyperGamma = 0;
             if (hyperGamma > 100.0)
+#endif
                 hyperGamma = 100.0f;
-#if defined(MACBUILD) && V111
+#if NOVA_VER > 10010
             if (!screenFaded && hyperGamma > 0.0)
                 FadeWhiteIn();
 #else
@@ -259,22 +252,32 @@ void HandlePlayer(ShipObj *player)
 #endif
         } else if (hyperGamma >= 0.0) {
             hyperGamma = -1.0f;
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
 #if TARGET_API_MAC_CARBON
             SetGamma(gScreenRef, &gOrigGamma);
 #else
-            GammaFadeTo(1, 100, 0);
+            GammaFadeTo(kMainScreen, 100, 0);
 #endif
-#elif defined(MACBUILD)
+#elif TARGET_OS_MAC
             FadeWhiteOut();
 #else
             FadeGammaTo(100, 0);
 #endif
         }
     }
+#if NOVA_VER <= 10001
+    if (cheatsActive) {
+        if (player->shield <= 0.0f)
+            player->shield = 1.0f;
+    } else {
+        gameFrozen = 0;
+    }
+#else
     if (cheatsActive == 0)
         gameFrozen = 0;
+#endif
 
+    /* held by a tractor beam: takes on the speed of that ship */
     if (player->tractorShip != -1) {
         if (player->tractorShip != player->index) {
             if (!shipData[player->tractorShip].active
@@ -284,7 +287,11 @@ void HandlePlayer(ShipObj *player)
                 player->tractorTick = 0;
             }
         }
-        step = ShipAccelRate(shipData) * 0.25;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        speed = ShipAccelRate(shipData) * 0.25f;
+#else
+        speed = ShipAccelRate(shipData) * 0.25;
+#endif
         if (player->tractorShip == player->index) {
             pos.x = 0.0f;
             pos.y = 0.0f;
@@ -292,27 +299,27 @@ void HandlePlayer(ShipObj *player)
             pos.x = shipData[player->tractorShip].vel.x;
             pos.y = shipData[player->tractorShip].vel.y;
         }
-        if (player->vel.x > pos.x + step)
-            player->vel.x -= step;
-        if (player->vel.x < pos.x - step)
-            player->vel.x += step;
-        if (player->vel.y > pos.y + step)
-            player->vel.y -= step;
-        if (player->vel.y < pos.y - step)
-            player->vel.y += step;
-        if (FloatAbs(player->vel.x - pos.x) < step)
+        if (player->vel.x > pos.x + speed)
+            player->vel.x -= speed;
+        if (player->vel.x < pos.x - speed)
+            player->vel.x += speed;
+        if (player->vel.y > pos.y + speed)
+            player->vel.y -= speed;
+        if (player->vel.y < pos.y - speed)
+            player->vel.y += speed;
+        if (FloatAbs(player->vel.x - pos.x) < speed)
             player->vel.x = pos.x;
-        if (FloatAbs(player->vel.y - pos.y) < step)
+        if (FloatAbs(player->vel.y - pos.y) < speed)
             player->vel.y = pos.y;
-        if (ReadTick() >= player->tractorTick + 0x1e)
+        if (TicksReached(player->tractorTick, 30))
             player->tractorShip = -1;
     }
 
-    heading = player->heading;
+    oldHeading = player->heading;
     playerTurnedThisFrame = 0;
     if (player->jumpTimer <= 0.0f)
         WrapPlayerPosition();
-    if (player->unk6e == 1 && player->targetShip != -1) {
+    if (player->targetKind == kTargetShip && player->targetShip != -1) {
         if (!shipData[player->targetShip].active
                 || IsDying(&shipData[player->targetShip])
                 || AIShipIsEmergingFromHypergate(&shipData[player->targetShip])
@@ -324,24 +331,24 @@ void HandlePlayer(ShipObj *player)
         }
     }
 
+    /* the ship is gone: the game is over */
     if (!player->active) {
         player->targetShip = -1;
         player->targetStellar = -1;
         if (player->deathTimer > -240.0f) {
-            player->deathTimer = player->deathTimer - 1.0f;
+            player->deathTimer -= 1.0f;
         } else {
             if (playerSabotaged != 0) {
                 for (i = 0; i < kMaxOutfits; i++) {
                     if (shipSystems[i] > 0) {
                         for (j = 0; j < kOutfMods; j++) {
-                            if (outfitSystem[i].modType[j] == kOutfModType47
+                            if (outfitSystem[i].modType[j] == kOutfModBomb
                                     && outfitSystem[i].modVal[j] > 0) {
                                 SetRetainedWindow((WindowRef)gWind, false);
                                 HideCursorSprite();
                                 RefreshSAT();
                                 ShowTheCursor();
-                                LoadDescription(textShowString,
-                                                outfitSystem[i].modVal[j]);
+                                LoadDescription(textShowString, outfitSystem[i].modVal[j]);
                                 ShowTextDialog(0, 0, 1);
                                 SetRetainedWindow((WindowRef)gWind, true);
                                 SetAllKeyCmdFlags();
@@ -365,21 +372,24 @@ void HandlePlayer(ShipObj *player)
 
     disabled = IsDisabled(player);
     if (disabled && player->jumpTimer > 0.0f) {
-        span = (ReadTick() - player->jumpTick)
-               * shipClass[player->type].mobilityFactor / (WarpSoundDuration() * 0.01);
-        step = span;
+        speed = (ReadTick() - player->jumpTick) * shipClass[player->type].mobilityFactor
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                / (WarpSoundDuration() * 0.01f);
+#else
+                / (WarpSoundDuration() * 0.01);
+#endif
         if (shipClass[player->type].mobilityFactor != 0)
-            step = step - 35.0 / shipClass[player->type].mobilityFactor;
-        if (step > 0.0) {
-            if (step > ShipMaxSpeed(player))
-                step = ShipMaxSpeed(player);
+            speed -= 35.0 / shipClass[player->type].mobilityFactor;
+        if (speed > 0.0) {
+            if (speed > ShipMaxSpeed(player))
+                speed = ShipMaxSpeed(player);
             player->vel.x = 0;
             player->vel.y = 0;
-            Accel(player->heading, step, &player->vel);
+            Accel(player->heading, speed, &player->vel);
         }
         player->jumpTimer = -1.0f;
-        GetIndString(msg, kGameStrList, 0x23);
-        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
+        GetIndString(msg, kGameStrList, kStrShipDisabledInJump);
+        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
         if (ST_IsSoundPlaying(warpUpSnd[0])) {
             ST_HaltSound(warpUpSnd[0]);
             warpSoundDone = 0;
@@ -388,7 +398,7 @@ void HandlePlayer(ShipObj *player)
             ST_HaltSound(warpUpSnd[1]);
             warpSoundDone = 0;
         }
-        PlaySound(beepSnd[1], 0x32, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepAttention], 50, gSoundVolume, gSoundVolume);
     }
 
     dying = IsDying(player);
@@ -399,38 +409,38 @@ void HandlePlayer(ShipObj *player)
         player->boarded = 0;
     }
     if (playerRepairInhibit >= 0.0)
-        playerRepairInhibit = playerRepairInhibit - gSpeedMult;
+        playerRepairInhibit -= gSpeedMult;
     if (disabled && playerRepairInhibit < 0.0 && ShipCanSelfRepair(player)) {
         if (shipClass[player->type].flags & kShipArmorDisableTenth)
-            player->armor = ShipArmorCapacity(player) * 0.1 + 1.0;
+            player->armor = ShipArmorCapacity(player) * kTenthArmorFraction + kArmorPoint;
         else
-            player->armor = ShipArmorCapacity(player) * 0.3333 + 1.0;
-        GetIndString(msg, kGameStrList, 0x25);
-        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-        PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+            player->armor = ShipArmorCapacity(player) * kDisableArmorFraction + kArmorPoint;
+        GetIndString(msg, kGameStrList, kStrPropulsionRepaired);
+        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+        PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
     }
     if (!disabled)
         HandleShipPointDefense(player);
 
-    turned = 0;
+    autoTurn = 0;
     if (frameCounter % 60 == 0) {
         oldPlayerThreatened = playerThreatened;
         playerThreatened = IsPlayerThreatened();
-        if (playerThreatened && !oldPlayerThreatened
-                && player->escapePods <= 0) {
+        if (playerThreatened && !oldPlayerThreatened && player->escapePods <= 0) {
             PlaySound(redAlertSnd, 5, gSoundVolume, gSoundVolume);
             if (settings.volume <= 1)
-                alertSpritePending = 0x1e;
+                alertSpritePending = 30;
         }
     }
 
+    /* the escape pod is under way */
     if (player->escapePods > 0) {
         AdjustedAccel(player->heading,
                       ShipAccelRate(player) * gSpeedMult,
                       &player->vel, ShipMaxSpeed(player));
         player->pos.x += player->vel.x * gSpeedMult;
         player->pos.y += player->vel.y * gSpeedMult;
-        player->escapePods -= 1;
+        player->escapePods--;
         if (player->escapePods == 0) {
             FadeScreenOut();
             ClearStarfield();
@@ -446,7 +456,7 @@ void HandlePlayer(ShipObj *player)
             ForeColor(blackColor);
             PaintRect(GetCWindowPortRect((WindowRef)gWind));
             ShowTheCursor();
-            LoadDescription(textShowString, 0x36af);
+            LoadDescription(textShowString, kEscapePodDesc);
             ShowTextDialog(0, 0, 1);
             SetRetainedWindow((WindowRef)gWind, true);
             SWSetPortToWindow(gSpriteWorld);
@@ -455,23 +465,33 @@ void HandlePlayer(ShipObj *player)
             FadeScreenOut();
             for (i = 0; i < kMaxActiveMissions; i++) {
                 if (currentMissionObjectives[i].active) {
+#if NOVA_VER > 10001
                     AbortMission(i, 1);
+#elif NOVA_VER > 10000
+                    AbortMission(i, 0);
+#else
+                    AbortMission(i);
+#endif
                     currentMissionObjectives[i].active = 0;
                 }
             }
             n = player->curSystem;
             ResetPlayer(0);
+#if NOVA_VER > 10000
             EvalMissionBitSetString(shipClass[shipData->type].onPurchase);
+#endif
             DeleteAllComputerShips(1, 1);
-            j = EscapeStellarSearch(n);
-            if (j == -1)
+            val = EscapeStellarSearch(n);
+            if (val == -1)
                 player->curSystem = 0;
             else
-                player->curSystem = stellarData[j].system;
+                player->curSystem = stellarData[val].system;
+#if NOVA_VER > 10000
             mapScroll.h = systemData[player->curSystem].pos.h;
             mapScroll.v = systemData[player->curSystem].pos.v;
+#endif
             for (i = 0; i < kMaxWeapTypes; i++) {
-                player->weap[0].count = 0;  /* BUG: clears weap[0] every pass, not weap[i] */
+                player->weap[0].count = 0; /* BUG: clears weap[0] every pass, not weap[i] */
                 player->weap[0].ammo = 0;
             }
             for (i = 0; i < kMaxWeapTypes; i++) {
@@ -482,8 +502,7 @@ void HandlePlayer(ShipObj *player)
                         player->weap[weaponStats[i].ammoType].ammo =
                             shipClass[player->type].weapAmmo[i];
                     else
-                        player->weap[i].ammo =
-                            shipClass[player->type].weapAmmo[i];
+                        player->weap[i].ammo = shipClass[player->type].weapAmmo[i];
                 }
                 player->weap[i].count = shipClass[player->type].weapCount[i];
                 player->weap[i].reloadTimer = 0;
@@ -493,9 +512,10 @@ void HandlePlayer(ShipObj *player)
             RandomizeStars();
             player->fuel = ShipFuelCapacity(player);
             player->shield = ShipShieldCapacity(player);
+            /* BUG: the shield's capacity, not the armor's */
             player->armor = ShipShieldCapacity(player);
             SetupShipsInSystem(player->curSystem, 1);
-            n = Rand(0x1e) + 15;
+            n = Rand(30) + 15;
             for (i = 0; i < n; i++)
                 IncrementGameTime();
             HandleStellarSystemVisibility();
@@ -511,17 +531,18 @@ void HandlePlayer(ShipObj *player)
             ForeColor(blackColor);
             PaintRect(GetCWindowPortRect((WindowRef)gWind));
             SetSystemBackgroundColor();
-            PaintRect(&SWWindowFrame(gSpriteWorld)->frameRect);
+            PaintRect(&gSpriteWorld->windowFrameP->frameRect);
             ForeColor(blackColor);
+#if NOVA_VER > 10001
             RefreshSAT();
+#endif
             RedrawStatus(1);
             RedrawComm(0);
             statusRedraw[kRedrawTarg] = statusRedraw[kRedrawNav] = statusRedraw[kRedrawWeap] =
                 statusRedraw[kRedrawFuel] = statusRedraw[kRedrawShield] = 1;
             for (i = 0; i < kMaxSystems; i++) {
                 if (systemData[i].govt >= 0)
-                    playerRecord[i] =
-                        govtData[systemData[i].govt].initialRec;
+                    playerRecord[i] = govtData[systemData[i].govt].initialRec;
                 else
                     playerRecord[i] = 0;
             }
@@ -529,8 +550,7 @@ void HandlePlayer(ShipObj *player)
                 ok = 0;
                 for (i = 0; i < kNavSlots; i++) {
                     if (systemData[player->curSystem].navDefault[i] != -1) {
-                        SavePilotFile(
-                            systemData[player->curSystem].navDefault[i]);
+                        SavePilotFile(systemData[player->curSystem].navDefault[i]);
                         ok = 1;
                         break;
                     }
@@ -543,44 +563,29 @@ void HandlePlayer(ShipObj *player)
         return;
     }
 
+    /* a bomb aboard */
     if (playerSabotaged != 0) {
         if (sabotageCounter < 0.0f) {
             sabotageCounter = Rand(100);
         } else if (!dying) {
-            sabotageCounter = sabotageCounter + gSpeedMult;
+            sabotageCounter += gSpeedMult;
             if (sabotageCounter > 300.0f) {
-                PlaySound(explodSnd[0], 0x64, gSoundVolume, gSoundVolume);
+                PlaySound(explodSnd[0], 100, gSoundVolume, gSoundVolume);
                 if (playerSabotaged == 1) {
                     player->armor = -1.0f;
                     player->shield = -1.0f;
                     player->jumpTimer = -1.0f;
+#if NOVA_VER > 10000
                     msg[0] = 0;
                     for (i = 0; i < kMaxOutfits; i++) {
                         if (shipSystems[i] > 0) {
                             for (j = 0; j < kOutfMods; j++) {
-                                if (outfitSystem[i].modType[j] == kOutfModType47) {
-                                    if (shipSystems[i] > 1
-                                            && lcPluralOutfitName[i][0]) {
-                                        strcpy((char *)msg, "");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x27);
-                                        strcat((char *)msg, " ");
-                                        pstrcpy(name, lcPluralOutfitName[i]);
-                                        PtoCstr(name);
-                                        strcat((char *)msg, (char *)name);
-                                        strcat((char *)msg, " ");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x29);
-                                        CtoPstr((char *)msg);
+                                if (outfitSystem[i].modType[j] == kOutfModBomb) {
+                                    if (shipSystems[i] > 1 && lcPluralOutfitName[i][0]) {
+                                        MakeExplodedMessage(lcPluralOutfitName[i], kStrHaveExploded);
                                     } else if (shipSystems[i] == 1
                                             && lcOutfitName[i][0]) {
-                                        strcpy((char *)msg, "");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x27);
-                                        strcat((char *)msg, " ");
-                                        pstrcpy(name, lcOutfitName[i]);
-                                        PtoCstr(name);
-                                        strcat((char *)msg, (char *)name);
-                                        strcat((char *)msg, " ");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x28);
-                                        CtoPstr((char *)msg);
+                                        MakeExplodedMessage(lcOutfitName[i], kStrHasExploded);
                                     }
                                     break;
                                 }
@@ -589,6 +594,7 @@ void HandlePlayer(ShipObj *player)
                         if (msg[0])
                             break;
                     }
+#endif
                     if (ST_IsSoundPlaying(warpUpSnd[0])) {
                         ST_HaltSound(warpUpSnd[0]);
                         warpSoundDone = 0;
@@ -597,55 +603,46 @@ void HandlePlayer(ShipObj *player)
                         ST_HaltSound(warpUpSnd[1]);
                         warpSoundDone = 0;
                     }
+#if NOVA_VER <= 10000
+                    if (leetMode) {
+                        DisplayComm((char *)"\pSomeone set up us the bomb!", kCommFramesLong, 0,
+                                    kCommTextSize, &rgbWhite, 0, 0);
+                    } else {
+                        GetIndString(msg, kGameStrList, kStrBombExploded);
+                        DisplayComm((char *)msg, kCommFramesLong, 0,
+                                    kCommTextSize, &rgbWhite, 0, 0);
+                    }
+#else
                     if (!msg[0]) {
                         if (leetMode)
-                            pstrcpy(msg, "\pSomeone set up us the bomb!");
+                            CopyLiteral(msg, "Someone set up us the bomb!");
                         else
-                            GetIndString(msg, kGameStrList, 0x26);
+                            GetIndString(msg, kGameStrList, kStrBombExploded);
                     }
-                    DisplayComm((PStrChar *)msg, 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
+#endif
                 } else {
                     for (i = 0; i < kMaxOutfits; i++) {
-#ifdef MACBUILD
                         if (shipSystems[i] > 0) {
                             for (j = 0; j < kOutfMods; j++) {
-                                if (outfitSystem[i].modType[j] == kOutfModType50) {
+                                if (outfitSystem[i].modType[j] == kOutfModNonlethalBomb) {
                                     if (shipSystems[i] > 1) {
-#else
-                        count = shipSystems[i];
-                        if (count > 0) {
-                            for (j = 0; j < kOutfMods; j++) {
-                                if (outfitSystem[i].modType[j] == kOutfModType50) {
-                                    if (count > 1) {
-#endif
-                                        strcpy((char *)msg, "");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x27);
-                                        strcat((char *)msg, " ");
-                                        pstrcpy(name, lcPluralOutfitName[i]);
-                                        PtoCstr(name);
-                                        strcat((char *)msg, (char *)name);
-                                        strcat((char *)msg, " ");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x29);
-                                        CtoPstr((char *)msg);
+                                        MakeExplodedMessage(lcPluralOutfitName[i], kStrHaveExploded);
                                     } else {
-                                        strcpy((char *)msg, "");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x27);
-                                        strcat((char *)msg, " ");
-                                        pstrcpy(name, lcOutfitName[i]);
-                                        PtoCstr(name);
-                                        strcat((char *)msg, (char *)name);
-                                        strcat((char *)msg, " ");
-                                        StrcatIndCString((char *)msg, kGameStrList, 0x28);
-                                        CtoPstr((char *)msg);
+                                        MakeExplodedMessage(lcOutfitName[i], kStrHasExploded);
                                     }
-                                    DisplayComm((PStrChar *)msg, 0x190, 0, kCommTextSize, &rgbWhite, 0, 0);
-                                    if (outfitSystem[i].modVal[j] >= 0x80 && outfitSystem[i].modVal[j] < 0xc0)
+                                    DisplayComm((char *)msg, kCommFramesHail, 0, kCommTextSize,
+                                                &rgbWhite, 0, 0);
+                                    if (outfitSystem[i].modVal[j] >= kFirstResourceID
+                                            && outfitSystem[i].modVal[j]
+                                               < kFirstResourceID + kMaxExplodTypes)
                                         CreateExplosion(
                                             player->pos,
-                                            outfitSystem[i].modVal[j] - 0x80, 0, 1);
+                                            outfitSystem[i].modVal[j] - kFirstResourceID, 0, 1);
                                     shipSystems[i] = 0;
                                     DamageShip(player, &player->pos, 0,
-                                               Rand((ShipArmorCapacity(player) * 0.5 + 1.0))
+                                               Rand((ShipArmorCapacity(player) * kHalfArmorFraction
+                                                     + kArmorPoint))
                                                + ShipArmorCapacity(player),
                                                0, -1, 0, 0, 1, 1, 1, 0);
                                     break;
@@ -662,32 +659,25 @@ void HandlePlayer(ShipObj *player)
         sabotageCounter = 0;
     }
 
-#ifdef MACBUILD
-    if (QuickKeyCheck(keyPrefs.clearTarget) && KeyCheck(kScanOption)) {
-#else
-    if (QuickKeyCheck(keyPrefs.clearTarget) && (KeyCheck(kScanLAlt) || KeyCheck(kScanRAlt))) {
-#endif
+    /* keys and clicks: targets */
+    if (QuickKeyCheck(keyPrefs.clearTarget) && AltKeyCheck()) {
         keyPressedThisFrame = 1;
         if (!navModeSelectFlag) {
             navModeSelectFlag = 1;
             if (player->targetShip != -1) {
-                PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
                 player->targetShip = -1;
                 statusRedraw[kRedrawTarg] = 1;
             }
         }
     }
-#ifdef MACBUILD
-    if (((QuickKeyCheck(keyPrefs.clearTarget) && !KeyCheck(kScanOption))
-#else
-    if (((QuickKeyCheck(keyPrefs.clearTarget) && !KeyCheck(kScanLAlt) && !KeyCheck(kScanRAlt))
-#endif
+    if (((QuickKeyCheck(keyPrefs.clearTarget) && !AltKeyCheck())
             || QuickKeyCheck(keyPrefs.hyperspace))
         && player->jumpTimer <= 0.0f) {
         keyPressedThisFrame = 1;
         if (!navModeSelectFlag) {
             navModeSelectFlag = 1;
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             statusRedraw[kRedrawNav] = 1;
             dockTarget = -1;
             dockPermission = -1;
@@ -696,8 +686,7 @@ void HandlePlayer(ShipObj *player)
                 player->targetStellar = -1;
                 statusRedraw[kRedrawNav] = 1;
             }
-            if (QuickKeyCheck(keyPrefs.hyperspace)
-                    && player->navTargetKind != kNavTargetLink) {
+            if (QuickKeyCheck(keyPrefs.hyperspace) && player->navTargetKind != kNavTargetLink) {
                 player->navTargetKind = kNavTargetLink;
                 player->targetStellar = -1;
                 CueNextHyperRouteDest();
@@ -718,19 +707,19 @@ void HandlePlayer(ShipObj *player)
             for (i = 0; i < kNavSlots; i++) {
                 linked[i] = 0;
                 if (systemData[player->curSystem].links[i] != -1
-                        && FindActiveCoLocatedSystem(
-                               systemData[player->curSystem].links[i]) != -1) {
+                        && FindActiveCoLocatedSystem(systemData[player->curSystem].links[i])
+                           != -1) {
                     linked[i] = 1;
                     n++;
                 }
             }
             if (n > 0) {
-                PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
                 if (player->navTargetKind != kNavTargetLink)
                     player->targetStellar = -1;
                 player->navTargetKind = kNavTargetLink;
                 do {
-                    player->targetStellar += 1;
+                    player->targetStellar++;
                     if (player->targetStellar >= kNavSlots)
                         player->targetStellar = 0;
                     if (player->targetStellar < 0)
@@ -746,41 +735,36 @@ void HandlePlayer(ShipObj *player)
         navTargetSelectFlag = 0;
     }
 
-    LICENSE_STEP_BEGIN
-    shipClass[gameIsRegisteredIndex].registered =
-        (shipData[36].licenseCopies != 0) ? (unsigned char)1 : (unsigned char)0;
-    LICENSE_STEP_END
+    UPDATE_REGISTERED();
 
     if (player->jumpTimer <= 0.0f) {
         j = -1;
-        if (QuickKeyCheck(kScanKey1))
+        if (QuickKeyCheck(SC_1))
             j = 0;
-        if (QuickKeyCheck(kScanKey2))
+        if (QuickKeyCheck(SC_2))
             j = 1;
-        if (QuickKeyCheck(kScanKey3))
+        if (QuickKeyCheck(SC_3))
             j = 2;
-        if (QuickKeyCheck(kScanKey4))
+        if (QuickKeyCheck(SC_4))
             j = 3;
-        for (i = 0; i <= 3; i++) {
+        for (i = 0; i <= kNavPresets - 1; i++) {
             if (QuickKeyCheck(keyPrefs.navPreset[i]))
                 j = i;
         }
-        if (QuickKeyCheck(kScanF5)
-                || (CmdKeyQuick() && QuickKeyCheck(kScanKey5)))
-            j = 0x10;
+        if (QuickKeyCheck(SC_F5) || (CmdKeyQuick() && QuickKeyCheck(SC_5)))
+            j = kNavNearest;
         if (j != -1) {
             keyPressedThisFrame = 1;
             if (!navDefaultSelectFlag) {
                 navDefaultSelectFlag = 1;
-                if (j != 0x10)
+                if (j != kNavNearest)
                     n = systemData[player->curSystem].navDefault[j];
                 else
                     n = FindNearestStellar(shipData);
-                if (n != -1
-                        && stellarData[n].system == player->curSystem) {
-                    PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+                if (n != -1 && stellarData[n].system == player->curSystem) {
+                    PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
                     if (player->navTargetKind != kNavTargetStellar || player->targetStellar != n) {
-                        navTargetExpand = 256.0f;
+                        navTargetExpand = kTargetExpandStart;
                         player->targetStellar = n;
                         statusRedraw[kRedrawNav] = 1;
                         player->navTargetKind = kNavTargetStellar;
@@ -799,17 +783,16 @@ void HandlePlayer(ShipObj *player)
         if (!weapTargetSelectFlag) {
             weapTargetSelectFlag = 1;
             statusRedraw[kRedrawTarg] = 1;
-            if (player->unk6e == 1) {
-                PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+            if (player->targetKind == kTargetShip) {
+                PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
                 if (ShiftKeyQuick())
                     n = FindPrevShipInSystem(player->targetShip, player->curSystem);
                 else
                     n = FindNextShipInSystem(player->targetShip, player->curSystem);
                 if (n != player->targetShip && n != player->index) {
                     player->targetShip = n;
-                    if (SWIsSpriteInRect(shipData[n].sprite,
-                                         SWWindowRect(gSpriteWorld)))
-                        weapTargetExpand = 256.0f;
+                    if (SWIsSpriteInRect(shipData[n].sprite, &gSpriteWorld->windRect))
+                        weapTargetExpand = kTargetExpandStart;
                     else
                         weapTargetExpand = 0;
                 } else {
@@ -823,20 +806,26 @@ void HandlePlayer(ShipObj *player)
             n = player->targetShip;
             SWSetPortToWindow(gSpriteWorld);
             GetGlobalMouse(&pt);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
             portRect = GetCWindowPortRect((WindowRef)gWind);
-            box = *portRect;
+            box.right = portRect->right - kStatusBarWidth;
+            box.top = portRect->top;
+            box.bottom = portRect->bottom;
+            box.left = portRect->left;
+#else
+            box = *GetCWindowPortRect((WindowRef)gWind);
 #ifdef CEFIX /* F14.02 */
             box.right -= ceStatusBarWidth;
 #else
-            box.right -= kTargPanelInset;
+            box.right -= kStatusBarWidth;
 #endif
-            if (escortMenuOnscreen > 0
-                    && PtInRectPoint(pt, &escortMenuRect)) {
-                for (i = 0; i < 5; i++) {
-                    hit.left = escortMenuRect.left + 4;
-                    hit.right = escortMenuRect.right - 4;
-                    hit.top = escortMenuRect.top + 0x1e + i * 0x12;
-                    hit.bottom = escortMenuRect.top + 0x2b + i * 0x12;
+#endif
+            if (escortMenuOnscreen > 0 && PtInRectPoint(pt, &escortMenuRect)) {
+                for (i = 0; i < kEscortTypes + 1; i++) {
+                    hit.left = escortMenuRect.left + kEscortMenuBarInset;
+                    hit.right = escortMenuRect.right - kEscortMenuBarInset;
+                    hit.top = escortMenuRect.top + kEscortMenuBarTop + i * kEscortMenuStepHigh;
+                    hit.bottom = escortMenuRect.top + kEscortMenuBarBottom + i * kEscortMenuStepHigh;
                     if (PtInRectPoint(pt, &hit)) {
                         if (selEscortGroup != i - 1) {
                             selEscortGroup = i - 1;
@@ -848,73 +837,80 @@ void HandlePlayer(ShipObj *player)
                 }
             } else if (showFloatingMap > 0 && player->jumpTimer <= 0.0f
                     && PtInRectPoint(pt, &floatingMapRect)) {
-                hit.left = hit.right =
-                    (floatingMapRect.left + floatingMapRect.right) / 2;
-                hit.top = hit.bottom =
-                    (floatingMapRect.top + floatingMapRect.bottom) / 2;
+                hit.left = hit.right = (floatingMapRect.left + floatingMapRect.right) / 2;
+                hit.top = hit.bottom = (floatingMapRect.top + floatingMapRect.bottom) / 2;
                 InsetRect(&hit, -8, -8);
                 if (PtInRectPoint(pt, &hit)) {
                     player->navTargetKind = kNavTargetLink;
                     player->targetStellar = -1;
                     statusRedraw[kRedrawNav] = 1;
                     ShowFloatingMap();
-                    PlaySound(beepSnd[2], 1, gSoundVolume,
-                              gSoundVolume);
+#if NOVA_VER > 10000
+                    PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
+#endif
                 } else {
-                    for (mapLink = 0; mapLink < kNavSlots; mapLink++) {
-                        if (systemData[player->curSystem].links[mapLink] != -1
-                                && FindActiveCoLocatedSystem(
-                                       systemData[player->curSystem].links[mapLink])
+                    for (i = 0; i < kNavSlots; i++) {
+                        if (systemData[player->curSystem].links[i] != -1
+                                && FindActiveCoLocatedSystem(systemData[player->curSystem].links[i])
                                    != -1) {
                             hit.left = hit.right =
                                 (floatingMapRect.left + floatingMapRect.right) / 2
-                                + (systemData[systemData[player->curSystem].links[mapLink]].pos.h
+                                + (systemData[systemData[player->curSystem].links[i]].pos.h
                                    - systemData[player->curSystem].pos.h)
-                                  / floatingMapZoom;
+#if NOVA_VER > 10000
+                                  / floatingMapZoom
+#endif
+                                ;
                             hit.top = hit.bottom =
                                 (floatingMapRect.top + floatingMapRect.bottom) / 2
-                                + (systemData[systemData[player->curSystem].links[mapLink]].pos.v
+                                + (systemData[systemData[player->curSystem].links[i]].pos.v
                                    - systemData[player->curSystem].pos.v)
-                                  / floatingMapZoom;
+#if NOVA_VER > 10000
+                                  / floatingMapZoom
+#endif
+                                ;
+#if NOVA_VER > 10000
                             if (floatingMapZoom <= 0.5)
                                 InsetRect(&hit, -12, -12);
                             else
+#endif
                                 InsetRect(&hit, -8, -8);
                             if (PtInRectPoint(pt, &hit)) {
-                                player->targetStellar = mapLink;
+                                player->targetStellar = i;
                                 player->navTargetKind = kNavTargetLink;
                                 statusRedraw[kRedrawNav] = 1;
                                 ShowFloatingMap();
-                                PlaySound(beepSnd[2], 1, gSoundVolume,
-                                          gSoundVolume);
+#if NOVA_VER > 10000
+                                PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
+#endif
                                 break;
                             }
                         }
                     }
                 }
             } else if (PtInRectPoint(pt, &box)) {
-                targetUncloaked = ShipCanTargetUntargetableShips(shipData);
-                targetCloaked = ShipCanTargetCloakedShips(shipData);
+                seesUntargetable = ShipCanTargetUntargetableShips(shipData);
+                seesCloaked = ShipCanTargetCloakedShips(shipData);
                 if (player->active && player->sprite != NULL) {
-                    box = ((SpriteRec *)player->sprite)->destFrameRect;
-                    if (box.right - box.left < 0x30)
-                        InsetRect(&box, -0x10, -0x10);
+                    box = player->sprite->destFrameRect;
+                    if (box.right - box.left < kMinHotRectSize)
+                        InsetRect(&box, kHotRectInset, kHotRectInset);
                     if (PtInRectPoint(pt, &box))
                         player->targetShip = -1;
                 }
                 for (i = 1; i < kMaxShips; i++) {
                     if (shipData[i].active
                             && !IsDying(&shipData[i])
-                            && (!ShipIsCloaked(&shipData[i]) || targetCloaked
+                            && (!ShipIsCloaked(&shipData[i]) || seesCloaked
                                 || shipData[i].parentShip == 0)
                             && shipData[i].curSystem == player->curSystem
-                            && (targetUncloaked
+                            && (seesUntargetable
                                 || !(shipClass[shipData[i].type].flags2
                                      & kShipUntargetable))
                             && shipData[i].sprite != NULL) {
-                        box = ((SpriteRec *)shipData[i].sprite)->destFrameRect;
-                        if (box.right - box.left < 0x30)
-                            InsetRect(&box, -0x10, -0x10);
+                        box = shipData[i].sprite->destFrameRect;
+                        if (box.right - box.left < kMinHotRectSize)
+                            InsetRect(&box, kHotRectInset, kHotRectInset);
                         if (PtInRectPoint(pt, &box)) {
                             player->targetShip = i;
                             break;
@@ -922,16 +918,16 @@ void HandlePlayer(ShipObj *player)
                     }
                 }
                 if (player->targetShip != n) {
-                    if (player->unk6e == 1) {
+                    if (player->targetKind == kTargetShip) {
                         statusRedraw[kRedrawTarg] = 1;
                         if (player->targetShip != -1)
-                            PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+                            PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
                         else
-                            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+                            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
                         if (player->targetShip != -1) {
                             if (SWIsSpriteInRect(shipData[player->targetShip].sprite,
-                                    SWWindowRect(gSpriteWorld)))
-                                weapTargetExpand = 256.0f;
+                                    &gSpriteWorld->windRect))
+                                weapTargetExpand = kTargetExpandStart;
                             else
                                 weapTargetExpand = 0;
                         }
@@ -942,15 +938,14 @@ void HandlePlayer(ShipObj *player)
                             j = stellarSprite[i]->userData;
                             if (stellarData[j].loaded) {
                                 box = stellarSprite[i]->destFrameRect;
-                                if (box.right - box.left < 0x30)
-                                    InsetRect(&box, -0x10, -0x10);
+                                if (box.right - box.left < kMinHotRectSize)
+                                    InsetRect(&box, kHotRectInset, kHotRectInset);
                                 if (PtInRectPoint(pt, &box)) {
                                     if (player->targetStellar != j
                                             || player->navTargetKind != kNavTargetStellar) {
-                                        PlaySound(beepSnd[0], 1, gSoundVolume,
-                                                  gSoundVolume);
+                                        PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
                                         player->targetStellar = j;
-                                        navTargetExpand = 256.0f;
+                                        navTargetExpand = kTargetExpandStart;
                                         statusRedraw[kRedrawNav] = 1;
                                         player->navTargetKind = kNavTargetStellar;
                                         dockTarget = -1;
@@ -968,19 +963,20 @@ void HandlePlayer(ShipObj *player)
         weapTargetSelectFlag = 0;
     }
 
+    /* keys: map, landing, boarding */
     if (QuickKeyCheck(keyPrefs.map)) {
         keyPressedThisFrame = 1;
         if (!mapTryFlag && player->jumpTimer <= 0.0f && shipData->deathTimer <= 0.0f
                 && fadePending[0] == 0 && fadePending[1] == 0
                 && frameCounter >= 0) {
-            PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
             SetRetainedWindow((WindowRef)gWind, false);
             HideCursorSprite();
             RefreshSAT();
             ShowTheCursor();
             hypergateMapMode = 0;
             DoSystemMap();
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             SetRetainedWindow((WindowRef)gWind, true);
             SWSetPortToWindow(gSpriteWorld);
             RedrawStatus(1);
@@ -1002,7 +998,7 @@ void HandlePlayer(ShipObj *player)
                 statusRedraw[kRedrawNav] = 1;
                 player->navTargetKind = kNavTargetStellar;
                 player->targetStellar = n;
-                navTargetExpand = 256.0f;
+                navTargetExpand = kTargetExpandStart;
             }
         }
         if (!dockTryFlag && player->navTargetKind == kNavTargetStellar
@@ -1031,31 +1027,29 @@ void HandlePlayer(ShipObj *player)
             else
                 n = FindNearestThreatToPlayer();
             weapCloseTargFlag = 1;
-            if (n != -1 && player->unk6e == 1
-                    && n != player->targetShip) {
-                PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+            if (n != -1 && player->targetKind == kTargetShip && n != player->targetShip) {
+                PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
                 statusRedraw[kRedrawTarg] = 1;
-                player->unk6e = 1;
+                player->targetKind = kTargetShip;
                 player->targetShip = n;
-                if (SWIsSpriteInRect(shipData[n].sprite,
-                                     SWWindowRect(gSpriteWorld)))
-                    weapTargetExpand = 256.0f;
+                if (SWIsSpriteInRect(shipData[n].sprite, &gSpriteWorld->windRect))
+                    weapTargetExpand = kTargetExpandStart;
                 else
                     weapTargetExpand = 0;
             } else if (n == -1) {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
             }
         }
     } else {
         weapCloseTargFlag = 0;
     }
 
+    /* keys: weapons */
     if (player->jumpTimer <= 0.0f && QuickKeyCheck(keyPrefs.firePrimary)
             && player->aiTimer <= 0.0f && !disabled) {
         keyPressedThisFrame = 1;
         for (i = 0; i < kMaxWeapTypes; i++) {
-            if (player->weap[i].count > 0
-                    && !(weaponStats[i].flags & kWeapSecondary))
+            if (player->weap[i].count > 0 && !(weaponStats[i].flags & kWeapSecondary))
                 FirePlayerWeapon(i);
         }
     }
@@ -1064,8 +1058,9 @@ void HandlePlayer(ShipObj *player)
         keyPressedThisFrame = 1;
         FirePlayerWeapon(player->selectedWeapon);
     }
+    /* BUG: tests Flags where Flags2 is meant */
     if (player->selectedWeapon != -1
-            && (weaponStats[player->selectedWeapon].flags & kWeapPersistentSmoke) /* BUG: Flags, not Flags2 */
+            && (weaponStats[player->selectedWeapon].flags & kWeapPersistentSmoke)
             && !WeaponHasAmmo(player, player->selectedWeapon)) {
         player->selectedWeapon = -1;
         statusRedraw[kRedrawWeap] = 1;
@@ -1091,14 +1086,14 @@ void HandlePlayer(ShipObj *player)
             }
             if (n > 0) {
                 statusRedraw[kRedrawWeap] = 1;
-                PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
                 if (AltKeyQuick())
-                    j = -1;
+                    val = -1;
                 else
-                    j = 1;
+                    val = 1;
                 ok = 0;
                 while (!ok) {
-                    player->selectedWeapon += j;
+                    player->selectedWeapon += val;
                     while (player->selectedWeapon >= kMaxWeapTypes)
                         player->selectedWeapon -= kMaxWeapTypes;
                     while (player->selectedWeapon < 0)
@@ -1121,7 +1116,7 @@ void HandlePlayer(ShipObj *player)
                     }
                 }
             } else {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
             }
         }
     } else {
@@ -1132,7 +1127,7 @@ void HandlePlayer(ShipObj *player)
         keyPressedThisFrame = 1;
         player->selectedWeapon = -1;
         statusRedraw[kRedrawWeap] = 1;
-        PlaySound(beepSnd[2], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
     }
 
     for (i = 0; i < kMaxWeapTypes; i++) {
@@ -1151,25 +1146,20 @@ void HandlePlayer(ShipObj *player)
         keyPressedThisFrame = 1;
         if (player->targetShip != -1) {
             if (player->targetStellar == -1) {
-                player->desiredHeading =
-                    CalcInterceptAngle(&player->pos,
-                        &shipData[player->targetShip].pos);
+                player->desiredHeading = CalcInterceptAngle(&player->pos,
+                                                            &shipData[player->targetShip].pos);
             } else if (AltKeyQuick()) {
-                origin = XYShortToFloat(
-                    stellarData[player->targetStellar].pos);
-                player->desiredHeading =
-                    CalcInterceptAngle(&player->pos, &origin);
+                origin = XYShortToFloat(stellarData[player->targetStellar].pos);
+                player->desiredHeading = CalcInterceptAngle(&player->pos, &origin);
             } else {
-                player->desiredHeading =
-                    CalcInterceptAngle(&player->pos,
-                        &shipData[player->targetShip].pos);
+                player->desiredHeading = CalcInterceptAngle(&player->pos,
+                                                            &shipData[player->targetShip].pos);
             }
-            turned = 1;
+            autoTurn = 1;
         } else if (player->targetStellar != -1) {
-            origin = XYShortToFloat(
-                stellarData[player->targetStellar].pos);
+            origin = XYShortToFloat(stellarData[player->targetStellar].pos);
             player->desiredHeading = CalcInterceptAngle(&player->pos, &origin);
-            turned = 1;
+            autoTurn = 1;
         }
     }
     if (player->navTargetKind == kNavTargetLink) {
@@ -1185,27 +1175,26 @@ void HandlePlayer(ShipObj *player)
             dest.x = systemData[j].pos.h;
             dest.y = systemData[j].pos.v;
             player->desiredHeading = CalcInterceptAngle(&pos, &dest);
-            turned = 1;
+            autoTurn = 1;
         }
     }
 
+    /* the jump: its key, the charging, the arrival in the other system */
     jumping = 0;
-    if ((QuickKeyCheck(keyPrefs.jump) && !IsDisabled(player))
-            || player->jumpTimer > 0.0f) {
+    if ((QuickKeyCheck(keyPrefs.jump) && !IsDisabled(player)) || player->jumpTimer > 0.0f) {
         keyPressedThisFrame = 1;
         if (player->navTargetKind == kNavTargetLink
                 && player->targetStellar != -1
-                && -999.0f != player->jumpTimer
-                && player->fuel >= 100.0f) {
+                && player->jumpTimer != kJumpingIn
+                && player->fuel >= kHyperFuelUnitF) {
             canJump = 1;
             for (i = 0; i < kNavSlots; i++) {
                 if (systemData[player->curSystem].navDefault[i] != -1
                         && !(stellarData[systemData[player->curSystem].navDefault[i]].flags2
                              & kSpobGateOrWormhole)) {
                     origin.x = origin.y = 0;
-                    turnLim = ShipHyperSafeDist(player);
-                    if (FloatAbs(XYFloatSquaredDist(&origin,
-                                &player->pos)) <= turnLim)
+                    dist = ShipHyperSafeDist(player);
+                    if (FloatAbs(XYFloatSquaredDist(&origin, &player->pos)) <= dist)
                         canJump = 0;
                 }
             }
@@ -1213,46 +1202,39 @@ void HandlePlayer(ShipObj *player)
                 canJump = 0;
             if (canJump || player->jumpTimer > 0.0f) {
                 if (commMsg[0] > 0) {
-                    GetIndString(msg, kGameStrList, 0x2a);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    GetIndString(msg, kGameStrList, 0x24);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    GetIndString(msg, kGameStrList, 0x1e);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    GetIndString(msg, kGameStrList, 0x1f);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    EraseCommMessage(kStrTooCloseToJump);
+                    EraseCommMessage(kStrHeldByTractorBeam);
+                    EraseCommMessage(kStrBeyondSafeRange);
+                    EraseCommMessage(kStrNothingToFindHere);
                 }
                 if (canJump && player->jumpTimer <= 0.0f) {
-                    waiting = 0;
+                    num = 0;
                     n = -1;
                     for (i = 1; i < kMaxShips; i++) {
                         if (shipData[i].active
                                 && shipData[i].parentShip == 0
-                                && shipData[i].aiType == kShipTypeFighter
+                                && shipData[i].aiType == kAITypeFighter
                                 && !AIShipHasFuelForJump(&shipData[i])
                                 && !(shipClass[shipData[i].type].flags2
                                      & kShipNoFighterVoice)) {
-                            waiting = waiting + 1;
+                            num++;
                             n = shipData[i].type;
                         }
                     }
-                    if (waiting > 0) {
+                    if (num > 0) {
                         pstrcpy(msg, shipClass[n].name);
                         PtoCstr(msg);
                         strcat((char *)msg, ":  ");
-                        if (waiting == 1)
+                        if (num == 1)
                             StrcatIndCString((char *)msg, kGameStrList,
-                                            Rand(2) + 0xa0);
+                                             Rand(2) + kStrWaitForMeFirst);
                         else
                             StrcatIndCString((char *)msg, kGameStrList,
-                                            Rand(2) + 0xa2);
+                                             Rand(2) + kStrWaitForUsFirst);
                         CtoPstr((char *)msg);
-                        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-                        PlaySound(beepSnd[4], 0x32, gSoundVolume, gSoundVolume);
+                        DisplayComm((char *)msg, kCommFramesNotice, 0,
+                                    kCommTextSize, &rgbWhite, 0, 0);
+                        PlaySound(beepSnd[kBeepMessage], 50, gSoundVolume, gSoundVolume);
                     }
                 }
                 if (ShipCanExpiditeJumps(player)
@@ -1267,19 +1249,17 @@ void HandlePlayer(ShipObj *player)
                         player->jumpTimer = 2.0f;
                         player->jumpTick = ReadTick();
                         statusRedraw[kRedrawNav] = 1;
-                        newbieFlag = 0x7fff;
+                        newbieFlag = kNewbieHintsOff;
                         if (doubleTime) {
                             if (!ST_IsSoundPlaying(warpUpSnd[1])) {
-                                warpUpSoundSpec.handle = (void **)warpUpSnd[1];
-                                AdjustWarpSoundSpeed(
-                                    shipClass[player->type].mobilityFactor);
+                                warpUpSoundSpec.handle = warpUpSnd[1];
+                                AdjustWarpSoundSpeed(shipClass[player->type].mobilityFactor);
                                 ST_PlaySoundParam(&warpUpSoundSpec);
                                 warpSoundDone = 0;
                             }
                         } else if (!ST_IsSoundPlaying(warpUpSnd[0])) {
-                            warpUpSoundSpec.handle = (void **)warpUpSnd[0];
-                            AdjustWarpSoundSpeed(
-                                shipClass[player->type].mobilityFactor);
+                            warpUpSoundSpec.handle = warpUpSnd[0];
+                            AdjustWarpSoundSpeed(shipClass[player->type].mobilityFactor);
                             ST_PlaySoundParam(&warpUpSoundSpec);
                             warpSoundDone = 0;
                         }
@@ -1288,25 +1268,20 @@ void HandlePlayer(ShipObj *player)
                     player->jumpTick = ReadTick();
                     player->jumpTimer = 1.0f;
                     if (ShipIsInertialess(player)) {
-                        player->accelMag = player->accelMag
-                            - ShipAccelRate(player) * gSpeedMult;
-                        if (player->accelMag < 0.0f)
-                            player->accelMag = 0;
+                        player->inertialessSpeed -= ShipAccelRate(player) * gSpeedMult;
+                        if (player->inertialessSpeed < 0.0f)
+                            player->inertialessSpeed = 0;
                     } else {
                         pos.x = pos.y = 0;
-                        dest.x = player->vel.x * 100.0;
-                        dest.y = player->vel.y * 100.0;
-                        player->desiredHeading =
-                            CalcInterceptAngle(&dest, &pos);
-                        turned = 1;
-                        if (abs(AngularDifference(
-                                 player->desiredHeading,
-                                 player->heading))
+                        dest.x = player->vel.x * kVelocityScale;
+                        dest.y = player->vel.y * kVelocityScale;
+                        player->desiredHeading = CalcInterceptAngle(&dest, &pos);
+                        autoTurn = 1;
+                        if (abs(AngularDifference(player->desiredHeading, player->heading))
                                   < (ShipTurnRate(player) + 1.0f > 20.0f
                                      ? ShipTurnRate(player) + 1.0f : 20.0f)) {
-                            Accel(player->heading, ShipAccelRate(player),
-                                  &player->vel);
-                            if (player->engineGlow < 0x18)
+                            Accel(player->heading, ShipAccelRate(player), &player->vel);
+                            if (player->engineGlow < kThrustGlow)
                                 player->engineGlow += 3;
                         }
                         player->vel.x *= 0.992;
@@ -1315,30 +1290,35 @@ void HandlePlayer(ShipObj *player)
                 }
             } else {
                 if (!jumpTryFlag) {
-                    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-                    if (player->tractorShip != -1
-                            && player->tractorShip != player->index)
-                        GetIndString(msg, kGameStrList, 0x24);
+                    PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                    if (player->tractorShip != -1 && player->tractorShip != player->index)
+                        GetIndString(msg, kGameStrList, kStrHeldByTractorBeam);
                     else
-                        GetIndString(msg, kGameStrList, 0x2a);
-                    DisplayComm((PStrChar *)msg, 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
+                        GetIndString(msg, kGameStrList, kStrTooCloseToJump);
+                    DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
                 } else {
                     player->jumpTimer = 0;
                 }
             }
         } else if (!jumpTryFlag) {
-            if (newbieFlag <= 2 && !disabled && newbieString[7][0] != 0) {
-                if (player->navTargetKind != kNavTargetLink
-                        || player->targetStellar == -1) {
-                    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-                    DisplayComm((PStrChar *)newbieString[7], 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
+#if NOVA_VER <= 10000
+            if (newbieFlag <= kNewbieToldAll && !disabled) {
+#else
+            if (newbieFlag <= kNewbieToldAll && !disabled
+                    && newbieString[kNewbieSelectDestination][0] != 0) {
+#endif
+                if (player->navTargetKind != kNavTargetLink || player->targetStellar == -1) {
+                    PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                    DisplayComm((char *)newbieString[kNewbieSelectDestination], kCommFramesLong, 0,
+                                kCommTextSize, &rgbWhite, 0, 0);
                 }
             } else if (player->navTargetKind == kNavTargetLink
                     && player->targetStellar != -1
-                    && -999.0f != player->jumpTimer
-                    && player->fuel < 100.0f) {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-                DisplayComm((PStrChar *)fuelString[7], kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    && player->jumpTimer != kJumpingIn
+                    && player->fuel < kHyperFuelUnitF) {
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                DisplayComm((char *)fuelString[kFuelTooLowToJump], kCommFrames, 0, kCommTextSize,
+                            &rgbWhite, 0, 0);
             }
         }
         jumpTryFlag = 1;
@@ -1348,84 +1328,89 @@ void HandlePlayer(ShipObj *player)
 
     if ((jumping || player->jumpTimer > 1.0f) && !disabled) {
         MakeEscortsHyperWithParent(player);
-        player->jumpTimer = player->jumpTimer + gSpeedMult;
+        player->jumpTimer += gSpeedMult;
         if (!ShipCanExpiditeJumps(player)) {
             player->vel.x *= 0.98;
             player->vel.y *= 0.98;
         }
         if (player->jumpTimer > 30.0f) {
-            if (!ST_IsSoundPlaying(warpUpSnd[0])
-                    && !ST_IsSoundPlaying(warpUpSnd[1]))
+            if (!ST_IsSoundPlaying(warpUpSnd[0]) && !ST_IsSoundPlaying(warpUpSnd[1]))
                 warpSoundDone = 1;
         }
         if (player->jumpTimer >= 30.0f && warpSoundDone) {
             warpSoundDone = 0;
             if (!ST_IsSoundPlaying(warpOutSnd))
-                PlaySound(warpOutSnd, 0x32, gSoundVolume, gSoundVolume);
+                PlaySound(warpOutSnd, 50, gSoundVolume, gSoundVolume);
             player->pos.x = player->pos.y = 0;
-            pos.x = systemData[systemData[player->curSystem]
-                         .links[player->targetStellar]].pos.h;
-            pos.y = systemData[systemData[player->curSystem]
-                         .links[player->targetStellar]].pos.v;
+            pos.x = systemData[systemData[player->curSystem].links[player->targetStellar]].pos.h;
+            pos.y = systemData[systemData[player->curSystem].links[player->targetStellar]].pos.v;
             dest.x = systemData[player->curSystem].pos.h;
             dest.y = systemData[player->curSystem].pos.v;
-            Accel(((CalcInterceptAngle(&dest, &pos) + kHalfCircle) % kFullCircle),
-                  1350.0f, &player->pos);
+            Accel(((CalcInterceptAngle(&dest, &pos) + kHalfCircle) % kFullCircle), 1350.0f,
+                  &player->pos);
             player->vel.x = player->vel.y = 0;
             if (ShipIsInertialess(player))
-                player->accelMag = ShipMaxSpeed(player);
+                player->inertialessSpeed = ShipMaxSpeed(player);
             else
-                Accel(player->heading, ShipMaxSpeed(player),
-                      &player->vel);
+                Accel(player->heading, ShipMaxSpeed(player), &player->vel);
             sys = systemData[player->curSystem].links[player->targetStellar];
             player->prevSystem = player->curSystem;
+#if NOVA_VER > 10000
             routeDone = 0;
+#endif
+#if NOVA_VER <= 10003
+            if (sys == hyperRoute[1]) {
+#else
             if (hyperRoute[1] != -1
                     && FindActiveCoLocatedSystem(sys)
-                       == FindActiveCoLocatedSystem(hyperRoute[1])
-#ifdef MACBUILD
-                    && (k = ShipJumpsPerJump(player)) > 1) {
-                for (i = 1; i < k; i++) {
-#else
-                    && (count = k = ShipJumpsPerJump(player)) > 1) {
-                for (i = 1; i < count; i++) {
+                       == FindActiveCoLocatedSystem(hyperRoute[1])) {
 #endif
-                    sys = FindActiveCoLocatedSystem(hyperRoute[1]);
-                    if (sys == -1)
-                        break;
-                    player->curSystem = sys;
-                    ExploreNebulaeFromSystem(sys);
-                    SpoolNextHyperRouteDest();
-                    if (hyperRoute[1] == -1)
-                        break;
+                count = ShipJumpsPerJump(player);
+                if (count > 1) {
+#if NOVA_VER <= 10000
+                    for (i = 1; i <= count; i++) {
+#else
+                    for (i = 1; i < count; i++) {
+#endif
+                        sys = FindActiveCoLocatedSystem(hyperRoute[1]);
+                        if (sys == -1)
+                            break;
+                        player->curSystem = sys;
+                        ExploreNebulaeFromSystem(sys);
+                        SpoolNextHyperRouteDest();
+                        if (hyperRoute[1] == -1)
+                            break;
+                    }
+#if NOVA_VER > 10000
+                    routeDone = 1;
+#endif
                 }
-                routeDone = 1;
             }
             player->curSystem = sys;
             ExploreNebulaeFromSystem(player->curSystem);
             player->navTargetKind = -1;
             player->targetStellar = -1;
             player->targetShip = -1;
-            player->fuel = player->fuel - 100.0f;
-#if V111
+            player->fuel -= kHyperFuelUnitF;
+#if NOVA_VER > 10010
             SWSetPortToWorkArea(gSpriteWorld);
             ForeColor(whiteColor);
             PaintRect(&gSpriteWorld->workFrameP->frameRect);
             ForeColor(blackColor);
             if (useLegacyRenderingPipeline) {
-                BlitPixieRectDrawProc(gSpriteWorld->workFrameP, SWWindowFrame(gSpriteWorld),
+                BlitPixieRectDrawProc(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP,
                              &gSpriteWorld->workFrameP->frameRect,
-                             &SWWindowFrame(gSpriteWorld)->frameRect);
+                             &gSpriteWorld->windowFrameP->frameRect);
             } else {
                 SWSetPortToWindow(gSpriteWorld);
                 CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
-                         GetPortPixMapBits(SWWindowFrame(gSpriteWorld)->framePort),
+                         GetPortPixMapBits(gSpriteWorld->windowFrameP->framePort),
                          &gSpriteWorld->workFrameP->frameRect,
-                         &SWWindowFrame(gSpriteWorld)->frameRect, 0, NULL);
-                QDFlushPortBuffer(SWWindowFrame(gSpriteWorld)->framePort, NULL);
+                         &gSpriteWorld->windowFrameP->frameRect, srcCopy, NULL);
+                QDFlushPortBuffer(gSpriteWorld->windowFrameP->framePort, NULL);
             }
 #else
-#ifdef MAC1010
+#if TARGET_OS_MAC || NOVA_VER <= 10006
             SWSetPortToWorkArea(gSpriteWorld);
             ForeColor(whiteColor);
             PaintRect(&gSpriteWorld->workFrameP->frameRect);
@@ -1442,9 +1427,9 @@ void HandlePlayer(ShipObj *player)
             ScreenEndScene();
             SWSetPortToWorkArea(gSpriteWorld);
 #endif
-            BlitPixieRectDrawProc(gSpriteWorld->workFrameP, SWWindowFrame(gSpriteWorld),
+            BlitPixieRectDrawProc(gSpriteWorld->workFrameP, gSpriteWorld->windowFrameP,
                          &gSpriteWorld->workFrameP->frameRect,
-                         &SWWindowFrame(gSpriteWorld)->frameRect);
+                         &gSpriteWorld->windowFrameP->frameRect);
 #endif
             PropagateMissionBitEffects();
             if (systemData[shipData->curSystem].murk < 0)
@@ -1463,11 +1448,11 @@ void HandlePlayer(ShipObj *player)
             dockPermission = -1;
             lastMissionStellar = -1;
             bribeRandom = -1;
-            adviceRandom = Rand(0x800);
+            adviceRandom = Rand(kAdviceRange);
             weapLawFlag = 0;
             smuggleFlag = 0;
-            newbieFlag = 0x7fff;
-            antiEscortDelay = Rand(0x1e) + 0x1e;
+            newbieFlag = kNewbieHintsOff;
+            antiEscortDelay = Rand(30) + 30;
             SWSetSpriteVisible(alertSprite, 0);
             alertSpritePending = 0;
             for (i = 0; i < kMaxMissions; i++)
@@ -1475,19 +1460,19 @@ void HandlePlayer(ShipObj *player)
             mapScroll.h = systemData[player->curSystem].pos.h;
             mapScroll.v = systemData[player->curSystem].pos.v;
             days = ShipHyperTransitTime(player);
-            lost = 0;
+            num = 0;
             for (i = 1; i < kMaxShips; i++) {
                 if (shipData[i].active && shipData[i].parentShip == 0
                         && !IsDisabled(&shipData[i])) {
-                    if (shipData[i].aiType == kShipTypeFighter
+                    if (shipData[i].aiType == kAITypeFighter
                             && !AIShipHasFuelForJump(&shipData[i])) {
                         shipData[i].active = 0;
-                        lost++;
+                        num++;
                     }
                     if (shipData[i].active) {
-                        rank = ShipHyperTransitTime(&shipData[i]);
-                        if (rank > days)
-                            days = rank;
+                        val = ShipHyperTransitTime(&shipData[i]);
+                        if (val > days)
+                            days = val;
                     }
                 }
             }
@@ -1496,34 +1481,34 @@ void HandlePlayer(ShipObj *player)
             HandleGlobalPriceFlux();
             HandleLocalPriceFlux();
             MissionHandlePlayerEnteredNewSystem();
-            j = FindFirstCoLocatedSystem(player->curSystem);
-            if (systemData[j].exploreLevel < 1)
-                systemData[j].exploreLevel = 1;
-            if (systemData[player->curSystem].exploreLevel < 1)
-                systemData[player->curSystem].exploreLevel = 1;
+            sys = FindFirstCoLocatedSystem(player->curSystem);
+            if (systemData[sys].exploreLevel < kSystemExplored)
+                systemData[sys].exploreLevel = kSystemExplored;
+            if (systemData[player->curSystem].exploreLevel < kSystemExplored)
+                systemData[player->curSystem].exploreLevel = kSystemExplored;
+#if NOVA_VER > 10003
             AutoSetExploration(player->curSystem, 0, 1);
-            player->jumpTimer = -999.0f;
+#endif
+            player->jumpTimer = kJumpingIn;
             SetupShipsInSystem(player->curSystem, 0);
             SpawnBountyHunter();
             HandleStellarSystemVisibility();
             player->jumpTimer = 0;
             crashlog_print("entering system ");
-            crashlog_print_num(j + kFirstResourceID);
+            crashlog_print_num(sys + kFirstResourceID);
             crashlog_print(" (");
-            crashlog_print_pstr(systemData[j].name);
+            crashlog_print_pstr(systemData[sys].name);
             crashlog_print(")\n");
-            if (systemData[j].message != -1) {
-                DisplayMessage(systemData[j].message);
+            if (systemData[sys].message != -1) {
+                DisplayMessage(systemData[sys].message);
             } else {
                 n = Rand(3);
                 strcpy((char *)msg, "");
-                StrcatIndCString((char *)msg, kGameStrList, n + 0x2b);
+                StrcatIndCString((char *)msg, kGameStrList, n + kStrEnteringThe);
                 strcat((char *)msg, " ");
-                pstrcpy(name, systemData[j].name);
-                PtoCstr(name);
-                strcat((char *)msg, (char *)name);
+                AppendPString(systemData[sys].name);
                 strcat((char *)msg, " ");
-                StrcatIndCString((char *)msg, kGameStrList, 0x30);
+                StrcatIndCString((char *)msg, kGameStrList, kStrSystemOn);
                 strcat((char *)msg, " ");
                 DateToLongString(gameTime, (char *)name);
                 strcat((char *)msg, (char *)name);
@@ -1535,24 +1520,30 @@ void HandlePlayer(ShipObj *player)
                 }
                 if (n == 0) {
                     strcat((char *)msg, " ");
-                    StrcatIndCString((char *)msg, kGameStrList, 0x31);
+                    StrcatIndCString((char *)msg, kGameStrList, kStrNoStellars);
                 }
-                if (lost > 0) {
+                if (num > 0) {
                     strcat((char *)msg, "  (");
-                    StrcatOrdinalNumber(lost, (char *)msg, 1);
+                    StrcatOrdinalNumber(num, (char *)msg, 1);
                     strcat((char *)msg, " ");
-                    if (lost == 1)
-                        StrcatIndCString((char *)msg, kGameStrList, 0xa4);
+                    if (num == 1)
+                        StrcatIndCString((char *)msg, kGameStrList, kStrFighterAbandoned);
                     else
-                        StrcatIndCString((char *)msg, kGameStrList, 0xa5);
+                        StrcatIndCString((char *)msg, kGameStrList, kStrFightersAbandoned);
                     strcat((char *)msg, ")");
                 }
                 CtoPstr((char *)msg);
-                DisplayComm((PStrChar *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+                DisplayComm((char *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
+#if NOVA_VER <= 10000
+            if (hyperRoute[1] != -1) {
+                n = FindActiveCoLocatedSystem(hyperRoute[1]);
+                if (n != shipData->curSystem) {
+#else
             if (hyperRoute[1] != -1 && !routeDone) {
-                j = FindActiveCoLocatedSystem(hyperRoute[1]);
-                if (j != FindActiveCoLocatedSystem(shipData->curSystem)) {
+                n = FindActiveCoLocatedSystem(hyperRoute[1]);
+                if (n != FindActiveCoLocatedSystem(shipData->curSystem)) {
+#endif
                     for (i = 0; i < kMaxHyperRoute; i++)
                         hyperRoute[i] = -1;
                 }
@@ -1567,15 +1558,14 @@ void HandlePlayer(ShipObj *player)
             killAsteroids = 1;
             missionSoundID = -1;
             escortMenuOnscreen = 0;
-#ifdef MACBUILD
+#if TARGET_OS_MAC || NOVA_VER <= 10006
             CreateAsteroids(0);
 #else
             CreateAsteroids();
 #endif
             ResetPlayerPrecalcedValues();
             if (shipClass[player->type].shanFlags & kShanUnfoldsWhenFiring) {
-                player->foldSet =
-                    shipClass[player->type].baseSets - 1;
+                player->foldSet = shipClass[player->type].baseSets - 1;
                 player->foldDir = 0;
             } else {
                 player->foldSet = 0;
@@ -1587,7 +1577,7 @@ void HandlePlayer(ShipObj *player)
             SWHideAllSprites(gSpriteWorld);
             HandleStellarSystemVisibility();
             PrepareAllSprites();
-#if V111
+#if NOVA_VER > 10010
             if (useLegacyRenderingPipeline)
                 SWSetPortToWorkArea(gSpriteWorld);
             else
@@ -1615,38 +1605,39 @@ void HandlePlayer(ShipObj *player)
                     ST_HaltSound(warpUpSnd[1]);
                 if (!warpSoundDone) {
                     warpSoundDone = 1;
-                    PlaySound(warpOutSnd, 0x32, gSoundVolume, gSoundVolume);
+                    PlaySound(warpOutSnd, 50, gSoundVolume, gSoundVolume);
                 }
             }
         }
-    } else if (-999.0f == player->jumpTimer) {
+    } else if (player->jumpTimer == kJumpingIn) {
         player->jumpTimer = 0;
     }
 
+    /* keys: steering and thrust */
     if (QuickKeyCheck(keyPrefs.reverse) && player->jumpTimer <= 0.0f && !disabled) {
         keyPressedThisFrame = 1;
         if (ShipIsInertialess(player)) {
-            player->accelMag = player->accelMag
-                               - ShipAccelRate(player) * gSpeedMult;
-            if (player->accelMag < 0.0)
-                player->accelMag = 0;
+            player->inertialessSpeed -= ShipAccelRate(player) * gSpeedMult;
+            if (player->inertialessSpeed < 0.0)
+                player->inertialessSpeed = 0;
         } else if (FloatAbs(player->vel.x) >= 0.05 || FloatAbs(player->vel.y) >= 0.05) {
             pos.x = pos.y = 0;
             dest.x = player->vel.x * 100.0;
             dest.y = player->vel.y * 100.0;
-            player->desiredHeading =
-                (CalcInterceptAngle(&pos, &dest) + kHalfCircle) % kFullCircle;
-            turned = 1;
+            player->desiredHeading = (CalcInterceptAngle(&pos, &dest) + kHalfCircle) % kFullCircle;
+            autoTurn = 1;
         }
     }
 
     turnStep = ShipTurnRate(player);
     dir = 0;
-    if (turned && abs(AngularDifference(player->desiredHeading, player->heading)) > turnStep * gSpeedMult
+    if (autoTurn
+            && abs(AngularDifference(player->desiredHeading, player->heading))
+               > turnStep * gSpeedMult
             && !disabled) {
         angle = player->desiredHeading - player->heading;
         while (angle >= kFullCircleF)
-            angle = angle - kFullCircleF;
+            angle -= kFullCircleF;
         while (angle < 0.0f)
             angle += kFullCircleF;
         if (angle > kHalfTurn) {
@@ -1656,15 +1647,15 @@ void HandlePlayer(ShipObj *player)
             player->heading += (float)turnStep * gSpeedMult;
             dir = 1;
         }
-    } else if (player->jumpTimer <= 0.0f && !disabled && !turned
+    } else if (player->jumpTimer <= 0.0f && !disabled && !autoTurn
             && (QuickKeyCheck(keyPrefs.turnLeft) || QuickKeyCheck(keyPrefs.turnRight))) {
         keyPressedThisFrame = 1;
         if (QuickKeyCheck(keyPrefs.turnLeft) && !QuickKeyCheck(keyPrefs.turnRight)) {
-            player->heading = player->heading - (float)turnStep * gSpeedMult;
+            player->heading -= (float)turnStep * gSpeedMult;
             dir = -1;
         } else if (QuickKeyCheck(keyPrefs.turnRight)
                 && !QuickKeyCheck(keyPrefs.turnLeft)) {
-            player->heading = player->heading + (float)turnStep * gSpeedMult;
+            player->heading += (float)turnStep * gSpeedMult;
             dir = 1;
         }
     }
@@ -1686,23 +1677,23 @@ void HandlePlayer(ShipObj *player)
             && player->jumpTimer <= 0.0f && !disabled) {
         keyPressedThisFrame = 1;
         if (ShipIsInertialess(player)) {
-            player->accelMag = player->accelMag + ShipAccelRate(player) * gSpeedMult;
-            if (player->accelMag > ShipMaxSpeed(player))
-                player->accelMag = ShipMaxSpeed(player);
+            player->inertialessSpeed += ShipAccelRate(player) * gSpeedMult;
+            if (player->inertialessSpeed > ShipMaxSpeed(player))
+                player->inertialessSpeed = ShipMaxSpeed(player);
         } else if (abOn && !gravitySourcesPresent) {
             AdjustedAccel(player->heading,
                           ShipAccelRate(player) * gSpeedMult,
                           &player->vel,
-                          ShipMaxSpeed(player) * 1.8);
+                          ShipMaxSpeed(player) * kAfterburnerSpeed);
         } else {
             AdjustedAccel(player->heading,
                           ShipAccelRate(player) * gSpeedMult,
                           &player->vel, ShipMaxSpeed(player));
         }
-        if (player->engineGlow < 0x18)
-            player->engineGlow += 1;
+        if (player->engineGlow < kThrustGlow)
+            player->engineGlow++;
     } else if (player->engineGlow > 0) {
-        player->engineGlow -= 1;
+        player->engineGlow--;
     }
 
     player->bankDir = 0;
@@ -1720,88 +1711,92 @@ void HandlePlayer(ShipObj *player)
             else
                 player->frameTimer = 0;
         }
-        if ((dir > 0 || turned) && player->frameTimer > 6.0f)
+        if ((dir > 0 || autoTurn) && player->frameTimer > 6.0f)
             player->bankDir = 1;
-        else if ((dir < 0 || turned) && player->frameTimer < -6.0f)
+        else if ((dir < 0 || autoTurn) && player->frameTimer < -6.0f)
             player->bankDir = -1;
         else
             player->bankDir = 0;
         if (player->bankDir != 0
                 && (shipClass[player->type].shanFlags & kShanFoldingParts)
-                && player->engineGlow < 0x18)
+                && player->engineGlow < kThrustGlow)
             player->engineGlow += 2;
     }
 
     if (player->aiTimer > 0.0f || player->jumpTimer > 0.0f) {
-        if ((shipClass[player->type].shanFlags & kShanBanks)
-                && player->jumpTimer > 30.0f)
+        if ((shipClass[player->type].shanFlags & kShanBanks) && player->jumpTimer > 30.0f)
             player->frameTimer = 0;
         if (player->engineGlow > 0)
-            player->engineGlow -= 1;
+            player->engineGlow--;
     }
 
+    /* repair */
     if (player->shield < ShipShieldCapacity(player) && !dying && !disabled) {
-        player->shield = player->shield + ShipShieldRechargeRate(player) * gSpeedMult;
+        player->shield += ShipShieldRechargeRate(player) * gSpeedMult;
         statusRedraw[kRedrawShield] = 1;
     }
-    if (player->armor < ShipArmorCapacity(player) && !dying
-            && !IsDisabled(player) && playerRepairInhibit < 0.0) {
-        player->armor = player->armor + ShipArmorRechargeRate(player) * gSpeedMult;
+    if (player->armor < ShipArmorCapacity(player) && !dying && !IsDisabled(player)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            && playerRepairInhibit < 0.0f) {
+#else
+            && playerRepairInhibit < 0.0) {
+#endif
+        player->armor += ShipArmorRechargeRate(player) * gSpeedMult;
         statusRedraw[kRedrawShield] = 1;
     }
 
     if (player->jumpTimer > 1.0f && !disabled) {
         pos.x = systemData[player->curSystem].pos.h;
         pos.y = systemData[player->curSystem].pos.v;
-        n = systemData[player->curSystem].links[player->targetStellar];
-        dest.x = systemData[n].pos.h;
-        dest.y = systemData[n].pos.v;
+        j = systemData[player->curSystem].links[player->targetStellar];
+        dest.x = systemData[j].pos.h;
+        dest.y = systemData[j].pos.v;
         n = CalcInterceptAngle(&pos, &dest);
         if (abs(AngularDifference(player->heading, n))
                   <= (ShipTurnRate(player) > 30.0f ? ShipTurnRate(player) : 30.0f)) {
-            span = (ReadTick() - player->jumpTick)
-                   * shipClass[player->type].mobilityFactor / (WarpSoundDuration() * 0.01);
-            step = span;
+            /* faster with each hundredth of the warp sound that has been played; a heavy ship begins later */
+            speed = (ReadTick() - player->jumpTick) * shipClass[player->type].mobilityFactor
+                    / (WarpSoundDuration() * 0.01);
             if (shipClass[player->type].mobilityFactor != 0) {
-                step = step - (doubleTime ? 1.5 : 1.0) * 35.0
-                       / shipClass[player->type].mobilityFactor;
+                speed -= (doubleTime ? 1.5 : 1.0) * 35.0 / shipClass[player->type].mobilityFactor;
             }
-            if (step > 0.0) {
+            if (speed > 0.0) {
+#if NOVA_VER > 10000
                 if (settings.noHyperGamma == 0)
-#if V111 || TARGET_API_MAC_CARBON
-                    hyperGamma = 5.0f * (step - 55.0f);
-#else
-                    hyperGamma = step * 0.3 - 15.0;
 #endif
-                if (step > 50.0f)
-                    step = 50.0f;
-                Accel(player->heading, step * gSpeedMult,
-                      &player->pos);
-                if (player->engineGlow < 0x20) {
+#if TARGET_API_MAC_CARBON
+                    hyperGamma = 5.0f * (speed - 55.0f);
+#else
+                    hyperGamma = speed * 0.3 - 15.0;
+#endif
+                if (speed > 50.0f)
+                    speed = 50.0f;
+                Accel(player->heading, speed * gSpeedMult, &player->pos);
+                if (player->engineGlow < kHiliteFull) {
                     player->engineGlow += 4;
-                    if (player->engineGlow > 0x20)
-                        player->engineGlow = 0x20;
+                    if (player->engineGlow > kHiliteFull)
+                        player->engineGlow = kHiliteFull;
                 }
             }
         }
     }
 
+    /* the ship moves */
     if (ShipIsInertialess(player)) {
-        if (player->accelMag > playerMaxVel.x)
-            player->accelMag = playerMaxVel.x;
+        if (player->inertialessSpeed > playerMaxVel.x)
+            player->inertialessSpeed = playerMaxVel.x;
         if (disabled) {
-            player->accelMag *= 0.985;
+            player->inertialessSpeed *= 0.985;
             if (player->engineGlow > 0)
-                player->engineGlow -= 1;
+                player->engineGlow--;
         } else {
-            n = (player->accelMag * 32.0f * 0.75
-                                  / ShipMaxSpeed(player));
-            if (n > 0x18)
-                n = 0x18;
+            n = player->inertialessSpeed * 32.0f * 0.75 / ShipMaxSpeed(player);
+            if (n > kThrustGlow)
+                n = kThrustGlow;
             if (player->engineGlow < n)
-                player->engineGlow += 1;
+                player->engineGlow++;
             else
-                player->engineGlow -= 1;
+                player->engineGlow--;
         }
         AdjustInertialessShipVelocity(player);
     }
@@ -1817,38 +1812,27 @@ void HandlePlayer(ShipObj *player)
     player->pos.x += player->vel.x * gSpeedMult;
     player->pos.y += player->vel.y * gSpeedMult;
 
-    if (player->navTargetKind == kNavTargetLink
-            && player->targetStellar != -1) {
+    if (player->navTargetKind == kNavTargetLink && player->targetStellar != -1) {
         canJump = 1;
         for (i = 0; i < kNavSlots; i++) {
             if (systemData[player->curSystem].navDefault[i] != -1
                     && !(stellarData[systemData[player->curSystem].navDefault[i]].flags2
                          & kSpobGateOrWormhole)) {
                 origin.x = origin.y = 0;
-                turnLim = ShipHyperSafeDist(player);
-                if (FloatAbs(XYFloatSquaredDist(&origin,
-                            &player->pos)) <= turnLim)
+                dist = ShipHyperSafeDist(player);
+                if (FloatAbs(XYFloatSquaredDist(&origin, &player->pos)) <= dist)
                     canJump = 0;
             }
         }
         if (canJump) {
-            if (!lastJumpDistOk && player->jumpTimer <= 0.0f
-                    && player->fuel >= kHyperFuelUnit) {
-                PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+            if (!lastJumpDistOk && player->jumpTimer <= 0.0f && player->fuel >= kHyperFuelUnit) {
+                PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
                 statusRedraw[kRedrawNav] = 1;
                 if (commMsg[0] > 0) {
-                    GetIndString(msg, kGameStrList, 0x2a);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    GetIndString(msg, kGameStrList, 0x24);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    GetIndString(msg, kGameStrList, 0x1e);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    GetIndString(msg, kGameStrList, 0x1f);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    EraseCommMessage(kStrTooCloseToJump);
+                    EraseCommMessage(kStrHeldByTractorBeam);
+                    EraseCommMessage(kStrBeyondSafeRange);
+                    EraseCommMessage(kStrNothingToFindHere);
                 }
             }
             lastJumpDistOk = 1;
@@ -1858,34 +1842,47 @@ void HandlePlayer(ShipObj *player)
     }
 
     if (player->aiTimer > 0.0f)
-        player->aiTimer = player->aiTimer - 1.0f;
+        player->aiTimer -= 1.0f;
     if (player->deathTimer > 0.0f)
-        player->deathTimer = player->deathTimer - 1.0f;
+        player->deathTimer -= 1.0f;
 
+    /* ions and fuel */
     if (player->ionization > 0.0f) {
-        player->ionization = player->ionization - ShipDeionizationRate(player) * gSpeedMult;
-        step = ShipIonizationFactor(player);
-        if (step > 0.7)
-            step = 0.7f;
-        step = ShipMaxSpeed(player) * (1.0f - step);
-        if (player->vel.x > step)
+        player->ionization -= ShipDeionizationRate(player) * gSpeedMult;
+        speed = ShipIonizationFactor(player);
+        if (speed > 0.7)
+            speed = 0.7f;
+        speed = ShipMaxSpeed(player) * (1.0f - speed);
+        if (player->vel.x > speed)
             player->vel.x -= gSpeedMult * 0.025;
-        if (player->vel.x < -step)
+        if (player->vel.x < -speed)
             player->vel.x += gSpeedMult * 0.025;
-        if (player->vel.y > step)
+        if (player->vel.y > speed)
             player->vel.y -= gSpeedMult * 0.025;
-        if (player->vel.y < -step)
+        if (player->vel.y < -speed)
             player->vel.y += gSpeedMult * 0.025;
     } else {
         player->ionization = 0;
     }
 
-    if (ShipFuelGenRate(player, &step)) {
+#if NOVA_VER <= 10000
+    if (shipClass[shipData->type].fuelRegen > 0
+            && (shipClass[shipData->type].flags & kShipFuelRegen)) {
+        player->fuel += 1.0 / shipClass[shipData->type].fuelRegen * gSpeedMult;
+        statusRedraw[kRedrawFuel] = 1;
+    }
+    n = player->fuel;
+    player->fuel += playerFuelGenRate * gSpeedMult;
+    if ((short)player->fuel != n)
+        statusRedraw[kRedrawFuel] = 1;
+#else
+    if (ShipFuelGenRate(player, &speed)) {
         n = player->fuel;
-        player->fuel += step * gSpeedMult;
+        player->fuel += speed * gSpeedMult;
         if ((short)player->fuel != n)
             statusRedraw[kRedrawFuel] = 1;
     }
+#endif
     fuelCap = ShipFuelCapacity(player);
     if (player->fuel > fuelCap)
         player->fuel = fuelCap;
@@ -1893,19 +1890,22 @@ void HandlePlayer(ShipObj *player)
         player->fuel = 0;
 
 #ifdef CEFIX /* F21.01-02 */
-    if (CE_CheckDebugKeys(kCEScanF10) && cheatsActive) {
+    if (CE_CheckDebugKeys(SC_F10) && cheatsActive) {
 #else
     if (QuickKeyCheck(kScanExploreCheat) && cheatsActive) {
 #endif
-        PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
+#if NOVA_VER > 10003
         if (AltKeyQuick()) {
             for (i = 0; i < kMaxSystems; i++)
-                systemData[i].exploreLevel = 0;
+                systemData[i].exploreLevel = kSystemUnexplored;
             for (i = 0; i < kMaxNebulae; i++)
                 nebulaData[i].explored = 0;
-        } else {
+        } else
+#endif
+        {
             for (i = 0; i < kMaxSystems; i++)
-                systemData[i].exploreLevel = 2;
+                systemData[i].exploreLevel = kSystemLandedIn;
             for (i = 0; i < kMaxNebulae; i++)
                 nebulaData[i].explored = 1;
         }
@@ -1915,7 +1915,7 @@ void HandlePlayer(ShipObj *player)
     }
 
     if (QuickKeyCheck(keyPrefs.cheatAmmo) && cheatsActive) {
-        PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
         for (i = 0; i < kMaxWeapTypes; i++) {
             if (shipClass[player->type].weapAmmo[i] > 0) {
                 if (weaponStats[i].ammoType >= 0
@@ -1924,8 +1924,7 @@ void HandlePlayer(ShipObj *player)
                     player->weap[weaponStats[i].ammoType].ammo =
                         shipClass[player->type].weapAmmo[i];
                 else
-                    player->weap[i].ammo =
-                        shipClass[player->type].weapAmmo[i];
+                    player->weap[i].ammo = shipClass[player->type].weapAmmo[i];
             }
         }
         if (AltKeyQuick())
@@ -1936,17 +1935,27 @@ void HandlePlayer(ShipObj *player)
 #ifdef CEFIX /* F21.04 */
         player->armor = ShipArmorCapacity(player);
 #else
+        /* BUG: the shield's capacity, not the armor's */
         player->armor = ShipShieldCapacity(player);
 #endif
         player->ionization = 0;
         player->ionColor = 0;
         player->deathTimer = -1.0f;
-        shipSystems[106] = 1;
-        shipSystems[69] = 1;
-        shipSystems[60] = 1;
-        shipSystems[143] = 1;
-        shipSystems[57] = 1;
-        ActivateRank((char *)&rankData[19]);
+        shipSystems[106] = 1; /* Rebel Cloaking Device */
+        shipSystems[69] = 1; /* Afterburner */
+        shipSystems[60] = 1; /* Escape Pod */
+        shipSystems[143] = 1; /* Asteroid Scoop */
+        shipSystems[57] = 1; /* IFF Decoder */
+#if NOVA_VER <= 10000
+        shipSystems[207] = 1; /* Sigma Mount Reinforcement */
+#endif
+#if NOVA_VER > 10001 && NOVA_VER <= 10004
+        shipSystems[96] = 1; /* Winter Tempest */
+#endif
+#if NOVA_VER > 10002 && NOVA_VER <= 10004
+        shipSystems[147] = 1; /* Multi-Jumping Organ */
+#endif
+        ActivateRank(&rankData[19]); /* hypergate access */
         SystemInfoToShipStats();
         statusRedraw[kRedrawFuel] = 1;
         statusRedraw[kRedrawShield] = 1;
@@ -1955,7 +1964,7 @@ void HandlePlayer(ShipObj *player)
     }
 
 #ifdef CEFIX /* F21.03 */
-    if (cheatsActive && QuickKeyCheck(kCEScanF7) && player->targetShip != -1
+    if (cheatsActive && QuickKeyCheck(SC_F7) && player->targetShip != -1
             && shipData[player->targetShip].active) {
 #else
     if (cheatsActive && QuickKeyCheck(kScanAttackCheat) && player->targetShip != -1
@@ -1967,17 +1976,18 @@ void HandlePlayer(ShipObj *player)
             AIMakeShipAttackPlayer(&shipData[player->targetShip]);
     }
 
-    escortHit = 0;
+    /* keys: escorts */
+    closeEscortMenu = 0;
     if (QuickKeyCheck(keyPrefs.dismiss)) {
         keyPressedThisFrame = 1;
         if (!ackCommFlag) {
             ackCommFlag = 1;
             if (commCount > 0)
-                DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
+                DisplayCommLiteral("", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
             if (showFloatingMap > 0)
                 showFloatingMap = 0;
             if (escortMenuOnscreen > 0)
-                escortHit = 1;
+                closeEscortMenu = 1;
         }
     } else {
         ackCommFlag = 0;
@@ -1987,27 +1997,25 @@ void HandlePlayer(ShipObj *player)
         if (!escortMenuFlag) {
             escortMenuFlag = 1;
             if (escortMenuOnscreen > 0) {
-                escortHit = 1;
+                closeEscortMenu = 1;
             } else {
-                flag = 0;
+                hasEscorts = 0;
                 for (i = 1; i < kMaxShips; i++) {
                     if (shipData[i].active && shipData[i].parentShip == 0) {
-                        flag = 1;
+                        hasEscorts = 1;
                         break;
                     }
                 }
-                if (flag) {
-                    PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+                if (hasEscorts) {
+                    PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
                     selEscortGroup = -1;
-                    GetIndString(msg, kGameStrList, 0x33);
-                    if (pstrcmp(msg, (unsigned char *)commMsg) == 0)
-                        DisplayComm((PStrChar *)"\p", 1, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    EraseCommMessage(kStrNoEscorts);
                     ShowEscortMenu();
                     lastEscortMenuTime = ReadTick();
                 } else {
-                    GetIndString(msg, kGameStrList, 0x33);
-                    DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                    GetIndString(msg, kGameStrList, kStrNoEscorts);
+                    DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                 }
             }
         }
@@ -2030,47 +2038,42 @@ void HandlePlayer(ShipObj *player)
             }
             DrawEscortMenuInFrame();
         }
-        if (ReadTick() > lastEscortMenuTime + 0x1e0) {
-            escortMenuOnscreen -= 1;
+        if (TicksPassed(lastEscortMenuTime, 480)) {
+            escortMenuOnscreen--;
             if (escortMenuOnscreen == 0)
-                escortHit = 1;
+                closeEscortMenu = 1;
         }
-        if (escortHit) {
+        if (closeEscortMenu) {
             escortMenuOnscreen = 0;
             if (QuickKeyCheck(keyPrefs.escortMenu))
-                PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
         } else {
-            for (k = 0; k < 5; k++) {
-#ifdef MACBUILD
-                if (QuickKeyCheckPlusEscorts(keyPrefs.quickKey[k])) {
-#else
-                if (RawKeyCheck(keyPrefs.quickKey[k])) {
-#endif
-                    if (!escortGroupFlag[k]) {
-                        escortGroupFlag[k] = 1;
-                        if (k > 0) {
+            for (i = 0; i < kEscortTypes + 1; i++) {
+                if (QuickKeyCheckPlusEscorts(keyPrefs.quickKey[i])) {
+                    if (!escortGroupFlag[i]) {
+                        escortGroupFlag[i] = 1;
+                        if (i > 0) {
                             ok = 0;
                             for (j = 1; j < kMaxShips; j++) {
                                 if (shipData[j].active
                                         && shipData[j].parentShip == 0
                                         && shipClass[shipData[j].type].escortType
-                                           == k - 1)
+                                           == i - 1)
                                     ok = 1;
                             }
                         } else {
                             ok = 1;
                         }
                         if (ok) {
-                            selEscortGroup = k - 1;
+                            selEscortGroup = i - 1;
                             ShowEscortMenu();
                             lastEscortMenuTime = ReadTick();
-                            PlaySound(beepSnd[2], 1, gSoundVolume,
-                                      gSoundVolume);
+                            PlaySound(beepSnd[kBeepShort], 1, gSoundVolume, gSoundVolume);
                         }
                         lastEscortMenuTime = ReadTick();
                     }
                 } else {
-                    escortGroupFlag[k] = 0;
+                    escortGroupFlag[i] = 0;
                 }
             }
         }
@@ -2078,7 +2081,7 @@ void HandlePlayer(ShipObj *player)
         lastEscortCount = -1;
     }
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < kEscortOrderKeys; i++) {
         if (QuickKeyCheck(keyPrefs.escortOrder[i])) {
             if (!escortCommandFlag[i]) {
                 escortCommandFlag[i] = 1;
@@ -2095,7 +2098,7 @@ void HandlePlayer(ShipObj *player)
                         n = kOrderFormation;
                 }
                 if (selEscortGroup == -1 || escortMenuOnscreen <= 0) {
-                    for (j = 0; j < 4; j++)
+                    for (j = 0; j < kEscortTypes; j++)
                         playerEscortOrders[j] = n;
                 } else {
                     playerEscortOrders[selEscortGroup] = n;
@@ -2114,13 +2117,13 @@ void HandlePlayer(ShipObj *player)
         }
     }
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < kEscortTypes; i++) {
         if (playerEscortOrders[i] == kOrderRegroup) {
             found = 0;
             for (j = 1; j < kMaxShips; j++) {
                 if (shipData[j].active && shipData[j].parentShip == 0
                         && shipClass[shipData[j].type].escortType == i
-                        && shipData[j].aiType == kShipTypeFighter
+                        && shipData[j].aiType == kAITypeFighter
                         && shipData[j].escortMayAttack) {
                     found = 1;
                     break;
@@ -2134,18 +2137,17 @@ void HandlePlayer(ShipObj *player)
         }
     }
 
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < kEscortTypes; i++)
         groupCount[i] = 0;
     for (i = 1; i < kMaxShips; i++) {
-        if (shipData[i].active && shipData[i].parentShip == 0
-                && shipData[i].escortMayAttack) {
+        if (shipData[i].active && shipData[i].parentShip == 0 && shipData[i].escortMayAttack) {
             if (shipClass[shipData[i].type].escortType >= 0
-                    && shipClass[shipData[i].type].escortType < 4)
-                groupCount[shipClass[shipData[i].type].escortType] += 1;
+                    && shipClass[shipData[i].type].escortType < kEscortTypes)
+                groupCount[shipClass[shipData[i].type].escortType]++;
         }
     }
-    for (i = 0; i < 4; i++) {
-        if (groupCount[i] == 0 && (int32_t)playerEscortOrders[i] != kOrderFormation) {
+    for (i = 0; i < kEscortTypes; i++) {
+        if (groupCount[i] == 0 && playerEscortOrders[i] != kOrderFormation) {
             playerEscortOrders[i] = kOrderFormation;
             if (escortMenuOnscreen > 0)
                 ShowEscortMenu();
@@ -2168,27 +2170,28 @@ void HandlePlayer(ShipObj *player)
         framerateFlag = 0;
     }
 
+    /* cheats */
     if (cheatsActive) {
+        static int32_t stealQty;
+        static int32_t memFree;
+        static Size grow;
+
 #ifdef CEFIX /* F21.05 */
-        if (QuickKeyCheck(kCEScanBackspace)) {
+        if (QuickKeyCheck(SC_BACKSPACE)) {
 #else
         if (QuickKeyCheck(kScanWarpCheat)) {
 #endif
             if (ST_IsSoundPlaying(warpUpSnd[0])) {
                 ST_HaltSound(warpUpSnd[0]);
-                WarpUpCallback(1, 0, 0);
+                WarpUpCallback(1, 0, NULL);
             } else if (ST_IsSoundPlaying(warpUpSnd[1])) {
                 ST_HaltSound(warpUpSnd[1]);
-                WarpUpCallback(1, 0, 0);
+                WarpUpCallback(1, 0, NULL);
             }
         }
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         if (QuickKeyCheck(keyPrefs.cheatSpare) || QuickKeyCheck(kScanInfoCheat)) {
-            static int32_t stealQty;
-            static int32_t memFree;
-            static Size grow;
-
             memFree = MaxMem(&grow);
             NumToString(memFree, msg);
             PtoCstr(msg);
@@ -2206,12 +2209,12 @@ void HandlePlayer(ShipObj *player)
             PtoCstr(name);
             strcat((char *)msg, (char *)name);
             CtoPstr((char *)msg);
-            DisplayComm((PStrChar *)msg, 0x3c, 0, kCommTextSize, &rgbWhite, 0, 0);
+            DisplayComm((char *)msg, 60, 0, kCommTextSize, &rgbWhite, 0, 0);
         }
 
 #endif
 #ifdef CEFIX /* F21.07 */
-        if (QuickKeyCheck(keyPrefs.cheatSpawn) || QuickKeyCheck(kCEScanNumEnter)) {
+        if (QuickKeyCheck(keyPrefs.cheatSpawn) || QuickKeyCheck(SC_KEYPADENTER)) {
 #else
         if (QuickKeyCheck(keyPrefs.cheatSpawn) || QuickKeyCheck(kScanSpawnCheat)) {
 #endif
@@ -2219,23 +2222,47 @@ void HandlePlayer(ShipObj *player)
                 spawnShipFlag = 1;
                 if (AltKeyQuick()) {
                     if (CtrlKeyQuick()) {
-                        HyperSpawnFleet(player->curSystem, 6, -1, 1);
+#if NOVA_VER > 10001
+                        HyperSpawnFleet(player->curSystem, 6, -1, 1); /* Pirate Raiders */
+#else
+                        HyperSpawnFleet(player->curSystem, 6, 1);
+#endif
 #ifdef CEFIX /* F21.06 */
-                    } else if (QuickKeyCheck(kScanLShift)) {
+                    } else if (QuickKeyCheck(SC_LEFTSHIFT)) {
+#elif !TARGET_OS_MAC && NOVA_VER <= 10006
+                    } else if (ShiftKeyQuick()) {
 #else
                     } else if (QuickKeyCheck(kScanFleetCheat)) {
 #endif
-                        HyperSpawnFleet(player->curSystem, 0x15, -1, 1);
+#if NOVA_VER > 10001
+                        HyperSpawnFleet(player->curSystem, 21, -1, 1); /* Rebels */
+#else
+                        HyperSpawnFleet(player->curSystem, 21, 1);
+#endif
                     } else {
-                        HyperSpawnFleet(player->curSystem, 1, -1, 1);
+#if NOVA_VER > 10001
+                        HyperSpawnFleet(player->curSystem, 1, -1, 1); /* Federation Carrier + Escorts */
+#else
+                        HyperSpawnFleet(player->curSystem, 1, 1);
+#endif
                     }
                 } else if (CtrlKeyQuick()) {
-                    player->targetShip = SpawnPerson(player->curSystem, 1, 0x201);
+#if NOVA_VER <= 10000
+                    player->targetShip = SpawnPerson(player->curSystem, 1, 53); /* Drifting Derelict */
+#elif NOVA_VER <= 10001
+                    player->targetShip = SpawnPerson(player->curSystem, 1, 512); /* Zero Wing */
+#elif NOVA_VER <= 10002
+                    player->targetShip = SpawnPerson(player->curSystem, 1, 27); /* Drifting Derelict */
+#elif NOVA_VER <= 10004
+                    player->targetShip = SpawnPerson(player->curSystem, 1, 315); /* Eamon Flannigan */
+#else
+                    player->targetShip = SpawnPerson(player->curSystem, 1, 513); /* Hannah Chick */
+#endif
                 } else {
                     player->targetShip = HyperShipSpawn(player->curSystem);
                 }
                 statusRedraw[kRedrawTarg] = 1;
-                PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             }
         } else {
             spawnShipFlag = 0;
@@ -2249,7 +2276,7 @@ void HandlePlayer(ShipObj *player)
 #endif
             shipData[player->targetShip].active = 0;
             statusRedraw[kRedrawTarg] = 1;
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
         }
 
         if (QuickKeyCheck(keyPrefs.cheatArmor) || QuickKeyCheck(kScanArmorCheat)) {
@@ -2266,10 +2293,12 @@ void HandlePlayer(ShipObj *player)
                     shipData[player->targetShip].targetStellar = -1;
                     shipData[player->targetShip].govt = -1;
                     shipData[player->targetShip].parentShip = 0;
-                    shipData[player->targetShip].aiType = kShipTypeEscort;
+                    shipData[player->targetShip].aiType = kAITypeEscort;
                     shipData[player->targetShip].sellOnLanding = 0;
                     shipData[player->targetShip].upgradeOnLanding = 0;
+#if NOVA_VER > 10000
                     shipData[player->targetShip].fuelRegenState = -1;
+#endif
                     if (CmdKeyQuick())
                         shipData[player->targetShip].hired = 1;
                     else
@@ -2280,33 +2309,33 @@ void HandlePlayer(ShipObj *player)
                     AIShipCapturedByPlayer(&shipData[player->targetShip]);
                 } else {
                     if (shipData[player->targetShip].parentShip == 0) {
-                        if (shipData[player->targetShip].aiType == kShipTypeEscort
+                        if (shipData[player->targetShip].aiType == kAITypeEscort
                                 && shipClass[shipData[player->targetShip].type]
-                                   .inherentAI <= 2) {
+                                   .inherentAI <= kAITypeBraveTrader) {
                             DestroyPartialFleetCargo(player->targetShip);
                             statusRedraw[kRedrawCargo] = 1;
                         }
-                        if (shipData[player->targetShip].aiType == kShipTypeFighter)
-                            shipData[player->targetShip].formerEscort = 0;
+                        if (shipData[player->targetShip].aiType == kAITypeFighter)
+                            shipData[player->targetShip].formerEscort = kFormerFighter;
                         else if (shipData[player->targetShip].specialMission == -1)
-                            shipData[player->targetShip].formerEscort = 1;
+                            shipData[player->targetShip].formerEscort = kFormerHired;
                         else
-                            shipData[player->targetShip].formerEscort = -1;
+                            shipData[player->targetShip].formerEscort = kFormerNone;
                         shipData[player->targetShip].parentShip = -1;
                         shipData[player->targetShip].aiTimer = 500.0f;
                     }
-                    DamageShip(&shipData[player->targetShip], NULL, 0, 0x7d00, 0x7d00,
+                    DamageShip(&shipData[player->targetShip], NULL, 0, 32000, 32000,
                                -1, 0, 0, 1, 0, 1, 0);
                 }
                 statusRedraw[kRedrawTarg] = 1;
             } else {
                 while (!IsDisabled(player) && !IsDying(player))
-                    player->armor = player->armor - 1.0f;
+                    player->armor -= 1.0f;
                 player->armor = 1.0f;
                 playerRepairInhibit = 300.0f;
                 statusRedraw[kRedrawShield] = 1;
             }
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
         }
 
         if (QuickKeyCheck(keyPrefs.cheatDamage) || QuickKeyCheck(kScanDamageCheat)) {
@@ -2316,48 +2345,56 @@ void HandlePlayer(ShipObj *player)
             } else if (player->targetShip != -1
                     && shipData[player->targetShip].armor > 0.0f) {
                 if (ShiftKeyQuick()
-                        && !ShipIsDerelict(&shipData[player->targetShip])) {
+#if NOVA_VER > 10000
+                        && !ShipIsDerelict(&shipData[player->targetShip])
+#endif
+                        ) {
                     SlapWithPenalty(shipData->curSystem,
-                                    shipData[player->targetShip].govt, 3,
+                                    shipData[player->targetShip].govt, kCrimeKilling,
                                     shipData[player->targetShip].specialMission);
-                    AddToPlayerKills(
-                        shipClass[shipData[player->targetShip].type].strength);
+#if NOVA_VER <= 10000
+                    /* BUG: tests with the player's own strength */
+                    if (playerKills + shipClass[player->type].strength > 0
+                            && playerKills + shipClass[player->type].strength < 32000)
+                        playerKills += shipClass[shipData[player->targetShip].type].strength;
+#else
+                    AddToPlayerKills(shipClass[shipData[player->targetShip].type].strength);
+#endif
                 }
-                if (shipData[player->targetShip].aiType == kShipTypeEscort
+                if (shipData[player->targetShip].aiType == kAITypeEscort
                         && shipClass[shipData[player->targetShip].type]
-                           .inherentAI <= 2) {
+                           .inherentAI <= kAITypeBraveTrader) {
                     DestroyPartialFleetCargo(player->targetShip);
                     statusRedraw[kRedrawCargo] = 1;
                     DrawStatusCargo();
                 }
                 shipData[player->targetShip].armor = -1.0f;
                 statusRedraw[kRedrawTarg] = 1;
-                PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             }
         }
 
         if (QuickKeyCheck(keyPrefs.cheatShipNext) || QuickKeyCheck(keyPrefs.cheatShipPrev)) {
             if (QuickKeyCheck(keyPrefs.cheatShipNext)) {
                 do {
-                    player->type += 1;
-                    if (player->type >= kShipTypeSpecial)
+                    player->type++;
+                    if (player->type >= kShipTypeEscapePod)
                         player->type = 0;
                 } while (shipClass[player->type].mass < 0);
             } else {
                 do {
-                    player->type -= 1;
+                    player->type--;
                     if (player->type < 0)
-                        player->type = kShipTypeSpecial - 1;
+                        player->type = kShipTypeEscapePod - 1;
                 } while (shipClass[player->type].mass < 0);
             }
             while (KeyCheck(keyPrefs.cheatShipNext) || KeyCheck(keyPrefs.cheatShipPrev))
                 ;
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             player->shield = ShipShieldCapacity(player);
             player->armor = ShipArmorCapacity(player);
             player->fuel = shipClass[player->type].fuel;
-            player->foldSet =
-                shipClass[player->type].baseSets - 1;
+            player->foldSet = shipClass[player->type].baseSets - 1;
             player->foldDir = 0;
             player->frameTimer = 0;
             statusRedraw[kRedrawFuel] = statusRedraw[kRedrawShield] = statusRedraw[kRedrawWeap] =
@@ -2370,18 +2407,15 @@ void HandlePlayer(ShipObj *player)
             }
             for (i = 0; i < kMaxWeapTypes; i++) {
                 if (shipClass[player->type].weapCount[i] > 0)
-                    player->weap[i].count =
-                        shipClass[player->type].weapCount[i];
+                    player->weap[i].count = shipClass[player->type].weapCount[i];
                 if (shipClass[player->type].weapAmmo[i] > 0) {
                     if (weaponStats[i].ammoType >= 0
                             && weaponStats[i].ammoType < kMaxWeapTypes
                             && weaponStats[i].guidance != kGuidanceBay)
                         player->weap[weaponStats[i].ammoType].ammo =
                             shipClass[player->type].weapAmmo[i];
-                    else {
-                        short ammo = shipClass[player->type].weapAmmo[i];
-                        player->weap[i].ammo = ammo;
-                    }
+                    else
+                        player->weap[i].ammo = shipClass[player->type].weapAmmo[i];
                 }
             }
             for (i = 0; i < kDefaultOutfitSlots; i++) {
@@ -2397,9 +2431,8 @@ void HandlePlayer(ShipObj *player)
             player->shield = ShipShieldCapacity(player);
         }
 
-        if (ShiftKeyQuick()
-                && QuickKeyCheck(keyPrefs.cheatCredits)) {
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+        if (ShiftKeyQuick() && QuickKeyCheck(keyPrefs.cheatCredits)) {
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             if (AltKeyQuick()) {
                 if (player->credits >= 10000)
                     player->credits -= 10000;
@@ -2412,30 +2445,31 @@ void HandlePlayer(ShipObj *player)
         }
 
 #ifdef CEFIX /* F21.10 */
-        if (QuickKeyCheck(kCEScanEnd)) {
+        if (QuickKeyCheck(SC_END)) {
 #else
         if (QuickKeyCheck(kScanCheatsOff)) {
 #endif
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
             cheatsActive = 0;
         }
     }
 
     if (player->credits < 0) {
-        player->credits = 0x5fffffff;
+        player->credits = kMaxCredits;
         statusRedraw[kRedrawCargo] = 1;
     }
-    if (player->credits > 0x5fffffff) {
-        player->credits = 0x5fffffff;
+    if (player->credits > kMaxCredits) {
+        player->credits = kMaxCredits;
         statusRedraw[kRedrawCargo] = 1;
     }
     if (player->hasFormation)
         AICalcFormationPositions(player, 0);
     if (player->deathTimer > 1.0f) {
         if (!ST_IsSoundPlaying(klaxxonSnd))
-            PlaySound(klaxxonSnd, 0xf, gSoundVolume, gSoundVolume);
+            PlaySound(klaxxonSnd, 15, gSoundVolume, gSoundVolume);
     }
 
+    /* drifting, and the explosion */
     if (disabled || dying) {
         ok = 0;
         if (dying) {
@@ -2445,128 +2479,127 @@ void HandlePlayer(ShipObj *player)
                     ok = 1;
             }
         }
-        if ((CmdKeyQuick()
-                && QuickKeyCheck(keyPrefs.eject)) || ok) {
+        if ((CmdKeyQuick() && QuickKeyCheck(keyPrefs.eject)) || ok) {
             keyPressedThisFrame = 1;
             if (HasEscapePod(player)) {
                 n = GenericRandomShipSpawn(player->curSystem, 0);
                 if (n != -1) {
-                shipData[n].aiType = -1;
-                shipData[n].pos = player->pos;
-                shipData[n].vel = player->vel;
-                shipData[n].heading = player->heading;
-                shipData[n].type = player->type;
-                shipData[n].deathTimer = player->deathTimer;
-                shipData[n].ionization = 0;
-                shipData[n].ionColor = 0;
-                shipData[n].lightLevel = 0;
-                shipData[n].blinkCount = 0;
-                shipData[n].altSet = 0;
-                shipData[n].animSet = 0;
-                shipData[n].bankDir = 0;
-                shipData[n].animTimer = 0;
-                shipData[n].shield = player->shield;
-                shipData[n].armor = player->armor;
-                shipData[n].boarded = 1;
-                SWCloneFramesFromMaster(shipData[n].sprite,
-                                        masterShipSprite[shipData[n].type]);
-                SWSetCurrentFrameIndex(shipData[n].sprite, 0);
-                player->deathTimer = -1.0f;
-                player->targetShip = -1;
-                player->targetStellar = -1;
-                player->selectedWeapon = -1;
-                statusRedraw[kRedrawFuel] = statusRedraw[kRedrawNav] = statusRedraw[kRedrawTarg] =
-                    statusRedraw[kRedrawCargo] = statusRedraw[kRedrawWeap] = 1;
-                crashlog_mission_bit_set("retiring",
-                    (char *)shipClass[shipData->type].name, 1,
-                    shipData->type + kFirstResourceID,
-                    shipClass[shipData->type].onRetire);
-                EvalMissionBitSetString(shipClass[shipData->type].onRetire);
-                if (HasEscapeShip(player)) {
-                    player->type = EscapeShipType(player);
-                    player->shield = shipClass[player->type].shield
-                        * (Rand(0x1e) + 0x32) * 0.01;
-                    player->armor = shipClass[player->type].armor
-                        * (Rand(0x1e) + 0x32) * 0.01;
-                    player->fuel = shipClass[player->type].fuel
-                        * (Rand(0x1e) + 0x32) * 0.01;
-                    player->escapePods = -1;
-                    strcpy((char *)msg, "");
-                    StrcatIndCString((char *)msg, kGameStrList, 0x34);
-                    strcat((char *)msg, " ");
-                    pstrcpy(name, shipyardLongNames[player->type]);
-                    PtoCstr(name);
-                    strcat((char *)msg, (char *)name);
-                    strcat((char *)msg, ".");
-                    CtoPstr((char *)msg);
-                    DisplayComm((PStrChar *)msg, 0x200, 0, kCommTextSize, &rgbWhite, 0, 0);
-                } else {
-                    player->type = kShipTypeSpecial;
-                    player->shield = shipClass[player->type].shield;
-                    player->armor = shipClass[player->type].armor;
-                    player->escapePods = 0x15e;
-                    for (i = 1; i < kMaxShips; i++) {
-                        if (shipData[i].active && shipData[i].targetShip == 0)
-                            shipData[i].targetShip = -1;
-                    }
-                }
-                for (i = 1; i < kMaxShips; i++) {
-                    if (shipData[i].active) {
-                        if (IsThreatToPlayer(&shipData[i])) {
-                            if (shipData[i].targetShip == 0)
-                                shipData[i].targetShip = n;
-                            if (shipData[i].targetStellar == 0)
-                                shipData[i].targetStellar = n;
-                        } else if (shipData[i].parentShip == 0
-                                && player->type == kShipTypeSpecial) {
-                            shipData[i].parentShip = -1;
+                    shipData[n].aiType = -1;
+                    shipData[n].pos = player->pos;
+                    shipData[n].vel = player->vel;
+                    shipData[n].heading = player->heading;
+                    shipData[n].type = player->type;
+                    shipData[n].deathTimer = player->deathTimer;
+                    shipData[n].ionization = 0;
+                    shipData[n].ionColor = 0;
+                    shipData[n].lightLevel = 0;
+                    shipData[n].blinkCount = 0;
+                    shipData[n].altSet = 0;
+                    shipData[n].animSet = 0;
+                    shipData[n].bankDir = 0;
+                    shipData[n].animTimer = 0;
+                    shipData[n].shield = player->shield;
+                    shipData[n].armor = player->armor;
+                    shipData[n].boarded = 1;
+                    SWCloneFramesFromMaster(shipData[n].sprite, masterShipSprite[shipData[n].type]);
+                    SWSetCurrentFrameIndex(shipData[n].sprite, 0);
+                    player->deathTimer = -1.0f;
+                    player->targetShip = -1;
+                    player->targetStellar = -1;
+                    player->selectedWeapon = -1;
+                    statusRedraw[kRedrawFuel] = statusRedraw[kRedrawNav] =
+                        statusRedraw[kRedrawTarg] = statusRedraw[kRedrawCargo] =
+                        statusRedraw[kRedrawWeap] = 1;
+#if NOVA_VER > 10000
+                    crashlog_mission_bit_set("retiring",
+                        (char *)shipClass[shipData->type].name, 1,
+                        shipData->type + kFirstResourceID,
+                        shipClass[shipData->type].onRetire);
+                    EvalMissionBitSetString(shipClass[shipData->type].onRetire);
+#endif
+                    if (HasEscapeShip(player)) {
+                        player->type = EscapeShipType(player);
+#if NOVA_VER <= 10001
+                        player->shield = shipClass[player->type].shield * (Rand(80) + 21) * 0.01;
+                        player->armor = shipClass[player->type].armor * (Rand(80) + 21) * 0.01;
+                        player->fuel = shipClass[player->type].fuel * (Rand(80) + 21) * 0.01;
+#else
+                        player->shield = shipClass[player->type].shield * (Rand(30) + 50) * 0.01;
+                        player->armor = shipClass[player->type].armor * (Rand(30) + 50) * 0.01;
+                        player->fuel = shipClass[player->type].fuel * (Rand(30) + 50) * 0.01;
+#endif
+                        player->escapePods = -1;
+                        strcpy((char *)msg, "");
+                        StrcatIndCString((char *)msg, kGameStrList, kStrEscapingIn);
+                        strcat((char *)msg, " ");
+                        AppendPString(shipyardLongNames[player->type]);
+                        strcat((char *)msg, ".");
+                        CtoPstr((char *)msg);
+                        DisplayComm((char *)msg, kCommFramesNewbie, 0,
+                                    kCommTextSize, &rgbWhite, 0, 0);
+                    } else {
+                        player->type = kShipTypeEscapePod;
+                        player->shield = shipClass[player->type].shield;
+                        player->armor = shipClass[player->type].armor;
+                        player->escapePods = 350;
+                        for (i = 1; i < kMaxShips; i++) {
+                            if (shipData[i].active && shipData[i].targetShip == 0)
+                                shipData[i].targetShip = -1;
                         }
                     }
-                }
-                SWCloneFramesFromMaster(player->sprite,
-                                        masterShipSprite[player->type]);
-                SWSetCurrentFrameIndex(player->sprite, 0);
-                player->vel.x = player->vel.y;
-                Accel(player->heading, ShipMaxSpeed(player),
-                      &player->vel);
-                for (i = 0; i < kMaxOutfits; i++) {
-                    if (!outfitSystem[i].persistent)
-                        shipSystems[i] = 0;
-                }
-                for (i = 0; i < kMaxWeapTypes; i++) {
-                    player->weap[i].count = 0;
-                    player->weap[i].ammo = 0;
-                }
-                for (i = 0; i < kMaxWeapTypes; i++) {
-                    player->weap[i].count =
-                        shipClass[player->type].weapCount[i];
-                    if (shipClass[player->type].weapAmmo[i] > 0) {
-                        if (weaponStats[i].ammoType >= 0
-                                && weaponStats[i].ammoType < kMaxWeapTypes
-                                && weaponStats[i].guidance != kGuidanceBay)
-                            player->weap[weaponStats[i].ammoType].ammo =
-                                shipClass[player->type].weapAmmo[i];
-                        else
-                            player->weap[i].ammo =
-                                shipClass[player->type].weapAmmo[i];
+                    for (i = 1; i < kMaxShips; i++) {
+                        if (shipData[i].active) {
+                            if (IsThreatToPlayer(&shipData[i])) {
+                                if (shipData[i].targetShip == 0)
+                                    shipData[i].targetShip = n;
+                                if (shipData[i].targetStellar == 0)
+                                    shipData[i].targetStellar = n;
+                            } else if (shipData[i].parentShip == 0
+                                    && player->type == kShipTypeEscapePod) {
+                                shipData[i].parentShip = -1;
+                            }
+                        }
                     }
-                    player->weap[i].reloadTimer = 0;
-                    player->weap[i].burstCount = 0;
-                }
-                ShipStatsToSystemInfo();
-                for (i = 0; i < kDefaultOutfitSlots; i++) {
-                    if (shipClass[player->type].defOutfCount[i] > 0)
-                        shipSystems[
-                            shipClass[player->type].defOutfID[i]] +=
-                            shipClass[player->type].defOutfCount[i];
-                }
-                PlaySound(escapePodSnd, 0x32, gSoundVolume, gSoundVolume);
-                if (ST_IsSoundPlaying(warpUpSnd[0]))
-                    ST_HaltSound(warpUpSnd[0]);
-                if (ST_IsSoundPlaying(warpUpSnd[1]))
-                    ST_HaltSound(warpUpSnd[1]);
-                player->jumpTimer = 0;
-                player->deathTimer = -1.0f;
+                    SWCloneFramesFromMaster(player->sprite, masterShipSprite[player->type]);
+                    SWSetCurrentFrameIndex(player->sprite, 0);
+                    player->vel.x = player->vel.y; /* BUG: neither is set to 0 */
+                    Accel(player->heading, ShipMaxSpeed(player), &player->vel);
+                    for (i = 0; i < kMaxOutfits; i++) {
+                        if (!outfitSystem[i].persistent)
+                            shipSystems[i] = 0;
+                    }
+                    for (i = 0; i < kMaxWeapTypes; i++) {
+                        player->weap[i].count = 0;
+                        player->weap[i].ammo = 0;
+                    }
+                    for (i = 0; i < kMaxWeapTypes; i++) {
+                        player->weap[i].count = shipClass[player->type].weapCount[i];
+                        if (shipClass[player->type].weapAmmo[i] > 0) {
+                            if (weaponStats[i].ammoType >= 0
+                                    && weaponStats[i].ammoType < kMaxWeapTypes
+                                    && weaponStats[i].guidance != kGuidanceBay)
+                                player->weap[weaponStats[i].ammoType].ammo =
+                                    shipClass[player->type].weapAmmo[i];
+                            else
+                                player->weap[i].ammo = shipClass[player->type].weapAmmo[i];
+                        }
+                        player->weap[i].reloadTimer = 0;
+                        player->weap[i].burstCount = 0;
+                    }
+                    ShipStatsToSystemInfo();
+                    for (i = 0; i < kDefaultOutfitSlots; i++) {
+                        if (shipClass[player->type].defOutfCount[i] > 0)
+                            shipSystems[
+                                shipClass[player->type].defOutfID[i]] +=
+                                shipClass[player->type].defOutfCount[i];
+                    }
+                    PlaySound(escapePodSnd, 50, gSoundVolume, gSoundVolume);
+                    if (ST_IsSoundPlaying(warpUpSnd[0]))
+                        ST_HaltSound(warpUpSnd[0]);
+                    if (ST_IsSoundPlaying(warpUpSnd[1]))
+                        ST_HaltSound(warpUpSnd[1]);
+                    player->jumpTimer = 0;
+                    player->deathTimer = -1.0f;
                 }
             }
         }
@@ -2574,63 +2607,63 @@ void HandlePlayer(ShipObj *player)
 
     if (abOn) {
         if (!gravitySourcesPresent) {
-            playerMaxVel.x = ShipMaxSpeed(player) * 1.8;
-            playerMaxVel.y = ShipMaxSpeed(player) * 1.8;
+            playerMaxVel.x = ShipMaxSpeed(player) * kAfterburnerSpeed;
+            playerMaxVel.y = ShipMaxSpeed(player) * kAfterburnerSpeed;
         }
         if (ShipIsInertialess(player)) {
-            player->accelMag = player->accelMag + ShipAccelRate(player) * 2.75;
-            if (player->accelMag > ShipMaxSpeed(player) * 1.8)
-                player->accelMag = ShipMaxSpeed(player) * 1.8;
+            player->inertialessSpeed += ShipAccelRate(player) * kAfterburnerThrust;
+            if (player->inertialessSpeed > ShipMaxSpeed(player) * kAfterburnerSpeed)
+                player->inertialessSpeed = ShipMaxSpeed(player) * kAfterburnerSpeed;
         } else {
             pos.x = pos.y = 0;
             dest.x = dest.y = 0;
-            Accel(player->heading, ShipAccelRate(player) * 2.75, &pos);
-            Accel(player->heading, ShipMaxSpeed(player) * 1.8, &dest);
+            Accel(player->heading, ShipAccelRate(player) * kAfterburnerThrust, &pos);
+            Accel(player->heading, ShipMaxSpeed(player) * kAfterburnerSpeed, &dest);
             if ((pos.y > 0.0f && player->vel.y < dest.y)
                     || (pos.y <= 0.0f && player->vel.y > dest.y))
-                player->vel.y = player->vel.y + pos.y;
+                player->vel.y += pos.y;
             else
                 player->vel.y *= 0.99;
             if ((pos.x > 0.0f && player->vel.x < dest.x)
                     || (pos.x <= 0.0f && player->vel.x > dest.x))
-                player->vel.x = player->vel.x + pos.x;
+                player->vel.x += pos.x;
             else
                 player->vel.x *= 0.99;
         }
-        player->fuel = player->fuel - ShipAfterburnerFuelUsage(player) * gSpeedMult;
+        player->fuel -= ShipAfterburnerFuelUsage(player) * gSpeedMult;
         if (player->fuel < 0.0)
             player->fuel = 0;
         if (frameCounter % 4 == 0)
             statusRedraw[kRedrawFuel] = 1;
-        if (player->engineGlow < 0x20) {
-            player->engineGlow += 1;
+        if (player->engineGlow < kHiliteFull) {
+            player->engineGlow++;
             if (!QuickKeyCheck(keyPrefs.accelerate))
-                player->engineGlow += 1;
+                player->engineGlow++;
         }
-        if (player->engineGlow > 0x20)
-            player->engineGlow -= 1;
+        if (player->engineGlow > kHiliteFull)
+            player->engineGlow--;
     } else {
-        step = ShipMaxSpeed(player);
-        turnLim = ShipAccelRate(player) * 0.4;
-        if (playerMaxVel.x > step)
-            playerMaxVel.x = playerMaxVel.x - turnLim;
-        if (playerMaxVel.y > step)
-            playerMaxVel.y = playerMaxVel.y - turnLim;
-        if (playerMaxVel.x < step)
-            playerMaxVel.x = step;
-        if (playerMaxVel.y < step)
-            playerMaxVel.y = step;
-        if (player->engineGlow > 0x18)
-            player->engineGlow -= 1;
+        speed = ShipMaxSpeed(player);
+        dist = ShipAccelRate(player) * 0.4;
+        if (playerMaxVel.x > speed)
+            playerMaxVel.x -= dist;
+        if (playerMaxVel.y > speed)
+            playerMaxVel.y -= dist;
+        if (playerMaxVel.x < speed)
+            playerMaxVel.x = speed;
+        if (playerMaxVel.y < speed)
+            playerMaxVel.y = speed;
+        if (player->engineGlow > kThrustGlow)
+            player->engineGlow--;
     }
 
-    if (CmdKeyQuick()
-            && QuickKeyCheck(keyPrefs.jettison)) {
+    /* keys: jettison, self-destruct, dialogs, cloak */
+    if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.jettison)) {
         keyPressedThisFrame = 1;
-#ifdef MACBUILD
-        if (QuickKeyCheck(kScanOption))
+#if TARGET_OS_MAC
+        if (AltKeyQuick())
 #else
-        if (QuickKeyCheck(kScanLShift) || QuickKeyCheck(kScanRShift))
+        if (ShiftKeyQuick())
 #endif
             JettisonCargo(0);
         else
@@ -2639,79 +2672,95 @@ void HandlePlayer(ShipObj *player)
         ResetPlayerPrecalcedValues();
     }
 
-    if (CmdKeyQuick()
-            && QuickKeyCheck(keyPrefs.selfDestruct) && destructCount < 0.0f
-            && !dying) {
+    if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct) && destructCount < 0.0f && !dying) {
         keyPressedThisFrame = 1;
-        PlaySound(beepSnd[3], 0xf, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepDenied], 15, gSoundVolume, gSoundVolume);
         strcpy((char *)msg, "");
-        StrcatIndCString((char *)msg, kGameStrList, 0x181);
+        StrcatIndCString((char *)msg, kGameStrList, kStrSelfDestruct);
         strcat((char *)msg, " ");
-        StrcatIndCString((char *)msg, kGameStrList, 0x182);
+        StrcatIndCString((char *)msg, kGameStrList, kStrSequenceInitiated);
         CtoPstr((char *)msg);
-        DisplayComm((PStrChar *)msg, 0x28, 0, kCommTextSize, &rgbWhite, 0, 0);
+        DisplayComm((char *)msg, 40, 0, kCommTextSize, &rgbWhite, 0, 0);
+#if NOVA_VER <= 10000
+        destructCount = 330.0f;
+#else
         destructCount = 150.0f;
+#endif
     }
 
     if (destructCount > 0.0f) {
-        if (CmdKeyQuick()
-                && QuickKeyCheck(keyPrefs.selfDestruct)) {
+#if NOVA_VER > 10000
+        if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct))
+#endif
+        {
             destructing = 1;
             if (destructCount >= 1.0)
-                destructCount = destructCount - gSpeedMult;
+                destructCount -= gSpeedMult;
+#if NOVA_VER <= 10000
+            if ((short)destructCount % 30 == 0 && destructCount <= 300.0f) {
+#else
             if ((short)destructCount % 30 == 0 && destructCount <= 120.0f) {
-                extern char *strcpy(char *, const char *);
-                strcpy((char *)msg, "");
-                StrcatIndCString((char *)msg, kGameStrList, 0x181);
+#endif
+                strcpy((char *)msg, (char *)"");
+                StrcatIndCString((char *)msg, kGameStrList, kStrSelfDestruct);
                 strcat((char *)msg, " ");
-                StrcatIndCString((char *)msg, kGameStrList, 0x18b);
+                StrcatIndCString((char *)msg, kGameStrList, kStrIn);
                 strcat((char *)msg, " ");
                 NumToString(destructCount / 30.0f, name);
                 PtoCstr(name);
                 strcat((char *)msg, (char *)name);
                 strcat((char *)msg, " ");
                 if (destructCount > 30.0f)
-                    StrcatIndCString((char *)msg, kGameStrList, 0x185);
-                else
-                    StrcatIndCString((char *)msg, kGameStrList, 0x185);
+                    StrcatIndCString((char *)msg, kGameStrList, kStrSeconds);
+                else /* BUG: the last one reads "1 seconds" */
+                    StrcatIndCString((char *)msg, kGameStrList, kStrSeconds);
                 strcat((char *)msg, ".");
                 CtoPstr((char *)msg);
-                PlaySound(beepSnd[2], 0xf, gSoundVolume,
-                          gSoundVolume);
-                DisplayComm((PStrChar *)msg, 0x46, 0, kCommTextSize, &rgbWhite, 0, 0);
+                PlaySound(beepSnd[kBeepShort], 15, gSoundVolume, gSoundVolume);
+                DisplayComm((char *)msg, 70, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
-        } else {
-            extern char *strcpy(char *, const char *);
-            PlaySound(beepSnd[1], 0xf, gSoundVolume, gSoundVolume);
-            strcpy((char *)msg, "");
-            StrcatIndCString((char *)msg, kGameStrList, 0x181);
+        }
+#if NOVA_VER > 10000
+        else {
+            PlaySound(beepSnd[kBeepAttention], 15, gSoundVolume, gSoundVolume);
+            strcpy((char *)msg, (char *)"");
+            StrcatIndCString((char *)msg, kGameStrList, kStrSelfDestruct);
             strcat((char *)msg, " ");
-            StrcatIndCString((char *)msg, kGameStrList, 0x183);
+            StrcatIndCString((char *)msg, kGameStrList, kStrSequenceCancelled);
             CtoPstr((char *)msg);
-            DisplayComm((PStrChar *)msg, 0x28, 0, kCommTextSize, &rgbWhite, 0, 0);
+            DisplayComm((char *)msg, 40, 0, kCommTextSize, &rgbWhite, 0, 0);
             destructing = 1;
             destructCount = -1.0f;
         }
+#endif
     } else {
         destructing = 0;
     }
 
     if (destructCount <= 1.0f && destructing) {
-        if (CmdKeyQuick()
-                && QuickKeyCheck(keyPrefs.selfDestruct)) {
+        if (CmdKeyQuick() && QuickKeyCheck(keyPrefs.selfDestruct)) {
             keyPressedThisFrame = 1;
-            PlaySound(beepSnd[1], 0xf, gSoundVolume, gSoundVolume);
-            GetIndString(msg, kGameStrList, 0x186);
-            DisplayComm((PStrChar *)msg, 0x28, 0, kCommTextSize, &rgbWhite, 0, 0);
+            PlaySound(beepSnd[kBeepAttention], 15, gSoundVolume, gSoundVolume);
+            GetIndString(msg, kGameStrList, kStrHaveANiceDay);
+            DisplayComm((char *)msg, 40, 0, kCommTextSize, &rgbWhite, 0, 0);
             player->shield = 0;
             player->armor = -1.0f;
             player->targetShip = -1;
             statusRedraw[kRedrawWeap] = 1;
             for (i = 1; i < kMaxShips; i++) {
-                if (shipData[i].active
-                        && AIShipIsDockedWithShip(&shipData[i], player))
+                if (shipData[i].active && AIShipIsDockedWithShip(&shipData[i], player))
                     shipData[i].armor = -1.0f;
             }
+#if NOVA_VER <= 10000
+        } else {
+            PlaySound(beepSnd[kBeepAttention], 15, gSoundVolume, gSoundVolume);
+            strcpy((char *)msg, "");
+            StrcatIndCString((char *)msg, kGameStrList, kStrSelfDestruct);
+            strcat((char *)msg, " ");
+            StrcatIndCString((char *)msg, kGameStrList, kStrSequenceCancelled);
+            CtoPstr((char *)msg);
+            DisplayComm((char *)msg, 40, 0, kCommTextSize, &rgbWhite, 0, 0);
+#endif
         }
         destructCount = -1.0f;
     }
@@ -2733,7 +2782,7 @@ void HandlePlayer(ShipObj *player)
                 SetRetainedWindow((WindowRef)gWind, true);
                 SetAllKeyCmdFlags();
             } else {
-                PlaySound(beepSnd[3], 5, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepDenied], 5, gSoundVolume, gSoundVolume);
             }
         }
     } else {
@@ -2774,9 +2823,9 @@ void HandlePlayer(ShipObj *player)
                 RedrawComm(0);
                 SetAllKeyCmdFlags();
             } else {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-                GetIndString(msg, kGameStrList, 0x162);
-                DisplayComm((PStrChar *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                GetIndString(msg, kGameStrList, kStrNoActiveMissions);
+                DisplayComm((char *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
         }
     } else {
@@ -2794,7 +2843,7 @@ void HandlePlayer(ShipObj *player)
                 else
                     DoShipCloak(player);
             } else {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
             }
         }
     } else {
@@ -2806,20 +2855,23 @@ void HandlePlayer(ShipObj *player)
             DoShipUncloak(player);
         n = CloakFuelUsage(player);
         if (n > 0) {
-            player->fuel = player->fuel - n * 0.03333 * gSpeedMult;
+            player->fuel -= n * kFrameSeconds * gSpeedMult;
             if (frameCounter % 10 == 0)
                 statusRedraw[kRedrawFuel] = 1;
             if (player->fuel <= 0.0f)
                 player->fuel = 0;
         }
+#if NOVA_VER > 10001
         if (CloakZeroesShields(player)) {
             player->shield = 0;
             if (frameCounter % 10 == 0)
                 statusRedraw[kRedrawShield] = 1;
-        } else {
+        } else
+#endif
+        {
             n = CloakShieldUsage(player);
             if (n > 0 && player->shield >= n) {
-                player->shield -= n * 0.03333 * gSpeedMult;
+                player->shield -= n * kFrameSeconds * gSpeedMult;
                 if (frameCounter % 10 == 0)
                     statusRedraw[kRedrawShield] = 1;
                 if (player->shield <= 0.0f)
@@ -2828,12 +2880,13 @@ void HandlePlayer(ShipObj *player)
         }
     }
 
+    /* cargo that grows or spoils */
     if (playerHasTribbles && frameCounter % 250 == 0) {
         n = TotalFleetHolds() - TotalCargo(player);
         for (i = 0; i < kMaxJunks; i++) {
             if ((junkData[i].flags & kJunkTribbles) && junkData[i].held > 0) {
                 if (n > 0) {
-                    junkData[i].held += 1;
+                    junkData[i].held++;
                     statusRedraw[kRedrawCargo] = 1;
                 }
             }
@@ -2842,91 +2895,89 @@ void HandlePlayer(ShipObj *player)
     if (playerHasPerishableJunk && frameCounter % 250 == 0) {
         for (i = 0; i < kMaxJunks; i++) {
             if ((junkData[i].flags & kJunkPerishable) && junkData[i].held > 0) {
+                /* BUG: n is the tribbles' free hold space or a leftover, so perishable cargo
+                   rots only when that is above 0 */
                 if (n > 0) {
-                    junkData[i].held -= 1;
+                    junkData[i].held--;
                     statusRedraw[kRedrawCargo] = 1;
                 }
             }
         }
     }
 
-    if (newbieFlag < 2 && frameCounter % 60 == 0) {
+    /* hints for a beginner */
+    if (newbieFlag < kNewbieToldAll && frameCounter % 60 == 0) {
         origin.x = origin.y = 0;
-        dist = FloatAbs(XYFloatSquaredDist(&player->pos,
-                                         &origin));
-        if (newbieFlag == -3 && newbieString[0][0] && newbieString[1][0]) {
+        dist = FloatAbs(XYFloatSquaredDist(&player->pos, &origin));
+#if NOVA_VER <= 10000
+        if (newbieFlag == kNewbieNotWelcomed) {
+#else
+        if (newbieFlag == kNewbieNotWelcomed && newbieString[kNewbieWelcomeDockAt][0]
+                && newbieString[kNewbieWelcomeLandOn][0]) {
+#endif
             n = FindNearestStellar(shipData);
             if (n != -1) {
-                PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
                 if (stellarData[n].flags & kSpobIsStation)
-                    pstrcpy(msg, newbieString[0]);
+                    pstrcpy(msg, newbieString[kNewbieWelcomeDockAt]);
                 else
-                    pstrcpy(msg, newbieString[1]);
+                    pstrcpy(msg, newbieString[kNewbieWelcomeLandOn]);
                 PtoCstr(msg);
                 strcat((char *)msg, " ");
-                pstrcpy(name, stellarData[n].name);
-                PtoCstr(name);
-                strcat((char *)msg, (char *)name);
+                AppendPString((StringPtr)stellarData[n].name);
                 strcat((char *)msg, " ");
-                pstrcpy(name, newbieString[2]);
-                PtoCstr(name);
-                strcat((char *)msg, (char *)name);
-#ifdef MACBUILD
-                GetIndString(name, kKeyNameStrList, keyPrefs.land + 1);
-                PtoCstr(name);
-#else
-                KeyboardScanCodeToString((char *)name, 0x100, keyPrefs.land);
-#endif
-                strcat((char *)msg, (char *)name);
-                pstrcpy(name, newbieString[3]);
-                PtoCstr(name);
-                strcat((char *)msg, (char *)name);
+                AppendPString(newbieString[kNewbieLookAround]);
+                AppendKeyName(keyPrefs.land);
+                AppendPString(newbieString[kNewbieRequestLanding]);
                 CtoPstr((char *)msg);
-                DisplayComm((PStrChar *)msg, 0x200, 0, kCommTextSize, &rgbWhite, 0, 0);
+                DisplayComm((char *)msg, kCommFramesNewbie, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
-            newbieFlag = -2;
+            newbieFlag = kNewbieWelcomed;
         }
-        if (newbieFlag == -1 && newbieString[4][0]) {
-            if (FindNearestStellar(shipData) != -1) {
-                PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
-                pstrcpy(msg, newbieString[4]);
+#if NOVA_VER <= 10000
+        if (newbieFlag == kNewbieTakenOff) {
+#else
+        if (newbieFlag == kNewbieTakenOff && newbieString[kNewbieNowHyperspace][0]) {
+#endif
+            n = FindNearestStellar(shipData);
+            if (n != -1) {
+                PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                PStr2CStr((char *)msg, newbieString[kNewbieNowHyperspace]);
+#else
+                pstrcpy(msg, newbieString[kNewbieNowHyperspace]);
                 PtoCstr(msg);
-#ifdef MACBUILD
-                GetIndString(name, kKeyNameStrList, keyPrefs.map + 1);
-                PtoCstr(name);
-#else
-                KeyboardScanCodeToString((char *)name, 0x100, keyPrefs.map);
 #endif
-                strcat((char *)msg, (char *)name);
-                pstrcpy(name, newbieString[5]);
-                PtoCstr(name);
-                strcat((char *)msg, (char *)name);
-#ifdef MACBUILD
-                GetIndString(name, kKeyNameStrList, keyPrefs.jump + 1);
-                PtoCstr(name);
-#else
-                KeyboardScanCodeToString((char *)name, 0x100, keyPrefs.jump);
-#endif
-                strcat((char *)msg, (char *)name);
-                pstrcpy(name, newbieString[6]);
-                PtoCstr(name);
-                strcat((char *)msg, (char *)name);
+                AppendKeyName(keyPrefs.map);
+                AppendPString(newbieString[kNewbieAccessMap]);
+                AppendKeyName(keyPrefs.jump);
+                AppendPString(newbieString[kNewbieBeginJump]);
                 CtoPstr((char *)msg);
-                DisplayComm((PStrChar *)msg, 0x200, 0, kCommTextSize, &rgbWhite, 0, 0);
+                DisplayComm((char *)msg, kCommFramesNewbie, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
-            newbieFlag = 0;
+            newbieFlag = kNewbieToldToJump;
         }
-        if (dist > 2000000.0 && newbieFlag <= 0) {
-            if (!disabled && newbieString[8][0]) {
-                PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
-                DisplayComm((PStrChar *)newbieString[8], 0x200, 0, kCommTextSize, &rgbWhite, 0, 0);
-                newbieFlag = 1;
+        if (dist > kBeyondSafeRangeSq && newbieFlag <= kNewbieToldToJump) {
+#if NOVA_VER <= 10000
+            if (!disabled) {
+#else
+            if (!disabled && newbieString[kNewbieBeyondSafeRange][0]) {
+#endif
+                PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
+                DisplayComm((char *)newbieString[kNewbieBeyondSafeRange], kCommFramesNewbie, 0,
+                            kCommTextSize, &rgbWhite, 0, 0);
+                newbieFlag = kNewbieToldRange;
             }
-        } else if (dist > 10000000.0 && newbieFlag == 1) {
-            if (!disabled && newbieString[9][0]) {
-                PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
-                DisplayComm((PStrChar *)newbieString[9], 0x200, 0, kCommTextSize, &rgbWhite, 0, 0);
-                newbieFlag = 2;
+        } else if (dist > kNothingHereRangeSq && newbieFlag == kNewbieToldRange) {
+#if NOVA_VER <= 10000
+            if (!disabled) {
+#else
+            if (!disabled && newbieString[kNewbieNothingHere][0]) {
+#endif
+                PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
+                DisplayComm((char *)newbieString[kNewbieNothingHere], kCommFramesNewbie, 0,
+                            kCommTextSize, &rgbWhite, 0, 0);
+                newbieFlag = kNewbieToldAll;
             }
         }
     }
@@ -2939,68 +2990,55 @@ void HandlePlayer(ShipObj *player)
         player->fuel = 0;
         statusRedraw[kRedrawFuel] = 1;
     }
-    n = FindFirstCoLocatedSystem(player->curSystem);
-    if (systemData[n].exploreLevel < 1)
-        systemData[n].exploreLevel = 1;
-    if (systemData[player->curSystem].exploreLevel < 1)
-        systemData[player->curSystem].exploreLevel = 1;
-    if (player->heading != heading)
+    sys = FindFirstCoLocatedSystem(player->curSystem);
+    if (systemData[sys].exploreLevel < kSystemExplored)
+        systemData[sys].exploreLevel = kSystemExplored;
+    if (systemData[player->curSystem].exploreLevel < kSystemExplored)
+        systemData[player->curSystem].exploreLevel = kSystemExplored;
+    if (player->heading != oldHeading)
         playerTurnedThisFrame = 1;
 
+#if NOVA_VER > 10000
     if (showFloatingMap > 0 && !quickKeyCheckResult
-#ifdef MACBUILD
-            && !QuickKeyCheck(kScanShift) && !QuickKeyCheck(kScanOption)
-            && !QuickKeyCheck(kScanControl) && !QuickKeyCheck(kScanCommand)) {
+#if TARGET_OS_MAC
+            && !ShiftKeyQuick() && !AltKeyQuick() && !CtrlKeyQuick() && !CmdKeyQuick()) {
 #else
-            && !QuickKeyCheck(kScanLShift) && !QuickKeyCheck(kScanRShift)
-            && !QuickKeyCheck(kScanLCtrl) && !QuickKeyCheck(kScanRCtrl)
-            && !QuickKeyCheck(kScanLAlt) && !QuickKeyCheck(kScanRAlt)) {
+            && !ShiftKeyQuick() && !CtrlKeyQuick() && !AltKeyQuick()) {
 #endif
-        if ((QuickKeyCheck(kScanMinus) || QuickKeyCheck(kScanPadMinus)) && !mapZoomFlag
+        if ((QuickKeyCheck(SC_MINUS) || QuickKeyCheck(SC_KEYPADMINUS)) && !mapZoomFlag
                 && floatingMapZoom < 2.0) {
             floatingMapZoom *= 1.333333;
             floatingMapStartTime = ReadTick();
             DrawMapInFloatingFrame();
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
         }
-        if ((QuickKeyCheck(kScanEquals) || QuickKeyCheck(kScanPadPlus)) && !mapZoomFlag
+        if ((QuickKeyCheck(SC_EQUALS) || QuickKeyCheck(SC_KEYPADPLUS)) && !mapZoomFlag
                 && floatingMapZoom > 0.5) {
             floatingMapZoom *= 0.75;
             floatingMapStartTime = ReadTick();
             DrawMapInFloatingFrame();
-            PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
+            PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
         }
-        if (QuickKeyCheck(kScanEquals) || QuickKeyCheck(kScanMinus) || QuickKeyCheck(kScanPadMinus)
-                || QuickKeyCheck(kScanPadPlus))
+        if (QuickKeyCheck(SC_EQUALS) || QuickKeyCheck(SC_MINUS) || QuickKeyCheck(SC_KEYPADMINUS)
+                || QuickKeyCheck(SC_KEYPADPLUS))
             mapZoomFlag = 1;
         else
             mapZoomFlag = 0;
     }
+#endif
 }
 
-#define kCommRefused        0x35
-#define kCommDisabled       0x36
-
-/*
- * The four mïsn fields this decision reads.  ONE typed window rather than
- * four per-field accessor macros: the macro form materialises the address
- * with its own add where the exe folds base and scaled index into the one
- * instruction (`cmp word ptr [R + R + 6]` against `add R,R` then
- * `cmp word ptr [R + 6]`).
- */
-
-
-                                                         /* 0x0041cf40 */
-
-/* HandlePlayerCommunication (mac _HandlePlayerCommunication). STATE: MATCH 100.0%, exe 504 / obj 504 instrs, byte-identical (masked).
-   OPEN: none. */
+/* hails the target ship or stellar */
 // FUNCTION: EVNOVA 0x00454910
 // MAC: _HandlePlayerCommunication i386 0x00061f48 ppc 0x00069e14
 void HandlePlayerCommunication(void)
 {
     ShipObj *me;
-    short pers;
-    short mission;
+#if NOVA_VER <= 10000
+    Boolean answer;
+#else
+    short answer;
+#endif
     Str255 buf;
     short found;
     Boolean canHail;
@@ -3010,26 +3048,22 @@ void HandlePlayerCommunication(void)
 
     me = shipData;
 
-    if (ShipIsCloaked(me) == 0 && IsDying(me) == 0 &&
-            me->jumpTimer <= 0.0f) {
-#ifdef MACBUILD
-        if (me->targetShip == -1 || QuickKeyCheck(kScanOption) != 0) {
-#else
-        if (me->targetShip == -1 || QuickKeyCheck(kScanLAlt) != 0 ||
-                QuickKeyCheck(kScanRAlt) != 0) {
-#endif
+    if (!ShipIsCloaked(me) && !IsDying(me) && me->jumpTimer <= 0.0f) {
+        if (me->targetShip == -1 || AltKeyQuick()) {
             if (me->navTargetKind == kNavTargetStellar && me->targetStellar != -1) {
-                canLand = !(stellarData[me->targetStellar].flags
-                           & kSpobUninhabited);
-                if (StellarIsLandable(&stellarData[me->targetStellar]) == 0)
+                canLand = !(stellarData[me->targetStellar].flags & kSpobUninhabited);
+#if NOVA_VER <= 10000
+                if (!StellarIsNormalLandable(&stellarData[me->targetStellar]))
+#else
+                if (!StellarIsLandable(&stellarData[me->targetStellar]))
+#endif
                     canLand = 0;
                 if ((stellarData[me->targetStellar].flags2 & kSpobGateOrWormhole) != 0)
                     canLand = 0;
                 if (stellarData[me->targetStellar].loaded == 0 || !canLand) {
-                    PlaySound(beepSnd[3], 5, gSoundVolume, gSoundVolume);
-                    GetIndString(buf, kGameStrList, kCommRefused);
-                    DisplayComm((PStrChar *)buf, kCommFrames, 0, kCommTextSize,
-                                &rgbWhite, 0, 0);
+                    PlaySound(beepSnd[kBeepDenied], 5, gSoundVolume, gSoundVolume);
+                    GetIndString(buf, kGameStrList, kStrNoResponse);
+                    DisplayComm((char *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
                 } else {
                     SetRetainedWindow((WindowRef)gWind, false);
                     HideCursorSprite();
@@ -3040,7 +3074,7 @@ void HandlePlayerCommunication(void)
                     SetAllKeyCmdFlags();
                 }
             } else {
-                PlaySound(beepSnd[3], 5, gSoundVolume, gSoundVolume);
+                PlaySound(beepSnd[kBeepDenied], 5, gSoundVolume, gSoundVolume);
             }
         } else if (shipData[me->targetShip].jumpTimer <= 0.0f) {
             canHail = 1;
@@ -3057,72 +3091,95 @@ void HandlePlayerCommunication(void)
             }
             if (shipData[me->targetShip].type == kShipTypeEscapePod)
                 canHail = 0;
-            if (IsDisabled(&shipData[me->targetShip]) != 0)
+            if (IsDisabled(&shipData[me->targetShip]))
                 canHail = 0;
-            pers = shipData[me->targetShip].persType;
-            if (pers == kPersCaptainHector)
+            if (shipData[me->targetShip].persType == kPersCaptainHector)
                 canHail = 0;
             if (canHail) {
-                if (pers != -1) {
-                  if (personData[pers].linkMission != -1) {
-                    if ((personData[pers].flags & kPersOfferWhenBoarded) == 0) {
-                    offeringFromShip = 1;
-                    offeringShipIndex = me->targetShip;
-                    if (IsMissionAvailable(
-                            personData[shipData[me->targetShip].persType].linkMission, 1) != 0) {
-                        PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
-                        SetRetainedWindow((WindowRef)gWind, false);
-                        HideCursorSprite();
-                        RefreshSAT();
-                        ShowTheCursor();
-                        mission = OfferOneMission(
-                            personData[shipData[me->targetShip].persType].linkMission);
-                        SetRetainedWindow((WindowRef)gWind, true);
-                        SetAllKeyCmdFlags();
-                        RefreshSAT();
-                        if (mission == 1) {
-                            if ((personData[shipData[me->targetShip].persType].flags
-                                    & kPersDeactivateOnAccept) != 0)
-                                personData[shipData[me->targetShip].persType].loaded = 0;
-                            if ((personData[shipData[me->targetShip].persType].flags
-                                    & kPersLeavesOnAccept) != 0)
-                                AIMakeShipLeave(&shipData[me->targetShip]);
-                            found = -1;
-                            for (i = 0; i < kMaxActiveMissions; i++) {
-                                if (currentMissionObjectives[i].active != 0 &&
-                                        currentMissions[i].misnIndex ==
-                                            personData[shipData[me->targetShip]
-                                                .persType].linkMission) {
-                                    found = i;
-                                    break;
+                if (shipData[me->targetShip].persType != -1) {
+                    if (personData[shipData[me->targetShip].persType].linkMission != -1) {
+                        if ((personData[shipData[me->targetShip].persType].flags & kPersOfferWhenBoarded) == 0) {
+                            offeringFromShip = 1;
+                            offeringShipIndex = me->targetShip;
+#if NOVA_VER <= 10004
+                            if (IsMissionAvailable(
+                                    personData[shipData[me->targetShip].persType].linkMission)) {
+#else
+                            if (IsMissionAvailable(
+                                    personData[shipData[me->targetShip].persType].linkMission, 1)) {
+#endif
+                                PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
+                                SetRetainedWindow((WindowRef)gWind, false);
+                                HideCursorSprite();
+                                RefreshSAT();
+                                ShowTheCursor();
+                                answer = OfferOneMission(
+                                    personData[shipData[me->targetShip].persType].linkMission);
+                                SetRetainedWindow((WindowRef)gWind, true);
+                                SetAllKeyCmdFlags();
+                                RefreshSAT();
+#if NOVA_VER <= 10000
+                                if (answer) {
+#else
+                                if (answer == 1) {
+#endif
+                                    if ((personData[shipData[me->targetShip].persType].flags
+                                            & kPersDeactivateOnAccept) != 0)
+                                        personData[shipData[me->targetShip].persType].loaded = 0;
+                                    if ((personData[shipData[me->targetShip].persType].flags
+                                            & kPersLeavesOnAccept) != 0)
+                                        AIMakeShipLeave(&shipData[me->targetShip]);
+                                    found = -1;
+                                    for (i = 0; i < kMaxActiveMissions; i++) {
+                                        if (currentMissionObjectives[i].active != 0 &&
+                                                currentMissions[i].misnIndex ==
+                                                    personData[shipData[me->targetShip]
+                                                        .persType].linkMission) {
+                                            found = i;
+                                            break;
+                                        }
+                                    }
+                                    if (found >= 0 &&
+                                            (personData[shipData[me->targetShip].persType].flags
+                                                & kPersSwapsShip) != 0 &&
+                                            currentMissions[found].specialShipCount == 1) {
+                                        newShip = MissionDudeSpawn(currentMissions[found].specialShipDude,
+                                                               shipData[me->targetShip].type,
+                                                               shipData->curSystem, found);
+                                        if (newShip != -1) {
+                                            shipData[newShip].pos.x = shipData[me->targetShip].pos.x;
+                                            shipData[newShip].pos.y = shipData[me->targetShip].pos.y;
+                                            shipData[newShip].vel.x = shipData[me->targetShip].vel.x;
+                                            shipData[newShip].vel.y = shipData[me->targetShip].vel.y;
+                                            shipData[newShip].heading = shipData[me->targetShip].heading;
+                                            if (currentMissions[found].specialShipGoal == kMissionGoalEscort)
+                                                AIMakeEscortFlyInForm(&shipData[newShip]);
+                                            shipData[me->targetShip].active = 0;
+                                            me->targetShip = newShip;
+                                            weapTargetExpand = 0.0F;
+                                            statusRedraw[kRedrawTarg] = 1;
+                                        }
+                                    }
                                 }
+                            } else {
+                                SetRetainedWindow((WindowRef)gWind, false);
+                                HideCursorSprite();
+                                RefreshSAT();
+                                ShowTheCursor();
+                                DoCommDialog(me->targetShip);
+                                SetRetainedWindow((WindowRef)gWind, true);
+                                SetAllKeyCmdFlags();
                             }
-                            if (found >= 0 &&
-                                    (personData[shipData[me->targetShip].persType].flags
-                                        & kPersSwapsShip) != 0 &&
-                                    currentMissions[found].shipCount == 1) {
-                                newShip = MissionDudeSpawn(currentMissions[found].shipDude,
-                                                       shipData[me->targetShip].type,
-                                                       shipData->curSystem, found);
-                                if (newShip != -1) {
-                                    shipData[newShip].pos.x =
-                                        shipData[me->targetShip].pos.x;
-                                    shipData[newShip].pos.y =
-                                        shipData[me->targetShip].pos.y;
-                                    shipData[newShip].vel.x =
-                                        shipData[me->targetShip].vel.x;
-                                    shipData[newShip].vel.y =
-                                        shipData[me->targetShip].vel.y;
-                                    shipData[newShip].heading =
-                                        shipData[me->targetShip].heading;
-                                    if (currentMissions[found].shipGoal == kMissionGoalEscort)
-                                        AIMakeEscortFlyInForm(&shipData[newShip]);
-                                    shipData[me->targetShip].active = 0;
-                                    me->targetShip = newShip;
-                                    weapTargetExpand = 0.0F;
-                                    statusRedraw[kRedrawTarg] = 1;
-                                }
-                            }
+                            offeringFromShip = 0;
+                            offeringShipIndex = me->targetShip;
+                        } else {
+                            SetRetainedWindow((WindowRef)gWind, false);
+                            HideCursorSprite();
+                            RefreshSAT();
+                            ShowTheCursor();
+                            DoCommDialog(me->targetShip);
+                            SetRetainedWindow((WindowRef)gWind, true);
+                            SetAllKeyCmdFlags();
                         }
                     } else {
                         SetRetainedWindow((WindowRef)gWind, false);
@@ -3133,26 +3190,6 @@ void HandlePlayerCommunication(void)
                         SetRetainedWindow((WindowRef)gWind, true);
                         SetAllKeyCmdFlags();
                     }
-                    offeringFromShip = 0;
-                    offeringShipIndex = me->targetShip;
-                    } else {
-                    SetRetainedWindow((WindowRef)gWind, false);
-                    HideCursorSprite();
-                    RefreshSAT();
-                    ShowTheCursor();
-                    DoCommDialog(me->targetShip);
-                    SetRetainedWindow((WindowRef)gWind, true);
-                    SetAllKeyCmdFlags();
-                    }
-                  } else {
-                    SetRetainedWindow((WindowRef)gWind, false);
-                    HideCursorSprite();
-                    RefreshSAT();
-                    ShowTheCursor();
-                    DoCommDialog(me->targetShip);
-                    SetRetainedWindow((WindowRef)gWind, true);
-                    SetAllKeyCmdFlags();
-                  }
                 } else {
                     SetRetainedWindow((WindowRef)gWind, false);
                     HideCursorSprite();
@@ -3165,57 +3202,48 @@ void HandlePlayerCommunication(void)
                 RedrawStatus(1);
                 RedrawComm(0);
             } else {
-                PlaySound(beepSnd[3], 5, gSoundVolume, gSoundVolume);
-                GetIndString(buf, kGameStrList, kCommRefused);
-                DisplayComm((PStrChar *)buf, kCommFrames, 0, kCommTextSize,
-                            &rgbWhite, 0, 0);
+                PlaySound(beepSnd[kBeepDenied], 5, gSoundVolume, gSoundVolume);
+                GetIndString(buf, kGameStrList, kStrNoResponse);
+                DisplayComm((char *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
-        } else if (IsDisabled(&shipData[me->targetShip]) != 0) {
-            PlaySound(beepSnd[3], 5, gSoundVolume, gSoundVolume);
-            GetIndString(buf, kGameStrList, kCommRefused);
-            DisplayComm((PStrChar *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+        } else if (IsDisabled(&shipData[me->targetShip])) {
+            PlaySound(beepSnd[kBeepDenied], 5, gSoundVolume, gSoundVolume);
+            GetIndString(buf, kGameStrList, kStrNoResponse);
+            DisplayComm((char *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
         } else {
-            PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-            GetIndString(buf, kGameStrList, kCommDisabled);
-            DisplayComm((PStrChar *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+            PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+            GetIndString(buf, kGameStrList, kStrUnableToHail);
+            DisplayComm((char *)buf, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
         }
     } else {
-        PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
     }
 }
 
-/* abs is inlined only when <stdlib.h> declares it; a local extern emits a call. */
-
-
-/* FirePlayerWeapon (mac _FirePlayerWeapon). STATE: MATCH 100.0%, exe 829 / obj 829,
-   byte-identical (3257 bytes), relocregcheck 0 of 137. mac: MATCH both slices. OPEN: none */
 // FUNCTION: EVNOVA 0x00455150
 // MAC: _FirePlayerWeapon i386 0x00062702 ppc 0x0006a510
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+void FirePlayerWeapon(int w)
+#else
 void FirePlayerWeapon(short w)
+#endif
 {
-    unsigned long long key;
-    KeyCheckFlag keyed[4];
+    CodeCheckFlag mismatch[kWeaponCodes];
     short i;
     Boolean soundOK;
     Boolean didFire;
+    short slot;
     short shot;
     short n;
     short fired;
-    short beamAngle;
-    short angle;
     short diff;
-    short ammoType;
-    short slot;
+    short angle;
+    short beamAngle;
+    Boolean noSpread;
 
-#ifndef MAC1010
-    key = shipData[5].licenseCode;
-#endif
-    KeyMismatch(keyed[0], key, shipData[5].licenseCode, 0xf6100bf185059c3dULL, 0x0ec22bc220ac327aULL);
-    KeyMismatch(keyed[1], key, shipData[5].licenseCode, 0xa298c3a6ef99fff6ULL, 0x05ac9ee5e4ba1ec7ULL);
-    KeyMismatch(keyed[2], key, shipData[5].licenseCode, 0xa63b2518c45f7e5bULL, 0x010d795bcf7c9f6aULL);
-    KeyMismatch(keyed[3], key, shipData[5].licenseCode, 0xe38ddae6a46ec9deULL, 0x0659dbdcb54d0094ULL);
-    for (i = 0; i < 4; i++) {
-        if (keyed[i] == 0)
+    CHECK_WEAPON_CODES(mismatch, shipData[kLicenseCodeShip].licenseCode);
+    for (i = 0; i < kWeaponCodes; i++) {
+        if (mismatch[i] == 0)
             return;
     }
 
@@ -3233,9 +3261,16 @@ void FirePlayerWeapon(short w)
         return;
     }
 
-    if (shipData->weap[w].reloadTimer <= 0.0f && 0.0f == shipData->jumpTimer) {
+    if (shipData->weap[w].reloadTimer <= 0.0f && shipData->jumpTimer == 0.0f) {
         fired = 0;
+#if NOVA_VER <= 10004
+        if (weaponStats[w].flags & kWeapFireSimultaneously)
+            n = shipData->weap[w].count;
+        else
+            n = 1;
+#else
         n = WeaponMaxSimultShots(shipData, w);
+#endif
         for (shot = 0; shot < n; shot++) {
             didFire = 0;
             if (!WeaponHasAmmo(shipData, w))
@@ -3246,27 +3281,24 @@ void FirePlayerWeapon(short w)
                     || weaponStats[w].guidance == kGuidanceFreefall
                     || weaponStats[w].guidance == kGuidanceRocket) {
                 SpawnShot(0, shipData->targetShip, w, 0);
-                fired = fired + 1;
+                fired++;
                 didFire = 1;
             }
             if (weaponStats[w].guidance == kGuidanceBeam) {
+                noSpread = 1; /* unused: left from EV Override */
                 SpawnBeam(0, shipData->targetShip, w, shipData->heading, -1, -1);
                 fired++;
                 didFire = 1;
             }
-            if (weaponStats[w].guidance == kGuidanceTurretBeam
-                    && shipData->targetShip != -1) {
-                beamAngle = CalcInterceptAngle(
-                    &shipData->pos,
-                    &shipData[shipData->targetShip].pos);
+            if (weaponStats[w].guidance == kGuidanceTurretBeam && shipData->targetShip != -1) {
+                beamAngle = CalcInterceptAngle(&shipData->pos, &shipData[shipData->targetShip].pos);
                 if (!TurretBlindSpot(shipData, beamAngle, w)) {
                     SpawnBeam(0, shipData->targetShip, w, beamAngle, -1, -1);
                     fired++;
                     didFire = 1;
                 }
             }
-            if (weaponStats[w].guidance == kGuidanceTurret
-                    && shipData->targetShip != -1) {
+            if (weaponStats[w].guidance == kGuidanceTurret && shipData->targetShip != -1) {
                 if (!TurretBlindSpot(shipData, CalcInterceptAngle(
                         &shipData->pos,
                         &shipData[shipData->targetShip].pos), w)) {
@@ -3278,12 +3310,9 @@ void FirePlayerWeapon(short w)
             if (weaponStats[w].guidance == kGuidanceFrontQuad
                     || weaponStats[w].guidance == kGuidanceRearQuad) {
                 if (shipData->targetShip != -1) {
-                    angle = CalcInterceptAngle(
-                        &shipData->pos,
-                        &shipData[shipData->targetShip].pos);
+                    angle = CalcInterceptAngle(&shipData->pos, &shipData[shipData->targetShip].pos);
                     if (weaponStats[w].guidance == kGuidanceFrontQuad)
-                        diff = abs(AngularDifference(
-                            angle, shipData->heading));
+                        diff = abs(AngularDifference(angle, shipData->heading));
                     if (weaponStats[w].guidance == kGuidanceRearQuad)
                         diff = abs(AngularDifference(
                             angle,
@@ -3317,17 +3346,34 @@ void FirePlayerWeapon(short w)
                 continue;
 
             if (weaponStats[w].flags2 & kWeapUsesShipSprite)
-                shipData->weapGlow = 32.0f;
-            ammoType = weaponStats[w].ammoType;
-            if (ammoType == -1)
+                shipData->weapGlow = kFullGlow;
+            if (weaponStats[w].ammoType == -1)
                 continue;
+#if NOVA_VER > 10004
             if (weaponStats[w].flags3 & kWeapAmmoAtBurstEnd)
                 continue;
-            if (ammoType >= 0) {
+#endif
+            if (weaponStats[w].ammoType >= 0) {
+#if NOVA_VER <= 10004
+                if (weaponStats[w].flags3 & kWeapAmmoAtBurstEnd)
+                    continue;
+                /* BUG: shot counts the loop, so one volley uses one round */
+                if (weaponStats[w].guidance == kGuidanceBay)
+                    shot = w;
+                else if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes)
+                    shot = weaponStats[w].ammoType;
+                else
+                    shot = -1;
+                if (shot != -1) {
+                    shipData->weap[shot].ammo--;
+                    if (shipData->weap[shot].ammo < 0)
+                        shipData->weap[shot].ammo = 0;
+                }
+#else
                 if (weaponStats[w].guidance == kGuidanceBay)
                     slot = w;
-                else if (ammoType >= 0 && ammoType < kMaxWeapTypes)
-                    slot = ammoType;
+                else if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes)
+                    slot = weaponStats[w].ammoType;
                 else
                     slot = -1;
                 if (slot != -1) {
@@ -3335,9 +3381,10 @@ void FirePlayerWeapon(short w)
                     if (shipData->weap[slot].ammo < 0)
                         shipData->weap[slot].ammo = 0;
                 }
+#endif
                 statusRedraw[kRedrawWeap] = 1;
-            } else if (ammoType <= -kWeapAmmoFuelBase) {
-                shipData->fuel -= (abs(ammoType) - kWeapAmmoFuelBase) * 0.1;
+            } else if (weaponStats[w].ammoType <= -kWeapAmmoFuelBase) {
+                shipData->fuel -= (abs(weaponStats[w].ammoType) - kWeapAmmoFuelBase) * kFuelPerAmmoUnit;
                 if (shipData->fuel < 0.0f)
                     shipData->fuel = 0.0f;
                 statusRedraw[kRedrawFuel] = 1;
@@ -3374,28 +3421,26 @@ void FirePlayerWeapon(short w)
                                       &shipData->pos, &shipData->pos);
             }
 
-            /* recoil */
             if (weaponStats[w].recoil > 0) {
                 AdjustedAccel(((short)(shipData->heading + kHalfTurn) % kFullCircle),
-                              weaponStats[w].recoil
+                              (float)weaponStats[w].recoil
                                   / (float)shipClass[shipData->type].mass,
                               &shipData->vel,
                               shipClass[shipData->type].maxSpeed);
             }
 
+#if NOVA_VER > 10004
             if (weaponStats[w].flags & kWeapFireSimultaneously)
                 shipData->weap[w].reloadTimer = weaponStats[w].reload;
             else
-                shipData->weap[w].reloadTimer =
-                    fired * (weaponStats[w].reload / shipData->weap[w].count);
+#endif
+                shipData->weap[w].reloadTimer = fired * (weaponStats[w].reload / (float)shipData->weap[w].count);
 
             if (weaponStats[w].flags3 & kWeapExclusive) {
                 for (i = 0; i < kMaxWeapTypes; i++) {
                     if (i != w) {
-                        if (shipData->weap[i].reloadTimer
-                                < shipData->weap[w].reloadTimer + 2.0f)
-                            shipData->weap[i].reloadTimer =
-                                shipData->weap[w].reloadTimer + 2.0f;
+                        if (shipData->weap[i].reloadTimer < shipData->weap[w].reloadTimer + 2.0f)
+                            shipData->weap[i].reloadTimer = shipData->weap[w].reloadTimer + 2.0f;
                     }
                 }
             }
@@ -3403,47 +3448,56 @@ void FirePlayerWeapon(short w)
             if (weaponStats[w].burstCount > 0) {
                 shipData->weap[w].burstCount++;
 
-                /* per-burst ammo is charged once the burst completes */
+#if NOVA_VER > 10004
                 if ((weaponStats[w].flags3 & kWeapAmmoAtBurstEnd)
                         && shipData->weap[w].burstCount
                             % weaponStats[w].burstCount == 0) {
                     if (weaponStats[w].flags & kWeapFireSimultaneously)
-                        shot = fired;
+                        slot = fired;
                     else
-                        shot = 1;
+                        slot = 1;
                     if (weaponStats[w].guidance == kGuidanceBay) {
-                        shipData->weap[w].ammo -= shot;
+                        shipData->weap[w].ammo -= slot;
                         if (shipData->weap[w].ammo < 0)
                             shipData->weap[w].ammo = 0;
                     } else {
-                        ammoType = weaponStats[w].ammoType;
-                        if (ammoType >= 0 && ammoType < kMaxWeapTypes) {
-                            shipData->weap[weaponStats[w].ammoType].ammo -= shot;
+                        if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes) {
+                            shipData->weap[weaponStats[w].ammoType].ammo -= slot;
                             if (shipData->weap[weaponStats[w].ammoType].ammo < 0)
                                 shipData->weap[weaponStats[w].ammoType].ammo = 0;
                             statusRedraw[kRedrawWeap] = 1;
-                        } else if (ammoType <= -kWeapAmmoFuelBase) {
+                        } else if (weaponStats[w].ammoType <= -kWeapAmmoFuelBase) {
                             shipData->fuel -=
-                                (abs(ammoType) - kWeapAmmoFuelBase) * 0.1 * shot;
+                                (abs(weaponStats[w].ammoType) - kWeapAmmoFuelBase) * kFuelPerAmmoUnit * slot;
                             if (shipData->fuel < 0.0f)
                                 shipData->fuel = 0.0f;
                             statusRedraw[kRedrawFuel] = 1;
                         }
                     }
                 }
+#endif
 
-                if (shipData->weap[w].burstCount
-                        >= WeaponBurstInterval(w, shipData->weap[w].count)) {
+#if NOVA_VER <= 10000
+                if (shipData->weap[w].burstCount >= weaponStats[w].burstCount) {
+#else
+                if (shipData->weap[w].burstCount >= WeaponBurstInterval(w, shipData->weap[w].count)) {
+#endif
                     shipData->weap[w].burstCount = 0;
                     shipData->weap[w].reloadTimer = weaponStats[w].burstReload;
+#if NOVA_VER <= 10004
+                    if (weaponStats[w].flags3 & kWeapAmmoAtBurstEnd) {
+                        if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes) {
+                            shipData->weap[weaponStats[w].ammoType].ammo--;
+                            statusRedraw[kRedrawWeap] = 1;
+                        }
+                    }
+#endif
                 }
             }
         }
     }
 }
 
-/* PlayerLandOnStellar (mac _PlayerLandOnStellar). STATE: MATCH 100.0%, exe 397 / obj 397,
-   relocregcheck 0 of 124; the landing-position test is written `!= -1' first. OPEN: none */
 // FUNCTION: EVNOVA 0x00455e10
 // MAC: _PlayerLandOnStellar i386 0x000631c4 ppc 0x0006b244
 void PlayerLandOnStellar(void)
@@ -3454,7 +3508,9 @@ void PlayerLandOnStellar(void)
 
     ship = shipData;
     playerIsLanded = 1;
+#if NOVA_VER > 10004
     dontMovePlayerAfterLanding = 0;
+#endif
     PreloadPortDialog(&stellarData[ship->targetStellar], ship->targetStellar);
     ShipStatsToSystemInfo();
     SWHideAllSprites(gSpriteWorld);
@@ -3472,7 +3528,7 @@ void PlayerLandOnStellar(void)
     if (!SpobUninhabited(&stellarData[ship->targetStellar]))
         DoAutoRefuel();
     else
-        PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
     RedrawStatus(1);
     OSCursorReset();
     cursorHidden = 0;
@@ -3491,34 +3547,40 @@ void PlayerLandOnStellar(void)
     SWSetPortToWindow(gSpriteWorld);
     RedrawStatus(1);
     ship->vel.x = ship->vel.y = 0;
+#if NOVA_VER > 10004
     if (!dontMovePlayerAfterLanding) {
+#endif
         if (ship->targetStellar != -1) {
             ship->pos.x = stellarData[ship->targetStellar].pos.h;
             ship->pos.y = stellarData[ship->targetStellar].pos.v;
         } else {
             ship->pos.x = ship->pos.y = 0;
         }
+#if NOVA_VER > 10004
     } else {
         dontMovePlayerAfterLanding = 0;
     }
-    ship->accelMag = 0;
+#endif
+    ship->inertialessSpeed = 0;
     ship->vel.x = ship->vel.y = 0;
     ship->shield = ShipShieldCapacity(ship);
     ship->armor = ShipArmorCapacity(ship);
     IncrementGameTime();
     HandleGlobalPriceFlux();
     sys = FindFirstCoLocatedSystem(ship->curSystem);
-    if (systemData[sys].exploreLevel < 2)
-        systemData[sys].exploreLevel = 2;
-    if (systemData[ship->curSystem].exploreLevel < 2)
-        systemData[ship->curSystem].exploreLevel = 2;
+    if (systemData[sys].exploreLevel < kSystemLandedIn)
+        systemData[sys].exploreLevel = kSystemLandedIn;
+    if (systemData[ship->curSystem].exploreLevel < kSystemLandedIn)
+        systemData[ship->curSystem].exploreLevel = kSystemLandedIn;
+#if NOVA_VER > 10003
     AutoSetExploration(ship->curSystem, 0, 2);
+#endif
     ExploreNebulaeFromSystem(ship->curSystem);
     for (i = 0; i < kMaxActiveMissions; i++) {
         if (currentMissionObjectives[i].active != 0) {
             if ((currentMissions[i].flags & kMissionInfiniteAuxShips) != 0)
                 currentMissions[i].auxShipsLeft = currentMissions[i].auxShipCount;
-            currentMissions[i].auxShipDelay = Rand(0x46) + 0x46;
+            currentMissions[i].auxShipDelay = RollAuxShipDelay();
             currentMissions[i].auxShipsSpawned = 0;
         }
     }
@@ -3528,32 +3590,32 @@ void PlayerLandOnStellar(void)
     SetAllKeyCmdFlags();
     playerIsLanded = 0;
     if (absquatulateStr[0] != 0) {
-        DisplayComm((PStrChar *)absquatulateStr, 500, 0, kCommTextSize, &rgbWhite, 0, 0);
+        DisplayCommText((char *)absquatulateStr, 500, 0, kCommTextSize, &rgbWhite, 0, 0);
         RedrawComm(1);
         absquatulateStr[0] = 0;
-    } else if (newbieFlag > 2) {
-        unsigned char msg[256];
-        unsigned char name[256];
+    } else if (newbieFlag > kNewbieToldAll) {
+        Str255 msg;
+        Str255 name;
         short n;
 
         n = Rand(5);
         strcpy((char *)msg, "");
-        StrcatIndCString((char *)msg, kGameStrList, n + 0x37);
+        StrcatIndCString((char *)msg, kGameStrList, n + kStrLaunchingFrom);
         strcat((char *)msg, " ");
-        strncpy((char *)name, (char *)stellarData[dockTarget].name, 0x3f);
+        strncpy((char *)name, stellarData[dockTarget].name, 63);
         PtoCstr(name);
         strcat((char *)msg, (char *)name);
         strcat((char *)msg, " ");
-        StrcatIndCString((char *)msg, kGameStrList, 0x3c);
+        StrcatIndCString((char *)msg, kGameStrList, kStrOn);
         strcat((char *)msg, " ");
         DateToLongString(gameTime, (char *)name);
         strcat((char *)msg, (char *)name);
         strcat((char *)msg, ".");
         CtoPstr((char *)msg);
-        DisplayComm((PStrChar *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+        DisplayComm((char *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
         RedrawComm(1);
     } else {
-        newbieFlag = -1;
+        newbieFlag = kNewbieTakenOff;
     }
     dockTarget = -1;
     dockPermission = -1;
@@ -3561,53 +3623,56 @@ void PlayerLandOnStellar(void)
     killShots = 1;
     SWHideAllSprites(gSpriteWorld);
     for (i = 0; i < kMaxShots; i++)
-        shotData[i].life = -2.0f;
+        shotData[i].life = kShotDeadLife;
     lastMouseMoveTime = ReadTick() - 60;
 }
 
-
-/* PlayerEnterHypergate (mac _PlayerEnterHypergate). STATE: MATCH 100.0%, exe 492 / obj 492,
-   byte-identical, relocregcheck 0 of 161. The hyperlink count is held in `link', so the scan
-   loop's `link' is a split web; `n' carries the scan's system and the nav-link count, as in
-   PlayerEnterWormhole. OPEN: none. */
 // FUNCTION: EVNOVA 0x00456480
 // MAC: _PlayerEnterHypergate i386 0x000637bf ppc 0x0006b87c
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+int PlayerEnterHypergate(void)
+#else
 short PlayerEnterHypergate(void)
+#endif
 {
     short i;
     short destStellar;
     short destSyst;
-    short link;
+    short linkCount;
     short n;
+    short sys;
     ShipObj *ship;
-    unsigned char msg[256];
-    unsigned char name[256];
+    Str255 msg;
+    Str255 name;
 
     ship = shipData;
     shipData->navTargetKind = -1;
     shipData->targetStellar = -1;
-    link = StellarNumHyperLinks(&stellarData[dockTarget]);
-    if (link == 0)
+    linkCount = StellarNumHyperLinks(&stellarData[dockTarget]);
+    if (linkCount == 0)
         return -1;
     ShowTheCursor();
     SetRetainedWindow((WindowRef)gWind, false);
     HideCursorSprite();
     RefreshSAT();
     hypergateMapMode = 1;
+#if NOVA_VER > 10003
     hypergateMapModeStellar = dockTarget;
+#endif
     DoSystemMap();
     hypergateMapMode = 0;
+#if NOVA_VER > 10003
     hypergateMapModeStellar = -1;
+#endif
     SetRetainedWindow((WindowRef)gWind, true);
     SetAllKeyCmdFlags();
     if (shipData->navTargetKind == kNavTargetGate && shipData->targetStellar != -1) {
         destSyst = -1;
         for (i = 0; i < kSpobHyperLinks; i++) {
-            link = stellarData[dockTarget].hyperLinks[i];
-            if (link != -1) {
-                n = stellarData[link].system;
+            if (stellarData[dockTarget].hyperLinks[i] != -1) {
+                n = stellarData[stellarData[dockTarget].hyperLinks[i]].system;
                 if (n < 0 || n >= kMaxSystems)
-                    n = FindSystemFromStellar(link);
+                    n = FindSystemFromStellar(stellarData[dockTarget].hyperLinks[i]);
                 n = FindActiveCoLocatedSystem(n);
                 if (n == shipData->targetStellar) {
                     destStellar = stellarData[dockTarget].hyperLinks[i];
@@ -3621,28 +3686,30 @@ short PlayerEnterHypergate(void)
             HideCursorSprite();
             RefreshSAT();
             if (!settings.noMovies)
+                /* BUG: targetStellar is a system here; dockTarget is meant: the wrong movie plays */
                 PlayQTMovieFromDesc(ship->targetStellar + kFirstResourceID);
             SetRetainedWindow((WindowRef)gWind, true);
             SetAllKeyCmdFlags();
             ship->curSystem = destSyst;
-            n = FindFirstCoLocatedSystem(destSyst);
-            if (systemData[n].exploreLevel < 1)
-                systemData[n].exploreLevel = 1;
-            if (systemData[destSyst].exploreLevel < 1)
-                systemData[destSyst].exploreLevel = 1;
+            sys = FindFirstCoLocatedSystem(destSyst);
+            if (systemData[sys].exploreLevel < kSystemExplored)
+                systemData[sys].exploreLevel = kSystemExplored;
+            if (systemData[destSyst].exploreLevel < kSystemExplored)
+                systemData[destSyst].exploreLevel = kSystemExplored;
             mapScroll.h = systemData[destSyst].pos.h;
             mapScroll.v = systemData[destSyst].pos.v;
             ship->pos.x = stellarData[destStellar].pos.h;
             ship->pos.y = stellarData[destStellar].pos.v;
-            if (stellarData[destStellar].customSound >= 0
-                && stellarData[destStellar].customSound <= kFullCircle - 1)
-                ship->heading = stellarData[destStellar].customSound;
+            /* a gate's custSndID is the heading in which the ship comes out */
+            if (stellarData[destStellar].custSndID >= 0
+                && stellarData[destStellar].custSndID <= kFullCircle - 1)
+                ship->heading = stellarData[destStellar].custSndID;
             else
                 ship->heading = Rand(kFullCircle);
             ship->vel.x = ship->vel.y = 0;
-            ship->accelMag = (ShipMaxSpeed(ship) * 0.5);
-            Accel(ship->heading, ship->accelMag, &ship->vel);
-#if V111
+            ship->inertialessSpeed = ShipMaxSpeed(ship) * 0.5;
+            Accel(ship->heading, ship->inertialessSpeed, &ship->vel);
+#if NOVA_VER > 10010
             SWSetPortToWorkArea(gSpriteWorld);
             ForeColor(whiteColor);
             PaintRect(&gSpriteWorld->workFrameP->frameRect);
@@ -3656,15 +3723,13 @@ short PlayerEnterHypergate(void)
                 CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
                          GetPortPixMapBits(gSpriteWorld->windowFrameP->framePort),
                          &gSpriteWorld->workFrameP->frameRect,
-                         &gSpriteWorld->windowFrameP->frameRect, 0, NULL);
+                         &gSpriteWorld->windowFrameP->frameRect, srcCopy, NULL);
                 QDFlushPortBuffer(gSpriteWorld->windowFrameP->framePort, NULL);
             }
-#ifdef MACBUILD
             if (!settings.windowed && !settings.noHyperGamma && !ignoreKeys)
                 FadeWhiteOut();
-#endif
 #else
-#ifdef MAC1010
+#if TARGET_OS_MAC || NOVA_VER <= 10006
             SWSetPortToWorkArea(gSpriteWorld);
             ForeColor(whiteColor);
             PaintRect(&gSpriteWorld->workFrameP->frameRect);
@@ -3686,13 +3751,13 @@ short PlayerEnterHypergate(void)
                          &gSpriteWorld->windowFrameP->frameRect);
 #endif
             strcpy((char *)msg, "");
-            StrcatIndCString((char *)msg, kGameStrList, 0x2e);
+            StrcatIndCString((char *)msg, kGameStrList, kStrExitingHypergate);
             strcat((char *)msg, " ");
             pstrcpy(name, systemData[destSyst].name);
             PtoCstr(name);
             strcat((char *)msg, (char *)name);
             strcat((char *)msg, " ");
-            StrcatIndCString((char *)msg, kGameStrList, 0x30);
+            StrcatIndCString((char *)msg, kGameStrList, kStrSystemOn);
             strcat((char *)msg, " ");
             DateToLongString(gameTime, (char *)name);
             strcat((char *)msg, (char *)name);
@@ -3704,7 +3769,7 @@ short PlayerEnterHypergate(void)
             }
             if (n == 0) {
                 strcat((char *)msg, " ");
-                StrcatIndCString((char *)msg, kGameStrList, 0x31);
+                StrcatIndCString((char *)msg, kGameStrList, kStrNoStellars);
             }
             CtoPstr((char *)msg);
             if (systemData[ship->curSystem].murk < 0)
@@ -3715,7 +3780,7 @@ short PlayerEnterHypergate(void)
             for (i = 1; i < kMaxHyperRoute; i++)
                 hyperRoute[i] = -1;
             hyperRoute[0] = shipData->curSystem;
-            PlaySound(warpOutSnd, 0x32, gSoundVolume, gSoundVolume);
+            PlaySound(warpOutSnd, 50, gSoundVolume, gSoundVolume);
             ClearParticles(1);
             EraseParticlesOffscreen(gSpriteWorld);
             SWHideAllSprites(gSpriteWorld);
@@ -3729,7 +3794,7 @@ short PlayerEnterHypergate(void)
             PaintRect(&gSpriteWorld->workFrameP->frameRect);
             SWSetPortToWindow(gSpriteWorld);
             RefreshSAT();
-            DisplayComm((PStrChar *)msg, 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
+            DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
             killShots = 1;
             killBoxes = 1;
             killExplods = 1;
@@ -3753,58 +3818,60 @@ short PlayerEnterHypergate(void)
             return destStellar;
         }
     }
-    GetIndString(msg, kGameStrList, 0x32);
-    DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
+    GetIndString(msg, kGameStrList, kStrHypergateCancelled);
+    DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
     return -1;
 }
 
-/* PlayerEnterWormhole (mac _PlayerEnterWormhole). STATE: MATCH 100.0%, exe 564 / obj 564,
-   relocregcheck 0 of 156. The customSound test is written in-range arm first. OPEN: none. */
+/* he comes out of any other one */
 // FUNCTION: EVNOVA 0x00456ca0
 // MAC: _PlayerEnterWormhole i386 0x00064005 ppc 0x0006c064
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+int PlayerEnterWormhole(void)
+#else
 short PlayerEnterWormhole(void)
+#endif
 {
     short count;
     short i;
     short destStellar;
     short dest;
-    short link;
-    short pick;
     short n;
+    short sys;
     ShipObj *ship;
-    unsigned char msg[256];
-    unsigned char name[256];
+    Str255 msg;
+    Str255 name;
 
     ship = shipData;
     dest = -1;
     destStellar = -1;
     if (StellarNumHyperLinks(&stellarData[dockTarget]) > 0) {
         do {
+#if NOVA_VER > 10004
             n = 0;
             for (i = 0; i < kSpobHyperLinks; i++) {
                 if (stellarData[dockTarget].hyperLinks[i] != -1) {
-                    if (FindActiveCoLocatedSystem(stellarData[stellarData[dockTarget].hyperLinks[i]].system) != -1)
+                    count = FindActiveCoLocatedSystem(stellarData[stellarData[dockTarget].hyperLinks[i]].system);
+                    if (count != -1)
                         n++;
                 }
             }
             if (n == 0) {
-                extern char *strcpy(char *, const char *);
-
-                strcpy((char *)msg, "");
-                StrcatIndCString((char *)msg, kGameStrList, 0x54);
+                strcpy((char *)msg, (char *)"");
+                StrcatIndCString((char *)msg, kGameStrList, kStrShipIsUnableTo);
                 strcat((char *)msg, " ");
-                StrcatIndCString((char *)msg, kGameStrList, 0x56);
+                StrcatIndCString((char *)msg, kGameStrList, kStrEnterThisWormhole);
                 CtoPstr((char *)msg);
-                DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+                DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
                 return -1;
             }
-            pick = Rand(8);
-            i = pick;
-            link = stellarData[dockTarget].hyperLinks[i];
-            if (link != -1) {
-                destStellar = link;
-                dest = stellarData[link].system;
+#endif
+            i = Rand(kSpobHyperLinks);
+            /* BUG: takes a link to an inactive system too, which the count above leaves out */
+            if (stellarData[dockTarget].hyperLinks[i] != -1) {
+                destStellar = stellarData[dockTarget].hyperLinks[i];
+                dest = stellarData[destStellar].system;
             }
         } while (dest == -1);
     } else {
@@ -3815,7 +3882,10 @@ short PlayerEnterWormhole(void)
                 && stellarData[i].system != -1
                 && ship->curSystem != stellarData[i].system
                 && StellarNumHyperLinks(&stellarData[i]) == 0
-                && FindActiveCoLocatedSystem(stellarData[i].system) != -1)
+#if NOVA_VER > 10004
+                && FindActiveCoLocatedSystem(stellarData[i].system) != -1
+#endif
+                )
                 count++;
         }
         if (count > 0) {
@@ -3826,24 +3896,27 @@ short PlayerEnterWormhole(void)
                     && stellarData[i].system != -1
                     && ship->curSystem != stellarData[i].system) {
                     if (StellarNumHyperLinks(&stellarData[i]) == 0
-                        && FindActiveCoLocatedSystem(stellarData[i].system) != -1) {
+#if NOVA_VER > 10004
+                        && FindActiveCoLocatedSystem(stellarData[i].system) != -1
+#endif
+                        ) {
                         destStellar = i;
                         dest = stellarData[i].system;
                     }
-                    break;
+                    break; /* BUG: a wormhole with links ends the search: the ship comes out where it went in */
                 }
             }
+#if NOVA_VER > 10004
         } else {
-            extern char *strcpy(char *, const char *);
-
-            strcpy((char *)msg, "");
-            StrcatIndCString((char *)msg, kGameStrList, 0x54);
+            strcpy((char *)msg, (char *)"");
+            StrcatIndCString((char *)msg, kGameStrList, kStrShipIsUnableTo);
             strcat((char *)msg, " ");
-            StrcatIndCString((char *)msg, kGameStrList, 0x56);
+            StrcatIndCString((char *)msg, kGameStrList, kStrEnterThisWormhole);
             CtoPstr((char *)msg);
-            DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-            PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+            DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+            PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
             return -1;
+#endif
         }
     }
     if (dest == -1) {
@@ -3857,23 +3930,22 @@ short PlayerEnterWormhole(void)
     SetRetainedWindow((WindowRef)gWind, true);
     SetAllKeyCmdFlags();
     ship->curSystem = dest;
-    n = FindFirstCoLocatedSystem(dest);
-    if (systemData[n].exploreLevel < 1)
-        systemData[n].exploreLevel = 1;
-    if (systemData[dest].exploreLevel < 1)
-        systemData[dest].exploreLevel = 1;
+    sys = FindFirstCoLocatedSystem(dest);
+    if (systemData[sys].exploreLevel < kSystemExplored)
+        systemData[sys].exploreLevel = kSystemExplored;
+    if (systemData[dest].exploreLevel < kSystemExplored)
+        systemData[dest].exploreLevel = kSystemExplored;
     mapScroll.h = systemData[dest].pos.h;
     mapScroll.v = systemData[dest].pos.v;
     ship->pos.x = stellarData[destStellar].pos.h;
     ship->pos.y = stellarData[destStellar].pos.v;
-    if (stellarData[destStellar].customSound >= 0
-        && stellarData[destStellar].customSound <= 0x167)
-        ship->heading = stellarData[destStellar].customSound;
+    if (stellarData[destStellar].custSndID >= 0 && stellarData[destStellar].custSndID <= kFullCircle - 1)
+        ship->heading = stellarData[destStellar].custSndID;
     else
         ship->heading = Rand(kFullCircle);
     ship->vel.x = ship->vel.y = 0;
-    ship->accelMag = ShipMaxSpeed(ship) * 0.5;
-    Accel(ship->heading, ship->accelMag, &ship->vel);
+    ship->inertialessSpeed = ShipMaxSpeed(ship) * 0.5;
+    Accel(ship->heading, ship->inertialessSpeed, &ship->vel);
     SWSetPortToWindow(gSpriteWorld);
 #ifdef CEFIX /* F22.03 */
     CE_SetFlashColor(whiteColor);
@@ -3882,18 +3954,18 @@ short PlayerEnterWormhole(void)
 #endif
     PaintRect(&gSpriteWorld->windRect);
     ForeColor(blackColor);
-#ifndef MACBUILD
+#if !TARGET_OS_MAC && NOVA_VER > 10006
     ScreenEndScene();
 #endif
-    PlaySound(warpOutSnd, 0x32, gSoundVolume, gSoundVolume);
+    PlaySound(warpOutSnd, 50, gSoundVolume, gSoundVolume);
     strcpy((char *)msg, "");
-    StrcatIndCString((char *)msg, kGameStrList, 0x2f);
+    StrcatIndCString((char *)msg, kGameStrList, kStrThroughWormhole);
     strcat((char *)msg, " ");
     pstrcpy(name, systemData[dest].name);
     PtoCstr(name);
     strcat((char *)msg, (char *)name);
     strcat((char *)msg, " ");
-    StrcatIndCString((char *)msg, kGameStrList, 0x30);
+    StrcatIndCString((char *)msg, kGameStrList, kStrSystemOn);
     strcat((char *)msg, " ");
     DateToLongString(gameTime, (char *)name);
     strcat((char *)msg, (char *)name);
@@ -3905,10 +3977,10 @@ short PlayerEnterWormhole(void)
     }
     if (count == 0) {
         strcat((char *)msg, " ");
-        StrcatIndCString((char *)msg, kGameStrList, 0x31);
+        StrcatIndCString((char *)msg, kGameStrList, kStrNoStellars);
     }
     CtoPstr((char *)msg);
-    DisplayComm((PStrChar *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+    DisplayComm((char *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
     killShots = 1;
     killBoxes = 1;
     killExplods = 1;
@@ -3938,1579 +4010,985 @@ short PlayerEnterWormhole(void)
     return destStellar;
 }
 
-#ifdef MACBUILD /* mac spelling */
-#define dockMission badLicense
-#define dockDistX spawnStellar
-#else
-#define dockMission sVal2
-#define dockDistX distX
-#endif
-#ifdef MAC1010
-#define sVal2 sVal
-#define badLicense sVal
-#define distX spawnStellar
-#endif
-
-/* HandlePlayerDockRequest (mac _HandlePlayerDockRequest). STATE: win MATCH 100.0%, 2120/2120,
-   relocregcheck 0 of 378; byte-identical yes (9159 bytes). mac MATCH both slices.
-   OPEN: nothing. */
+/* asks the target stellar for permission, or lands if he has it and is near enough */
 // FUNCTION: EVNOVA 0x00457580
 // MAC: _HandlePlayerDockRequest i386 0x00066691 ppc 0x0006e890
 void HandlePlayerDockRequest(void)
 {
-#ifdef MACBUILD
-    short spawnStellar;
+    short i;
+    Str255 msg;
+    Boolean granted;
+    short k;
+    short distX; /* later the stellar the ships come out of */
+    Str255 pbuf;
     short distY;
-    unsigned char msg[256];
-    Boolean granted;
-    short i;
-    int iVal2;
-    short qtStellar;
-    short commResult;
-#ifdef MAC1010
-    unsigned char t1;
-#else
-    short sVal2;
-    short distX;
-    short badLicense;
-#endif
+    short gateDest;
+    short wormholeDest;
+    short landRange;
     ShipObj *ship = shipData;
-    unsigned char pbuf[256];
-    short sVal;
-#else
-    ShipObj *ship = shipData;
-    unsigned char msg[256];
-    Boolean granted;
-    unsigned char sb;
-    char cval;
-    short i;
-    unsigned int uVal2;
-    int iVal2;
-    short qtStellar;
-    short sVal2;
-    short spawnStellar;
-    unsigned char pmov[3] = { 0x49, 0x71, 0xad };
-    unsigned char key[17] = "EV NovaEV NovaEV";
-    unsigned char scram;
-    Boolean nameMatch;
-    short commResult;
-    unsigned char pbuf[256];
-    unsigned int distX;
-    unsigned int distY;
-    unsigned long long lic;
-    uint32_t hash;
-    unsigned char regBuf[17] = "";
-    unsigned char *regName;
-    int licSerial;
-    short badLicense;
-    short sVal;
-#endif
+    Boolean inhabited;
 
-#ifdef MAC1010
-    do {
-        unsigned char blob[3] = { 0x49, 0x71, 0xad };
-        unsigned char name[17] = "EV NovaEV NovaEV";
-        unsigned char key[17] = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-        int32_t g;
-        char *p;
-        long long mem;
-        unsigned char x;
-        unsigned char y;
-        unsigned char c;
-        char t2;
-        unsigned short rem;
-        Boolean ok;
-        unsigned int v;
-
-        g = shipData[36].licenseCopies;
-        p = (char *)shipData[17].licenseName;
-        mem = shipData[5].licenseCode;
-        x = 0;
-        if (p != 0 && *p != 0) {
-            while (StringGetLength((const unsigned char *)p) != 0 && StringGetLength(key) + 1 < 17)
-                StringAppendSafe(key, (const unsigned char *)p, 17);
-        }
-        x ^= (unsigned char)g;
-        x += (char)0xe7;
-        x ^= (unsigned char)g;
-        x = ROTL(x, 3);
-        x ^= name[5];
-        x += 0x31;
-        x = ROTL(x, 7);
-        c = key[0];
-        x ^= c;
-        x = ROTL(x, 4);
-        x = ROTL(x, 8);
-        x += 0x0b;
-        t1 = name[2];
-        x ^= t1;
-        x ^= key[13];
-        x ^= name[13];
-        x += (char)0xa6;
-        x ^= (unsigned char)g;
-        x ^= name[12];
-        x ^= (unsigned char)g;
-        t2 = key[1];
-        x ^= t2;
-        x ^= (unsigned char)g;
-        x ^= c;
-        x ^= key[4];
-        x += 0x67;
-        x ^= name[6];
-        x ^= (unsigned char)g;
-        x += 0x58;
-        if (x > t2)
-            x ^= (unsigned char)g;
-        x = ROTL(x, 2);
-        x = ((x + (char)0xa0) & 0xff) + 0x7d;
-        x ^= (unsigned char)g;
-        x += 0x5a;
-        x = ROTL(x, 7);
-        x ^= (unsigned char)g;
-        x += (char)0x93;
-        x ^= (unsigned char)g;
-        x = ROTL(x, 4);
-        x = ROTL(x, 2);
-        x ^= name[9];
-        rem = RT3_ExtractLicenseBlock2(mem);
-        x += 0x78;
-        x = ROTL(x, 2);
-        x ^= key[2];
-        x ^= t1;
-        x ^= (unsigned char)g;
-        x ^= (unsigned char)g;
-        x = ROTL(x, 5);
-        x = ROTL(x, 5);
-        x ^= (unsigned char)g;
-        if (x < (char)key[14])
-            x ^= (unsigned char)g;
-        if (x > (char)key[4])
-            x ^= name[4];
-        x ^= (unsigned char)g;
-        x = ROTL(x, 4);
-        x ^= key[15];
-        x ^= name[14];
-        x = ROTL(x, 2);
-        x += 0x75;
-        x = ROTL(x, 1);
-        x = ROTL(x, 4);
-        x = ROTL(x, 8);
-        x = ROTL(x, 1);
-        x += -0x65;
-        x = ROTL(x, 1);
-        x ^= (unsigned char)g;
-        x += 0x58;
-        x ^= key[15];
-        LICENSE_STEP_BEGIN
-        y = x * IsPlatformOpen() + -0x61;
-        RegScramB2(y);
-        x = ROTL(y, 5);
-        LICENSE_STEP_END
-        x ^= key[3];
-        TimerGetSeconds();
-        x += (char)0xa4;
-        x ^= key[1];
-        x ^= key[14];
-        x += 0x29;
-        x = ROTL(x, 2);
-        x += (char)0xd1;
-        x ^= (unsigned char)g;
-        x += 0x82;
-        x ^= name[0];
-        x ^= name[1];
-        x ^= (unsigned char)g;
-        x += -0x7c;
-        RegScramB2(x);
-        y = x & 0xff;
-        x = ROTL(y, 5);
-        x += -0x4e;
-        x = ROTL(x, 1);
-        x ^= (unsigned char)g;
-        x = ROTL(x, 5);
-        x += 0x5a;
-        x ^= name[11];
-        x ^= (unsigned char)g;
-        x = ROTL(x, 5);
-        x ^= (unsigned char)g;
-        x += (char)0xe8;
-        x ^= key[7];
-        x += (char)0xdd;
-        x ^= key[2];
-        x ^= key[5];
-        x = ROTL(x, 1);
-        x ^= (unsigned char)g;
-        x ^= (unsigned char)g;
-        x = ROTL(x, 7);
-        x = ROTL(x, 1);
-        x ^= (unsigned char)g;
-        x += 0x36;
-        x ^= (unsigned char)g;
-        if (x < 0x23)
-            x = ROTL(x, 4);
-        x ^= (unsigned char)g;
-        x ^= (unsigned char)g;
-        x ^= key[11];
-        if (x < 3)
-            x = blob[x];
-        while (rem >= x)
-            rem -= x;
-        ok = (g != 0 && rem == 0);
-        badLicense = ((v = shipData[36].licenseCopies) != 0
-                && ok == 0 ? (unsigned char)1 : (unsigned char)0);
-    } while (0);
-#elif defined(MACBUILD)
-    {
-        unsigned char blob[3] = { 0x49, 0x71, 0xad };
-        unsigned char name[17] = "EV NovaEV NovaEV";
-        unsigned char key[17] = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-        uint32_t g;
-        char *p;
-        long long mem;
-        unsigned char x;
-        unsigned char y;
-        unsigned char c;
-        char b;
-        unsigned char t1;
-        char t2;
-        unsigned short rem;
-        Boolean ok;
-        unsigned int v;
-
-        g = shipData[36].licenseCopies;
-        p = RT3_CheckLicenseName(shipData[17].licenseName);
-        mem = shipData[5].licenseCode;
-        x = 0;
-        if (p != 0 && *p >= '0' && *p <= '9')
-            g = 1;
-        if (p != 0 && *p != 0) {
-            while (StringGetLength(p) != 0 && StringGetLength(key) + 1 < 17)
-                StringAppendSafe(key, p, 17);
-        }
-        x ^= g;
-        x += 0xe7;
-        x ^= g;
-        x = ROTL(x, 3);
-        x ^= name[5];
-        x += 0x31;
-        x = ROTL(x, 7);
-        c = key[0];
-        x ^= c;
-        x = ROTL(x, 4);
-        x = ROTL(x, 8);
-        x += 0x0b;
-        t1 = name[2];
-        x ^= t1;
-        x ^= key[13];
-        x ^= name[13];
-        x += 0xa6;
-        x ^= g;
-        x ^= name[12];
-        x ^= g;
-        t2 = key[1];
-        x ^= (unsigned char)t2;
-        x ^= g;
-        x ^= c;
-        x ^= key[4];
-        x += 0x67;
-        x ^= name[6];
-        x ^= g;
-        x += 0x58;
-        if (x > t2)
-            x ^= g;
-        x = ROTL(x, 2);
-        x ^= RegScramE2();
-        y = x + 0x1d;
-        y ^= g;
-        y += 0x5a;
-        x = ROTL(y, 7);
-        x ^= g;
-        x += 0x93;
-        x ^= g;
-        x = ROTL(x, 4);
-        x = ROTL(x, 2);
-        x ^= name[9];
-        rem = RT3_ExtractLicenseBlock2(mem);
-        x += 0x78;
-        x = ROTL(x, 2);
-        x ^= key[2];
-        x ^= t1;
-        x ^= g;
-        x ^= g;
-        x = ROTL(x, 5);
-        x = ROTL(x, 5);
-        x ^= g;
-        if (x < (char)key[14])
-            x ^= g;
-        if (x > (char)key[4])
-            x ^= name[4];
-        x ^= g;
-        x = ROTL(x, 4);
-        x ^= key[15];
-        x ^= name[14];
-        x = ROTL(x, 2);
-        x += 0x75;
-        RegScramC2(x);
-        x = ROTL(x, 1);
-        x = ROTL(x, 4);
-        x = ROTL(x, 8);
-        x = ROTL(x, 1);
-        x += -0x65;
-        x = ROTL(x, 1);
-        x ^= g;
-        x += 0x58;
-        x ^= key[15];
-        x = RegScramA2(x);
-        x += -0x61;
-        RegScramB2(x);
-        RegScramC2(x);
-        x = ROTL(x, 5);
-        x ^= key[3];
-        b = x;
-        x = RegScramD2(&b);
-        x += 0xa4;
-        x ^= key[1];
-        x ^= key[14];
-        x += 0x29;
-        x = ROTL(x, 2);
-        x += 0xd1;
-        x ^= g;
-        x = (x + 0x82) % 256;
-        x ^= name[0];
-        x ^= name[1];
-        x ^= g;
-        x += -0x7c;
-        RegScramB2(x);
-        x = ROTL(x, 0);
-        x = ROTL(x, 5);
-        x += -0x4e;
-        x = ROTL(x, 1);
-        x ^= g;
-        x = ROTL(x, 5);
-        x += 0x5a;
-        x ^= name[11];
-        x ^= g;
-        x = ROTL(x, 5);
-        x ^= g;
-        x += 0xe8;
-        x ^= key[7];
-        x += 0xdd;
-        x ^= key[2];
-        x ^= key[5];
-        x = ROTL(x, 1);
-        x ^= g;
-        x ^= g;
-        x = ROTL(x, 7);
-        x = ROTL(x, 1);
-        x ^= g;
-        x += 0x36;
-        x ^= g;
-        if (x < 0x23)
-            x = ROTL(x, 4);
-        x ^= g;
-        x ^= g;
-        x ^= key[11];
-        if (x < 3)
-            x = blob[x];
-        while (rem >= x)
-            rem -= x;
-        ok = (g != 0 && rem == 0);
-        x ^= key[10];
-        x += 0x4d;
-        x = ROTL(x, 3);
-        x = ROTL(x, 4);
-        x += 0xee;
-        x ^= key[9];
-        x ^= RegScramE2();
-        x += -0x4c;
-        x = ROTL(x, 4);
-        x = ROTL(x, 4);
-        x = ROTL(x, 8);
-        x ^= key[8];
-        x = ROTL(x, 6);
-        x ^= key[2];
-        x = ROTL(x, 7);
-        v = x + 0x57;
-        x = v;
-        if (x != 0)
-            RegScramC2(v);
-
-        badLicense = shipData[36].licenseCopies != 0 && ok == 0;
-    }
-#else
-    licSerial = shipData[36].licenseCopies;
-    regName = shipData[17].licenseName;
-    lic = shipData[5].licenseCode;
-    sb = 0;
-    scram = 0;
-    if (regName != 0 && *regName != 0) {
-        while (StringGetLength(regName) != 0 &&
-               StringGetLength(regBuf) + 1U < 0x11) {
-            StringAppendSafe(regBuf, regName, 0x11);
-        }
-    }
-    sb ^= licSerial;
-    sb += -0x19;
-    sb ^= licSerial;
-    sb = ROTL(sb, 3) ^ key[5];
-    sb += 0x31;
-    sb = ROTL(sb, 7) ^ regBuf[0];
-    sb = ROTL(sb, 4);
-    sb = ROTL(sb, 8);
-    sb += 0xb;
-    sb ^= key[2];
-    sb ^= regBuf[13];
-    sb ^= key[13];
-    sb = sb + 0xa6;
-    sb = sb ^ licSerial ^ key[12] ^ licSerial ^ regBuf[1] ^ licSerial ^ regBuf[0] ^ regBuf[4];
-    sb = sb + 0x67;
-    sb = sb ^ key[6] ^ licSerial;
-    sb = sb + 0x58;
-    if (sb > (char)regBuf[1])
-        sb ^= licSerial;
-    sb = ROTL(sb, 2);
-    sb ^= RegScramE();
-    sb = (sb + 0x1d) ^ licSerial;
-    sb += 0x5a;
-    sb = ((ROTL(sb, 7) ^ licSerial) + 0x93) ^ licSerial;
-    sb = ROTL(sb, 4);
-    sb = ROTL(sb, 2) ^ key[9];
-    hash = DRHash64(lic);
-    sb += 0x78;
-    sb = ROTL(sb, 2) ^ regBuf[2] ^ key[2] ^ licSerial ^ licSerial;
-    sb = ROTL(sb, 5);
-    sb = ROTL(sb, 5) ^ licSerial;
-    if (sb < (char)regBuf[14])
-        sb ^= licSerial;
-    if (sb > (char)regBuf[4])
-        sb ^= key[4];
-    sb ^= licSerial;
-    sb = ROTL(sb, 4) ^ regBuf[15] ^ key[14];
-    sb = ROTL(sb, 2);
-    sb += 0x75;
-    RegScramC(sb);
-    sb = ROTL(sb, 1);
-    sb = ROTL(sb, 4);
-    sb = ROTL(sb, 8);
-    sb = ROTL(sb, 1);
-    sb -= 0x65;
-    sb = ROTL(sb, 1) ^ licSerial;
-    sb = (sb + 0x58) ^ regBuf[15];
-    sb = RegScramA(sb);
-    sb -= 0x61;
-    RegScramB(sb);
-    RegScramC(sb);
-    sb = ROTL(sb, 5) ^ regBuf[3];
-    scram = sb;
-    cval = RegScramD((char *)&scram);
-    sb = (cval + 0xa4) ^ regBuf[1] ^ regBuf[14];
-    sb += 0x29;
-    sb = ((((ROTL(sb, 2) - 0x2f) ^ licSerial) + 0x82) ^ key[0] ^ key[1]) ^ licSerial;
-    sb -= 0x7c;
-    RegScramB(sb);
-    sb = ROTL(sb, 5);
-    sb -= 0x4e;
-    sb = ROTL(sb, 1) ^ licSerial;
-    sb = ((ROTL(sb, 5) + 0x5a) ^ key[11]) ^ licSerial;
-    sb = ((((ROTL(sb, 5) ^ licSerial) + 0xe8) ^ regBuf[7]) + 0xdd) ^ regBuf[2] ^ regBuf[5];
-    sb = ROTL(sb, 1) ^ licSerial ^ licSerial;
-    sb = ROTL(sb, 7);
-    sb = ((ROTL(sb, 1) ^ licSerial) + 0x36) ^ licSerial;
-    if (sb < 0x23)
-        sb = ROTL(sb, 4);
-    sb ^= licSerial;
-    sb ^= licSerial;
-    sb ^= regBuf[11];
-    if (sb < 3)
-        sb = pmov[sb];
-    while ((unsigned short)hash >= sb)
-        hash -= sb;
-    nameMatch = licSerial != 0 && (short)hash == 0;
-    sb ^= regBuf[10];
-    sb += 0x4d;
-    sb = ROTL(sb, 3);
-    sb = ROTL(sb, 4);
-    sb = (sb - 0x12) ^ regBuf[9];
-    sb ^= RegScramE();
-    sb -= 0x4c;
-    sb = ROTL(sb, 4);
-    sb = ROTL(sb, 4);
-    sb = ROTL(sb, 8) ^ regBuf[8];
-    sb = ROTL(sb, 6) ^ regBuf[2];
-    sb = ROTL(sb, 7);
-    uVal2 = sb + 0x57;
-    sb = uVal2;
-    if (sb != 0)
-        RegScramC(uVal2);
-    badLicense = (shipData[36].licenseCopies != 0 && nameMatch == 0)
-        ? (unsigned char)1 : (unsigned char)0;
-#endif
-    if (badLicense && TimerGetElapsedSeconds() > 0x4b0)
-#ifdef MACBUILD
+#if !TARGET_OS_MAC || NOVA_VER > 10006 /* no registration check in the first mac versions */
+#if NOVA_VER > 10006 || NOVA_REV == 1
+    RT3_CHECK_LICENSE_BLOCK2(k);
+    if (k && TimerGetElapsedSeconds() > 1200)
+#if TARGET_OS_MAC
         FT_FileDelete(-3, "EV Nova License");
 #else
         FT_FileDelete(-3, "EV Nova License.lcs");
 #endif
-
-    if (!StellarIsLandable(&stellarData[ship->targetStellar]) ||
-        ship->curSystem != stellarData[ship->targetStellar].system ||
-        stellarData[ship->targetStellar].loaded == 0)
-        goto cantDock;
-
-    iVal2 = stellarData[ship->targetStellar].landingFee;
-    if (iVal2 > 0 && stellarData[ship->targetStellar].dominated == 0 &&
-        iVal2 > shipData->credits) {
-        strcpy((char *)msg, "");
-        StrcatIndCString((char *)msg, kGameStrList, 0x3d);
-        strcat((char *)msg, " ");
-        strcat((char *)msg, creditsCString);
-        strcat((char *)msg, " ");
-        if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
-            StrcatIndCString((char *)msg, kGameStrList, 0x3e);
-        } else if (stellarData[ship->targetStellar].flags & kSpobIsStation) {
-            StrcatIndCString((char *)msg, kGameStrList, 0x3f);
-        } else {
-            StrcatIndCString((char *)msg, kGameStrList, 0x40);
-        }
-        CtoPstr((char *)msg);
-        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-        dockTarget = -1;
-        dockPermission = -1;
-        goto done;
-    }
-    if (ShipIsCloaked(ship)) {
-        GetIndString(msg, kGameStrList, 0x49);
-        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-        PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-        goto done;
-    }
-    if (IsDisabled(ship))
-        goto done;
-    if (IsDying(ship))
-        goto done;
-    dockLand = stellarData[ship->targetStellar].flags & kSpobIsStation;
-#ifdef MACBUILD
-    iVal2 = !(stellarData[ship->targetStellar].flags & kSpobUninhabited);
-    if (iVal2 == 0) {
-#else
-    if (stellarData[ship->targetStellar].flags & kSpobUninhabited) {
 #endif
-        dockPermission = 0x2ee;
-        ship->aiTimer = 0;
-        dockTarget = ship->targetStellar;
-        GetIndString(msg, kGameStrList, 0x35);
-        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-    }
-    if (dockTarget == ship->targetStellar) {
-        float fdy;
-        float fdx;
+#endif
 
-        fdx = FloatAbs(ship->vel.x);
-        fdy = FloatAbs(ship->vel.y);
-        if (dockPermission >= 0x2ee &&
-            ship->aiTimer <= 0.0f &&
-            fdx <= 0.75 &&
-            fdy <= 0.75) {
-            distX = abs((short)(ship->pos.x
-                    - stellarData[ship->targetStellar].pos.h));
-            distY = abs((short)(ship->pos.y
-                    - stellarData[ship->targetStellar].pos.v));
-            if (stellarData[ship->targetStellar].sprite->curFrameP) {
-                sVal = GetStellarSpriteXSize(ship->targetStellar) * 1.75;
+#if NOVA_VER <= 10000
+    if (StellarIsNormalLandable(&stellarData[ship->targetStellar]) &&
+#else
+    if (StellarIsLandable(&stellarData[ship->targetStellar]) &&
+#endif
+        ship->curSystem == stellarData[ship->targetStellar].system &&
+        stellarData[ship->targetStellar].loaded != 0) {
+        if (stellarData[ship->targetStellar].landingFee > 0 && stellarData[ship->targetStellar].dominated == 0
+            && stellarData[ship->targetStellar].landingFee > shipData->credits) {
+            strcpy((char *)msg, "");
+            StrcatIndCString((char *)msg, kGameStrList, kStrNotEnough);
+            strcat((char *)msg, " ");
+            strcat((char *)msg, creditsCString);
+            strcat((char *)msg, " ");
+            if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
+                StrcatIndCString((char *)msg, kGameStrList, kStrToPayHypergateFee);
+            } else if (stellarData[ship->targetStellar].flags & kSpobIsStation) {
+                StrcatIndCString((char *)msg, kGameStrList, kStrToPayDockingFee);
             } else {
-                sVal = 0x4b;
+                StrcatIndCString((char *)msg, kGameStrList, kStrToPayLandingFee);
             }
-            if ((short)distX < sVal && (short)distY < sVal) {
+            CtoPstr((char *)msg);
+            DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+            dockTarget = -1;
+            dockPermission = -1;
+        } else if (ShipIsCloaked(ship)) {
+            GetIndString(msg, kGameStrList, kStrDisengageCloak);
+            DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+            PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+        } else if (!IsDisabled(ship) && !IsDying(ship)) {
+            dockLand = stellarData[ship->targetStellar].flags & kSpobIsStation;
+            inhabited = !(stellarData[ship->targetStellar].flags & kSpobUninhabited);
+            if (!inhabited) {
+                dockPermission = kDockGranted;
+                ship->aiTimer = 0;
+                dockTarget = ship->targetStellar;
+                GetIndString(msg, kGameStrList, kStrNoResponse);
+                DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+            }
+            if (dockTarget == ship->targetStellar) {
+                FloatPoint speed;
 
-                offeringFromShip = 0;
-                dockedPort = &stellarData[ship->targetStellar];
-                if (lastMissionStellar != ship->targetStellar || lastMissionStellar < 0) {
-                    for (sVal2 = 0; sVal2 < kMaxMissions; sVal2++)
-                        missionRandom[sVal2] = Rand(kDailyRollRange) + 1;
-                    RandomizeMissionData();
-                }
-                lastMissionStellar = ship->targetStellar;
-                commCount = 0;
-                SWSetSpriteVisible(alertSprite, 0);
-                alertSpritePending = 0;
-                HandleComm();
-                DrawStatus();
-                KillVoiceSound();
-                AdjustSoundVolume();
-                if (stellarData[dockTarget].landingFee > 0 && stellarData[dockTarget].dominated == 0) {
-                    shipData->credits -= stellarData[dockTarget].landingFee;
-                    if (shipData->credits < 0)
-                        shipData->credits = 0;
-                }
-                qtStellar = -1;
-                commResult = -1;
-                crashlog_print("landing on spob ");
-                crashlog_print_num(ship->targetStellar + kFirstResourceID);
-                crashlog_print(" (");
-                crashlog_print_pstr(stellarData[ship->targetStellar].name);
-                crashlog_print(")\n");
-                FlushEvents(1, 0); /* BUG: event kinds passed as masks: the Mac flushes no key events */
-                FlushEvents(2, 0);
-                FlushEvents(3, 0);
-                FlushEvents(4, 0);
-                FlushEvents(5, 0);
-                if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
-                    qtStellar = PlayerEnterHypergate();
-                    if (qtStellar == -1) {
-                        dockTarget = -1;
-                        dockPermission = 0;
-                        granted = 0;
+                speed.x = FloatAbs(ship->vel.x);
+                speed.y = FloatAbs(ship->vel.y);
+                if (dockPermission >= kDockGranted && ship->aiTimer <= 0.0f && speed.x <= 0.75 && speed.y <= 0.75) {
+                    distX = abs((short)(ship->pos.x - stellarData[ship->targetStellar].pos.h));
+                    distY = abs((short)(ship->pos.y - stellarData[ship->targetStellar].pos.v));
+                    if (stellarData[ship->targetStellar].sprite->curFrameP) {
+                        landRange = GetStellarSpriteXSize(ship->targetStellar) * kLandRangeScale;
                     } else {
-                        granted = 1;
+                        landRange = kNoSpriteLandRange;
                     }
-                } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
-                    commResult = PlayerEnterWormhole();
-                    granted = 1;
-                } else {
-                    PlayerLandOnStellar();
-                    granted = 1;
-                }
-                if (!granted)
-                    goto done;
-
-                killShots = 1;
-                killBoxes = 1;
-                killExplods = 1;
-                killSmoke = 1;
-                killAsteroids = 1;
-                if ((shipClass[ship->type].shanFlags & kShanFoldingParts) != 0 &&
-                    (shipClass[ship->type].shanFlags & kShanUnfoldsWhenFiring) != 0) {
-                    ship->foldSet = shipClass[ship->type].baseSets - 1;
-                    ship->foldDir = 0;
-                } else {
-                    ship->foldSet = 0;
-                    ship->foldDir = 1;
-                }
-                for (sVal = 0; sVal < kMaxBeams; sVal++) {
-                    if (beamData[sVal].state > -1)
-                        beamData[sVal].state = -1;
-                }
-                ship->frameTimer = 0;
-                ship->engineGlow = 0;
-                ship->shieldGlow = 0;
-                ship->weapGlow = 0;
-                ship->boarded = 0;
-                ship->ionization = 0;
-                ship->ionColor = 0;
-                statusRedraw[kRedrawRadar] = 1;
-                statusRedraw[kRedrawTarg] = 1;
-                statusRedraw[kRedrawWeap] = 1;
-                statusRedraw[kRedrawNav] = 1;
-                statusRedraw[kRedrawShield] = 1;
-                statusRedraw[kRedrawCargo] = 1;
-                killShots = 1;
-                killBoxes = 1;
-                killExplods = 1;
-                killSmoke = 1;
-                killAsteroids = 1;
-                escortMenuOnscreen = 0;
-                dockPermission = 0;
-                ship->targetShip = -1;
-                antiEscortDelay = Rand(0x1e) + 0x1e;
-                DeleteAllComputerShips(0, 1);
-                ResetPlayerPrecalcedValues();
-                if (systemData[ship->curSystem].murk < 0)
-                    ClearStarfield();
-                LoadIntfResource();
-                SWSetPortToBackground(gSpriteWorld);
-                SetSystemBackgroundColor();
-                PaintRect(&gSpriteWorld->windRect);
-                ForeColor(blackColor);
-                SWSetPortToWindow(gSpriteWorld);
-                SWFlagRectAsChanged(gSpriteWorld, &gSpriteWorld->windRect);
-                RedrawComm(1);
-                if (qtStellar != -1 || commResult != -1) {
-                    MissionHandlePlayerEnteredNewSystem();
-                    for (sVal = 0; sVal < kMaxActiveMissions; sVal++) {
-                        if (currentMissionObjectives[sVal].active != 0 &&
-                            currentMissions[sVal].shipSyst == -6 &&
-                            currentMissions[sVal].shipCount > 0) {
-                            if (currentMissions[sVal].shipBehav == kMissionModeEscort) {
-                                currentMissions[sVal].shipDelay = -1;
-                                currentMissions[sVal].specialShipsJumpedIn = 0;
+                    if (distX < landRange && distY < landRange) {
+                        offeringFromShip = 0;
+                        dockedPort = &stellarData[ship->targetStellar];
+                        if (lastMissionStellar != ship->targetStellar || lastMissionStellar < 0) {
+#if NOVA_VER > 10000
+                            for (k = 0; k < kMaxMissions; k++)
+                                missionRandom[k] = Rand(kDailyRollRange) + 1;
+#endif
+                            RandomizeMissionData();
+                        }
+                        lastMissionStellar = ship->targetStellar;
+                        commCount = 0;
+                        SWSetSpriteVisible(alertSprite, 0);
+                        alertSpritePending = 0;
+                        HandleComm();
+                        DrawStatus();
+                        KillVoiceSound();
+                        AdjustSoundVolume();
+                        if (stellarData[dockTarget].landingFee > 0 && stellarData[dockTarget].dominated == 0) {
+                            shipData->credits -= stellarData[dockTarget].landingFee;
+                            if (shipData->credits < 0)
+                                shipData->credits = 0;
+                        }
+                        gateDest = -1;
+                        wormholeDest = -1;
+                        crashlog_print("landing on spob ");
+                        crashlog_print_num(ship->targetStellar + kFirstResourceID);
+                        crashlog_print(" (");
+                        crashlog_print_pstr((StringPtr)stellarData[ship->targetStellar].name);
+                        crashlog_print(")\n");
+                        FlushAllInput();
+                        if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
+                            gateDest = PlayerEnterHypergate();
+                            if (gateDest == -1) {
+                                dockTarget = -1;
+                                dockPermission = 0;
+                                granted = 0;
                             } else {
-                                currentMissions[sVal].shipDelay = 0x7fff;
-                                currentMissions[sVal].specialShipsJumpedIn =
-                                    currentMissions[sVal].shipCount;
-                                if (currentMissions[sVal].shipBehav == kMissionModeAttackPlayer) {
-                                    if (dudeData[currentMissions[sVal].shipDude].govt != -1) {
-                                        if (qtStellar != -1 &&
-                                            (govtData[dudeData[currentMissions[sVal].shipDude].govt].flags2 & kGovtNoHypergates) == 0) {
-                                            if ((govtData[dudeData[currentMissions[sVal].shipDude].govt].flags2 & kGovtPrefersHypergates) != 0 ||
-                                                Rand(2) == 0) {
-                                                currentMissions[sVal].shipDelay = 0;
-                                                currentMissions[sVal].specialShipsJumpedIn = 0;
+                                granted = 1;
+                            }
+                        } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
+                            wormholeDest = PlayerEnterWormhole();
+                            granted = 1;
+                        } else {
+                            PlayerLandOnStellar();
+                            granted = 1;
+                        }
+                        if (granted) {
+                            killShots = 1;
+                            killBoxes = 1;
+                            killExplods = 1;
+                            killSmoke = 1;
+                            killAsteroids = 1;
+                            if ((shipClass[ship->type].shanFlags & kShanFoldingParts) != 0 &&
+                                (shipClass[ship->type].shanFlags & kShanUnfoldsWhenFiring) != 0) {
+                                ship->foldSet = shipClass[ship->type].baseSets - 1;
+                                ship->foldDir = 0;
+                            } else {
+                                ship->foldSet = 0;
+                                ship->foldDir = 1;
+                            }
+                            for (k = 0; k < kMaxBeams; k++) {
+                                if (beamData[k].state > -1)
+                                    beamData[k].state = -1;
+                            }
+                            ship->frameTimer = 0;
+                            ship->engineGlow = 0;
+                            ship->shieldGlow = 0;
+                            ship->weapGlow = 0;
+                            ship->boarded = 0;
+                            ship->ionization = 0;
+                            ship->ionColor = 0;
+                            statusRedraw[kRedrawRadar] = 1;
+                            statusRedraw[kRedrawTarg] = 1;
+                            statusRedraw[kRedrawWeap] = 1;
+                            statusRedraw[kRedrawNav] = 1;
+                            statusRedraw[kRedrawShield] = 1;
+                            statusRedraw[kRedrawCargo] = 1;
+                            killShots = 1;
+                            killBoxes = 1;
+                            killExplods = 1;
+                            killSmoke = 1;
+                            killAsteroids = 1;
+                            escortMenuOnscreen = 0;
+                            dockPermission = 0;
+                            ship->targetShip = -1;
+                            antiEscortDelay = Rand(30) + 30;
+                            DeleteAllComputerShips(0, 1);
+                            ResetPlayerPrecalcedValues();
+                            if (systemData[ship->curSystem].murk < 0)
+                                ClearStarfield();
+                            LoadIntfResource();
+                            SWSetPortToBackground(gSpriteWorld);
+                            SetSystemBackgroundColor();
+                            PaintRect(&gSpriteWorld->windRect);
+                            ForeColor(blackColor);
+                            SWSetPortToWindow(gSpriteWorld);
+                            SWFlagRectAsChanged(gSpriteWorld, &gSpriteWorld->windRect);
+                            RedrawComm(1);
+                            if (gateDest != -1 || wormholeDest != -1) {
+                                MissionHandlePlayerEnteredNewSystem();
+                                for (k = 0; k < kMaxActiveMissions; k++) {
+                                    if (currentMissionObjectives[k].active != 0 &&
+                                        currentMissions[k].specialShipSyst == kSystemWithPlayer &&
+                                        currentMissions[k].specialShipCount > 0) {
+                                        if (currentMissions[k].specialShipBehavior == kShipBehavProtectPlayer) {
+                                            currentMissions[k].shipDelay = -1;
+                                            currentMissions[k].specialShipsJumpedIn = 0;
+                                        } else {
+                                            currentMissions[k].shipDelay = kShipDelayNever;
+                                            currentMissions[k].specialShipsJumpedIn = currentMissions[k].specialShipCount;
+                                            if (currentMissions[k].specialShipBehavior == kShipBehavAttackPlayer) {
+                                                if (dudeData[currentMissions[k].specialShipDude].govt != -1) {
+                                                    if (gateDest != -1 &&
+                                                        (govtData[
+                                                            dudeData[currentMissions[k].specialShipDude].govt].flags2
+                                                         & kGovtNoHypergates) == 0) {
+                                                        if ((govtData[
+                                                            dudeData[currentMissions[k].specialShipDude].govt].flags2
+                                                             & kGovtPrefersHypergates) != 0 ||
+                                                            Rand(2) == 0) {
+                                                            currentMissions[k].shipDelay = 0;
+                                                            currentMissions[k].specialShipsJumpedIn = 0;
+                                                        }
+                                                    } else if (wormholeDest != -1 &&
+                                                               ((govtData[
+                                                                 dudeData[currentMissions[k].specialShipDude].govt].flags2
+                                                                 & kGovtPrefersWormholes) != 0 ||
+                                                                Rand(4) == 0)) {
+                                                        currentMissions[k].shipDelay = 0;
+                                                        currentMissions[k].specialShipsJumpedIn = 0;
+                                                    }
+                                                }
                                             }
-                                        } else if (commResult != -1 &&
-                                                   ((govtData[dudeData[currentMissions[sVal].shipDude].govt].flags2 & kGovtPrefersWormholes) != 0 ||
-                                                    Rand(4) == 0)) {
-                                            currentMissions[sVal].shipDelay = 0;
-                                            currentMissions[sVal].specialShipsJumpedIn = 0;
+                                        }
+                                    }
+                                    if (currentMissions[k].auxShipSyst == -1)
+                                        currentMissions[k].auxShipDelay = kShipDelayNever;
+                                }
+                                SetupShipsInSystem(ship->curSystem, 0);
+                                EnterMoreShips(ship->curSystem);
+                                if (gateDest != -1)
+                                    distX = gateDest;
+                                else
+                                    distX = wormholeDest;
+                                for (k = 0; k < kMaxActiveMissions; k++) {
+                                    if (currentMissionObjectives[k].active != 0 &&
+                                        currentMissions[k].specialShipSyst == kSystemWithPlayer &&
+                                        currentMissions[k].specialShipCount > 0 &&
+                                        currentMissions[k].specialShipBehavior == kShipBehavAttackPlayer &&
+                                        currentMissions[k].shipDelay == -1) {
+                                        for (i = 1; i < kMaxShips; i++) {
+                                            if (shipData[i].active != 0 && k == shipData[i].specialMission) {
+                                                shipData[i].vel.x = 0;
+                                                shipData[i].vel.y = 0;
+                                                shipData[i].inertialessSpeed = 0;
+                                                shipData[i].grudge = -1;
+                                                AIMakeShipEmergeFromHyperGate(&shipData[i], distX);
+                                                shipData[i].pos.x = stellarData[distX].pos.h;
+                                                shipData[i].pos.y = stellarData[distX].pos.v;
+                                                shipData[i].heading = ship->heading;
+                                                shipData[i].aiTimer = Rand(50) + 100;
+                                            }
                                         }
                                     }
                                 }
+                            } else {
+                                SetupShipsInSystem(ship->curSystem, 1);
                             }
-                        }
-                        if (currentMissions[sVal].auxShipSyst == -1)
-                            currentMissions[sVal].auxShipDelay = 0x7fff;
-                    }
-                    SetupShipsInSystem(ship->curSystem, 0);
-                    EnterMoreShips(ship->curSystem);
-                    if (qtStellar != -1)
-                        spawnStellar = qtStellar;
-                    else
-                        spawnStellar = commResult;
-                    for (dockMission = 0; dockMission < kMaxActiveMissions; dockMission++) {
-                        if (currentMissionObjectives[dockMission].active != 0 &&
-                            currentMissions[dockMission].shipSyst == -6 &&
-                            currentMissions[dockMission].shipCount > 0 &&
-                            currentMissions[dockMission].shipBehav == kMissionModeAttackPlayer &&
-                            currentMissions[dockMission].shipDelay == -1) {
-                            for (i = 1; i < kMaxShips; i++) {
-                                if (shipData[i].active != 0 &&
-                                    dockMission == shipData[i].specialMission) {
-                                    shipData[i].vel.x = 0;
-                                    shipData[i].vel.y = 0;
-                                    shipData[i].accelMag = 0;
-                                    shipData[i].grudge = -1;
-                                    AIMakeShipEmergeFromHyperGate(&shipData[i], spawnStellar);
-                                    shipData[i].pos.x = stellarData[spawnStellar].pos.h;
-                                    shipData[i].pos.y = stellarData[spawnStellar].pos.v;
-                                    shipData[i].heading = ship->heading;
-                                    shipData[i].aiTimer = (Rand(0x32) + 100);
+                            HandleStellarSystemVisibility();
+                            ship->targetStellar = -1;
+                            CueNextHyperRouteDest();
+                            SpawnBountyHunter();
+                            if (gateDest != -1 || wormholeDest != -1) {
+                                if (gateDest != -1)
+                                    distX = gateDest;
+                                else
+                                    distX = wormholeDest;
+                                for (k = 1; k < kMaxShips; k++) {
+                                    if (shipData[k].active != 0 && shipData[k].parentShip == 0) {
+                                        AIMakeShipEmergeFromHyperGate(&shipData[k], distX);
+                                        shipData[k].pos.x = stellarData[distX].pos.h;
+                                        shipData[k].pos.y = stellarData[distX].pos.v;
+                                        shipData[k].heading = ship->heading;
+                                        shipData[k].aiTimer = Rand(20) + 15;
+                                    }
                                 }
                             }
+                            for (k = 0; k < kMaxStellars; k++) {
+                                stellarData[k].curFrame = 0;
+                                stellarData[k].nextFrame = 0;
+                            }
+                            if (gateDest != -1) {
+                                stellarData[gateDest].curFrame = stellarData[gateDest].numFrames - 1;
+                                stellarData[gateDest].nextFrame = stellarData[gateDest].curFrame;
+                                stellarData[gateDest].frameTimer = -stellarData[gateDest].animDelay;
+                            }
+                            PrepareAllSprites();
+                            HandleStellarSystemVisibility();
+                            PrepareAllSprites();
+                            RefreshSAT();
+                            RedrawStatus(1);
+                            AdjustSoundVolume();
+                            frameCounter = -15;
+                            CheckLoMem();
+                            return;
+                        }
+                    } else {
+                        PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                        if (ship->targetStellar >= 0) {
+                            if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
+                                GetIndString(msg, kGameStrList, kStrTooFarForHypergate);
+                            } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
+                                GetIndString(msg, kGameStrList, kStrTooFarForWormhole);
+                            } else if (dockLand) {
+                                GetIndString(msg, kGameStrList, kStrTooFarToDock);
+                            } else {
+                                GetIndString(msg, kGameStrList, kStrTooFarToLand);
+                            }
+                            DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
                         }
                     }
                 } else {
-                    SetupShipsInSystem(ship->curSystem, 1);
-                }
-                HandleStellarSystemVisibility();
-                ship->targetStellar = -1;
-                CueNextHyperRouteDest();
-                SpawnBountyHunter();
-                if (qtStellar != -1 || commResult != -1) {
-                    if (qtStellar != -1)
-                        spawnStellar = qtStellar;
-                    else
-                        spawnStellar = commResult;
-                    for (sVal = 1; sVal < kMaxShips; sVal++) {
-                        if (shipData[sVal].active != 0 &&
-                            shipData[sVal].parentShip == 0) {
-                            AIMakeShipEmergeFromHyperGate(&shipData[sVal], spawnStellar);
-                            shipData[sVal].pos.x = stellarData[spawnStellar].pos.h;
-                            shipData[sVal].pos.y = stellarData[spawnStellar].pos.v;
-                            shipData[sVal].heading = ship->heading;
-                            shipData[sVal].aiTimer = (Rand(0x14) + 0xf);
+                    PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                    if (ship->targetStellar >= 0 && ship->targetStellar < kMaxStellars) {
+                        if (stellarData[ship->targetStellar].sprite->curFrameP) {
+                            landRange = GetStellarSpriteXSize(ship->targetStellar) * kLandRangeScale;
+                        } else {
+                            landRange = kNoSpriteLandRange;
+                        }
+                        distX = abs((short)(ship->pos.x - stellarData[ship->targetStellar].pos.h));
+                        distY = abs((short)(ship->pos.y - stellarData[ship->targetStellar].pos.v));
+                        if (distX < landRange && distY < landRange && dockPermission >= kDockGranted) {
+                            if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
+                                GetIndString(msg, kGameStrList, kStrTooFastForHypergate);
+                            } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
+                                GetIndString(msg, kGameStrList, kStrTooFastForWormhole);
+                            } else if (dockLand) {
+                                GetIndString(msg, kGameStrList, kStrTooFastToDock);
+                            } else {
+                                GetIndString(msg, kGameStrList, kStrTooFastToLand);
+                            }
+                            DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
+                        } else {
+                            if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
+                                GetIndString(msg, kGameStrList, kStrTooFarForHypergate);
+                            } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
+                                GetIndString(msg, kGameStrList, kStrTooFarForWormhole);
+                            } else if (dockLand) {
+                                GetIndString(msg, kGameStrList, kStrTooFarToDock);
+                            } else {
+                                GetIndString(msg, kGameStrList, kStrTooFarToLand);
+                            }
+                            DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
                         }
                     }
                 }
-                for (sVal = 0; sVal < kMaxStellars; sVal++) {
-                    stellarData[sVal].curFrame = 0;
-                    stellarData[sVal].nextFrame = 0;
-                }
-                if (qtStellar != -1) {
-                    stellarData[qtStellar].curFrame = stellarData[qtStellar].numFrames - 1;
-                    stellarData[qtStellar].nextFrame = stellarData[qtStellar].curFrame;
-                    stellarData[qtStellar].frameTimer = -stellarData[qtStellar].animDelay;
-                }
-                PrepareAllSprites();
-                HandleStellarSystemVisibility();
-                PrepareAllSprites();
-                RefreshSAT();
-                RedrawStatus(1);
-                AdjustSoundVolume();
-                frameCounter = -0xf;
-                CheckLoMem();
-                return;
-            } else {
-                PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-                if (ship->targetStellar < 0)
-                    goto done;
-                if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
-                    GetIndString(msg, kGameStrList, 0x41);
-                } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
-                    GetIndString(msg, kGameStrList, 0x42);
-                } else if (dockLand != 0) {
-                    GetIndString(msg, kGameStrList, 0x43);
-                } else {
-                    GetIndString(msg, kGameStrList, 0x44);
-                }
-                DisplayComm((PStrChar *)msg, 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
-                goto done;
-            }
-        } else {
-            PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-            if (ship->targetStellar < 0 || ship->targetStellar >= kMaxStellars)
-                goto done;
-            if (!stellarData[ship->targetStellar].sprite->curFrameP) {
-                sVal = 0x4b;
-            } else {
-                sVal = GetStellarSpriteXSize(ship->targetStellar) * 1.75;
-            }
-            distX = abs((short)(ship->pos.x
-                    - stellarData[ship->targetStellar].pos.h));
-            distY = abs((short)(ship->pos.y
-                    - stellarData[ship->targetStellar].pos.v));
-            if ((short)distX < sVal && (short)distY < sVal &&
-                dockPermission >= 0x2ee) {
-                if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
-                    GetIndString(msg, kGameStrList, 0x45);
-                } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
-                    GetIndString(msg, kGameStrList, 0x46);
-                } else if (dockLand != 0) {
-                    GetIndString(msg, kGameStrList, 0x47);
-                } else {
-                    GetIndString(msg, kGameStrList, 0x48);
-                }
-                DisplayComm((PStrChar *)msg, 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
-            } else {
-                if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
-                    GetIndString(msg, kGameStrList, 0x41);
-                } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
-                    GetIndString(msg, kGameStrList, 0x42);
-                } else if (dockLand != 0) {
-                    GetIndString(msg, kGameStrList, 0x43);
-                } else {
-                    GetIndString(msg, kGameStrList, 0x44);
-                }
-                DisplayComm((PStrChar *)msg, 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
-            }
-            goto done;
-        }
-    }
-
-    /* dockTarget != stellar: the player has just asked to dock here. */
-    dockTarget = ship->targetStellar;
-    dockDistX = abs((short)(ship->pos.x - stellarData[dockTarget].pos.h));
-    distY = abs((short)(ship->pos.y - stellarData[dockTarget].pos.v));
-    granted = 0;
-    if ((playerRecord[ship->curSystem] >= stellarData[dockTarget].minStatus ||
-         stellarData[dockTarget].minStatus == -0x7fff) &&
-        stellarData[dockTarget].minStatus != 0x7fff)
-        granted = 1;
-    if (stellarData[dockTarget].dominated != 0)
-        granted = 1;
-    if (dockPermission >= 0x2ee)
-        granted = 1;
-    if (stellarData[dockTarget].govt != -1 &&
-        !PlayerMeetsRequirements(
-            govtData[stellarData[dockTarget].govt].requires[0],
-            govtData[stellarData[dockTarget].govt].requires[1]))
-        granted = 0;
-    if (!granted) {
-        for (sVal = 0; sVal < kMaxActiveMissions; sVal++) {
-            if (currentMissionObjectives[sVal].active != 0) {
-                if (currentMissions[sVal].travelStellar == shipData->targetStellar)
+            } else { /* the first request to dock here */
+                dockTarget = ship->targetStellar;
+                distX = abs((short)(ship->pos.x - stellarData[dockTarget].pos.h));
+                distY = abs((short)(ship->pos.y - stellarData[dockTarget].pos.v));
+                granted = 0;
+                if ((playerRecord[ship->curSystem] >= stellarData[dockTarget].minStatus ||
+                     stellarData[dockTarget].minStatus == kMinStatusAlways) &&
+                    stellarData[dockTarget].minStatus != kMinStatusNever)
                     granted = 1;
-                if (shipData->targetStellar == currentMissions[sVal].returnStellar)
+                if (stellarData[dockTarget].dominated != 0)
                     granted = 1;
+                if (dockPermission >= kDockGranted)
+                    granted = 1;
+                if (stellarData[dockTarget].govt != -1 &&
+                    !PlayerMeetsRequirements(
+                        govtData[stellarData[dockTarget].govt].requires[0],
+                        govtData[stellarData[dockTarget].govt].requires[1]))
+                    granted = 0;
+                if (!granted) {
+                    for (k = 0; k < kMaxActiveMissions; k++) {
+                        if (currentMissionObjectives[k].active != 0) {
+                            if (currentMissions[k].destStellar == shipData->targetStellar)
+                                granted = 1;
+                            if (shipData->targetStellar == currentMissions[k].returnStellar)
+                                granted = 1;
+                        }
+                    }
+                }
+                if (!granted && stellarData[dockTarget].govt != -1 &&
+                    PlayerBlessedByGovt(stellarData[dockTarget].govt, kBlessCanLand))
+                    granted = 1;
+                if (granted) {
+                    if (distX < kDockPermissionRange && distY < kDockPermissionRange) {
+                        dockPermission = kDockInRange;
+                    } else {
+                        dockPermission = 0;
+                        PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
+                        strcpy((char *)msg, "");
+                        if (stellarData[dockTarget].flags2 & kSpobHypergate) {
+                            StrcatIndCString((char *)msg, kGameStrList, Rand(2) + kStrHypergateEnergized);
+                        } else if (stellarData[dockTarget].flags & kSpobIsStation) {
+                            if (Rand(3) == 0) {
+                                strncpy((char *)msg, stellarData[shipData->targetStellar].name, 31);
+                                PtoCstr(msg);
+                                strcat((char *)msg, " ");
+                                StrcatIndCString((char *)msg, kGameStrList, kStrDockmasterReadsYou);
+                            } else {
+                                StrcatIndCString((char *)msg, kGameStrList, kStrDockingReceived);
+                            }
+                        } else {
+                            if (Rand(3) == 0) {
+                                strncpy((char *)msg, stellarData[shipData->targetStellar].name, 31);
+                                PtoCstr(msg);
+                                strcat((char *)msg, " ");
+                                StrcatIndCString((char *)msg, kGameStrList, kStrTrafficReadsYou);
+                            } else {
+                                StrcatIndCString((char *)msg, kGameStrList, kStrLandingReceived);
+                            }
+                        }
+                        if (Rand(2) == 0) {
+                            strncpy((char *)pbuf, (char *)shipName, 64);
+                            PtoCstr(pbuf);
+                            strcat((char *)msg, ", ");
+                            strcat((char *)msg, (char *)pbuf);
+                        }
+                        strcat((char *)msg, ". ");
+                        StrcatIndCString((char *)msg, kGameStrList, kStrBeginApproach);
+                        CtoPstr((char *)msg);
+                        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    }
+                } else {
+                    PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
+                    if (stellarData[dockTarget].flags2 & kSpobHypergate) {
+                        GetIndString(msg, kGameStrList, kStrHypergateDenied);
+                    } else if (stellarData[dockTarget].flags & kSpobIsStation) {
+                        GetIndString(msg, kGameStrList, kStrDockingDenied);
+                    } else {
+                        GetIndString(msg, kGameStrList, kStrLandingDenied);
+                    }
+                    DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+                    dockTarget = -1;
+                    dockPermission = -1;
+                }
             }
         }
-    }
-    if (!granted && stellarData[dockTarget].govt != -1 &&
-        PlayerBlessedByGovt(stellarData[dockTarget].govt, 1))
-        granted = 1;
-    if (granted) {
-        if ((short)dockDistX < 0xfa && (short)distY < 0xfa) {
-            dockPermission = 0x2ed;
-            goto done;
-        }
-        dockPermission = 0;
-        PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
-        strcpy((char *)msg, "");
-        if (stellarData[dockTarget].flags2 & kSpobHypergate) {
-            StrcatIndCString((char *)msg, kGameStrList, Rand(2) + 0x4a);
-        } else if (stellarData[dockTarget].flags & kSpobIsStation) {
-            if (Rand(3) == 0) {
-                strncpy((char *)msg, (char *)stellarData[shipData->targetStellar].name, 0x1f);
-                PtoCstr(msg);
-                strcat((char *)msg, " ");
-                StrcatIndCString((char *)msg, kGameStrList, 0x4c);
-            } else {
-                StrcatIndCString((char *)msg, kGameStrList, 0x4d);
-            }
-        } else {
-            if (Rand(3) == 0) {
-                strncpy((char *)msg, (char *)stellarData[shipData->targetStellar].name, 0x1f);
-                PtoCstr(msg);
-                strcat((char *)msg, " ");
-                StrcatIndCString((char *)msg, kGameStrList, 0x4e);
-            } else {
-                StrcatIndCString((char *)msg, kGameStrList, 0x4f);
-            }
-        }
-        if (Rand(2) == 0) {
-            strncpy((char *)pbuf, (char *)shipName, 0x40);
-            PtoCstr(pbuf);
-            strcat((char *)msg, ", ");
-            strcat((char *)msg, (char *)pbuf);
-        }
-        strcat((char *)msg, ". ");
-        StrcatIndCString((char *)msg, kGameStrList, 0x50);
-        CtoPstr((char *)msg);
-        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-        goto done;
     } else {
-        PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
-        if (stellarData[dockTarget].flags2 & kSpobHypergate) {
-            GetIndString(msg, kGameStrList, 0x51);
-        } else if (stellarData[dockTarget].flags & kSpobIsStation) {
-            GetIndString(msg, kGameStrList, 0x52);
-        } else {
-            GetIndString(msg, kGameStrList, 0x53);
-        }
-        DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-        dockTarget = -1;
-        dockPermission = -1;
-        goto done;
-    }
-
-cantDock:
-    {
-        extern char *strcpy(char *, const char *);
-
-        strcpy((char *)msg, "");
-    }
-    StrcatIndCString((char *)msg, kGameStrList, 0x54);
-    strcat((char *)msg, " ");
-    if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
-        StrcatIndCString((char *)msg, kGameStrList, 0x55);
-    } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
-        StrcatIndCString((char *)msg, kGameStrList, 0x56);
-    } else if (stellarData[ship->targetStellar].flags & kSpobIsStation) {
-        StrcatIndCString((char *)msg, kGameStrList, 0x57);
-    } else {
-        StrcatIndCString((char *)msg, kGameStrList, 0x58);
-    }
-    if ((stellarData[ship->targetStellar].flags2 & (kSpobHypergate | kSpobWormhole)) == 0) {
+        strcpy((char *)msg, (char *)"");
+        StrcatIndCString((char *)msg, kGameStrList, kStrShipIsUnableTo);
         strcat((char *)msg, " ");
-        pstrcpy(pbuf, stellarData[ship->targetStellar].name);
-        PtoCstr(pbuf);
-        strcat((char *)msg, (char *)pbuf);
-        strcat((char *)msg, ". ");
-        if (stellarData[ship->targetStellar].flags & kSpobIsStation)
-            StrcatIndCString((char *)msg, kGameStrList, 0x59);
-        else
-            StrcatIndCString((char *)msg, kGameStrList, 0x5a);
+        if (stellarData[ship->targetStellar].flags2 & kSpobHypergate) {
+            StrcatIndCString((char *)msg, kGameStrList, kStrEnterOfflineHypergate);
+        } else if (stellarData[ship->targetStellar].flags2 & kSpobWormhole) {
+            StrcatIndCString((char *)msg, kGameStrList, kStrEnterThisWormhole);
+        } else if (stellarData[ship->targetStellar].flags & kSpobIsStation) {
+            StrcatIndCString((char *)msg, kGameStrList, kStrDockAt);
+        } else {
+            StrcatIndCString((char *)msg, kGameStrList, kStrLandOn);
+        }
+        if ((stellarData[ship->targetStellar].flags2 & (kSpobHypergate | kSpobWormhole)) == 0) {
+            strcat((char *)msg, " ");
+            pstrcpy(pbuf, (StringPtr)stellarData[ship->targetStellar].name);
+            PtoCstr(pbuf);
+            strcat((char *)msg, (char *)pbuf);
+            strcat((char *)msg, ". ");
+            if (stellarData[ship->targetStellar].flags & kSpobIsStation)
+                StrcatIndCString((char *)msg, kGameStrList, kStrStationUnstable);
+            else
+                StrcatIndCString((char *)msg, kGameStrList, kStrPlanetHostile);
+        }
+        CtoPstr((char *)msg);
+        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+        PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
     }
-    CtoPstr((char *)msg);
-    DisplayComm((PStrChar *)msg, 0xfa, 0, kCommTextSize, &rgbWhite, 0, 0);
-    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-
-done:
-    ;
 }
 
-/* STR# 2002 indexes */
-#define kStrAutoClearance   53      /* uninhabited automated clearance */
-#define kStrGreetSpecialA   91      /* flags2 & 0x1000 greetings */
-#define kStrGreetSpecialB   92
-#define kStrGreetSpecialC   93
-#define kStrGreetBigA       94      /* flags & 0x10 greetings */
-#define kStrGreetBigB       95
-#define kStrGreetBigC       96
-#define kStrGreetSmallA     97      /* other inhabited greetings */
-#define kStrGreetSmallB     98
-#define kStrGreetSmallC     99
-#define kStrWelcomeShort    100
-#define kStrWelcomeTo       101
-#define kStrFeeSpecial      102     /* fee sentence lead-ins */
-#define kStrFeeBig          103
-#define kStrFeeSmall        104
-#define kStrFeeTail         105
-
-/* HandlePlayerDockApproach. STATE: MATCH 675/675, byte-identical yes (2679 bytes),
-   relocregcheck 0 of 146. OPEN: none -- `inhabited = !(...)' then `canDock = 0' before the
-   govt read is what places the entry compare's registers; see notes. */
+/* the answer to that request, once he has come near */
 // FUNCTION: EVNOVA 0x00459950
 // MAC: _HandlePlayerDockApproach i386 0x000647a6 ppc 0x0006c824
 void HandlePlayerDockApproach(void)
 {
-    short govt;
     Boolean canDock;
     Boolean inhabited;
     ShipObj *me;
-    int32_t targ;
     short i;
     short dx;
     short dy;
     short r;
-    unsigned char msg[256];
-    unsigned char tmp[256];
+    Str255 msg;
+    Str255 tmp;
 
     me = shipData;
-#ifdef MAC1010
-#define targ dockTarget
-    if (me->curSystem == stellarData[targ].system) {
-#else
-    targ = dockTarget;
-    if (stellarData[targ].system == shipData[0].curSystem) {
-#endif
-        if (dockPermission <= -1)
-            goto out;
-        inhabited = !(stellarData[targ].flags & kSpobUninhabited);
-        canDock = 0;
-        govt = stellarData[targ].govt;
-        if (govt == -1)
-            canDock = 1;
-        else if (govt != -1) {
-            if ((playerRecord[me->curSystem] >= stellarData[targ].minStatus ||
-                 stellarData[targ].minStatus == -32767) &&
-                stellarData[targ].minStatus != 32767)
+    if (stellarData[dockTarget].system == me->curSystem) {
+        if (dockPermission > -1) {
+            inhabited = !(stellarData[dockTarget].flags & kSpobUninhabited);
+            canDock = 0;
+            if (stellarData[dockTarget].govt == -1)
                 canDock = 1;
-        }
-        if (stellarData[targ].dominated)
-            canDock = 1;
-        if (dockPermission >= 750)
-            canDock = 1;
-        if (!canDock) {
-            for (i = 0; i < kMaxActiveMissions; i++) {
-                if (currentMissionObjectives[i].active) {
-                    if (currentMissions[i].travelStellar == shipData[0].targetStellar)
-                        canDock = 1;
-                    if (shipData[0].targetStellar == currentMissions[i].returnStellar)
-                        canDock = 1;
+            else if (stellarData[dockTarget].govt != -1) {
+                if ((playerRecord[me->curSystem] >= stellarData[dockTarget].minStatus ||
+                     stellarData[dockTarget].minStatus == kMinStatusAlways) &&
+                    stellarData[dockTarget].minStatus != kMinStatusNever)
+                    canDock = 1;
+            }
+            if (stellarData[dockTarget].dominated)
+                canDock = 1;
+            if (dockPermission >= kDockGranted)
+                canDock = 1;
+            if (!canDock) {
+                for (i = 0; i < kMaxActiveMissions; i++) {
+                    if (currentMissionObjectives[i].active) {
+                        if (currentMissions[i].destStellar == shipData[0].targetStellar)
+                            canDock = 1;
+                        if (shipData[0].targetStellar == currentMissions[i].returnStellar)
+                            canDock = 1;
+                    }
                 }
             }
-        }
-        if (!canDock) {
-            if (govt != -1 && PlayerBlessedByGovt(govt, 1))
-                canDock = 1;
-        }
-        if (inhabited && canDock) {
-            if (dockPermission < 749) ;
-            else
-                dockPermission++;
-            dx = abs((short)(me->pos.x - stellarData[shipData[0].targetStellar].pos.h));
-            dy = abs((short)(me->pos.y - stellarData[shipData[0].targetStellar].pos.v));
-            if (dx < 250 && dy < 250 && dockPermission < 750)
-                dockPermission = 750;
-            if (dockPermission != 750) ;
-            else {
-                PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
-                strcpy((char *)msg, "");
-                if (stellarData[shipData[0].targetStellar].flags2 & kSpobHypergate) {
-                    r = Rand(3);
-                    if (r == 0) {
-                        StrcatIndCString((char *)msg, kGameStrList, kStrGreetSpecialA);
-                        strcat((char *)msg, ", ");
-                        strncpy((char *)tmp, (char *)shipName, 0x40);
-                        PtoCstr(tmp);
-                        strcat((char *)msg, (char *)tmp);
-                        strcat((char *)msg, ". ");
-                    } else if (r == 1) {
-                        strncpy((char *)msg, (char *)shipName, 0x40);
-                        PtoCstr(msg);
-                        strcat((char *)msg, ", ");
-                        StrcatIndCString((char *)msg, kGameStrList, kStrGreetSpecialB);
-                    } else
-                        StrcatIndCString((char *)msg, kGameStrList, kStrGreetSpecialC);
-                    CtoPstr((char *)msg);
-                } else {
-                    if (stellarData[shipData[0].targetStellar].flags & kSpobIsStation) {
+            if (!canDock) {
+                if (stellarData[dockTarget].govt != -1 && PlayerBlessedByGovt(stellarData[dockTarget].govt, kBlessCanLand))
+                    canDock = 1;
+            }
+            if (inhabited && canDock) {
+                if (dockPermission >= kDockInRange)
+                    dockPermission++;
+                dx = abs((short)(me->pos.x - stellarData[shipData[0].targetStellar].pos.h));
+                dy = abs((short)(me->pos.y - stellarData[shipData[0].targetStellar].pos.v));
+                if (dx < kDockPermissionRange && dy < kDockPermissionRange && dockPermission < kDockGranted)
+                    dockPermission = kDockGranted;
+                if (dockPermission == kDockGranted) {
+                    PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
+                    strcpy((char *)msg, "");
+                    if (stellarData[shipData[0].targetStellar].flags2 & kSpobHypergate) {
                         r = Rand(3);
                         if (r == 0) {
-                            StrcatIndCString((char *)msg, kGameStrList, kStrGreetBigA);
+                            StrcatIndCString((char *)msg, kGameStrList, kStrClearedForHypergate);
                             strcat((char *)msg, ", ");
-                            strncpy((char *)tmp, (char *)shipName, 0x40);
+                            strncpy((char *)tmp, (char *)shipName, 64);
                             PtoCstr(tmp);
                             strcat((char *)msg, (char *)tmp);
                             strcat((char *)msg, ". ");
                         } else if (r == 1) {
-                            strncpy((char *)msg, (char *)shipName, 0x40);
+                            strncpy((char *)msg, (char *)shipName, 64);
                             PtoCstr(msg);
                             strcat((char *)msg, ", ");
-                            StrcatIndCString((char *)msg, kGameStrList, kStrGreetBigB);
-                            strcat((char *)msg, " ");
-                        } else {
-                            StrcatIndCString((char *)msg, kGameStrList, kStrGreetBigC);
-                            strcat((char *)msg, " ");
-                        }
+                            StrcatIndCString((char *)msg, kGameStrList, kStrClearedForHypergate + 1);
+                        } else
+                            StrcatIndCString((char *)msg, kGameStrList, kStrClearedForHypergate + 2);
+                        CtoPstr((char *)msg);
                     } else {
-                        r = Rand(3);
-                        if (r == 0) {
-                            StrcatIndCString((char *)msg, kGameStrList, kStrGreetSmallA);
-                            strcat((char *)msg, ", ");
-                            strncpy((char *)tmp, (char *)shipName, 0x40);
+                        if (stellarData[shipData[0].targetStellar].flags & kSpobIsStation) {
+                            r = Rand(3);
+                            if (r == 0) {
+                                StrcatIndCString((char *)msg, kGameStrList, kStrClearedToDock);
+                                strcat((char *)msg, ", ");
+                                strncpy((char *)tmp, (char *)shipName, 64);
+                                PtoCstr(tmp);
+                                strcat((char *)msg, (char *)tmp);
+                                strcat((char *)msg, ". ");
+                            } else if (r == 1) {
+                                strncpy((char *)msg, (char *)shipName, 64);
+                                PtoCstr(msg);
+                                strcat((char *)msg, ", ");
+                                StrcatIndCString((char *)msg, kGameStrList, kStrClearedToDock + 1);
+                                strcat((char *)msg, " ");
+                            } else {
+                                StrcatIndCString((char *)msg, kGameStrList, kStrClearedToDock + 2);
+                                strcat((char *)msg, " ");
+                            }
+                        } else {
+                            r = Rand(3);
+                            if (r == 0) {
+                                StrcatIndCString((char *)msg, kGameStrList, kStrClearedToLand);
+                                strcat((char *)msg, ", ");
+                                strncpy((char *)tmp, (char *)shipName, 64);
+                                PtoCstr(tmp);
+                                strcat((char *)msg, (char *)tmp);
+                                strcat((char *)msg, ". ");
+                            } else if (r == 1) {
+                                strncpy((char *)msg, (char *)shipName, 64);
+                                PtoCstr(msg);
+                                strcat((char *)msg, ", ");
+                                StrcatIndCString((char *)msg, kGameStrList, kStrClearedToLand + 1);
+                                strcat((char *)msg, " ");
+                            } else {
+                                StrcatIndCString((char *)msg, kGameStrList, kStrClearedToLand + 2);
+                                strcat((char *)msg, " ");
+                            }
+                        }
+                        if (Rand(2) == 0) {
+                            StrcatIndCString((char *)msg, kGameStrList, kStrFinalApproach);
+                        } else {
+                            StrcatIndCString((char *)msg, kGameStrList, kStrWelcomeTo);
+                            strcat((char *)msg, " ");
+                            strncpy((char *)tmp, stellarData[shipData[0].targetStellar].name, 31);
                             PtoCstr(tmp);
                             strcat((char *)msg, (char *)tmp);
                             strcat((char *)msg, ". ");
-                        } else if (r == 1) {
-                            strncpy((char *)msg, (char *)shipName, 0x40);
-                            PtoCstr(msg);
-                            strcat((char *)msg, ", ");
-                            StrcatIndCString((char *)msg, kGameStrList, kStrGreetSmallB);
-                            strcat((char *)msg, " ");
-                        } else {
-                            StrcatIndCString((char *)msg, kGameStrList, kStrGreetSmallC);
-                            strcat((char *)msg, " ");
                         }
+                        if (stellarData[dockTarget].landingFee > 0 &&
+                            stellarData[dockTarget].dominated == 0) {
+                            strcat((char *)msg, "  ");
+                            if (stellarData[dockTarget].flags2 & kSpobHypergate)
+                                StrcatIndCString((char *)msg, kGameStrList, kStrHypergateFeeIs);
+                            else if (stellarData[dockTarget].flags & kSpobIsStation)
+                                StrcatIndCString((char *)msg, kGameStrList, kStrDockingFeeIs);
+                            else
+                                StrcatIndCString((char *)msg, kGameStrList, kStrLandingFeeIs);
+                            strcat((char *)msg, " ");
+                            StrcatCommaNumber(stellarData[dockTarget].landingFee, (char *)msg);
+                            strcat((char *)msg, " ");
+                            strcat((char *)msg, creditsCString);
+                            StrcatIndCString((char *)msg, kGameStrList, kStrFeeEnd);
+                        }
+                        CtoPstr((char *)msg);
                     }
-                    if (Rand(2) == 0) {
-                        StrcatIndCString((char *)msg, kGameStrList, kStrWelcomeShort);
-                    } else {
-                        StrcatIndCString((char *)msg, kGameStrList, kStrWelcomeTo);
-                        strcat((char *)msg, " ");
-                        strncpy((char *)tmp, (char *)stellarData[shipData[0].targetStellar].name, 0x1f);
-                        PtoCstr(tmp);
-                        strcat((char *)msg, (char *)tmp);
-                        strcat((char *)msg, ". ");
-                    }
-                    if (stellarData[dockTarget].landingFee > 0 &&
-                        stellarData[dockTarget].dominated == 0) {
-                        strcat((char *)msg, "  ");
-                        if (stellarData[dockTarget].flags2 & kSpobHypergate)
-                            StrcatIndCString((char *)msg, kGameStrList, kStrFeeSpecial);
-                        else if (stellarData[dockTarget].flags & kSpobIsStation)
-                            StrcatIndCString((char *)msg, kGameStrList, kStrFeeBig);
-                        else
-                            StrcatIndCString((char *)msg, kGameStrList, kStrFeeSmall);
-                        strcat((char *)msg, " ");
-                        StrcatCommaNumber(stellarData[dockTarget].landingFee, (char *)msg);
-                        strcat((char *)msg, " ");
-                        strcat((char *)msg, creditsCString);
-                        StrcatIndCString((char *)msg, kGameStrList, kStrFeeTail);
-                    }
-                    CtoPstr((char *)msg);
+                    DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
                 }
-                DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-            }
-            if (dockPermission >= 0x800) {
-                dockPermission = -1;
-                dockTarget = -1;
-            }
-        } else if (canDock) {
-            if (dockPermission < 749) ;
-            else
-                dockPermission++;
-            dx = abs((short)(me->pos.x - stellarData[dockTarget].pos.h));
-            dy = abs((short)(me->pos.y - stellarData[dockTarget].pos.v));
-            if (dx < 250 && dy < 250 && dockPermission < 750)
-                dockPermission = 750;
-            if (dockPermission == 750 && dockTryFlag) {
-                PlaySound(beepSnd[0], 1, gSoundVolume, gSoundVolume);
-                GetIndString(msg, kGameStrList, kStrAutoClearance);
-                DisplayComm((PStrChar *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
-            }
-            if (dockPermission >= 0x800) {
-                dockPermission = -1;
-                dockTarget = -1;
+                if (dockPermission >= kDockExpires) {
+                    dockPermission = -1;
+                    dockTarget = -1;
+                }
+            } else if (canDock) {
+                if (dockPermission >= kDockInRange)
+                    dockPermission++;
+                dx = abs((short)(me->pos.x - stellarData[dockTarget].pos.h));
+                dy = abs((short)(me->pos.y - stellarData[dockTarget].pos.v));
+                if (dx < kDockPermissionRange && dy < kDockPermissionRange && dockPermission < kDockGranted)
+                    dockPermission = kDockGranted;
+                if (dockPermission == kDockGranted && dockTryFlag) {
+                    PlaySound(beepSnd[kBeepSelect], 1, gSoundVolume, gSoundVolume);
+                    GetIndString(msg, kGameStrList, kStrNoResponse);
+                    DisplayComm((char *)msg, kCommFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
+                }
+                if (dockPermission >= kDockExpires) {
+                    dockPermission = -1;
+                    dockTarget = -1;
+                }
             }
         }
     } else {
         dockTarget = -1;
         dockPermission = -1;
     }
-out: ;
 }
-#ifdef MAC1010
-#undef targ
-#endif
 
-/* STR# 2002 indexes */
-#define kStrTookCargo       106     /* "You pick up the" */
-#define kStrCargoSome       107
-#define kStrCargoTail       108
-#define kStrDropoffDone     126
-#define kStrEscortJoins     127
-#define kStrRefuseYield     128
-#define kStrRefuseYieldAlt  129
-#define kStrCannotBoard     130
-#define kStrNotAligned      131
-#define kStrTooFast         132
-
-                                                            /* 0x004694a0 fighter bay */
-                                                            /* 0x00466fc0 */
-
-/* per-mission state, stride 0x14 */
-
-/* HandlePlayerBoardAttempt (mac _HandlePlayerBoardAttempt). STATE: win MATCH 100%, exe 1355 / obj
-   1355, byte-identical yes (relocs masked); mac MATCH on both slices. OPEN: none. */
 // FUNCTION: EVNOVA 0x0045a3d0
 // MAC: _HandlePlayerBoardAttempt i386 0x00065000 ppc 0x0006d078
 void HandlePlayerBoardAttempt(void)
 {
-    extern char *strcpy(char *dst, const char *src);   /* 0x004d6010 MSL, CALLED not inlined */
-
-    unsigned char msg[256];
-    unsigned char pbuf[256];
-    float limit;
-    float dist;
-    float limit2;
+    Str255 msg;
+    Str255 pbuf;
     ShipObj *me;
     Boolean canBoard;
+    short isCrime;
     Boolean skip;
-    short j;
-    short m;
     short k;
+    short m;
+#if NOVA_VER > 10000
+    short answer;
+#endif
 
     me = shipData;
     keyPressedThisFrame = 1;
-    if (boardTryFlag)
-        goto out;
-    if (me->targetShip == -1)
-        goto out;
-    if (ShipIsCloaked(me))
-        goto out;
+    if (!boardTryFlag && me->targetShip != -1 && !ShipIsCloaked(me)) {
+        boardTryFlag = 1;
+        skip = 0;
 
-    boardTryFlag = 1;
-    skip = 0;
-
-    if (shipData[me->targetShip].boarded != 0 &&
-        (shipData[me->targetShip].specialMission != -1 || shipData[me->targetShip].formerEscort < 0))
-#if defined(MACBUILD) || V111
-        goto reject;
+        if ((shipData[me->targetShip].boarded == 0
+                    || (shipData[me->targetShip].specialMission == -1 && shipData[me->targetShip].formerEscort >= 0))
+                && IsDisabled(&shipData[me->targetShip])
+                && shipData[me->targetShip].active != 0
+                && shipData[me->targetShip].curSystem == me->curSystem
+                && shipData[me->targetShip].persType != kPersCaptainHector
+                && !IsDying(me)) {
+            if (FloatAbs(shipData[me->targetShip].vel.x - me->vel.x) <= 0.5
+                    && FloatAbs(shipData[me->targetShip].vel.y - me->vel.y) <= 0.5) {
+                if (FloatAbs(shipData[me->targetShip].pos.x - me->pos.x)
+                            <= (float)(GetSpriteXSize(shipData[me->targetShip].sprite) * 0.5)
+                        && FloatAbs(shipData[me->targetShip].pos.y - me->pos.y)
+                            <= (float)(GetSpriteYSize(shipData[me->targetShip].sprite) * 0.5)) {
+                    if (abs(AngularDifference(me->heading, shipData[me->targetShip].heading)) <= 30
+                            || abs(AngularDifference(me->heading,
+                                   ((short)shipData[me->targetShip].heading + kHalfCircle) % kFullCircle)) <= 30) {
+                        if (shipData[me->targetShip].specialMission != -1) {
+                            m = shipData[me->targetShip].specialMission;
+                            if (currentMissionObjectives[m].active) {
+                                if (currentMissions[m].pickupMode == kPickupOnBoarding) {
+                                    SetRetainedWindow((WindowRef)gWind, false);
+                                    HideCursorSprite();
+                                    RefreshSAT();
+                                    ShowTheCursor();
+                                    canBoard = DoMissionCargoPickup(currentMissions[m].cargoType, currentMissions[m].cargoQty);
+                                    SetRetainedWindow((WindowRef)gWind, true);
+                                    SetAllKeyCmdFlags();
+                                    if (canBoard) {
+                                        if (shipData[me->targetShip].specialMission != -1 &&
+                                            currentMissionObjectives[shipData[me->targetShip].specialMission].active)
+                                            currentMissions[shipData[me->targetShip].specialMission].specialShipsBoarded++;
+                                        AIShipBoardedByPlayer(&shipData[me->targetShip]);
+                                        shipData[me->targetShip].boarded = 1;
+                                        currentMissions[m].cargoLoaded = 1;
+                                        statusRedraw[kRedrawCargo] = 1;
+                                        strcpy((char *)msg, (char *)"");
+                                        StrcatIndCString((char *)msg, kGameStrList, kStrYouRetrieved);
+                                        strcat((char *)msg, " ");
+                                        if (lcCargoName[currentMissions[m].cargoType][1] != '*') {
+                                            StrcatIndCString((char *)msg, kGameStrList, kStrThe);
+                                            strcat((char *)msg, " ");
+                                        }
+                                        pstrcpy(pbuf, lcCargoName[currentMissions[m].cargoType]);
+                                        PtoCstr(pbuf);
+                                        if (lcCargoName[currentMissions[m].cargoType][1] == '*')
+                                            strcat((char *)msg, (char *)pbuf + 1);
+                                        else
+                                            strcat((char *)msg, (char *)pbuf);
+                                        strcat((char *)msg, " ");
+                                        StrcatIndCString((char *)msg, kGameStrList, kStrFromThisShip);
+                                        CtoPstr((char *)msg);
+                                        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize,
+                                                    &rgbWhite, 0, 0);
+                                        PlaySound(beepSnd[kBeepMessage], 8, gSoundVolume, gSoundVolume);
+                                    } else {
+                                        skip = 1;
+                                    }
+                                } else if ((currentMissions[m].specialShipGoal == kMissionGoalBoard ||
+                                            currentMissions[m].specialShipGoal == kMissionGoalRescue) &&
+                                           (currentMissions[m].flags & kMissionAutoAbort) &&
+                                           currentMissions[m].specialShipCount == 1) {
+                                    if (currentMissions[m].flags & kMissionTakesFuel) {
+                                        pstrcpy(msg, shipClass[shipData[me->targetShip].type].name);
+                                        PtoCstr(msg);
+#if NOVA_VER <= 10000
+                                        strcat((char *)msg, ": ");
 #else
-    {
-reject:
-        PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-        GetIndString(msg, kGameStrList, kStrCannotBoard);
-        DisplayComm(msg, 360, 0, kCommTextSize, &rgbWhite, 0, 0);
-        goto out;
-    }
+                                        strcat((char *)msg, ":  ");
 #endif
-    if (!IsDisabled(&shipData[me->targetShip]))
-        goto reject;
-    if (shipData[me->targetShip].active == 0)
-        goto reject;
-    if (shipData[me->targetShip].curSystem != me->curSystem)
-        goto reject;
-    if (shipData[me->targetShip].persType == kPersCaptainHector)
-        goto reject;
-    if (IsDying(me))
-        goto reject;
-
-    if (FloatAbs(shipData[me->targetShip].vel.x - me->vel.x) <= 0.5) ; else
-        goto tooFast;
-    if (FloatAbs(shipData[me->targetShip].vel.y - me->vel.y) <= 0.5) ; else
-        goto tooFast;
-    if (FloatAbs(shipData[me->targetShip].pos.x - me->pos.x)
-            <= (float)(GetSpriteXSize((SpriteRec *)shipData[me->targetShip].sprite) * 0.5)) ; else
-        goto notClose;
-    if (FloatAbs(shipData[me->targetShip].pos.y - me->pos.y)
-            <= (float)(GetSpriteYSize((SpriteRec *)shipData[me->targetShip].sprite) * 0.5)) ; else
-        goto notClose;
-
-    if (abs(AngularDifference(me->heading, shipData[me->targetShip].heading)) > 30) {
-        if (abs(AngularDifference(me->heading,
-                ((short)shipData[me->targetShip].heading + kHalfCircle) % kFullCircle)) > 30)
-            goto out;
-    }
-
-    if (shipData[me->targetShip].specialMission != -1) {
-        m = shipData[me->targetShip].specialMission;
-        if (currentMissionObjectives[m].active) {
-            if (currentMissions[m].pickupMode == 2) {
-                SetRetainedWindow((WindowRef)gWind, false);
-                HideCursorSprite();
-                RefreshSAT();
-                ShowTheCursor();
-                canBoard = DoMissionCargoPickup(currentMissions[m].cargoType, currentMissions[m].cargoQty);
-                SetRetainedWindow((WindowRef)gWind, true);
-                SetAllKeyCmdFlags();
-                if (canBoard) {
-                    if (shipData[me->targetShip].specialMission != -1 &&
-                        currentMissionObjectives[shipData[me->targetShip].specialMission].active)
-                        currentMissions[shipData[me->targetShip].specialMission].specialShipsBoarded++;
-#ifdef MACBUILD
-                    AIShipBoardedByPlayer(&shipData[me->targetShip]);
+                                        pstrcpy(pbuf, fuelString[kFuelTransferComplete]);
+                                        PtoCstr(pbuf);
+                                        strcat((char *)msg, (char *)pbuf);
+                                        strcat((char *)msg, ", ");
+                                        pstrcpy(pbuf, shipName);
+                                        PtoCstr(pbuf);
+                                        strcat((char *)msg, (char *)pbuf);
+                                        strcat((char *)msg, ".");
+                                    } else {
+                                        strcpy((char *)msg, (char *)"");
+                                        StrcatIndCString((char *)msg, kGameStrList, kStrShipBoarded);
+                                    }
+                                    CtoPstr((char *)msg);
+                                    DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize,
+                                                &rgbWhite, 0, 0);
+                                    PlaySound(beepSnd[kBeepMessage], 8, gSoundVolume, gSoundVolume);
+                                    if (currentMissionObjectives[shipData[me->targetShip].specialMission].active)
+                                        currentMissions[shipData[me->targetShip].specialMission].specialShipsBoarded++;
+                                    shipData[me->targetShip].aiTimer = 100.0;
+                                    shipData[me->targetShip].boarded = 1;
+                                    AIShipBoardedByPlayer(&shipData[me->targetShip]);
+                                    canBoard = 1;
+#if NOVA_VER <= 10001
+                                } /* BUG: canBoard is not set for the other goals */
 #else
-                    ClearTargetsOnShip(&shipData[me->targetShip]);
+                                } else {
+                                    canBoard = 1;
+                                }
 #endif
-                    shipData[me->targetShip].boarded = 1;
-                    currentMissions[m].hasCargo = 1;
-                    statusRedraw[kRedrawCargo] = 1;
-                    strcpy((char *)msg, "");
-                    StrcatIndCString((char *)msg, kGameStrList, kStrTookCargo);
-                    strcat((char *)msg, " ");
-                    if (lcCargoName[currentMissions[m].cargoType][1] != '*') {
-                        StrcatIndCString((char *)msg, kGameStrList, kStrCargoSome);
-                        strcat((char *)msg, " ");
+                            } else {
+                                canBoard = 1;
+                            }
+                        } else {
+                            if (shipClass[shipData[me->targetShip].type].crew > 0)
+                                canBoard = 1;
+                            else
+                                canBoard = 0;
+                        }
+
+                        if (canBoard) {
+#if NOVA_VER <= 10000
+                            if (!skip) {
+                                shipData[me->targetShip].boarded = 1;
+                                AIShipBoardedByPlayer(&shipData[me->targetShip]);
+                            }
+#endif
+                            me->vel.x = shipData[me->targetShip].vel.x;
+                            me->vel.y = shipData[me->targetShip].vel.y;
+                            isCrime = 0;
+                            if (shipData[me->targetShip].specialMission == -1)
+                                isCrime = 1;
+                            else if (currentMissionObjectives[shipData[me->targetShip].specialMission].active &&
+                                     currentMissionObjectives[shipData[me->targetShip].specialMission].missionFailed)
+                                isCrime = 1;
+                            if (isCrime == 1 && shipData[me->targetShip].persType != kPersCaptainHector &&
+                                shipData[me->targetShip].persType != kPersBountyHunter) {
+                                SlapWithPenalty(shipData[0].curSystem, shipData[me->targetShip].govt, kCrimeBoarding,
+                                                 shipData[me->targetShip].specialMission);
+                                if (shipData[me->targetShip].persType != -1) {
+                                    if (personData[shipData[me->targetShip].persType].linkMission != -1) {
+                                        if (personData[shipData[me->targetShip].persType].flags & kPersOfferWhenBoarded) {
+                                            offeringFromShip = 1;
+                                            offeringShipIndex = me->targetShip;
+#if NOVA_VER <= 10004
+                                            if (IsMissionAvailable(personData[shipData[me->targetShip].persType].linkMission)) {
+#else
+                                            if (IsMissionAvailable(personData[shipData[me->targetShip].persType].linkMission,
+                                                                   1)) {
+#endif
+                                                SetRetainedWindow((WindowRef)gWind, false);
+                                                HideCursorSprite();
+                                                RefreshSAT();
+                                                ShowTheCursor();
+                                                PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
+#if NOVA_VER <= 10000
+                                                OfferOneMission(personData[shipData[me->targetShip].persType].linkMission);
+#else
+                                                answer = OfferOneMission(personData[shipData[me->targetShip].persType].linkMission);
+                                                if (answer != 1)
+                                                    skip = 1;
+#endif
+                                                SetRetainedWindow((WindowRef)gWind, true);
+                                                SetAllKeyCmdFlags();
+                                                RefreshSAT();
+                                                if (personData[shipData[me->targetShip].persType].flags &
+                                                    kPersDeactivateOnAccept)
+                                                    personData[shipData[me->targetShip].persType].loaded = 0;
+                                            } else {
+                                                PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
+                                                SetRetainedWindow((WindowRef)gWind, false);
+                                                HideCursorSprite();
+                                                RefreshSAT();
+                                                DoPlunderDialog();
+                                                SetRetainedWindow((WindowRef)gWind, true);
+                                                SetAllKeyCmdFlags();
+                                            }
+                                            offeringFromShip = 0;
+                                            offeringShipIndex = -1;
+                                        } else {
+                                            if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
+                                                shipData[me->targetShip].formerEscort == kFormerFighter) {
+                                                GetIndString(msg, kGameStrList, kStrFighterRepaired);
+                                                DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize,
+                                                            &rgbWhite, 0, 0);
+                                                PlaySound(beepSnd[kBeepMessage], 8, gSoundVolume,
+                                                          gSoundVolume);
+                                                shipData[me->targetShip].formerEscort = kFormerNone;
+                                                shipData[me->targetShip].aiType = kAITypeFighter;
+                                                shipData[me->targetShip].parentShip = 0;
+                                                shipData[me->targetShip].shield = 0;
+                                                shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
+                                                shipData[me->targetShip].targetStellar = -1;
+                                                AIAddFighterToParent(&shipData[me->targetShip]);
+                                            } else {
+                                                PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
+                                                SetRetainedWindow((WindowRef)gWind, false);
+                                                HideCursorSprite();
+                                                RefreshSAT();
+                                                DoPlunderDialog();
+                                                SetRetainedWindow((WindowRef)gWind, true);
+                                                SetAllKeyCmdFlags();
+                                            }
+                                        }
+                                    } else {
+                                        if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
+                                            shipData[me->targetShip].formerEscort == kFormerFighter) {
+                                            GetIndString(msg, kGameStrList, kStrFighterRepaired);
+                                            DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize,
+                                                        &rgbWhite, 0, 0);
+                                            PlaySound(beepSnd[kBeepMessage], 8, gSoundVolume, gSoundVolume);
+                                            shipData[me->targetShip].formerEscort = kFormerNone;
+                                            shipData[me->targetShip].aiType = kAITypeFighter;
+                                            shipData[me->targetShip].parentShip = 0;
+                                            shipData[me->targetShip].shield = 0;
+                                            shipData[me->targetShip].targetStellar = -1;
+                                            shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
+                                            AIAddFighterToParent(&shipData[me->targetShip]);
+                                        } else {
+                                            DoGoodSamaritan(&shipData[me->targetShip], me);
+                                            PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
+                                            SetRetainedWindow((WindowRef)gWind, false);
+                                            HideCursorSprite();
+                                            RefreshSAT();
+                                            DoPlunderDialog();
+                                            SetRetainedWindow((WindowRef)gWind, true);
+                                            SetAllKeyCmdFlags();
+                                        }
+                                    }
+                                } else {
+#if NOVA_VER <= 10002
+                                    if (shipData[me->targetShip].formerEscort >= kFormerHired) {
+#else
+                                    if (shipData[me->targetShip].formerEscort >= kFormerHired
+                                            && CanHireEscorts()) {
+#endif
+                                        shipData[me->targetShip].aiType = kAITypeEscort;
+                                        shipData[me->targetShip].parentShip = 0;
+                                        shipData[me->targetShip].boarded = 0;
+                                        if (shipData[me->targetShip].formerEscort == kFormerHired)
+                                            shipData[me->targetShip].hired = 1;
+                                        else
+                                            shipData[me->targetShip].hired = 0;
+                                        shipData[me->targetShip].formerEscort = kFormerNone;
+                                        if (shipClass[shipData[me->targetShip].type].flags & kShipArmorDisableTenth)
+                                            shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip])
+                                                    * kTenthArmorFraction + kArmorPoint;
+                                        else
+                                            shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip])
+                                                    * kDisableArmorFraction + kArmorPoint;
+                                        AISetup(&shipData[me->targetShip]);
+                                        for (k = 0; k < kCargoTypes; k++)
+                                            shipData[0].cargo[k] += shipData[me->targetShip].cargo[k];
+                                        statusRedraw[kRedrawCargo] = 1;
+                                        GetIndString(msg, kGameStrList, kStrEscortRepaired);
+                                        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize,
+                                                    &rgbWhite, 0, 0);
+                                        PlaySound(beepSnd[kBeepMessage], 8, gSoundVolume, gSoundVolume);
+                                    } else if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
+                                               shipData[me->targetShip].formerEscort == kFormerFighter) {
+                                        GetIndString(msg, kGameStrList, kStrFighterRepaired);
+                                        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize,
+                                                    &rgbWhite, 0, 0);
+                                        PlaySound(beepSnd[kBeepMessage], 8, gSoundVolume, gSoundVolume);
+                                        shipData[me->targetShip].formerEscort = kFormerNone;
+                                        shipData[me->targetShip].aiType = kAITypeFighter;
+                                        shipData[me->targetShip].parentShip = 0;
+                                        shipData[me->targetShip].shield = 0;
+                                        shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
+                                        shipData[me->targetShip].targetStellar = -1;
+                                        AIAddFighterToParent(&shipData[me->targetShip]);
+#if NOVA_VER > 10001
+                                    } else if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
+                                               shipData[me->targetShip].formerEscort == kFormerNone) {
+                                        GetIndString(msg, kGameStrList, kStrFighterCaptured);
+                                        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize,
+                                                    &rgbWhite, 0, 0);
+                                        PlaySound(beepSnd[kBeepMessage], 8, gSoundVolume, gSoundVolume);
+                                        shipData[me->targetShip].formerEscort = kFormerNone;
+                                        shipData[me->targetShip].aiType = kAITypeFighter;
+                                        shipData[me->targetShip].parentShip = 0;
+                                        shipData[me->targetShip].shield = 0;
+                                        shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
+                                        shipData[me->targetShip].targetStellar = -1;
+                                        AIAddFighterToParent(&shipData[me->targetShip]);
+#endif
+                                    } else {
+                                        DoGoodSamaritan(&shipData[me->targetShip], me);
+                                        PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
+                                        SetRetainedWindow((WindowRef)gWind, false);
+                                        HideCursorSprite();
+                                        RefreshSAT();
+                                        DoPlunderDialog();
+                                        SetRetainedWindow((WindowRef)gWind, true);
+                                        SetAllKeyCmdFlags();
+                                    }
+                                }
+                            } else if (shipData[me->targetShip].specialMission == -1) {
+                                DoGoodSamaritan(&shipData[me->targetShip], me);
+                                PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
+                                SetRetainedWindow((WindowRef)gWind, false);
+                                HideCursorSprite();
+                                RefreshSAT();
+                                DoPlunderDialog();
+                                SetRetainedWindow((WindowRef)gWind, true);
+                                SetAllKeyCmdFlags();
+                            }
+#if NOVA_VER > 10000
+#if NOVA_VER > 10003
+                            if (!skip && me->targetShip != -1) {
+#else
+                            if (!skip) {
+#endif
+                                shipData[me->targetShip].boarded = 1;
+                                AIShipBoardedByPlayer(&shipData[me->targetShip]);
+                            }
+#endif
+                        } else {
+                            PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                            GetIndString(msg, kGameStrList, kStrCannotBoard);
+                            DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
+                        }
                     }
-                    pstrcpy(pbuf, lcCargoName[currentMissions[m].cargoType]);
-                    PtoCstr(pbuf);
-                    if (lcCargoName[currentMissions[m].cargoType][1] == '*')
-                        strcat((char *)msg, (char *)pbuf + 1);
-                    else
-                        strcat((char *)msg, (char *)pbuf);
-                    strcat((char *)msg, " ");
-                    StrcatIndCString((char *)msg, kGameStrList, kStrCargoTail);
-                    CtoPstr((char *)msg);
-                    DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    PlaySound(beepSnd[4], 8, gSoundVolume, gSoundVolume);
                 } else {
-                    skip = 1;
+                    PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                    GetIndString(msg, kGameStrList, kStrNotCloseEnough);
+                    DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
                 }
-            } else if ((currentMissions[m].shipGoal == kMissionGoalBoard || currentMissions[m].shipGoal == kMissionGoalRescue) &&
-                       (currentMissions[m].flags & kMissionAutoAbort) &&
-                       currentMissions[m].shipCount == 1) {
-                if (currentMissions[m].flags & kMissionTakesFuel) {
-                    pstrcpy(msg, shipClass[shipData[me->targetShip].type].name);
-                    PtoCstr(msg);
-                    strcat((char *)msg, ":  ");
-                    pstrcpy(pbuf, fuelString[0]);
-                    PtoCstr(pbuf);
-                    strcat((char *)msg, (char *)pbuf);
-                    strcat((char *)msg, ", ");
-                    pstrcpy(pbuf, shipName);
-                    PtoCstr(pbuf);
-                    strcat((char *)msg, (char *)pbuf);
-                    strcat((char *)msg, ".");
-                } else {
-                    strcpy((char *)msg, "");
-                    StrcatIndCString((char *)msg, kGameStrList, kStrDropoffDone);
-                }
-                CtoPstr((char *)msg);
-                DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                PlaySound(beepSnd[4], 8, gSoundVolume, gSoundVolume);
-                if (currentMissionObjectives[shipData[me->targetShip].specialMission].active)
-                    currentMissions[shipData[me->targetShip].specialMission].specialShipsBoarded++;
-                shipData[me->targetShip].aiTimer = 100.0;
-                shipData[me->targetShip].boarded = 1;
-#ifdef MACBUILD
-                AIShipBoardedByPlayer(&shipData[me->targetShip]);
-#else
-                ClearTargetsOnShip(&shipData[me->targetShip]);
-#endif
-                canBoard = 1;
             } else {
-                canBoard = 1;
+                PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+                GetIndString(msg, kGameStrList, kStrTooFastToBoard);
+                DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
         } else {
-            canBoard = 1;
+            PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
+            GetIndString(msg, kGameStrList, kStrCannotBoard);
+            DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
         }
-    } else {
-        if (shipClass[shipData[me->targetShip].type].crew > 0)
-            canBoard = 1;
-        else
-            canBoard = 0;
     }
-
-    if (canBoard == 0)
-        goto cantBoard;
-    {
-        me->vel.x = shipData[me->targetShip].vel.x;
-        me->vel.y = shipData[me->targetShip].vel.y;
-        j = 0;
-#ifdef MAC1010
-        m = shipData[me->targetShip].specialMission;
-#else
-        k = me->targetShip;
-        m = shipData[k].specialMission;
-#endif
-        if (m == -1)
-            j = 1;
-        else if (currentMissionObjectives[m].active && currentMissionObjectives[m].failed)
-            j = 1;
-        if (j == 1 && (j = shipData[me->targetShip].persType) != kPersCaptainHector && j != kPersBountyHunter) {
-            SlapWithPenalty(shipData[0].curSystem, shipData[me->targetShip].govt, 2, m);
-            if (shipData[me->targetShip].persType != -1) {
-                if (personData[shipData[me->targetShip].persType].linkMission != -1) {
-                    if (personData[shipData[me->targetShip].persType].flags &
-                        kPersOfferWhenBoarded) {
-                        offeringFromShip = 1;
-                        offeringShipIndex = me->targetShip;
-                        if (IsMissionAvailable(personData[shipData[me->targetShip].persType].linkMission, 1)) {
-                            SetRetainedWindow((WindowRef)gWind, false);
-                            HideCursorSprite();
-                            RefreshSAT();
-                            ShowTheCursor();
-                            PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                            if (OfferOneMission(personData[shipData[me->targetShip].persType].linkMission) != 1)
-                                skip = 1;
-                            SetRetainedWindow((WindowRef)gWind, true);
-                            SetAllKeyCmdFlags();
-                            RefreshSAT();
-                            if (personData[shipData[me->targetShip].persType].flags &
-                                kPersDeactivateOnAccept)
-                                personData[shipData[me->targetShip].persType].loaded = 0;
-                        } else {
-                            PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                            SetRetainedWindow((WindowRef)gWind, false);
-                            HideCursorSprite();
-                            RefreshSAT();
-                            DoPlunderDialog();
-                            SetRetainedWindow((WindowRef)gWind, true);
-                            SetAllKeyCmdFlags();
-                        }
-                        offeringFromShip = 0;
-                        offeringShipIndex = -1;
-                    } else {
-                        if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
-                            shipData[me->targetShip].formerEscort == 0) {
-                            GetIndString(msg, kGameStrList, kStrRefuseYield);
-                            DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                            PlaySound(beepSnd[4], 8, gSoundVolume, gSoundVolume);
-                            shipData[me->targetShip].formerEscort = -1;
-                            shipData[me->targetShip].aiType = kShipTypeFighter;
-                            shipData[me->targetShip].parentShip = 0;
-                            shipData[me->targetShip].shield = 0;
-                            shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
-                            shipData[me->targetShip].targetStellar = -1;
-                            AIAddFighterToParent(&shipData[me->targetShip]);
-                        } else {
-                            PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                            SetRetainedWindow((WindowRef)gWind, false);
-                            HideCursorSprite();
-                            RefreshSAT();
-                            DoPlunderDialog();
-                            SetRetainedWindow((WindowRef)gWind, true);
-                            SetAllKeyCmdFlags();
-                        }
-                    }
-                } else {
-                    if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
-                        shipData[me->targetShip].formerEscort == 0) {
-                        GetIndString(msg, kGameStrList, kStrRefuseYield);
-                        DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                        PlaySound(beepSnd[4], 8, gSoundVolume, gSoundVolume);
-                        shipData[me->targetShip].formerEscort = -1;
-                        shipData[me->targetShip].aiType = kShipTypeFighter;
-                        shipData[me->targetShip].parentShip = 0;
-                        shipData[me->targetShip].shield = 0;
-                        shipData[me->targetShip].targetStellar = -1;
-                        shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
-                        AIAddFighterToParent(&shipData[me->targetShip]);
-                    } else {
-                        DoGoodSamaritan(&shipData[me->targetShip], me);
-                        PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                        SetRetainedWindow((WindowRef)gWind, false);
-                        HideCursorSprite();
-                        RefreshSAT();
-                        DoPlunderDialog();
-                        SetRetainedWindow((WindowRef)gWind, true);
-                        SetAllKeyCmdFlags();
-                    }
-                }
-            } else {
-                if (shipData[me->targetShip].formerEscort >= 1 && CanHireEscorts()) {
-                    shipData[me->targetShip].aiType = kShipTypeEscort;
-                    shipData[me->targetShip].parentShip = 0;
-                    shipData[me->targetShip].boarded = 0;
-                    if (shipData[me->targetShip].formerEscort == 1)
-                        shipData[me->targetShip].hired = 1;
-                    else
-                        shipData[me->targetShip].hired = 0;
-                    shipData[me->targetShip].formerEscort = -1;
-                    if (shipClass[shipData[me->targetShip].type].flags & kShipArmorDisableTenth)
-                        shipData[me->targetShip].armor =
-                            ShipArmorCapacity(&shipData[me->targetShip]) * 0.1 + 1.0;
-                    else
-                        shipData[me->targetShip].armor =
-                            ShipArmorCapacity(&shipData[me->targetShip]) * 0.3333 + 1.0;
-                    AISetup(&shipData[me->targetShip]);
-                    for (k = 0; k < kCargoTypes; k++)
-                        shipData[0].cargo[k] += shipData[me->targetShip].cargo[k];
-                    statusRedraw[kRedrawCargo] = 1;
-                    GetIndString(msg, kGameStrList, kStrEscortJoins);
-                    DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    PlaySound(beepSnd[4], 8, gSoundVolume, gSoundVolume);
-                } else if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
-                           shipData[me->targetShip].formerEscort == 0) {
-                    GetIndString(msg, kGameStrList, kStrRefuseYield);
-                    DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    PlaySound(beepSnd[4], 8, gSoundVolume, gSoundVolume);
-                    shipData[me->targetShip].formerEscort = -1;
-                    shipData[me->targetShip].aiType = kShipTypeFighter;
-                    shipData[me->targetShip].parentShip = 0;
-                    shipData[me->targetShip].shield = 0;
-                    shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
-                    shipData[me->targetShip].targetStellar = -1;
-                    AIAddFighterToParent(&shipData[me->targetShip]);
-                } else if (CanBuyFighter(shipData[me->targetShip].type, -1, -1) &&
-                           shipData[me->targetShip].formerEscort == -1) {
-                    GetIndString(msg, kGameStrList, kStrRefuseYieldAlt);
-                    DisplayComm((PStrChar *)msg, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
-                    PlaySound(beepSnd[4], 8, gSoundVolume, gSoundVolume);
-                    shipData[me->targetShip].formerEscort = -1;
-                    shipData[me->targetShip].aiType = kShipTypeFighter;
-                    shipData[me->targetShip].parentShip = 0;
-                    shipData[me->targetShip].shield = 0;
-                    shipData[me->targetShip].armor = ShipArmorCapacity(&shipData[me->targetShip]);
-                    shipData[me->targetShip].targetStellar = -1;
-                    AIAddFighterToParent(&shipData[me->targetShip]);
-                } else {
-                    DoGoodSamaritan(&shipData[me->targetShip], me);
-                    PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-                    SetRetainedWindow((WindowRef)gWind, false);
-                    HideCursorSprite();
-                    RefreshSAT();
-                    DoPlunderDialog();
-                    SetRetainedWindow((WindowRef)gWind, true);
-                    SetAllKeyCmdFlags();
-                }
-            }
-        } else if (m == -1) {
-            DoGoodSamaritan(&shipData[me->targetShip], me);
-            PlaySound(hardDockSnd, 8, gSoundVolume, gSoundVolume);
-            SetRetainedWindow((WindowRef)gWind, false);
-            HideCursorSprite();
-            RefreshSAT();
-            DoPlunderDialog();
-            SetRetainedWindow((WindowRef)gWind, true);
-            SetAllKeyCmdFlags();
-        }
-        if (skip)
-            goto out;
-        if (me->targetShip == -1)
-            goto out;
-        shipData[me->targetShip].boarded = 1;
-#ifdef MACBUILD
-        AIShipBoardedByPlayer(&shipData[me->targetShip]);
-#else
-        ClearTargetsOnShip(&shipData[me->targetShip]);
-#endif
-    }
-    goto out;
-
-cantBoard:
-    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-    GetIndString(msg, kGameStrList, kStrCannotBoard);
-    DisplayComm((PStrChar *)msg, 360, 0, kCommTextSize, &rgbWhite, 0, 0);
-    goto out;
-notClose:
-    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-    GetIndString(msg, kGameStrList, kStrNotAligned);
-    DisplayComm((PStrChar *)msg, 360, 0, kCommTextSize, &rgbWhite, 0, 0);
-    goto out;
-tooFast:
-    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-    GetIndString(msg, kGameStrList, kStrTooFast);
-    DisplayComm((PStrChar *)msg, 360, 0, kCommTextSize, &rgbWhite, 0, 0);
-    goto out;
-#if defined(MACBUILD) || V111
-reject:
-    PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
-    GetIndString(msg, kGameStrList, kStrCannotBoard);
-    DisplayComm((PStrChar *)msg, 360, 0, kCommTextSize, &rgbWhite, 0, 0);
-#endif
-out:;
 }
-
-/*
- * WrapObject skips anything further than 15000 units from the
- * player, which is why the shift is applied to the player LAST. beamData is
- * the odd one out: its endpoints are shorts, not floats, so the shift is
- * written inline and each store carries the float-to-int rounding correction
- * mwcc inlines for a cast at level=4.
- */
-
-/* ONE FloatPoint, not two floats: the mac names _wrapDelta at +0/+4, and the
-   aggregate spelling is what pins the two zeroing stores after the frame
-   setup - as two separate externs mwcc pulls them up into the register
-   pushes and the prologue splits. */
 
 #define kWrapTrigger  15000.0f
 #define kWrapStep     25000.0f
 
-#define kMaxSmoke     0x40
-
-/* WrapPlayerPosition. STATE: MATCH, byte-identical. OPEN: none */
+/* far from the centre the player and all near him are moved back: the system has no edge */
 // FUNCTION: EVNOVA 0x0045baa0
 // MAC: _WrapPlayerPosition i386 0x00067efa ppc 0x00070490
 void WrapPlayerPosition(void)
@@ -5558,6 +5036,7 @@ void WrapPlayerPosition(void)
         beamData[i].tail.v += wrapDelta.y;
     }
 
+    /* last: WrapObject measures from the player */
     shipData->pos.x += wrapDelta.x;
     shipData->pos.y += wrapDelta.y;
     lastFramePlayerPos.x += wrapDelta.x;
@@ -5566,7 +5045,7 @@ void WrapPlayerPosition(void)
 
 #define kWrapRange 15000
 
-/* WrapObject. STATE: MATCH, byte-identical. OPEN: none */
+/* moves what is near the player along with him */
 // FUNCTION: EVNOVA 0x0045c6d0
 // MAC: _WrapObject i386 0x00066065 ppc 0x0006e268
 void WrapObject(FloatPoint *pos)
@@ -5574,8 +5053,8 @@ void WrapObject(FloatPoint *pos)
     int32_t dx;
     int32_t dy;
 
-    dx = (pos->x - shipData->pos.x);
-    dy = (pos->y - shipData->pos.y);
+    dx = pos->x - shipData->pos.x;
+    dy = pos->y - shipData->pos.y;
     if (dx < 0)
         dx = -dx;
     if (dy < 0)
@@ -5586,13 +5065,7 @@ void WrapObject(FloatPoint *pos)
     }
 }
 
-/*
- * The flags keep DAT_ names on purpose: the mac reaches each one through its own
- * pointer slot, and those slots are not in the 1.1.1 symbol table. The two tail
- * loops are the mac's - its twin walks 0xdee1c for 5 bytes and then for 4.
- */
-
-/* SetAllKeyCmdFlags. STATE: MATCH, byte-identical. OPEN: none */
+/* takes all command keys for held down, so that none acts again until it is let go */
 // FUNCTION: EVNOVA 0x0045c7a0
 // MAC: _SetAllKeyCmdFlags i386 0x00061e6d ppc 0x00069cc8
 void SetAllKeyCmdFlags(void)
@@ -5616,36 +5089,26 @@ void SetAllKeyCmdFlags(void)
     weapCloseTargFlag = 1;
     missionInfoFlag = 1;
     commTryFlag = 1;
+#if NOVA_VER > 10000
     mapZoomFlag = 1;
+#endif
     framerateFlag = 1;
     escortMenuFlag = 1;
     pauseKeyFlag = 1;
     ackCommFlag = 1;
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < kEscortTypes + 1; i++)
         escortGroupFlag[i] = 1;
-    for (i = 0; i < 4; i++)
+    /* BUG: the second loop means escortCommandFlag, so an escort order key held through a dialog gives its
+       order again */
+    for (i = 0; i < kEscortOrderKeys; i++)
         escortGroupFlag[i] = 1;
 }
 
-#define kStrEscortPrefix    0x86   /* + the AI-type filter's own name */
-#define kStrFilterFighters  0x87
-#define kStrFilterWarships  0x88
-#define kStrFilterFreighters 0x89
-#define kStrFilterEscorts   0x8a
-#define kStrFilterAll       0x8b
-#define kStrLoudBase        0x96   /* the five orders, said out loud */
-#define kStrQuietBase       0x9b   /* the same five, said under fire */
-#define kStrAckAttack       0x9a
-#define kStrAckAttackEscort 0x9f
 
-#define kEscortAckFrames    250    /* an escort's acknowledgement stays up 250 frames */
-
-/* IssueNewEscortCommand (mac _IssueNewEscortCommand). STATE: MATCH 100.0%,
-   exe 409 / obj 409 instrs, byte-identical yes.
-   OPEN: nothing. [esp+4] is mwcc's CSE spill of `(long)cmd`, not a local; see notes */
+/* cmd: kOrder...; true: something changed */
 // FUNCTION: EVNOVA 0x0045c880
 // MAC: _IssueNewEscortCommand i386 0x000660d5 ppc 0x0006e2f8
-Boolean IssueNewEscortCommand(short aiTypeFilter, short cmd, Boolean quiet)
+Boolean IssueNewEscortCommand(short escortType, short cmd, Boolean quiet)
 {
     Boolean changed;
     Boolean sawVoice;
@@ -5653,6 +5116,7 @@ Boolean IssueNewEscortCommand(short aiTypeFilter, short cmd, Boolean quiet)
     short govt;
     short voiceClass;
     short spoken;
+    short oldOrder;
     Str255 msg;
 
     changed = 0;
@@ -5660,24 +5124,22 @@ Boolean IssueNewEscortCommand(short aiTypeFilter, short cmd, Boolean quiet)
     spoken = cmd;
     govt = -2;
     voiceClass = -1;
-    i = 1;
-    for (; i < kMaxShips; i++) {
+    for (i = 1; i < kMaxShips; i++) {
         if (shipData[i].active == 0)
             continue;
         if (shipData[i].parentShip != 0)
             continue;
-        if (aiTypeFilter == shipClass[shipData[i].type].escortType ||
-            aiTypeFilter == -1) {
+        if (escortType == shipClass[shipData[i].type].escortType || escortType == -1) {
             if (cmd != shipData[i].escortOrder) {
+                oldOrder = shipData[i].escortOrder; /* unused */
                 shipData[i].escortMayAttack = 1;
-                if (shipData[i].aiType != kShipTypeFighter) {
-                    if ((int32_t)cmd == kOrderRegroup) {
-                        if ((int32_t)shipData[i].escortOrder != kOrderFormation) {
+                if (shipData[i].aiType != kAITypeFighter) {
+                    if (cmd == kOrderRegroup) {
+                        if (shipData[i].escortOrder != kOrderFormation) {
                             shipData[i].escortOrder = kOrderFormation;
                             spoken = kOrderFormation;
                             changed = 1;
-                            if ((shipClass[shipData[i].type].flags2 &
-                                 kShipNoFighterVoice) == 0)
+                            if ((shipClass[shipData[i].type].flags2 & kShipNoFighterVoice) == 0)
                                 sawVoice = 1;
                         }
                     } else {
@@ -5695,12 +5157,12 @@ Boolean IssueNewEscortCommand(short aiTypeFilter, short cmd, Boolean quiet)
             }
             if (shipData[i].escortOrder == kOrderAttack && shipData[0].targetShip != -1 &&
                 shipData[0].targetShip != shipData[i].targetShip &&
-                AlliedWithPlayer(&shipData[shipData[0].targetShip]) == 0) {
+                !AlliedWithPlayer(&shipData[shipData[0].targetShip])) {
                 shipData[i].targetShip = shipData[0].targetShip;
                 changed = 1;
             }
-            if ((int32_t)cmd != kOrderRegroup) {
-                if (AIIsFighterReturning(&shipData[i]) != 0) {
+            if (cmd != kOrderRegroup) {
+                if (AIIsFighterReturning(&shipData[i])) {
                     shipData[i].targetShip = -1;
                     shipData[i].targetStellar = -1;
                     if (govt < -1 || Rand(2) == 0) {
@@ -5710,7 +5172,7 @@ Boolean IssueNewEscortCommand(short aiTypeFilter, short cmd, Boolean quiet)
                     changed = 1;
                 }
             }
-            if (changed != 0 &&
+            if (changed &&
                 (shipClass[shipData[i].type].flags2 & kShipNoFighterVoice) == 0 &&
                 (govt < -1 || Rand(2) == 0)) {
                 govt = shipClass[shipData[i].type].inherentGovtB;
@@ -5718,65 +5180,65 @@ Boolean IssueNewEscortCommand(short aiTypeFilter, short cmd, Boolean quiet)
             }
         }
     }
-    if (changed != 0 && quiet == 0) {
+    if (changed && !quiet) {
         strcpy((char *)msg, "");
-        StrcatIndCString((char *)msg, kGameStrList, kStrEscortPrefix);
-        if (aiTypeFilter == 0)
-            StrcatIndCString((char *)msg, kGameStrList, kStrFilterFighters);
-        else if (aiTypeFilter == 1)
-            StrcatIndCString((char *)msg, kGameStrList, kStrFilterWarships);
-        else if (aiTypeFilter == 2)
-            StrcatIndCString((char *)msg, kGameStrList, kStrFilterFreighters);
-        else if (aiTypeFilter == 3)
-            StrcatIndCString((char *)msg, kGameStrList, kStrFilterEscorts);
+        StrcatIndCString((char *)msg, kGameStrList, kStrNewEscortOrders);
+        if (escortType == kEscortFighter)
+            StrcatIndCString((char *)msg, kGameStrList, kStrOrderFighters);
+        else if (escortType == kEscortMediumShip)
+            StrcatIndCString((char *)msg, kGameStrList, kStrOrderMediumShips);
+        else if (escortType == kEscortWarship)
+            StrcatIndCString((char *)msg, kGameStrList, kStrOrderWarships);
+        else if (escortType == kEscortFreighter)
+            StrcatIndCString((char *)msg, kGameStrList, kStrOrderFreighters);
         else
-            StrcatIndCString((char *)msg, kGameStrList, kStrFilterAll);
+            StrcatIndCString((char *)msg, kGameStrList, kStrOrderAllShips);
         strcat((char *)msg, " ");
         if (shipData[0].jumpTimer > 0.0f) {
-            if ((int32_t)spoken == kOrderRegroup)
-                StrcatIndCString((char *)msg, kGameStrList, kStrLoudBase);
-            else if ((int32_t)spoken == kOrderFormation)
-                StrcatIndCString((char *)msg, kGameStrList, kStrLoudBase + 1);
-            else if ((int32_t)spoken == kOrderHold)
-                StrcatIndCString((char *)msg, kGameStrList, kStrLoudBase + 2);
-            else if ((int32_t)spoken == kOrderDefend)
-                StrcatIndCString((char *)msg, kGameStrList, kStrLoudBase + 3);
-            else if ((int32_t)spoken == kOrderAttack)
-                StrcatIndCString((char *)msg, kGameStrList, kStrAckAttack);
+            if (spoken == kOrderRegroup)
+                StrcatIndCString((char *)msg, kGameStrList, kStrWillReturnToHangar);
+            else if (spoken == kOrderFormation)
+                StrcatIndCString((char *)msg, kGameStrList, kStrWillReturnToFormation);
+            else if (spoken == kOrderHold)
+                StrcatIndCString((char *)msg, kGameStrList, kStrWillHold);
+            else if (spoken == kOrderDefend)
+                StrcatIndCString((char *)msg, kGameStrList, kStrWillDefend);
+            else if (spoken == kOrderAttack)
+                StrcatIndCString((char *)msg, kGameStrList, kStrWillAttack);
         } else {
-            if ((int32_t)spoken == kOrderRegroup)
-                StrcatIndCString((char *)msg, kGameStrList, kStrQuietBase);
-            else if ((int32_t)spoken == kOrderFormation)
-                StrcatIndCString((char *)msg, kGameStrList, kStrQuietBase + 1);
-            else if ((int32_t)spoken == kOrderHold)
-                StrcatIndCString((char *)msg, kGameStrList, kStrQuietBase + 2);
-            else if ((int32_t)spoken == kOrderDefend)
-                StrcatIndCString((char *)msg, kGameStrList, kStrQuietBase + 3);
-            else if ((int32_t)spoken == kOrderAttack) {
+            if (spoken == kOrderRegroup)
+                StrcatIndCString((char *)msg, kGameStrList, kStrReturningToHangar);
+            else if (spoken == kOrderFormation)
+                StrcatIndCString((char *)msg, kGameStrList, kStrReturningToFormation);
+            else if (spoken == kOrderHold)
+                StrcatIndCString((char *)msg, kGameStrList, kStrHoldingPosition);
+            else if (spoken == kOrderDefend)
+                StrcatIndCString((char *)msg, kGameStrList, kStrDefending);
+            else if (spoken == kOrderAttack) {
                 if (shipData[0].targetShip != -1) {
                     if (shipData[shipData[0].targetShip].parentShip == 0)
-                        StrcatIndCString((char *)msg, kGameStrList, kStrAckAttack);
+                        StrcatIndCString((char *)msg, kGameStrList, kStrWillAttack);
                     else
-                        StrcatIndCString((char *)msg, kGameStrList, kStrAckAttackEscort);
+                        StrcatIndCString((char *)msg, kGameStrList, kStrAttackingTarget);
                 } else
-                    StrcatIndCString((char *)msg, kGameStrList, kStrAckAttack);
+                    StrcatIndCString((char *)msg, kGameStrList, kStrWillAttack);
             }
         }
         CtoPstr((char *)msg);
-        DisplayComm((PStrChar *)msg, kEscortAckFrames, 0, kCommTextSize, &rgbWhite, 0, 0);
-        PlaySound(beepSnd[1], 1, gSoundVolume, gSoundVolume);
-        if (sawVoice != 0) {
+        DisplayComm((char *)msg, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
+        PlaySound(beepSnd[kBeepAttention], 1, gSoundVolume, gSoundVolume);
+        if (sawVoice) {
             if (govt < -1)
                 govt = -1;
-            if ((int32_t)spoken == kOrderAttack) {
+            if (spoken == kOrderAttack) {
                 if (shipData[0].targetShip == -1)
-                    SpeakVoiceMessage(0, govt, voiceClass);
+                    SpeakVoiceMessage(kVoiceAcknowledge, govt, voiceClass);
                 else if (shipData[shipData[0].targetShip].parentShip == 0)
-                    SpeakVoiceMessage(0, govt, voiceClass);
+                    SpeakVoiceMessage(kVoiceAcknowledge, govt, voiceClass);
                 else
-                    SpeakVoiceMessage(1, govt, voiceClass);
+                    SpeakVoiceMessage(kVoiceTargeting, govt, voiceClass);
             } else {
-                SpeakVoiceMessage(0, govt, voiceClass);
+                SpeakVoiceMessage(kVoiceAcknowledge, govt, voiceClass);
             }
         }
     }

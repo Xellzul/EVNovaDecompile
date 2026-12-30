@@ -1,4 +1,3 @@
-/* blitpixierotozoomer.c -- BlitPixieRotoZoomer, the mac 1.1.1 BlitPixieRotoZoomer.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
@@ -56,6 +55,7 @@ static int32_t trigtable[360 + 90] =
       -34729,  -33754,  -32768,  -31773,  -30767,  -29753,  -28729,  -27697,
       -26656,  -25607,  -24551,  -23486,  -22415,  -21337,  -20252,  -19161,
       -18065,  -16963,  -15855,  -14743,  -13626,  -12506,  -11381,  -10253,
+       /* BUG: a comma is missing after -1145; the blitters are never called */
        -9122,   -7988,   -6851,   -5713,   -4572,   -3431,   -2288,   -1145
 
 			// table repeats, for the costable
@@ -114,7 +114,6 @@ static Boolean LogBase2(int32_t x,int32_t *bit)
 		return false;
 }
 
-/* BlitPixieRotoZoom8Bit (mac _BlitPixieRotoZoom8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieRotoZoom8Bit i386 0x000be60f ppc 0x000ca000
 void BlitPixieRotoZoom8Bit(
 	unsigned char *source,
@@ -135,10 +134,10 @@ void BlitPixieRotoZoom8Bit(
 	int32_t			start_u,start_v;				// starting texel
 	int32_t			sint,cost;						// sine and cosine
 	uint32_t	u,v,ul,vl;						// texel, and fixed point texel
-	int32_t			is_shift,shift_x,shift_y;		// shift instead of multiply
+	int32_t			is_shift,shift_x,shift_y;		// sides that are powers of two: 1 << shift_x, 1 << shift_y
 
 		/* normalize angle and zoom */
-	while (angle < 0)		angle += 360;
+	while (angle < 0)		angle += 360; /* BUG: angle is unsigned: a negative one ends at a wrong angle */
 	while (angle >= 360)	angle -= 360;
 
 		/* get look-up values */
@@ -175,7 +174,7 @@ void BlitPixieRotoZoom8Bit(
 			{
 				u = ul >> 16;	v = vl >> 16;
 
-				if (u >= 0 && u < width1 && v > 0 && v < height1 )
+				if (u >= 0 && u < width1 && v > 0 && v < height1 ) /* BUG: >= 0 is meant */
 					*dst++ = src[(v << shift_x) + u];
 				else
 					++dst;
@@ -217,7 +216,6 @@ void BlitPixieRotoZoom8Bit(
 
 }
 
-/* BlitPixieMaskRotoZoom8Bit (mac _BlitPixieMaskRotoZoom8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieMaskRotoZoom8Bit i386 0x000be7ea ppc 0x000ca22c
 void BlitPixieMaskRotoZoom8Bit(
 	unsigned char *source,
@@ -239,7 +237,7 @@ void BlitPixieMaskRotoZoom8Bit(
 	int32_t			start_u,start_v;				// starting texel
 	int32_t			sint,cost;						// sine and cosine
 	uint32_t	u,v,ul,vl;						// texel, and fixed point texel
-	int32_t			is_shift,shift_x,shift_y;		// shift instead of multiply
+	int32_t			is_shift,shift_x,shift_y;		// sides that are powers of two: 1 << shift_x, 1 << shift_y
 
 		/* normalize angle and zoom */
 	while (angle < 0)		angle += 360;
@@ -331,7 +329,6 @@ void BlitPixieMaskRotoZoom8Bit(
 
 }
 
-/* BlitPixieRotoZoom16Bit (mac _BlitPixieRotoZoom16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieRotoZoom16Bit i386 0x000be9e9 ppc 0x000ca474
 void BlitPixieRotoZoom16Bit(
 	unsigned short *source,
@@ -352,7 +349,7 @@ void BlitPixieRotoZoom16Bit(
 	int32_t			start_u,start_v;				// starting texel
 	int32_t			sint,cost;						// sine and cosine
 	uint32_t	u,v,ul,vl;						// texel, and fixed point texel
-	int32_t			is_shift,shift_x,shift_y;		// shift instead of multiply
+	int32_t			is_shift,shift_x,shift_y;		// sides that are powers of two: 1 << shift_x, 1 << shift_y
 
 		/* normalize angle and zoom */
 	while (angle < 0)		angle += 360;
@@ -434,7 +431,6 @@ void BlitPixieRotoZoom16Bit(
 
 }
 
-/* BlitPixieMaskRotoZoom16Bit (mac _BlitPixieMaskRotoZoom16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieMaskRotoZoom16Bit i386 0x000bebd3 ppc 0x000ca6b0
 void BlitPixieMaskRotoZoom16Bit(
 	unsigned short *source,
@@ -456,7 +452,7 @@ void BlitPixieMaskRotoZoom16Bit(
 	int32_t			start_u,start_v;				// starting texel
 	int32_t			sint,cost;						// sine and cosine
 	uint32_t	u,v,ul,vl;						// texel, and fixed point texel
-	int32_t			is_shift,shift_x,shift_y;		// shift instead of multiply
+	int32_t			is_shift,shift_x,shift_y;		// sides that are powers of two: 1 << shift_x, 1 << shift_y
 
 		/* normalize angle and zoom */
 	while (angle < 0)		angle += 360;
@@ -548,7 +544,6 @@ void BlitPixieMaskRotoZoom16Bit(
 
 }
 
-/* BlitPixieRotoZoom32Bit (mac _BlitPixieRotoZoom32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieRotoZoom32Bit i386 0x000bedea ppc 0x000ca908
 void BlitPixieRotoZoom32Bit(
 	uint32_t *source,
@@ -569,7 +564,7 @@ void BlitPixieRotoZoom32Bit(
 	int32_t			start_u,start_v;				// starting texel
 	int32_t			sint,cost;						// sine and cosine
 	uint32_t	u,v,ul,vl;						// texel, and fixed point texel
-	int32_t			is_shift,shift_x,shift_y;		// shift instead of multiply
+	int32_t			is_shift,shift_x,shift_y;		// sides that are powers of two: 1 << shift_x, 1 << shift_y
 
 		/* normalize angle and zoom */
 	while (angle < 0)		angle += 360;
@@ -651,7 +646,6 @@ void BlitPixieRotoZoom32Bit(
 
 }
 
-/* BlitPixieMaskRotoZoom32Bit (mac _BlitPixieMaskRotoZoom32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieMaskRotoZoom32Bit i386 0x000befd2 ppc 0x000cab44
 void BlitPixieMaskRotoZoom32Bit(
 	uint32_t *source,
@@ -673,7 +667,7 @@ void BlitPixieMaskRotoZoom32Bit(
 	int32_t			start_u,start_v;				// starting texel
 	int32_t			sint,cost;						// sine and cosine
 	uint32_t	u,v,ul,vl;						// texel, and fixed point texel
-	int32_t			is_shift,shift_x,shift_y;		// shift instead of multiply
+	int32_t			is_shift,shift_x,shift_y;		// sides that are powers of two: 1 << shift_x, 1 << shift_y
 
 		/* normalize angle and zoom */
 	while (angle < 0)		angle += 360;

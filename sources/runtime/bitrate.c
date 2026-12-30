@@ -1,6 +1,7 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; dropping -align 4 loses a MATCH here); Research/notes/burgervorbis.md
-/* bitrate.c -- libvorbis 1.0rc3 lib/bitrate.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (unconditional frees, FastMemSet); altered: comments removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/bitrate.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (unconditional frees, FastMemSet); altered: comments removed */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +16,7 @@
 #define LONG_BLOCK 0x80000000UL
 #define BITS_MASK  0x7fffffff
 
-/* Not linked: the four statics, vorbis_bitrate_init, _managed, _addblock and _flushpacket. */
+/* Dropped by the linker: the four statics, vorbis_bitrate_init, _managed, _addblock and _flushpacket. */
 static int32_t BINBITS(bitrate_manager_state *bm,int32_t head,int32_t bits){
   int32_t bin=(bits&BITS_MASK)>>6;
   int32_t bins=bm->queue_bins;
@@ -54,8 +55,13 @@ static double floater_interpolate(bitrate_manager_state *bm,vorbis_info *vi,
       hi=bm->avg_binacc[i]/(double)bm->avg_sampleacc*vi->rate;
   }
 
+#if NOVA_VER <= 10006 /* libvorbis's own text */
+  if(i==bm->queue_bins)return i/BITTRACK_DIVISOR;
+  return (i+(desired_average-lo)/(hi-lo))/BITTRACK_DIVISOR;
+#else
   if(i==bm->queue_bins)return i*(1./BITTRACK_DIVISOR);
   return (i+(desired_average-lo)/(hi-lo))*(1./BITTRACK_DIVISOR);
+#endif
 }
 
 #define BINSTACK(f,k) ((k)>-bins?bm->minmax_binstack[(f)*bins*2+bins+(k)-1]:0)
@@ -133,8 +139,7 @@ void vorbis_bitrate_init(vorbis_info *vi,bitrate_manager_state *bm){
   }
 }
 
-/* vorbis_bitrate_clear. STATE: BurgerLib's libvorbis 1.0rc3, one free of the packet buffers
-   after both arms (MATCH, byte-identical). OPEN: none. */
+/* one free of the packet buffers after both arms */
 // FUNCTION: EVNOVA 0x00544180
 void vorbis_bitrate_clear(bitrate_manager_state *bm){
   int i;
@@ -167,8 +172,6 @@ int vorbis_bitrate_managed(vorbis_block *vb){
   return(0);
 }
 
-/* vorbis_bitrate_maxmarkers. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544270
 int vorbis_bitrate_maxmarkers(void){
   return 8*BITTRACK_DIVISOR;

@@ -1,5 +1,4 @@
-/* Bar.c -- the mac 1.1.1 Bar.o: bardlg.c. Notes: Research/notes/bardlg.md */
+// WIN106 ORDER: BarFilter before DoBarDialog
+// WIN106 ORDER: NewsDialogFilter before DoNewsDialog
+// WIN106 ORDER: RaceFilter before DoRaceDialog
 #include "../../engine/bardlg.c"
-void *slotBlipSnd;
-void *slotLockSnd;
-Rect slotOffRect;

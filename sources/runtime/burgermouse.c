@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgermouse.c -- BurgerLib InMouseWin95: mouse presence, buttons, position, and the cursor clip. Notes: Research/notes/burgermouse.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib InMouseWin95 */
 
 #include <stdlib.h>
 
@@ -13,10 +13,8 @@ extern "C" {
 #endif
 
 Word MousePresent;                               /* 0x008701b8 */
-static unsigned char Once;                       /* 0x00865ab0, clip hook registered */
+static unsigned char Once;                       /* 0x00865ab0 */
 
-/* MouseInit (BurgerLib InMouseWin95). STATE: MATCH 100.0%, exe 3 / obj 3, byte-identical
-   yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d7af0
 unsigned int MouseInit(void)
 {
@@ -24,81 +22,81 @@ unsigned int MouseInit(void)
     return 1;
 }
 
-/* MouseDestroy (BurgerLib MouseDestroy). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d7b00
 void MouseDestroy(void)
 {
 }
 
-/* MouseReadButtons (BurgerLib InMouseWin95). STATE: MATCH 100.0%, exe 2 / obj 2,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d7b10
-int MouseReadButtons(void)
+Word MouseReadButtons(void)
 {
     return Win95MouseButton;
 }
 
-/* Both axes are clamped to [0, extent-1]; a negative reads as 0. */
-/* MouseReadPosition (BurgerLib MouseReadAbs). STATE: MATCH, byte-identical. OPEN: none */
+/* both axes are kept inside the range */
 // FUNCTION: EVNOVA 0x004d7b20
-void MouseReadPosition(int32_t *h, int32_t *v)
+void MouseReadAbs(int32_t *x, int32_t *y)
 {
     int32_t p;
 
-    if (h != 0) {
+    if (x != 0) {
+#if NOVA_VER <= 10006
+        p = (short)Win95MouseX;
+#else
         p = Win95MouseX;
+#endif
         if (p < 0)
             p = 0;
         if (p >= (int32_t)ScreenWidth)
             p = ScreenWidth - 1;
-        *h = p;
+        *x = p;
     }
-    if (v != 0) {
+    if (y != 0) {
+#if NOVA_VER <= 10006
+        p = (short)Win95MouseY;
+#else
         p = Win95MouseY;
+#endif
         if (p < 0)
             p = 0;
         if (p >= (int32_t)ScreenHeight)
             p = ScreenHeight - 1;
-        *v = p;
+        *y = p;
     }
 }
 
-/* KillClipping (BurgerLib KillClipping). STATE: MATCH 100.0%, exe 4 / obj 4, byte-identical
-   yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d7b80
 void KillClipping(void)
 {
     ClipCursor(0);
 }
 
-/* MouseSetRange (BurgerLib MouseSetRange). STATE: MATCH, exe 43 / obj 43, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004d7ba0
-void MouseSetRange(int32_t width, int32_t height)
+void MouseSetRange(Word x, Word y)
 {
-    WinRect bounds;
+    RECT bounds;
     POINT origin;
 
     if (Once == 0) {
         Once = 1;
         atexit(KillClipping);
     }
-    if (VideoFullScreen == 0) {
+    if (VideoFullScreen != 0) {
+        bounds.left = 0;
+        bounds.top = 0;
+        bounds.right = x;
+        bounds.bottom = y;
+        Win95DestScreenX = 0;
+        Win95DestScreenY = 0;
+        ClipCursor(&bounds);
+    } else {
         origin.x = 0;
         origin.y = 0;
         if (Win95MainWindow != 0)
-            ClientToScreen(Win95MainWindow, &origin);
+            ClientToScreen((HWND)Win95MainWindow, &origin);
         Win95DestScreenX = origin.x;
         Win95DestScreenY = origin.y;
         ClipCursor(0);
-    } else {
-        bounds.right = width;
-        bounds.bottom = height;
-        Win95DestScreenX = 0;
-        bounds.left = 0;
-        bounds.top = 0;
-        Win95DestScreenY = 0;
-        ClipCursor(&bounds);
     }
 }
 

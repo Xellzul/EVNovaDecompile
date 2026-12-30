@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: zlib 1.2.1 on libjpeg's line and compiler (-align 8 is object-inert on all ten zlib TUs, Research/flag-census.md); build 335 has no -proc switch, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* zutil.c -- zlib 1.2.1 zutil.c, Copyright (C) 1995-2003 Jean-loup Gailly; zlib licence in zlib.h; altered: comments removed (the functions the exe does not link stay, unmarked), the heap through zlibcrt.c. Notes: Research/notes/zdeflate.md */
+// COMPILE-WHY: zlib's line
+/* zlib 1.2.1 zutil.c, Copyright (C) 1995-2003 Jean-loup Gailly; zlib licence in zlib.h; altered: comments
+   removed (functions that the linker drops stay, marked so), the heap through zlibcrt.c */
 
 #include "zutil.h"
 
@@ -19,13 +20,13 @@ const char * const z_errmsg[10] = {
 "incompatible version",
 ""};
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 const char * ZEXPORT zlibVersion(void)
 {
     return ZLIB_VERSION;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 uLong ZEXPORT zlibCompileFlags(void)
 {
     uLong flags;
@@ -58,14 +59,13 @@ uLong ZEXPORT zlibCompileFlags(void)
     return flags;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 const char * ZEXPORT zError(err)
     int err;
 {
     return ERR_MSG(err);
 }
 
-/* zcalloc. STATE: MATCH 100%, exe 6 / obj 6, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x005433a6
 voidpf zcalloc (opaque, items, size)
     voidpf opaque;
@@ -73,15 +73,14 @@ voidpf zcalloc (opaque, items, size)
     unsigned size;
 {
     if (opaque) items += size - size;
-    return zlib_malloc(items * size);
+    return __zlib_malloc(items * size);
 }
 
-/* zcfree. STATE: MATCH 100%, exe 7 / obj 7, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x00543393
 void  zcfree (opaque, ptr)
     voidpf opaque;
     voidpf ptr;
 {
-    zlib_free(ptr);
+    __zlib_free(ptr);
     if (opaque) return;
 }

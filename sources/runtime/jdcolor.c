@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdcolor.c -- IJG libjpeg 6b jdcolor.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdcolor.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -57,8 +58,6 @@ build_ycc_rgb_table (j_decompress_ptr cinfo)
   }
 }
 
-/* ycc_rgb_convert. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563ce0
 METHODDEF(void)
 ycc_rgb_convert (j_decompress_ptr cinfo,
@@ -100,8 +99,6 @@ ycc_rgb_convert (j_decompress_ptr cinfo,
   }
 }
 
-/* null_convert. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563c7c
 METHODDEF(void)
 null_convert (j_decompress_ptr cinfo,
@@ -128,8 +125,6 @@ null_convert (j_decompress_ptr cinfo,
   }
 }
 
-/* grayscale_convert. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563c58
 METHODDEF(void)
 grayscale_convert (j_decompress_ptr cinfo,
@@ -140,8 +135,6 @@ grayscale_convert (j_decompress_ptr cinfo,
 		    num_rows, cinfo->output_width);
 }
 
-/* gray_rgb_convert. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563bfb
 METHODDEF(void)
 gray_rgb_convert (j_decompress_ptr cinfo,
@@ -163,8 +156,6 @@ gray_rgb_convert (j_decompress_ptr cinfo,
   }
 }
 
-/* ycck_cmyk_convert. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563ab7
 METHODDEF(void)
 ycck_cmyk_convert (j_decompress_ptr cinfo,
@@ -209,8 +200,6 @@ ycck_cmyk_convert (j_decompress_ptr cinfo,
   }
 }
 
-/* start_pass_dcolor. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563ab6
 METHODDEF(void)
 start_pass_dcolor (j_decompress_ptr cinfo)
@@ -218,8 +207,6 @@ start_pass_dcolor (j_decompress_ptr cinfo)
 
 }
 
-/* jinit_color_deconverter. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005637c7
 GLOBAL(void)
 jinit_color_deconverter (j_decompress_ptr cinfo)

@@ -1,6 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* cehud.c -- EV Nova CE: the scaled status bar items and the scaled pen (CEFIX only).
-   Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* the scaled status bar items and the scaled pen */
 #ifdef CEFIX
 
 #include <stddef.h>
@@ -12,9 +11,9 @@
 
 #define kStatusRectCount    8
 #define kFirstScaledStatus  6       /* the target and cargo panels */
-#define kEdgeMargin         2       /* the last two pixels of an item are not scaled */
+#define kEdgeMargin         2       /* the last two pixels of an item keep their size */
 
-/* Every status bar item rect of the intf resource, scaled as its background is. */
+/* F12: the places of the status bar's items, out of the intf resource, scaled like its background */
 void CE_ScaleStatusRects(void)
 {
     short i;
@@ -23,7 +22,7 @@ void CE_ScaleStatusRects(void)
         CE_ScaleRect(&statusOffRect[i]);
 }
 
-/* A point inside box moves to its scaled offset from box's top-left corner. */
+/* a point inside box moves to its scaled distance from box's top left corner */
 static int ScalePointInRect(short *h, short *v, const Rect *box)
 {
     if (*h >= box->left && *h < box->right - kEdgeMargin
@@ -35,9 +34,8 @@ static int ScalePointInRect(short *h, short *v, const Rect *box)
     return 0;
 }
 
-/* MoveTo into the main buffer scales a point that falls inside one of the text areas
-   of the dialog on top, or inside the target or cargo panel when no dialog is up, so
-   the many fixed text offsets drawn there need no site of their own. */
+/* F12: text that is drawn at fixed places grows with the window: a point inside one of the text areas of the
+   dialog on top, or without a dialog inside the target or cargo panel, is scaled */
 void CE_MoveTo(short h, short v)
 {
     int32_t items[3];
@@ -47,32 +45,32 @@ void CE_MoveTo(short h, short v)
     Rect box;
 
     if (ceScaleEnabled && CurrentGrafPort == loadPort.world) {
-        if (gCurDialog != NULL) {
+        if (gTopDialog != NULL) {
             count = 0;
-            if (gCurDialog == commDialog) {
-                items[0] = 12;          /* ship info, not in planet comms */
+            if (gTopDialog == commDialog) {
+                items[0] = 12;          /* ship info */
                 items[1] = 6;           /* planet info, off screen in ship comms */
                 items[2] = 10;          /* ship response and escort costs */
                 count = 3;
-            } else if (gCurDialog == plunderDialog) {
+            } else if (gTopDialog == plunderDialog) {
                 items[0] = 5;
                 count = 1;
-            } else if (gCurDialog == shipyardDialog || gCurDialog == outfitDialog) {
+            } else if (gTopDialog == shipyardDialog || gTopDialog == outfitDialog) {
                 items[0] = 9;           /* purchase details */
                 count = 1;
-            } else if (gCurDialog == shipDescDialog) {
+            } else if (gTopDialog == shipDescDialog) {
                 items[0] = 5;           /* ship specs */
                 count = 1;
-            } else if (gCurDialog == infoDialog) {
+            } else if (gTopDialog == infoDialog) {
                 items[0] = 6;
                 count = 1;
-            } else if (gCurDialog == mapDialog) {
+            } else if (gTopDialog == mapDialog) {
                 items[0] = 2;           /* ports and hazards */
                 items[1] = 6;           /* system info */
                 count = 2;
             }
             for (i = 0; i < count; i++) {
-                GetDialogItem(gCurDialog, items[i], NULL, NULL, &box);
+                GetDialogItem(gTopDialog, items[i], NULL, NULL, &box);
                 if (ScalePointInRect(&h, &v, &box))
                     break;
             }
@@ -88,4 +86,4 @@ void CE_MoveTo(short h, short v)
     CE_SetPen(h, v);
 }
 
-#endif /* CEFIX */
+#endif

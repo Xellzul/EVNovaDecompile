@@ -1,6 +1,5 @@
-diff -ruN a/src/ld/MachOReaderRelocatable.hpp b/src/ld/MachOReaderRelocatable.hpp
---- a/src/ld/MachOReaderRelocatable.hpp	2026-10-31 15:53:18.594429800 -0700
-+++ b/src/ld/MachOReaderRelocatable.hpp	2026-10-31 15:53:18.734429800 -0700
+--- a/src/ld/MachOReaderRelocatable.hpp
++++ b/src/ld/MachOReaderRelocatable.hpp
 @@ -62,7 +62,38 @@
  namespace mach_o {
  namespace relocatable {
@@ -81,10 +80,17 @@ diff -ruN a/src/ld/MachOReaderRelocatable.hpp b/src/ld/MachOReaderRelocatable.hp
  ObjectFile::Reference* BaseAtom::getLSDA()
  {
  	const uint8_t groupKind = this->getLSDAReferenceKind(); 
-diff -ruN a/src/ld/MachOWriterExecutable.hpp b/src/ld/MachOWriterExecutable.hpp
---- a/src/ld/MachOWriterExecutable.hpp	2021-10-05 22:21:06.000000000 -0700
-+++ b/src/ld/MachOWriterExecutable.hpp	2026-10-31 15:53:18.734429800 -0700
-@@ -1913,7 +1913,7 @@
+--- a/src/ld/MachOWriterExecutable.hpp
++++ b/src/ld/MachOWriterExecutable.hpp
+@@ -25,6 +25,7 @@
+ #ifndef __EXECUTABLE_MACH_O__
+ #define __EXECUTABLE_MACH_O__
+ 
++#include "applesort.h"
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <fcntl.h>
+@@ -1913,7 +1914,7 @@
  	: StubHelperAtom<x86_64>(writer, target, lazyPointer, forLazyDylib)
  {
  	if ( fgHelperHelperAtom == NULL ) {
@@ -93,7 +99,7 @@ diff -ruN a/src/ld/MachOWriterExecutable.hpp b/src/ld/MachOWriterExecutable.hpp
  		fWriter.fAllSynthesizedStubHelpers.push_back(fgHelperHelperAtom);
  	}
  	fReferences.push_back(new WriterReference<x86_64>(8,  x86_64::kPCRel32, &fLazyPointerAtom));
-@@ -1961,7 +1961,7 @@
+@@ -1961,7 +1962,7 @@
  	: StubHelperAtom<x86_64>(writer, target, lazyPointer, forLazyDylib)
  {
  	if ( fgHelperHelperAtom == NULL ) {
@@ -102,7 +108,7 @@ diff -ruN a/src/ld/MachOWriterExecutable.hpp b/src/ld/MachOWriterExecutable.hpp
  		fWriter.fAllSynthesizedStubHelpers.push_back(fgHelperHelperAtom);
  	}
  	fReferences.push_back(new WriterReference<x86_64>(6, x86_64::kPCRel32, fgHelperHelperAtom));
-@@ -2066,7 +2066,7 @@
+@@ -2066,7 +2067,7 @@
  	: StubHelperAtom<arm>(writer, target, lazyPointer, forLazyDylib)
  {
  	if ( fgHelperHelperAtom == NULL ) {
@@ -111,7 +117,7 @@ diff -ruN a/src/ld/MachOWriterExecutable.hpp b/src/ld/MachOWriterExecutable.hpp
  		fWriter.fAllSynthesizedStubHelpers.push_back(fgHelperHelperAtom);
  	}
  	fReferences.push_back(new WriterReference<arm>(4, arm::kBranch24, fgHelperHelperAtom));
-@@ -2195,7 +2195,7 @@
+@@ -2195,7 +2196,7 @@
  	: StubHelperAtom<x86>(writer, target, lazyPointer, forLazyDylib)
  {
  	if ( fgHelperHelperAtom == NULL ) {
@@ -120,7 +126,7 @@ diff -ruN a/src/ld/MachOWriterExecutable.hpp b/src/ld/MachOWriterExecutable.hpp
  		fWriter.fAllSynthesizedStubHelpers.push_back(fgHelperHelperAtom);
  	}	
  	fReferences.push_back(new WriterReference<x86>(6,  x86::kAbsolute32, &fLazyPointerAtom));
-@@ -2243,7 +2243,7 @@
+@@ -2243,7 +2244,7 @@
  	: StubHelperAtom<x86>(writer, target, lazyPointer, forLazyDylib)
  {
  	if ( fgHelperHelperAtom == NULL ) {
@@ -129,21 +135,17 @@ diff -ruN a/src/ld/MachOWriterExecutable.hpp b/src/ld/MachOWriterExecutable.hpp
  		fWriter.fAllSynthesizedStubHelpers.push_back(fgHelperHelperAtom);
  	}
  	fReferences.push_back(new WriterReference<x86>(6, x86::kPCRel32, fgHelperHelperAtom));
-@@ -6142,6 +6142,11 @@
- 							end = fileOffset+atomSize;
- 							// copy raw bytes
- 							atom->copyRawContent(buffer);
-+							std::map<const ObjectFile::Atom*, std::string>::iterator overridePos = gAtomOverride.find(atom);
-+							if ( overridePos != gAtomOverride.end() ) {
-+								memcpy(buffer, overridePos->second.data(), overridePos->second.size());
-+							}
-+							else
- 							// apply any fix-ups
- 							try {
- 								std::vector<ObjectFile::Reference*>&  references = atom->getReferences();
-diff -ruN a/src/ld/ld.cpp b/src/ld/ld.cpp
---- a/src/ld/ld.cpp	2021-10-05 22:21:06.000000000 -0700
-+++ b/src/ld/ld.cpp	2026-10-31 15:53:18.734429800 -0700
+@@ -8362,7 +8363,7 @@
+ 	std::sort(fAllSynthesizedStubHelpers.begin(), fAllSynthesizedStubHelpers.end(), AtomByNameSorter());
+ 
+ 	// sort lazy pointers
+-	std::sort(fAllSynthesizedLazyPointers.begin(), fAllSynthesizedLazyPointers.end(), AtomByNameSorter());
++	applestl::sort(fAllSynthesizedLazyPointers.begin(), fAllSynthesizedLazyPointers.end(), AtomByNameSorter());
+ 	sortOrder = 0;
+ 	for (typename std::vector<LazyPointerAtom<A>*>::iterator it=fAllSynthesizedLazyPointers.begin(); it != fAllSynthesizedLazyPointers.end(); it++) 
+ 		(*it)->setSortingOrdinal(sortOrder++);
+--- a/src/ld/ld.cpp
++++ b/src/ld/ld.cpp
 @@ -22,8 +22,7 @@
   */
   
@@ -154,80 +156,7 @@ diff -ruN a/src/ld/ld.cpp b/src/ld/ld.cpp
  // end temp HACK for cross builds
  
  
-@@ -58,6 +57,12 @@
- 
- #include "ObjectFile.h"
- 
-+// LD64_ATOM_OVERRIDE=<file> (tools/mac/macld.py --oracle, a measuring aid): atoms listed there take the given bytes
-+// and size and skip their fix-ups, keeping their references. Unset: no effect on the link.
-+#include <fstream>
-+#include <sstream>
-+static std::map<const ObjectFile::Atom*, std::string> gAtomOverride;
-+
- #include "MachOReaderRelocatable.hpp"
- #include "ArchiveReader.hpp"
- #include "MachOReaderDylib.hpp"
-@@ -323,6 +328,7 @@
- 	void				addInputFile(ObjectFile::Reader* reader, const Options::FileInfo& );
- 	void				setOutputFile(ExecutableFile::Writer* writer);
- 	void				link();
-+	void applyAtomOverrides();
- 	void				optimize();
- 	
- 	// implemenation from ObjectFile::Reader::DylibHander
-@@ -828,10 +834,51 @@
- 	}
- }
- 
-+void Linker::applyAtomOverrides()
-+{
-+	const char* path = getenv("LD64_ATOM_OVERRIDE");
-+	if ( path == NULL )
-+		return;
-+	std::map<std::string, std::string> table;
-+	std::ifstream in(path);
-+	std::string line;
-+	while ( std::getline(in, line) ) {
-+		// <object leaf>\t<symbol>\t<hex bytes>
-+		size_t a = line.find('\t');
-+		size_t b = line.find('\t', a+1);
-+		if ( a == std::string::npos || b == std::string::npos )
-+			continue;
-+		std::string raw;
-+		for (size_t i=b+1; i+1 < line.size(); i += 2)
-+			raw.push_back((char)strtol(line.substr(i, 2).c_str(), NULL, 16));
-+		table[line.substr(0, a) + "\t" + line.substr(a+1, b-a-1)] = raw;
-+	}
-+	uint32_t done = 0;
-+	for (std::vector<ObjectFile::Atom*>::iterator it=fAllAtoms.begin(); it != fAllAtoms.end(); ++it) {
-+		ObjectFile::Atom* atom = *it;
-+		const char* name = atom->getName();
-+		if ( name == NULL || atom->getFile() == NULL || atom->getFile()->getPath() == NULL )
-+			continue;
-+		const char* leaf = strrchr(atom->getFile()->getPath(), '/');
-+		leaf = (leaf != NULL) ? leaf+1 : atom->getFile()->getPath();
-+		std::map<std::string, std::string>::iterator pos = table.find(std::string(leaf) + "\t" + name);
-+		if ( pos == table.end() )
-+			continue;
-+		mach_o::relocatable::BaseAtom* base = dynamic_cast<mach_o::relocatable::BaseAtom*>(atom);
-+		if ( base == NULL )
-+			continue;
-+		base->setSize(pos->second.size());
-+		gAtomOverride[atom] = pos->second;
-+		++done;
-+	}
-+	fprintf(stderr, "ld: LD64_ATOM_OVERRIDE: %u of %lu atoms replaced\n", done, table.size());
-+}
-+
- void Linker::link()
- {
- 	this->buildAtomList();
- 	this->loadAndResolve();
-+	this->applyAtomOverrides();
- 	this->optimize();
- 	this->adjustScope();
- 	this->checkObjC();
-@@ -3206,11 +3253,11 @@
+@@ -3206,11 +3205,11 @@
  	result = mach_o::relocatable::Reader<arm>::fileKind(bytes);
  	if ( result != NULL  )
  		 return result;
@@ -241,7 +170,7 @@ diff -ruN a/src/ld/ld.cpp b/src/ld/ld.cpp
  	return "unsupported file format";	 
  }
  
-@@ -3281,42 +3328,42 @@
+@@ -3281,42 +3280,42 @@
  	switch (fArchitecture) {
  		case CPU_TYPE_POWERPC:
  			if ( mach_o::relocatable::Reader<ppc>::validFile(p) )
@@ -299,9 +228,8 @@ diff -ruN a/src/ld/ld.cpp b/src/ld/ld.cpp
  			break;
  	}
  
-diff -ruN a/src/ld/parsers/libunwind/AddressSpace.hpp b/src/ld/parsers/libunwind/AddressSpace.hpp
---- a/src/ld/parsers/libunwind/AddressSpace.hpp	2026-10-31 15:53:18.614429800 -0700
-+++ b/src/ld/parsers/libunwind/AddressSpace.hpp	2026-10-31 15:53:18.734429800 -0700
+--- a/src/ld/parsers/libunwind/AddressSpace.hpp
++++ b/src/ld/parsers/libunwind/AddressSpace.hpp
 @@ -254,34 +254,8 @@
  }
  
@@ -339,15 +267,3 @@ diff -ruN a/src/ld/parsers/libunwind/AddressSpace.hpp b/src/ld/parsers/libunwind
  
  #if UNW_REMOTE
  
-diff -ruN a/src/other/ObjectDump.cpp b/src/other/ObjectDump.cpp
---- a/src/other/ObjectDump.cpp	2021-10-05 22:21:06.000000000 -0700
-+++ b/src/other/ObjectDump.cpp	2026-10-31 15:53:18.754429800 -0700
-@@ -30,8 +30,6 @@
- 
- #include "MachOReaderRelocatable.hpp"
- 
--#define LTO_SUPPORT 1
--
- #if LTO_SUPPORT
- 	#include "LTOReader.hpp"
- #endif

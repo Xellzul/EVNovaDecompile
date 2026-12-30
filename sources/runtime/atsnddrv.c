@@ -1,64 +1,40 @@
 // COMPILE: -opt level=2,speed -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: the sound tool is its speed part (16-byte aligned, where 335's level 2 is packed) and calls memset at constant sizes, so no ,intrinsics; -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atsnddrv.c -- the sound output driver: DirectSound with a looping secondary buffer, or waveOut with two ping-ponged headers, fed by one mixer thread; volume and rate helpers. Notes: Research/notes/atsnddrv.md */
+// COMPILE-WHY: the line of AmbrosiaTools' sound part
+/* the sound output: DirectSound with one looping buffer, or waveOut with two, filled by a thread */
 
-#include <string.h>
 #include "burgertypes.h"
 #include "burger.h"
 #include "win32.h"
 #include "ambrosia.h"
 #include "burgerdsound.h"
+#include "burgerchan.h"
+#include "atfilestr.h"
 
-extern void _ST_MixerDispatch(short *buffer, ULong frames);   /* atsndmem.c */
+IDirectSound *gDirectSound;                    /* 0x008700ec */
+IDirectSoundBuffer *gDirectSoundPrimary;       /* 0x0086ffa4 */
+IDirectSoundBuffer *gMixBuffer;                /* 0x00870ddc */
+HANDLE gMixerThread;                           /* 0x00870194 */
+HWAVEOUT gWaveOut;                             /* 0x0087014c */
+HANDLE gMixerEvent;                            /* 0x0087006c a waveOut buffer is done */
+WAVEHDR gWaveBlocks[2];                        /* 0x0086d8c0 */
 
-extern void *gDirectSoundCreate;                       /* atsoundup.c, DirectSoundCreate */
-extern ULong gBytesPerBuffer;                    /* atsoundup.c, buffer bytes */
-extern int32_t gSamplesPerBuffer;                   /* atsoundup.c, buffer frames */
-extern ULong gDurationBuffer;                    /* atsoundup.c, buffer ms */
-extern ULong gSampleBits;                        /* atsoundup.c, bits */
-extern ULong gNumChannels;                       /* atsoundup.c, channels */
+#define kBufferDescV1               20 /* DirectX 1's DSBUFFERDESC, which ends before the 3D algorithm */
+#define kDSVolumeRange              10000
+#define kWaveVolumeMax              0xffff
+#define kRate44k                    (44100UL << kFixedShift)
+#define kRate22k                    (22050UL << kFixedShift)
+#define kRate11k                    (11025UL << kFixedShift)
 
-DSound *gDirectSound;                            /* 0x008700ec */
-DSoundBuffer *gSndDSPrimaryBuffer;                      /* 0x0086ffa4 primary */
-DSoundBuffer *gMixBuffer;                      /* 0x00870ddc secondary */
-void *gMixerThread;                              /* 0x00870194 mixer thread */
-void *gWaveOut;                              /* 0x0087014c waveOut */
-void *gMixerEvent;                              /* 0x0087006c buffer-done event */
-WaveHdr gWaveBlocks[2];                         /* 0x0086d8c0 */
+DWORD __stdcall _ST_PumpThread(void *param);
 
-#define kWaveMapper         0xffffffffUL
-#define kWaveFormatPcm      1
-#define kWaveFormat1S16     0x008
-#define kWaveFormat2S16     0x080
-#define kWaveFormat4S16     0x800
-#define kWaveCapsLRVolume   0x0008
-#define kWhdrDone           0x01
-#define kWhdrPrepared       0x02
-#define kCallbackEvent      0x00050000UL
-#define kDSSclPriority      2
-#define kDSBPrimary         0x00000001UL
-#define kDSBCtrlVolume      0x00000080UL
-#define kDSBStickyFocus     0x00004000UL
-#define kDSBPosition2       0x00010000UL
-#define kDSBPlayLooping     1
-#define kBufferDescV1       0x14
-#define kDSVolumeRange      10000
-#define kWaveVolumeMax      0xffff
-#define kRate44k            0xac440000UL        /* 44100.0, 16.16 */
-#define kRate22k            0x56220000UL
-#define kRate11k            0x2b110000UL
-
-ULong __stdcall _ST_PumpThread(void *param);
-
-/* _ST_CreateSoundPump. STATE: MATCH 100%, exe 251 / obj 251, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00507300
 int32_t _ST_CreateSoundPump(void)
 {
-    int32_t err, e;
+    int32_t err;
     ULong threadId;
-    WaveFormat format;
-    DSBufferDesc desc;
+    WAVEFORMATEX format;
+    DSBUFFERDESC desc;
 
     err = 0;
     threadId = 0;
@@ -70,116 +46,59 @@ int32_t _ST_CreateSoundPump(void)
         }
     }
 
-    memset(&format, 0, sizeof(format));
-    format.formatTag = kWaveFormatPcm;
-    format.channels = gNumChannels;
-    format.samplesPerSec = UFix32_To_UInt32(gSampleRate);
-    format.bitsPerSample = gSampleBits;
-    format.blockAlign = format.channels * format.bitsPerSample / 8;
-    format.avgBytesPerSec = format.blockAlign * format.samplesPerSec;
+    MemoryClear(&format, sizeof(format));
+    format.wFormatTag = WAVE_FORMAT_PCM;
+    format.nChannels = gNumChannels;
+    format.nSamplesPerSec = UFix32_To_UInt32(gSampleRate);
+    format.wBitsPerSample = gSampleBits;
+    format.nBlockAlign = format.nChannels * format.wBitsPerSample / 8;
+    format.nAvgBytesPerSec = format.nBlockAlign * format.nSamplesPerSec;
     format.cbSize = 0;
 
     if (gDirectSound != 0) {
-        void *window;
+        HWND window;
 
-        window = _PlatformGetWindow();
-        if (window == 0) {
-            err = kNoDefault;
-            goto done;
-        }
-        e = gDirectSound->vtbl->SetCooperativeLevel(gDirectSound, window, kDSSclPriority);
-        if (e != 0) {
-            err = e;
-            err = kNoDefault;
-            goto done;
-        }
+        THROW_IF((window = _PlatformGetWindow()) == 0, kSTErrUnexpected);
+        THROW_ERR_AS(gDirectSound->vtbl->SetCooperativeLevel(gDirectSound, window, DSSCL_PRIORITY),
+                     kSTErrUnexpected);
 
-        memset(&desc, 0, sizeof(desc));
-        desc.size = kBufferDescV1;
-        desc.flags = kDSBPrimary | kDSBCtrlVolume | kDSBStickyFocus;
-        desc.bufferBytes = 0;
-        desc.format = 0;
-        e = gDirectSound->vtbl->CreateSoundBuffer(gDirectSound, &desc, &gSndDSPrimaryBuffer, 0);
-        if (e != 0) {
-            err = e;
-            err = kNoDefault;
-            goto done;
-        }
-        e = gSndDSPrimaryBuffer->vtbl->SetFormat(gSndDSPrimaryBuffer, &format);
-        if (e != 0) {
-            err = e;
-            err = kNoDefault;
-            goto done;
-        }
+        MemoryClear(&desc, sizeof(desc));
+        desc.dwSize = kBufferDescV1;
+        desc.dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRLVOLUME | DSBCAPS_STICKYFOCUS;
+        desc.dwBufferBytes = 0;
+        desc.lpwfxFormat = 0;
+        THROW_ERR_AS(gDirectSound->vtbl->CreateSoundBuffer(gDirectSound, &desc, &gDirectSoundPrimary, 0),
+                     kSTErrUnexpected);
+        THROW_ERR_AS(gDirectSoundPrimary->vtbl->SetFormat(gDirectSoundPrimary, &format), kSTErrUnexpected);
 
-        memset(&desc, 0, sizeof(desc));
-        desc.size = kBufferDescV1;
-        desc.flags = kDSBPosition2 | kDSBStickyFocus;
-        desc.bufferBytes = gBytesPerBuffer;
-        desc.format = &format;
-        e = gDirectSound->vtbl->CreateSoundBuffer(gDirectSound, &desc, &gMixBuffer, 0);
-        if (e != 0) {
-            err = e;
-            err = kNoDefault;
-            goto done;
-        }
+        MemoryClear(&desc, sizeof(desc));
+        desc.dwSize = kBufferDescV1;
+        desc.dwFlags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_STICKYFOCUS;
+        desc.dwBufferBytes = gBytesPerBuffer;
+        desc.lpwfxFormat = &format;
+        THROW_ERR_AS(gDirectSound->vtbl->CreateSoundBuffer(gDirectSound, &desc, &gMixBuffer, 0),
+                     kSTErrUnexpected);
 
-        gMixerThread = CreateThread(0, kThreadStack, _ST_PumpThread, 0, 0, &threadId);
-        if (gMixerThread == 0) {
-            err = GetLastError();
-            err = kOutOfMemory;
-            goto done;
-        }
-        if (SetThreadPriority(gMixerThread, THREAD_PRIORITY_TIME_CRITICAL) == 0) {
-            err = GetLastError();
-            err = kOSFailure;
-            goto done;
-        }
-        e = gMixBuffer->vtbl->Play(gMixBuffer, 0, 0, kDSBPlayLooping);
-        if (e != 0) {
-            err = e;
-            err = kNoDefault;
-            goto done;
-        }
+        THROW_IF_AS((gMixerThread = CreateThread(0, kThreadStack, _ST_PumpThread, 0, 0, &threadId)) == 0,
+            GetLastError(), kATErrNoMemory);
+        THROW_IF_AS(SetThreadPriority(gMixerThread, THREAD_PRIORITY_TIME_CRITICAL) == 0, GetLastError(),
+                    kATErrUnexpected);
+        THROW_ERR_AS(gMixBuffer->vtbl->Play(gMixBuffer, 0, 0, DSBPLAY_LOOPING), kSTErrUnexpected);
     } else {
-        memset(gWaveBlocks, 0, sizeof(gWaveBlocks));
-        gMixerEvent = CreateEventA(0, 0, 0, 0);
-        if (gMixerEvent == 0) {
-            err = GetLastError();
-            err = kOutOfMemory;
-            goto done;
-        }
-        e = waveOutOpen(&gWaveOut, kWaveMapper, &format, (ULong)gMixerEvent, 0,
-                        kCallbackEvent);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        MemoryClear(gWaveBlocks, sizeof(gWaveBlocks));
+        THROW_IF_AS((gMixerEvent = CreateEventA(0, 0, 0, 0)) == 0, GetLastError(), kATErrNoMemory);
+        THROW_ERR(waveOutOpen(&gWaveOut, WAVE_MAPPER, &format, (ULong)gMixerEvent, 0,
+                        CALLBACK_EVENT));
 
-        gWaveBlocks[0].bufferLength = gBytesPerBuffer;
-        gWaveBlocks[0].data = MemoryAllocate(gBytesPerBuffer);
-        if (gWaveBlocks[0].data == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        gWaveBlocks[1].bufferLength = gBytesPerBuffer;
-        gWaveBlocks[1].data = MemoryAllocate(gBytesPerBuffer);
-        if (gWaveBlocks[1].data == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        gWaveBlocks[0].dwBufferLength = gBytesPerBuffer;
+        THROW_IF((gWaveBlocks[0].lpData = MemoryAllocate(gBytesPerBuffer)) == 0, kATErrNoMemory);
+        gWaveBlocks[1].dwBufferLength = gBytesPerBuffer;
+        THROW_IF((gWaveBlocks[1].lpData = MemoryAllocate(gBytesPerBuffer)) == 0, kATErrNoMemory);
 
-        gMixerThread = CreateThread(0, kThreadStack, _ST_PumpThread, 0, 0, &threadId);
-        if (gMixerThread == 0) {
-            err = GetLastError();
-            err = kOutOfMemory;
-            goto done;
-        }
-        if (SetThreadPriority(gMixerThread, THREAD_PRIORITY_TIME_CRITICAL) == 0) {
-            err = GetLastError();
-            err = kOSFailure;
-            goto done;
-        }
+        THROW_IF_AS((gMixerThread = CreateThread(0, kThreadStack, _ST_PumpThread, 0, 0, &threadId)) == 0,
+            GetLastError(), kATErrNoMemory);
+        THROW_IF_AS(SetThreadPriority(gMixerThread, THREAD_PRIORITY_TIME_CRITICAL) == 0, GetLastError(),
+                    kATErrUnexpected);
         SetEvent(gMixerEvent);
         SetEvent(gMixerEvent);
     }
@@ -187,8 +106,6 @@ done:
     return err;
 }
 
-/* _ST_DisposeSoundPump. STATE: MATCH 100%, exe 91 / obj 91, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x005076a0
 void _ST_DisposeSoundPump(void)
 {
@@ -201,9 +118,9 @@ void _ST_DisposeSoundPump(void)
             gMixBuffer->vtbl->Release(gMixBuffer);
             gMixBuffer = 0;
         }
-        if (gSndDSPrimaryBuffer != 0) {
-            gSndDSPrimaryBuffer->vtbl->Release(gSndDSPrimaryBuffer);
-            gSndDSPrimaryBuffer = 0;
+        if (gDirectSoundPrimary != 0) {
+            gDirectSoundPrimary->vtbl->Release(gDirectSoundPrimary);
+            gDirectSoundPrimary = 0;
         }
         gDirectSound->vtbl->Release(gDirectSound);
         gDirectSound = 0;
@@ -211,17 +128,17 @@ void _ST_DisposeSoundPump(void)
 
     if (gWaveOut != 0) {
         waveOutReset(gWaveOut);
-        if (gWaveBlocks[0].flags & kWhdrPrepared)
-            waveOutUnprepareHeader(gWaveOut, &gWaveBlocks[0], sizeof(WaveHdr));
-        if (gWaveBlocks[0].data != 0) {
-            MemoryDeallocate(gWaveBlocks[0].data);
-            gWaveBlocks[0].data = 0;
+        if (gWaveBlocks[0].dwFlags & WHDR_PREPARED)
+            waveOutUnprepareHeader(gWaveOut, &gWaveBlocks[0], sizeof(WAVEHDR));
+        if (gWaveBlocks[0].lpData != 0) {
+            MemoryDeallocate(gWaveBlocks[0].lpData);
+            gWaveBlocks[0].lpData = 0;
         }
-        if (gWaveBlocks[1].flags & kWhdrPrepared)
-            waveOutUnprepareHeader(gWaveOut, &gWaveBlocks[1], sizeof(WaveHdr));
-        if (gWaveBlocks[1].data != 0) {
-            MemoryDeallocate(gWaveBlocks[1].data);
-            gWaveBlocks[1].data = 0;
+        if (gWaveBlocks[1].dwFlags & WHDR_PREPARED)
+            waveOutUnprepareHeader(gWaveOut, &gWaveBlocks[1], sizeof(WAVEHDR));
+        if (gWaveBlocks[1].lpData != 0) {
+            MemoryDeallocate(gWaveBlocks[1].lpData);
+            gWaveBlocks[1].lpData = 0;
         }
         waveOutClose(gWaveOut);
         gWaveOut = 0;
@@ -237,39 +154,37 @@ void _ST_DisposeSoundPump(void)
     }
 }
 
-/* The best rate the default device plays in 16-bit stereo, 16.16. 44 kHz
-   only through DirectSound. */
-/* _ST_GetCurrentSampleRate. STATE: MATCH 100%, exe 38 / obj 38, byte-identical yes.
-   OPEN: none */
+/* the best rate of the default device in 16-bit stereo, 16.16; 44 kHz only through DirectSound */
 // FUNCTION: EVNOVA 0x00507820
 int32_t _ST_GetCurrentSampleRate(ULong *rate)
 {
-    WaveOutCaps caps;
-    int32_t err, e;
+    WAVEOUTCAPSA caps;
+    int32_t err;
 
     err = 0;
-    e = waveOutGetDevCapsA(kWaveMapper, &caps, sizeof(caps));
-    if (e != 0) {
-        err = e;
-        err = kNoDefault;
-    } else if ((caps.formats & kWaveFormat4S16) != 0 && gDirectSoundCreate != 0)
+    THROW_ERR_AS(waveOutGetDevCapsA(WAVE_MAPPER, &caps, sizeof(caps)), kSTErrUnexpected);
+    if ((caps.dwFormats & WAVE_FORMAT_4S16) != 0 && gDirectSoundCreate != 0)
         *rate = kRate44k;
-    else if ((caps.formats & kWaveFormat2S16) != 0)
+    else if ((caps.dwFormats & WAVE_FORMAT_2S16) != 0)
         *rate = kRate22k;
-    else if ((caps.formats & kWaveFormat1S16) != 0)
+    else if ((caps.dwFormats & WAVE_FORMAT_1S16) != 0)
         *rate = kRate11k;
     else
-        err = kNoDevice;
+        THROW(kSTErrNoDevice);
+done:
     return err;
 }
 
-/* _ST_GetWaveVolume. STATE: MATCH 100%, exe 96 / obj 96, byte-identical yes.
-   OPEN: none */
+#if NOVA_VER <= 10008
+// WIN106: 0x0050d7e0
+int32_t _ST_GetSystemVolume(ULong *left, ULong *right, ULong *max)
+#else
 // FUNCTION: EVNOVA 0x005078a0
-int32_t _ST_GetWaveVolume(ULong *left, ULong *right, ULong *max)
+int32_t _ST_GetAppVolume(ULong *left, ULong *right, ULong *max)
+#endif
 {
-    int32_t err, e;
-    WaveOutCaps caps;
+    int32_t err;
+    WAVEOUTCAPSA caps;
     ULong volume;
 
     err = 0;
@@ -279,26 +194,17 @@ int32_t _ST_GetWaveVolume(ULong *left, ULong *right, ULong *max)
         *max = 0;
 
     if (gDirectSound != 0) {
-        e = gSndDSPrimaryBuffer->vtbl->GetVolume(gSndDSPrimaryBuffer, (int32_t *)&volume);
-        if (e != 0) {
-            err = e;
-            err = kVolumeFailed;
-        } else {
-            *right = volume + kDSVolumeRange;
-            *left = *right;
-            if (max != 0)
-                *max = kDSVolumeRange;
-        }
+        THROW_ERR_AS(gDirectSoundPrimary->vtbl->GetVolume(gDirectSoundPrimary, (int32_t *)&volume),
+                     kSTErrVolumeFailed);
+        *right = volume + kDSVolumeRange;
+        *left = *right;
+        if (max != 0)
+            *max = kDSVolumeRange;
     } else if (gWaveOut != 0) {
-        memset(&caps, 0, sizeof(caps));
-        e = waveOutGetDevCapsA((ULong)gWaveOut, &caps, sizeof(caps));
-        if (e != 0) {
-            err = e;
-            err = kNoDefault;
-        } else if ((e = waveOutGetVolume(gWaveOut, &volume)) != 0) {
-            err = e;
-            err = kVolumeFailed;
-        } else if ((caps.support & kWaveCapsLRVolume) != 0) {
+        MemoryClear(&caps, sizeof(caps));
+        THROW_ERR_AS(waveOutGetDevCapsA((ULong)gWaveOut, &caps, sizeof(caps)), kSTErrUnexpected);
+        THROW_ERR_AS(waveOutGetVolume(gWaveOut, &volume), kSTErrVolumeFailed);
+        if ((caps.dwSupport & WAVECAPS_LRVOLUME) != 0) {
             *left = volume & kWaveVolumeMax;
             *right = (volume >> 16) & kWaveVolumeMax;
             if (max != 0)
@@ -310,16 +216,21 @@ int32_t _ST_GetWaveVolume(ULong *left, ULong *right, ULong *max)
                 *max = kWaveVolumeMax;
         }
     }
+done:
     return err;
 }
 
-/* _ST_SetWaveVolume. STATE: MATCH 100%, exe 77 / obj 77, byte-identical yes.
-   OPEN: none */
+#if NOVA_VER <= 10008
+// WIN106: 0x0050d910
+int32_t _ST_SetSystemVolume(ULong left, ULong right)
+#else
 // FUNCTION: EVNOVA 0x005079f0
-int32_t _ST_SetWaveVolume(ULong left, ULong right)
+int32_t _ST_SetAppVolume(ULong left, ULong right)
+#endif
 {
-    int32_t err, e;
-    WaveOutCaps caps;
+    int32_t err;
+    ULong volume;
+    WAVEOUTCAPSA caps;
 
     err = 0;
     if (gDirectSound != 0) {
@@ -327,73 +238,60 @@ int32_t _ST_SetWaveVolume(ULong left, ULong right)
             left = kDSVolumeRange;
         if (right > kDSVolumeRange)
             right = kDSVolumeRange;
-        e = gSndDSPrimaryBuffer->vtbl->SetVolume(gSndDSPrimaryBuffer, (left + right) / 2 - kDSVolumeRange);
-        if (e != 0) {
-            err = e;
-            err = kVolumeFailed;
-        }
+        volume = (left + right) / 2;
+        THROW_ERR_AS(gDirectSoundPrimary->vtbl->SetVolume(gDirectSoundPrimary, volume - kDSVolumeRange),
+                     kSTErrVolumeFailed);
     } else if (gWaveOut != 0) {
         if (left > kWaveVolumeMax)
             left = kWaveVolumeMax;
         if (right > kWaveVolumeMax)
             right = kWaveVolumeMax;
-        memset(&caps, 0, sizeof(caps));
-        e = waveOutGetDevCapsA((ULong)gWaveOut, &caps, sizeof(caps));
-        if (e != 0) {
-            err = e;
-            err = kNoDefault;
-        } else {
-            if ((caps.support & kWaveCapsLRVolume) != 0)
-                e = right << 16 | left;
-            else
-                e = (left + right) / 2;
-            e = waveOutSetVolume(gWaveOut, e);
-            if (e != 0) {
-                err = e;
-                err = kVolumeFailed;
-            }
-        }
+        MemoryClear(&caps, sizeof(caps));
+        THROW_ERR_AS(waveOutGetDevCapsA((ULong)gWaveOut, &caps, sizeof(caps)), kSTErrUnexpected);
+        if ((caps.dwSupport & WAVECAPS_LRVOLUME) != 0)
+            volume = right << 16 | left;
+        else
+            volume = (left + right) / 2;
+        THROW_ERR_AS(waveOutSetVolume(gWaveOut, volume), kSTErrVolumeFailed);
     }
+done:
     return err;
 }
 
-/* _ST_SupportsSystemVolume. STATE: MATCH 100%, exe 2 / obj 2 instrs. OPEN: none */
+#if NOVA_VER > 10008
 // FUNCTION: EVNOVA 0x00507ae0
 unsigned char _ST_SupportsSystemVolume(void)
 {
     return 1;
 }
 
-/* _ST_GetSystemVolume. STATE: MATCH 100%, exe 9 / obj 9 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00507af0
 int32_t _ST_GetSystemVolume(ULong *left, ULong *right, ULong *max)
 {
-    return _ST_GetWaveVolume(left, right, max);
+    return _ST_GetAppVolume(left, right, max);
 }
 
-/* _ST_SetSystemVolume. STATE: MATCH 100%, exe 8 / obj 8 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00507b10
-void _ST_SetSystemVolume(ULong left, ULong right)
+int32_t _ST_SetSystemVolume(ULong left, ULong right)
 {
-    _ST_SetWaveVolume(left, right);
+    return _ST_SetAppVolume(left, right);
 }
+#endif
 
-/* The mixer thread: refill whatever the device has played, forever. */
-/* _ST_PumpThread. STATE: MATCH 100%, exe 164 / obj 164, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00507b30
-ULong __stdcall _ST_PumpThread(void *param)
+DWORD __stdcall _ST_PumpThread(void *param)
 {
+    int32_t which;
     ULong play;
     ULong write;
+    ULong shift;
     void *p1;
+    WAVEHDR *hdr;
+    ULong cursor;
+    ULong length;
     void *p2;
     ULong n1;
     ULong n2;
-    ULong length;
-    ULong shift;
-    ULong cursor;
-    int32_t which;
-    WaveHdr *hdr;
     char *data;
 
     which = 0;
@@ -405,7 +303,7 @@ ULong __stdcall _ST_PumpThread(void *param)
         shift++;
 
     if (gDirectSound != 0) {
-        for (;;) {
+        while (1) {
             Sleep(gDurationBuffer / 2);
             if (gMixBuffer->vtbl->GetCurrentPosition(gMixBuffer, &play, &write) != 0)
                 play = 0;
@@ -416,7 +314,7 @@ ULong __stdcall _ST_PumpThread(void *param)
             while (gMixBuffer->vtbl->Lock(gMixBuffer, cursor, length, &p1, &n1,
                                             &p2, &n2, 0) != 0) {
                 gMixBuffer->vtbl->Restore(gMixBuffer);
-                gMixBuffer->vtbl->Play(gMixBuffer, 0, 0, kDSBPlayLooping);
+                gMixBuffer->vtbl->Play(gMixBuffer, 0, 0, DSBPLAY_LOOPING);
             }
             if (p1 != 0 && n1 != 0)
                 _ST_MixerDispatch(p1, n1 >> shift);
@@ -429,19 +327,19 @@ ULong __stdcall _ST_PumpThread(void *param)
         }
     }
 
-    for (;;) {
+    while (1) {
         hdr = &gWaveBlocks[which];
         which = 1 - which;
-        if ((hdr->flags & kWhdrDone) == 0)
+        if ((hdr->dwFlags & WHDR_DONE) == 0)
             WaitForSingleObject(gMixerEvent, INFINITE);
-        data = hdr->data;
-        if (hdr->flags & kWhdrPrepared)
-            waveOutUnprepareHeader(gWaveOut, hdr, sizeof(WaveHdr));
-        _ST_MixerDispatch((short *)data, gSamplesPerBuffer);
-        memset(hdr, 0, sizeof(WaveHdr));
-        hdr->data = data;
-        hdr->bufferLength = gBytesPerBuffer;
-        waveOutPrepareHeader(gWaveOut, hdr, sizeof(WaveHdr));
-        waveOutWrite(gWaveOut, hdr, sizeof(WaveHdr));
+        data = hdr->lpData;
+        if (hdr->dwFlags & WHDR_PREPARED)
+            waveOutUnprepareHeader(gWaveOut, hdr, sizeof(WAVEHDR));
+        _ST_MixerDispatch(data, gSamplesPerBuffer);
+        MemoryClear(hdr, sizeof(WAVEHDR));
+        hdr->lpData = data;
+        hdr->dwBufferLength = gBytesPerBuffer;
+        waveOutPrepareHeader(gWaveOut, hdr, sizeof(WAVEHDR));
+        waveOutWrite(gWaveOut, hdr, sizeof(WAVEHDR));
     }
 }

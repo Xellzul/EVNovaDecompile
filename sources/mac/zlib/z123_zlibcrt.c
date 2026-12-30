@@ -1,35 +1,44 @@
-/* z123_zlibcrt.c -- the C-runtime calls the exe's zlib links privately, as win's zlibcrt.c. Not public zlib text; its licence is zlib's. Notes: Research/notes/maclibs.md */
+/* the C-runtime calls the exe's zlib links privately, as win's zlibcrt.c. Not public zlib text; its
+   licence is zlib's */
 
 #include <stddef.h>
 #include <MacMemory.h>
+#include "../../include/int32.h"
 
-void *zlib_malloc(size_t size);
-void zlib_free(void *ptr);
-void *zlib_memcpy(void *dest, const void *source, size_t len);
-void *zlib_memset(void *dest, int c, size_t len);
+void *__zlib_malloc(size_t size);
+void __zlib_free(void *ptr);
+void *__zlib_memcpy(void *dest, const void *source, size_t len);
+void *__zlib_memset(void *dest, int c, size_t len);
 
-void *zlib_malloc(size_t size)
+#if NOVA_VER <= 10006 /* zlib 1.1.4 calls calloc */
+void *__zlib_calloc(size_t items, size_t size)
 {
-    return size != 0 ? NewPtr(size) : NULL;
+    return items * size != 0 ? NewPtrClear(items * size) : NULL;
 }
+#else
+void *__zlib_malloc(size_t size)
+{
+    return size ? NewPtr(size) : NULL;
+}
+#endif
 
-void zlib_free(void *ptr)
+void __zlib_free(void *ptr)
 {
     if (ptr != NULL)
         DisposePtr(ptr);
 }
 
-void *zlib_memcpy(void *dest, const void *source, size_t len)
+void *__zlib_memcpy(void *dest, const void *source, size_t len)
 {
     BlockMoveData(source, dest, len);
     return dest;
 }
 
-void *zlib_memset(void *dest, int c, size_t len)
+void *__zlib_memset(void *dest, int c, size_t len)
 {
-    unsigned char *d = dest;
+    char *d = dest;
 
     while (len--)
-        *d++ = (unsigned char)c;
+        *d++ = c;
     return dest;
 }

@@ -1,8 +1,9 @@
 // COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
-// COMPILE-WHY: -D_MSL_USE_INLINE=0 (Win32Headers.pch): <ctype.h> declares tolower pure, so the name loop's systemData load ranks invariant.
-/* dosystemsearch.c -- DoSystemSearch and CrtInitHook7, the .CRT hook that ends its object; exe 0x004aab30..0x004aaf50. Notes: Research/notes/mapdlg.md */
+/* the map's search for a system by name */
 
+#if TARGET_OS_MAC
 #include <ctype.h>
+#endif
 #include <stddef.h>
 #include "gametypes.h"
 #include "shipobj.h"
@@ -17,60 +18,46 @@
 #include "dialogs.h"
 #include "cefix.h"
 
-/* The exe ends this object with a C++ static initializer, reached through .CRT$XCU; its body
-   is CrtInitHook7.  An empty constructor makes the compiler emit the hook, after every
-   function wherever the object is defined; the object's byte sits in the block below. */
-#ifndef MACBUILD
-struct CrtHook { CrtHook() {} };
-#endif
-
-/* the map object's globals */
-Image_t *redMapArrow;
-Image_t *greenMapArrow;
-void *mapCursorSwitchRgn;
-PicHandle nebulaPic[32][7];
-PicHandle mapBackgroundPic;
+/* the map's globals */
+CIconHandle redMapArrow;
+CIconHandle greenMapArrow;
+RgnHandle mapCursorSwitchRgn;
+NOVA_STATIC PicHandle nebulaPic[kMaxNebulae][kNebulaPicFrames];
+NOVA_STATIC PicHandle mapBackgroundPic;
 Boolean partialMapDialogUpdate;
 Boolean didUpdateMap;
 Boolean canZoomIn;
 Boolean canZoomOut;
 Boolean showClearRouteButton;
 Boolean multiArrowsOnSingleSystem;
-Boolean doneFlag[2048];
+Boolean doneFlag[kMaxSystems];
 Boolean influenceCoordsCached;
-short missionSyst[32];
+short missionSyst[kMaxMissionSysts];
 short greenMissionSyst;
 short selSystem;
-#ifndef MACBUILD
-unsigned char DAT_007dcf8c[2];
-#endif
+short oldSel;
 short influenceStepSize;
 short nextInfluenceSyst;
 DialogPtr mapDialog;
-#ifndef MACBUILD
-static CrtHook crtHook;
-#endif
-#ifndef MACBUILD
-unsigned char DAT_007dcf99[255];
-#endif
+Rect nebulaOffRect[kMaxNebulae];
 #ifdef CEFIX
-unsigned char influenceValue[kCEBordersWidth][kCEBordersHeight][4];
-unsigned char influenceOwner[kCEBordersWidth][kCEBordersHeight][4];
+unsigned char influenceValue[kCEBordersWidth][kCEBordersHeight][kInfluenceLayers];
+unsigned char influenceOwner[kCEBordersWidth][kCEBordersHeight][kInfluenceLayers];
 #else
-unsigned char influenceValue[256][256][4];
-unsigned char influenceOwner[256][256][4];
+unsigned char influenceValue[kInfluenceGridSize][kInfluenceGridSize][kInfluenceLayers];
+unsigned char influenceOwner[kInfluenceGridSize][kInfluenceGridSize][kInfluenceLayers];
 #endif
 
-#define kSearchDlogID 0xbbd
-#define kSearchTextItem 5
+#define kSearchDlogID     3005
+#define kSearchOKItem     1
+#define kSearchCancelItem 3
+#define kSearchTextItem   5
 
-/* DoSystemSearch. STATE: MATCH, 280/280, byte-identical (1042 bytes), relocregcheck 0 differ.
-   OPEN: none. see notes */
 // FUNCTION: EVNOVA 0x004aab30
 // MAC: _DoSystemSearch i386 0x00011c86 ppc 0x000156dc
 void DoSystemSearch(void)
 {
-#if V111 /* V111 spelling */
+#if NOVA_VER > 10010
     short itemType;
     short itemHit;
 #else
@@ -81,9 +68,6 @@ void DoSystemSearch(void)
     Rect box;
     DialogPtr dlg;
     Boolean searchNow;
-    unsigned char rawText[256];
-    unsigned char typedText[256];
-    unsigned char candText[256];
     short i;
     short c;
     short runLen;
@@ -92,20 +76,31 @@ void DoSystemSearch(void)
     short bestSystem;
     short bestLen;
     char ch;
+    Str255 rawText;
+    Str255 typedText;
+    Str255 candText;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    char buf[256];
+#endif
 
+    dlg = NULL;
     dlg = GetNewDialog(kSearchDlogID, NULL, NULL);
     if (dlg == NULL)
         return;
 
-    SetDialogDefaultItem(dlg, 1);
+    SetDialogDefaultItem(dlg, kSearchOKItem);
     CenterWindow(FrontWindow(dlg), FrontWindow(mapDialog));
     ShowMacWindow(FrontWindow(dlg));
     SelectWindow(FrontWindow(dlg));
     SetDialogGWorld(dlg);
     FrameDefaultButton(dlg, 1);
 
-    GetDialogItem(dlg, kSearchTextItem, &itemType, &item, &box);
-    SetDialogItemText((Handle)item, (const unsigned char *)"\p");
+    GetDialogItemHandle(dlg, kSearchTextItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    SetControlText((ControlPtr)item, "");
+#else
+    SetDialogItemText(item, "\p");
+#endif
     SelectDialogItemText(dlg, kSearchTextItem, 0, 1);
     FlushEvents(everyEvent - diskMask, 0);
     ShowTheCursor();
@@ -114,17 +109,25 @@ void DoSystemSearch(void)
     searchNow = 0;
     do {
         ModalDialog(0, &itemHit);
-        if (itemHit == 1) {
-            GetDialogItem(dlg, kSearchTextItem, &itemType, &item, &box);
-            GetDialogItemText((Handle)item, rawText);
+        if (itemHit == kSearchOKItem) {
+            GetDialogItemHandle(dlg, kSearchTextItem, &itemType, &item, &box);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            GetControlText((ControlPtr)item, buf);
+            CStr2PStr((char *)rawText, buf);
+#else
+            GetDialogItemText(item, rawText);
+#endif
             searchNow = 1;
         }
-        if (itemHit == 3) {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        else
+#endif
+        if (itemHit == kSearchCancelItem)
             searchNow = 1;
-        }
     } while (!searchNow);
 
     DisposeDialog(dlg);
+    dlg = NULL;
     RedrawDialog(mapDialog);
 
     if (rawText[0] == 0)
@@ -146,25 +149,23 @@ void DoSystemSearch(void)
     for (i = 0; i < kMaxSystems; i++) {
         if (systemData[i].loaded == 0)
             continue;
-        if (systemData[i].exploreLevel <= 0)
+        if (systemData[i].exploreLevel <= kSystemUnexplored)
             continue;
         if (systemData[i].known == 0)
             continue;
 
         candText[0] = 0;
-        c = 0;
-        while (c < (char)systemData[i].name[0]) {
+        for (c = 0; c < (char)systemData[i].name[0]; c++) {
             ch = tolower((char)systemData[i].name[c + 1]);
             if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
                 candText[0]++;
                 candText[candText[0]] = ch;
             }
-            c++;
         }
 
         runLen = 0;
         for (c = 0; c < typedText[0]; c++) {
-            /* BUG: off by one, the run compare reads one character past the candidate's length */
+            /* BUG: off by one, the comparison reads one character past the end of the candidate */
             if (c > candText[0])
                 break;
             if (typedText[c + 1] != candText[c + 1])
@@ -176,8 +177,7 @@ void DoSystemSearch(void)
             continue;
 
         matchCount++;
-        if (runLen > bestRun || (runLen == bestRun && candText[0] < bestLen)
-            || bestSystem == -1) {
+        if (runLen > bestRun || (runLen == bestRun && candText[0] < bestLen) || bestSystem == -1) {
             bestSystem = i;
             bestRun = runLen;
             bestLen = candText[0];
@@ -188,14 +188,14 @@ void DoSystemSearch(void)
         selSystem = bestSystem;
         mapScroll.h = systemData[bestSystem].pos.h;
         mapScroll.v = systemData[bestSystem].pos.v;
-        PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
     } else {
-        PlaySound(beepSnd[3], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepDenied], 1, gSoundVolume, gSoundVolume);
     }
 }
 
-#ifndef MACBUILD
-/* CrtInitHook7. STATE: MATCH, byte-identical. OPEN: none */
+#ifdef __cplusplus
+/* stands for the empty initialiser the C++ compiler makes for this file */
 // FUNCTION: EVNOVA 0x004aaf50
 void CrtInitHook7(void)
 {

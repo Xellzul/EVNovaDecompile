@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgeroscursor.c -- BurgerLib OCWin95Code: showing, hiding and resetting the system cursor. Notes: Research/notes/burgeroscursor.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib OCWin95Code */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -12,8 +12,6 @@ extern "C" {
 
 Word OSCursorLastCursor;                         /* 0x00870dc8 */
 
-/* OSCursorShow (BurgerLib OCWin95Code). STATE: MATCH 100.0%, exe 10 / obj 10,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1a20
 void OSCursorShow(void)
 {
@@ -24,8 +22,6 @@ void OSCursorShow(void)
     }
 }
 
-/* OSCursorHide (BurgerLib OCWin95Code). STATE: MATCH 100.0%, exe 10 / obj 10,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1a50
 void OSCursorHide(void)
 {
@@ -36,16 +32,18 @@ void OSCursorHide(void)
     }
 }
 
-/* OSCursorReset (BurgerLib OCWin95Code). STATE: MATCH 100.0%, exe 27 / obj 27,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004f1a80
 void OSCursorReset(void)
 {
-    void *cursor;
+    HCURSOR cursor;
 
     if (OSCursorLastCursor != IDC_ARROW) {
-        cursor = LoadCursorA(Burger::Win32::m_pInstance,(const char *)IDC_ARROW);
-        if (cursor != 0 || (cursor = LoadCursorA(0, (const char *)IDC_ARROW)) != 0) {
+#if NOVA_VER <= 10006
+        cursor = LoadCursorA((HINSTANCE)Win95Instance, MAKEINTRESOURCEA(IDC_ARROW));
+#else
+        cursor = LoadCursorA(Burger::Win32::m_pInstance, MAKEINTRESOURCEA(IDC_ARROW));
+#endif
+        if (cursor != 0 || (cursor = LoadCursorA(0, MAKEINTRESOURCEA(IDC_ARROW))) != 0) {
             OSCursorLastCursor = IDC_ARROW;
             SetCursor(cursor);
         }

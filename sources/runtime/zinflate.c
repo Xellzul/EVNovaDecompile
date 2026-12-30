@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: zlib 1.2.1 on libjpeg's line and compiler (-align 8 is object-inert on all ten zlib TUs, Research/flag-census.md); build 335 has no -proc switch, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* zinflate.c -- zlib 1.2.1 inflate.c with inffixed.h, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h; altered: comments, trace macros and BUILDFIXED/MAKEFIXED removed (the unlinked entry points stay, unmarked). Notes: Research/notes/zdeflate.md */
+// COMPILE-WHY: zlib's line
+/* zlib 1.2.1 inflate.c with inffixed.h, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h;
+   altered: comments, trace macros and BUILDFIXED/MAKEFIXED removed (the entry points that the
+   linker drops stay) */
 
 #include "zutil.h"
 #include "inftrees.h"
@@ -12,7 +14,6 @@ local int updatewindow OF((z_streamp strm, unsigned out));
 local unsigned syncsearch OF((unsigned FAR *have, unsigned char FAR *buf,
                               unsigned len));
 
-/* inflateReset. STATE: MATCH 100%, exe 40 / obj 40, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x005300f9
 int ZEXPORT inflateReset(strm)
 z_streamp strm;
@@ -34,8 +35,7 @@ z_streamp strm;
     return Z_OK;
 }
 
-/* inflateInit2_ (inflateReset inlined in the exe). STATE: MATCH 100%, exe 106 / obj 106,
-   byte-identical. OPEN: none. */
+/* inflateReset inlined in the exe */
 // FUNCTION: EVNOVA 0x0052ffd0
 int ZEXPORT inflateInit2_(strm, windowBits, version, stream_size)
 z_streamp strm;
@@ -77,7 +77,6 @@ int stream_size;
     return inflateReset(strm);
 }
 
-/* inflateInit_. STATE: MATCH 100%, exe 7 / obj 7, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052ffb9
 int ZEXPORT inflateInit_(strm, version, stream_size)
 z_streamp strm;
@@ -182,7 +181,6 @@ struct inflate_state FAR *state;
     state->distbits = 5;
 }
 
-/* updatewindow. STATE: MATCH 100%, exe 93 / obj 93, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052fedc
 local int updatewindow(strm, out)
 z_streamp strm;
@@ -309,8 +307,7 @@ unsigned out;
     ((((q) >> 24) & 0xff) + (((q) >> 8) & 0xff00) + \
      (((q) & 0xff00) << 8) + (((q) & 0xff) << 24))
 
-/* inflate (fixedtables inlined in the exe). STATE: MATCH 100%, exe 1365 / obj 1365,
-   byte-identical. OPEN: none. */
+/* fixedtables inlined in the exe */
 // FUNCTION: EVNOVA 0x0052ec7c
 int ZEXPORT inflate(strm, flush)
 z_streamp strm;
@@ -620,7 +617,8 @@ int flush;
                 }
             }
 
-            /* BUG: a bad repeat's break leaves only the loop; mode BAD is overwritten with LEN below (CVE-2004-0797) */
+            /* BUG: a bad repeat's break leaves only the loop; mode BAD is overwritten with LEN below
+               (CVE-2004-0797) */
             state->next = state->codes;
             state->lencode = (code const FAR *)(state->next);
             state->lenbits = 9;
@@ -821,7 +819,6 @@ int flush;
     return ret;
 }
 
-/* inflateEnd. STATE: MATCH 100%, exe 32 / obj 32, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0052ec39
 int ZEXPORT inflateEnd(strm)
 z_streamp strm;
@@ -836,7 +833,7 @@ z_streamp strm;
     return Z_OK;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT inflateSetDictionary(strm, dictionary, dictLength)
 z_streamp strm;
 const Bytef *dictionary;
@@ -871,7 +868,7 @@ uInt dictLength;
     return Z_OK;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 local unsigned syncsearch(have, buf, len)
 unsigned FAR *have;
 unsigned char FAR *buf;
@@ -895,7 +892,7 @@ unsigned len;
     return next;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT inflateSync(strm)
 z_streamp strm;
 {
@@ -935,7 +932,7 @@ z_streamp strm;
     return Z_OK;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT inflateSyncPoint(strm)
 z_streamp strm;
 {
@@ -946,7 +943,7 @@ z_streamp strm;
     return state->mode == STORED && state->bits == 0;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 int ZEXPORT inflateCopy(dest, source)
 z_streamp dest;
 z_streamp source;

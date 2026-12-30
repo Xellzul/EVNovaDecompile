@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: its platform, network, file and interface parts inline memset (rep stos in the exe), so ,intrinsics; -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atnet.c -- the runtime block's threaded Winsock layer under the REGGIE client: framed TCP streams, datagram and stream sockets, their threads, close and dispose. Notes: Research/notes/atnet.md */
+// COMPILE-WHY: AmbrosiaTools' line
+// WIN106 ORDER: SimpleResolve, SimpleSend last
+/* streams cut into frames, and Windows' datagram and stream sockets, each with a thread to send and one to
+   receive */
 
 #include <string.h>
 
@@ -9,254 +11,211 @@
 #include "burger.h"
 #include "ambrosia.h"
 #include "burgerplat.h"
-#ifdef MAC1010
-#if TARGET_API_MAC_CARBON
-#define memset(p, c, n) BlockZero(p, n)
-#else
-#define memset(p, c, n) MemoryClear(p, n)
-#endif
-#define memmove(d, s, n) BlockMoveData(s, d, n)
-/* MSL's strcpy, which the exe has inline */
-static inline char *MslCopyString(char *dst, const char *src)
-{
-    unsigned char *q;
-    const unsigned char *p;
+#include "atfilestr.h"
 
-    q = (unsigned char *)dst - 1;
-    p = (const unsigned char *)src - 1;
-    while ((*++q = *++p) != 0)
-        ;
-    return dst;
-}
-#define CopyString MslCopyString
-#else
+#if !TARGET_OS_MAC
 #include "win32.h"
 #endif
 
-#define kStateClosing   7
-
-#define kEventReceived      12
-#define kStreamConnected    4
-
-AT_STATIC void BufferedStreamCallback(NetSocket *s, void *ref, unsigned short event);
-AT_STATIC void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, MutexList *queue, MutexList *out, unsigned char flush);
-AT_STATIC ULong _BufferedFrameLength(NetFramed *w, NetChunk *chunk, unsigned char second);
-AT_STATIC int32_t _BufferedFindLine(const char *buf, ULong n);
-AT_STATIC int32_t _BufferedFindCRLF(const char *buf, ULong n);
-AT_STATIC int32_t _BufferedFindNUL(const char *buf, ULong n);
+static void BufferedStreamCallback(NetSocket *s, void *refcon, unsigned short event);
+static void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, MutexList *queue,
+                               MutexList *out, unsigned char flush);
+static ULong BufferedScanData(NetFramed *w, NetChunk *chunk, unsigned char expedited);
+static int32_t BufferedBreakOnCRorLF(const char *buf, ULong n);
+static int32_t BufferedBreakOnCRLF(const char *buf, ULong n);
+static int32_t BufferedBreakOnNull(const char *buf, ULong n);
 int32_t _DatagramConnResetControl(void *ref, unsigned char enable);
-ULong __stdcall _DatagramRecvThread(void *param);
-ULong __stdcall _DatagramSendThread(void *param);
-int32_t _StreamConnected(NetSocket *sock);
-int32_t _StreamHasPending(NetStream *s);
-void _StreamPeerClosed(NetStream *s, unsigned short event);
+#if !TARGET_OS_MAC
+DWORD __stdcall _DatagramRecvThread(void *param);
+DWORD __stdcall _DatagramSendThread(void *param);
+DWORD __stdcall _StreamRecvThread(void *param);
+DWORD __stdcall _StreamSendThread(void *param);
+#endif
+int32_t _StreamConnected(void *ref);
+int32_t _StreamHasPending(void *ref);
+void _StreamPeerClosed(void *ref, unsigned short event);
 int32_t _StreamReceive(void *ref);
-ULong __stdcall _StreamRecvThread(void *param);
-ULong __stdcall _StreamSendThread(void *param);
 
-/* A TCP stream cut into frames (NetFramed, 0x48 bytes): the stream's event proc reassembles
-   received chunks into whole frames on the caller's two output lists. */
+/* a stream cut into frames: received chunks become whole frames on the caller's two output lists */
 
-#define kFramedSize         0x48
-#define kFrameLine          -1
-#define kFrameCrLf          -2
-#define kFrameNul           -3
-#define kFrameChunk         -4
-#define kFrameLength        -5
 #define kLengthBytes        4
-#define kEventReceived2     13
 #define kFlagNoBuffers      0
 #define kFlagPeerClosed     1
 #define kFlagFailed         2
-#define kWrongKind          -7001
 #define kNodeBytes          16
 
-#define FNOTIFY(w, s, event) NetworkMakeCallback((w)->proc, (w)->ref, (s), (event))
+#define kFrameLine          ((FrameProc)-1)
+#define kFrameCrLf          ((FrameProc)-2)
+#define kFrameNul           ((FrameProc)-3)
+#define kFrameChunk         ((FrameProc)-4)
+#define kFrameLength        ((FrameProc)-5)
 
-/* StreamCreateBuffered (a framed TCP socket: the frame state, then the stream with the frame proc).
-   STATE: MATCH 100%, exe 100 / obj 100, byte-identical yes. OPEN: none */
+#define FNOTIFY(w, s, event) NetworkMakeCallback((w)->proc, (w)->refcon, (s), (event))
+
+#if TARGET_OS_MAC || NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x0052961c
-NetStream *StreamCreateBuffered(NetStackID stack, void *ref, NetProc proc, int32_t frameMode,
+NetStream *StreamCreateBuffered(NetStackID stack, void *refcon, NetProc proc, FrameProc frame,
                         MutexList *sentList, MutexList *freeList, MutexList *outList,
-                        MutexList *outList2)
+                        MutexList *expeditedOut)
 {
-    int32_t err, e;
+    int32_t err;
     NetFramed *w;
     NetStream *s;
 
     err = 0;
     w = 0;
     s = 0;
-    w = MemoryAllocate(kFramedSize);
-    if (w == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    memset(w, 0, kFramedSize);
-    w->ref = ref;
-    w->frameMode = frameMode;
+    ASSERT(sentList != 0);
+    ASSERT(freeList != 0);
+    ASSERT(outList != 0);
+    ASSERT(expeditedOut != 0);
+    THROW_IF((w = MemoryAllocate(sizeof(NetFramed))) == 0, kATErrNoMemory);
+    MemoryClear(w, sizeof(NetFramed));
+    w->refcon = refcon;
+    w->frame = frame;
     w->proc = proc;
     w->freeList = freeList;
     w->outList = outList;
-    w->outList2 = outList2;
-    memset(&w->queue, 0, sizeof(MutexList));
-    memset(&w->queue2, 0, sizeof(MutexList));
-    e = QueueCreate(&w->queue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    e = QueueCreate(&w->queue2);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    s = StreamCreate(stack, w, BufferedStreamCallback, sentList, freeList, &w->queue, &w->queue2);
-    if (s == 0)
-        err = kOutOfMemory;
+    w->expeditedOut = expeditedOut;
+    MemoryClear(&w->queue, sizeof(MutexList));
+    MemoryClear(&w->expeditedQueue, sizeof(MutexList));
+    THROW_ERR(QueueCreate(&w->queue));
+    THROW_ERR(QueueCreate(&w->expeditedQueue));
+    THROW_IF((s = StreamCreate(stack, w, BufferedStreamCallback, sentList, freeList, &w->queue,
+                               &w->expeditedQueue)) == 0, kATErrNoMemory);
 done:
     if (err != 0) {
         if (w != 0) {
             QueueDispose(&w->queue);
-            QueueDispose(&w->queue2);
+            QueueDispose(&w->expeditedQueue);
             MemoryDeallocate(w);
         }
         if (s != 0)
-            StreamDispose((NetSocket *)s);
+            StreamDispose(s);
         s = 0;
     }
     return s;
 }
+#endif
 
-/* BufferedStreamStatus (a framed socket still waiting for receive buffers reports itself connected).
-   STATE: MATCH 100%, exe 35 / obj 35, byte-identical yes. OPEN: none */
+/* a stream that waits for buffers counts as connected */
 // FUNCTION: EVNOVA 0x0052970b
 unsigned short BufferedStreamStatus(NetSocket *s, unsigned short state)
 {
     NetProc proc;
-    void *ref;
+    void *refcon;
     int32_t err;
     NetFramed *w;
 
     err = 0;
     proc = 0;
-    ref = 0;
+    refcon = 0;
     w = 0;
-    EndpointGetCallback(s, &proc, &ref);
-    if (proc == BufferedStreamCallback && (w = ref) != 0 &&
+    ASSERT(s != 0);
+    EndpointGetCallback(s, &proc, &refcon);
+    if (proc == BufferedStreamCallback && (w = refcon) != 0 &&
         AtomicMaskTest(&w->flags, kFlagNoBuffers))
-        state = kStreamConnected;
+        state = kStateOpen;
     return state;
 }
 
-/* BufferedStreamCallback (the framed stream's event proc: frames what arrives, holds back peer-closed
-   and failed until the receive buffers are back, frees itself on dispose). STATE: MATCH 100%,
-   exe 323 / obj 323, byte-identical yes. OPEN: none */
+/* kNetEventPeerClosed and kNetEventFailed are held back while there are no buffers */
 // FUNCTION: EVNOVA 0x00529768
-AT_STATIC void BufferedStreamCallback(NetSocket *s, void *ref, unsigned short event)
+static void BufferedStreamCallback(NetSocket *s, void *refcon, unsigned short event)
 {
-    NetFramed *w = ref;
-    int32_t err;
-    char token[16];
+    NetFramed *w = refcon;
+    int32_t err = 0;
+    char token[16]; /* a LockData */
     NetProc proc;
     void *owner;
     unsigned char flush;
 
-    err = 0;
+    ASSERT(s != 0);
+    ASSERT(refcon != 0);
     switch (event) {
-    case kEventClosed:
+    case kNetEventClosed:
         if (w->partial != 0) {
             QueueInsert(w->freeList, &w->partial->link);
             w->partial = 0;
         }
-        if (w->partial2 != 0) {
-            QueueInsert(w->freeList, &w->partial2->link);
-            w->partial2 = 0;
+        if (w->expeditedPartial != 0) {
+            QueueInsert(w->freeList, &w->expeditedPartial->link);
+            w->expeditedPartial = 0;
         }
         QueueTransfer(w->freeList, &w->queue);
-        QueueTransfer(w->freeList, &w->queue2);
+        QueueTransfer(w->freeList, &w->expeditedQueue);
         w->flags = 0;
         FNOTIFY(w, s, event);
-        goto end;
-    case kEventConnected:
+        break;
+    case kNetEventTickle:
         FNOTIFY(w, s, event);
         if (QueueIsEmpty(w->freeList) == 0 && AtomicMaskClear(&w->flags, kFlagNoBuffers) != 0) {
             AtomicEnterCritical(token);
             flush = AtomicMaskTest(&w->flags, kFlagPeerClosed) != 0 ||
                     AtomicMaskTest(&w->flags, kFlagFailed) != 0;
             BufferedGatherData(s, w, &w->partial, &w->queue, w->outList, flush);
-            BufferedGatherData(s, w, &w->partial2, &w->queue2, w->outList2, flush);
+            BufferedGatherData(s, w, &w->expeditedPartial, &w->expeditedQueue, w->expeditedOut, flush);
             AtomicLeaveCritical(token);
             if (AtomicMaskTest(&w->flags, kFlagNoBuffers) == 0) {
                 if (AtomicMaskClear(&w->flags, kFlagPeerClosed) != 0)
-                    FNOTIFY(w, s, kEventPeerClosed);
+                    FNOTIFY(w, s, kNetEventPeerClosed);
                 if (AtomicMaskClear(&w->flags, kFlagFailed) != 0)
-                    FNOTIFY(w, s, kEventFailed);
+                    FNOTIFY(w, s, kNetEventFailed);
             }
         }
-        goto end;
-    case kEventDisposed:
+        break;
+    case kNetEventDisposed:
         QueueDispose(&w->queue);
-        QueueDispose(&w->queue2);
+        QueueDispose(&w->expeditedQueue);
         proc = w->proc;
-        owner = w->ref;
+        owner = w->refcon;
         MemoryDeallocate(w);
         NetworkMakeCallback(proc, owner, s, event);
-        goto end;
-    case kEventReceived:
+        break;
+    case kNetEventReceived:
         BufferedGatherData(s, w, &w->partial, &w->queue, w->outList, 0);
-        goto end;
-    case kEventReceived2:
-        BufferedGatherData(s, w, &w->partial2, &w->queue2, w->outList2, 0);
-        goto end;
-    case kEventNeedBuffers:
+        break;
+    case kNetEventExpedited:
+        BufferedGatherData(s, w, &w->expeditedPartial, &w->expeditedQueue, w->expeditedOut, 0);
+        break;
+    case kNetEventNeedBuffers:
         FNOTIFY(w, s, event);
         if (QueueIsEmpty(w->freeList) != 0)
             AtomicMaskApply(&w->flags, kFlagNoBuffers);
-        goto end;
-    case kEventPeerClosed:
-    case kEventFailed:
+        break;
+    case kNetEventPeerClosed:
+    case kNetEventFailed:
         if (AtomicMaskTest(&w->flags, kFlagNoBuffers) == 0) {
             AtomicEnterCritical(token);
             BufferedGatherData(s, w, &w->partial, &w->queue, w->outList, 1);
-            BufferedGatherData(s, w, &w->partial2, &w->queue2, w->outList2, 1);
+            BufferedGatherData(s, w, &w->expeditedPartial, &w->expeditedQueue, w->expeditedOut, 1);
             AtomicLeaveCritical(token);
         }
         if (AtomicMaskTest(&w->flags, kFlagNoBuffers) == 0) {
             FNOTIFY(w, s, event);
-            goto end;
-        }
-        if (event == kEventPeerClosed)
+        } else if (event == kNetEventPeerClosed) {
             AtomicMaskApply(&w->flags, kFlagPeerClosed);
-        else if (event == kEventFailed)
+        } else if (event == kNetEventFailed) {
             AtomicMaskApply(&w->flags, kFlagFailed);
-        goto end;
-    case kEventAborted:
+        }
+        break;
+    case kNetEventAborted:
         AtomicEnterCritical(token);
         BufferedGatherData(s, w, &w->partial, &w->queue, w->outList, 1);
-        BufferedGatherData(s, w, &w->partial2, &w->queue2, w->outList2, 1);
+        BufferedGatherData(s, w, &w->expeditedPartial, &w->expeditedQueue, w->expeditedOut, 1);
         AtomicLeaveCritical(token);
         FNOTIFY(w, s, event);
-        goto end;
+        break;
+    default:
+        FNOTIFY(w, s, event);
+        break;
     }
-    FNOTIFY(w, s, event);
-end:
-    return;
 }
 
-/* MemoryCopy's body (atplatheap.c), which the network layer inlines */
-static inline void MoveBytes(void *dst, const void *src, ULong n)
-{
-    if (n != 0)
-        memmove(dst, src, n);
-}
-
-/* BufferedGatherData (cut the received chunks into frames: a whole frame goes to `out', a short
-   one borrows bytes from the next chunk, a long one is split into a free chunk; the flush
-   ignores QueueIsEmpty's answer, as in the exe). STATE: MATCH 100%, exe 276 / obj 276,
-   byte-identical yes. OPEN: none */
+/* a whole frame goes to `out', a short one borrows from the next chunk, a long one is split into a free chunk
+   */
 // FUNCTION: EVNOVA 0x00529a96
-AT_STATIC void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, MutexList *queue,
+static void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, MutexList *queue,
                   MutexList *out, unsigned char flush)
 {
     NetChunk *piece;
@@ -264,30 +223,25 @@ AT_STATIC void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, Mu
     NetChunk *spare;
     ULong tail;
     unsigned short event;
-    unsigned char second;
-    ULong len;
+    unsigned char expedited;
+    int32_t err;
 
-    second = AsByte(cur == &w->partial2);
-#ifdef MAC1010 /* 1.0.10 spelling */
-    {
-        int32_t e;
-
-        e = kEventReceived2;
-        if (!second)
-            e = kEventReceived;
-        event = e;
-    }
-#else
-    event = !second ? kEventReceived : kEventReceived2;
-#endif
-    len = 0;
+    expedited = AsByte(cur == &w->expeditedPartial);
+    event = !expedited ? kNetEventReceived : kNetEventExpedited;
+    err = 0;
+    ASSERT(s != 0);
+    ASSERT(w != 0);
+    ASSERT(cur != 0);
+    ASSERT(queue != 0);
+    ASSERT(out != 0);
     if (*cur == 0)
-        *cur = (NetChunk *)NetworkQueuePoll(queue);
+        *cur = NetworkQueuePoll(queue);
     spare = 0;
     while (*cur != 0) {
-        n = _BufferedFrameLength(w, *cur, second);
+        n = BufferedScanData(w, *cur, expedited);
         if (n > (*cur)->size)
             n = (*cur)->size;
+        ASSERT_STATE(n != 0);
         if (n == (*cur)->length) {
             QueueInsert(out, &(*cur)->link);
             FNOTIFY(w, s, event);
@@ -295,24 +249,25 @@ AT_STATIC void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, Mu
                 *cur = spare;
                 spare = 0;
             } else {
-                *cur = (NetChunk *)NetworkQueuePoll(queue);
+                *cur = NetworkQueuePoll(queue);
             }
         } else if (n < (*cur)->length) {
-            piece = (NetChunk *)NetworkQueuePoll(w->freeList);
+            piece = NetworkQueuePoll(w->freeList);
             if (piece == 0 && AtomicMaskApply(&w->flags, kFlagNoBuffers) == 0) {
-                FNOTIFY(w, s, kEventNeedBuffers);
-                piece = (NetChunk *)NetworkQueuePoll(w->freeList);
+                FNOTIFY(w, s, kNetEventNeedBuffers);
+                piece = NetworkQueuePoll(w->freeList);
             }
             if (piece != 0) {
                 AtomicMaskClear(&w->flags, kFlagNoBuffers);
-                MoveBytes(piece->data, (*cur)->data, piece->length = n);
+                MemoryCopy(piece->data, (*cur)->data, piece->length = n);
                 QueueInsert(out, &piece->link);
                 FNOTIFY(w, s, event);
-                MoveBytes((*cur)->data, (*cur)->data + n, (*cur)->length -= n);
+                MemoryMove((*cur)->data, (*cur)->data + n, (*cur)->length -= n);
             } else if (spare != 0) {
                 tail = (*cur)->length - n;
-                MoveBytes(spare->data + tail, spare->data, spare->length);
-                MoveBytes(spare->data, (*cur)->data + n, tail);
+                ASSERT_STATE(spare->length + tail <= spare->size);
+                MemoryMove(spare->data + tail, spare->data, spare->length);
+                MemoryCopy(spare->data, (*cur)->data + n, tail);
                 (*cur)->length = n;
                 spare->length += tail;
                 QueueInsert(out, &(*cur)->link);
@@ -324,15 +279,16 @@ AT_STATIC void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, Mu
             }
         } else {
             if (spare == 0) {
-                spare = (NetChunk *)NetworkQueuePoll(queue);
+                spare = NetworkQueuePoll(queue);
                 if (spare == 0)
                     break;
+                ASSERT_STATE(spare->length != 0);
             }
             n = (*cur)->size - (*cur)->length;
             if (n > spare->length)
                 n = spare->length;
-            MoveBytes((*cur)->data + (*cur)->length, spare->data, n);
-            MoveBytes(spare->data, spare->data + n, spare->length - n);
+            MemoryCopy((*cur)->data + (*cur)->length, spare->data, n);
+            MemoryMove(spare->data, spare->data + n, spare->length - n);
             (*cur)->length += n;
             spare->length -= n;
             if (spare->length == 0) {
@@ -342,56 +298,54 @@ AT_STATIC void BufferedGatherData(NetSocket *s, NetFramed *w, NetChunk **cur, Mu
         }
     }
     if (flush != 0 && AtomicMaskTest(&w->flags, kFlagNoBuffers) == 0) {
-        QueueIsEmpty(queue);
+        ASSERT_STATE(QueueIsEmpty(queue));
         if (*cur != 0) {
             QueueInsert(out, &(*cur)->link);
             *cur = 0;
             FNOTIFY(w, s, event);
         }
     }
+    ASSERT_STATE(spare == 0);
 }
 
-/* _BufferedFrameLength (the length of the frame at the head of a chunk, at most the chunk's size;
-   a length prefix is read in host order and counts itself). STATE: MATCH 100%, exe 78 /
-   obj 78, byte-identical yes. OPEN: none */
+/* at most the chunk's size; a length prefix is in host order and counts itself */
 // FUNCTION: EVNOVA 0x00529d86
-AT_STATIC ULong _BufferedFrameLength(NetFramed *w, NetChunk *chunk, unsigned char second)
+static ULong BufferedScanData(NetFramed *w, NetChunk *chunk, unsigned char expedited)
 {
     int32_t err;
     ULong n;
-    ULong mode;
 
     err = 0;
     n = chunk->size;
-    mode = w->frameMode;
-    if (mode == kFrameLine) {
-        n = _BufferedFindLine(chunk->data, chunk->length);
-    } else if (mode == kFrameCrLf) {
-        n = _BufferedFindCRLF(chunk->data, chunk->length);
-    } else if (mode == kFrameNul) {
-        n = _BufferedFindNUL(chunk->data, chunk->length);
-    } else if (mode == kFrameChunk) {
+    ASSERT(w != 0);
+    ASSERT(chunk != 0);
+    if (w->frame == kFrameLine) {
+        n = BufferedBreakOnCRorLF(chunk->data, chunk->length);
+    } else if (w->frame == kFrameCrLf) {
+        n = BufferedBreakOnCRLF(chunk->data, chunk->length);
+    } else if (w->frame == kFrameNul) {
+        n = BufferedBreakOnNull(chunk->data, chunk->length);
+    } else if (w->frame == kFrameChunk) {
         n = chunk->size;
-    } else if (mode == kFrameLength) {
+    } else if (w->frame == kFrameLength) {
         if (chunk->length < kLengthBytes) {
             n = kLengthBytes;
         } else {
-            memmove(&n, chunk->data, kLengthBytes);
+            MemoryCopy(&n, chunk->data, kLengthBytes);
             if (n < kLengthBytes)
                 n = kLengthBytes;
         }
-    } else if (mode != 0) {
-        n = ((FrameProc)mode)(w->unk0, w->ref, chunk, second);
+    } else if (w->frame != 0) {
+        n = w->frame(w->stream, w->refcon, chunk, expedited);
     }
     if (n > chunk->size)
         n = chunk->size;
     return n;
 }
 
-/* _BufferedFindLine (the offset past the first line end: CR LF, CR or LF; -1 for none).
-   STATE: MATCH 100%, exe 28 / obj 28, byte-identical yes. OPEN: none */
+/* the offset behind the first CR LF, CR or LF; -1 for none */
 // FUNCTION: EVNOVA 0x00529e55
-AT_STATIC int32_t _BufferedFindLine(const char *buf, ULong n)
+static int32_t BufferedBreakOnCRorLF(const char *buf, ULong n)
 {
     ULong i;
 
@@ -409,10 +363,9 @@ AT_STATIC int32_t _BufferedFindLine(const char *buf, ULong n)
     return -1;
 }
 
-/* _BufferedFindCRLF (the offset past the first CR LF; a CR ending the buffer counts; -1 for
-   none). STATE: MATCH 100%, exe 23 / obj 23, byte-identical yes. OPEN: none */
+/* the offset behind the first CR LF; a CR at the end counts; -1 for none */
 // FUNCTION: EVNOVA 0x00529e92
-AT_STATIC int32_t _BufferedFindCRLF(const char *buf, ULong n)
+static int32_t BufferedBreakOnCRLF(const char *buf, ULong n)
 {
     ULong i;
 
@@ -427,69 +380,44 @@ AT_STATIC int32_t _BufferedFindCRLF(const char *buf, ULong n)
     return -1;
 }
 
-/* _BufferedFindNUL (a NUL-framed message: always -1, the scan's index is discarded as in the
-   exe). STATE: MATCH 100%, exe 10 / obj 10, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00529ec5
-AT_STATIC int32_t _BufferedFindNUL(const char *buf, ULong n)
+static int32_t BufferedBreakOnNull(const char *buf, ULong n)
 {
     ULong i;
 
     for (i = 0; i < n && buf[i] != 0; i++)
         ;
-    return -1;
+    return -1; /* BUG: always -1, so a NUL never ends a frame */
 }
 
-#define kResolveSeconds     10
-#define kNotResolved        -7108
+#define kResolveSeconds 10
 
-/* SimpleResolve (resolve "host[:port]" to an address, waiting up to 10 s on a resolver of
-   its own). STATE: MATCH 100%, exe 123 / obj 123, byte-identical yes. OPEN: the answer is
-   read from the caller's own lookup record, not from the node that came back, as in the exe */
 // FUNCTION: EVNOVA 0x00529ede
 int32_t SimpleResolve(NetStackID stack, const char *host, NetAddress *out)
 {
     NetLookup lookup;
     MutexList doneList;
     MutexList freeList;
-    int32_t err, e;
+    int32_t err;
     NetResolver *r;
 
     err = 0;
     r = 0;
+    ASSERT(host != 0);
+    ASSERT(out != 0);
     AddressComposeEmpty(out);
-    memset(&doneList, 0, sizeof(doneList));
-    memset(&freeList, 0, sizeof(freeList));
-    e = QueueCreate(&doneList);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    e = QueueCreate(&freeList);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    r = ResolverCreate(stack, 0, 0, &doneList, &freeList);
-    if (r == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    e = ResolverOpen(r);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    memset(&lookup, 0, sizeof(lookup));
-    CopyString(lookup.name, host);
-    e = ResolverControl(r, &lookup);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
+    MemoryClear(&doneList, sizeof(doneList));
+    MemoryClear(&freeList, sizeof(freeList));
+    THROW_ERR(QueueCreate(&doneList));
+    THROW_ERR(QueueCreate(&freeList));
+    THROW_IF((r = ResolverCreate(stack, 0, 0, &doneList, &freeList)) == 0, kATErrNoMemory);
+    THROW_ERR(ResolverOpen(r));
+    MemoryClear(&lookup, sizeof(lookup));
+    StringCopy(lookup.name, host);
+    THROW_ERR(ResolveName(r, &lookup));
     if (NetworkQueueWait(&doneList, kResolveSeconds) != 0)
         AddressDuplicate(out, &lookup.address);
-    if (AddressIsEmpty(out))
-        err = kNotResolved;
+    TRACE_IF(AddressIsEmpty(out), kNetErrNoAddress);
     ResolverClose(r);
 done:
     if (r != 0)
@@ -499,9 +427,7 @@ done:
     return err;
 }
 
-/* SimpleSend (send a handle's bytes: one datagram, cut to the packet's capacity, or as
-   many stream chunks as it takes, all taken before any is sent). STATE: MATCH 100%, exe 234
-   / obj 234, byte-identical yes. OPEN: none */
+/* one datagram, cut to the packet's capacity, or as many chunks as it takes, all taken before any is sent */
 // FUNCTION: EVNOVA 0x0052a035
 int32_t SimpleSend(NetSocket *s, const NetAddress *to, void **h)
 {
@@ -511,10 +437,9 @@ int32_t SimpleSend(NetSocket *s, const NetAddress *to, void **h)
     NetPacket *packet;
     NetChunk *node;
     NetProc proc;
-    void *ref;
+    void *refcon;
     ULong size;
     ULong n;
-    ULong len;
     int32_t err;
     ULong total;
     unsigned short kind;
@@ -525,227 +450,145 @@ int32_t SimpleSend(NetSocket *s, const NetAddress *to, void **h)
     packet = 0;
     chunk = 0;
     freeList = 0;
+    ASSERT(s != 0);
+    ASSERT(h != 0);
     kind = EndpointGetElem(s);
     size = IndirectGetSize(h);
-    if ((int32_t)kind != kListDatagram && (int32_t)kind != kListStream) {
-        err = kWrongKind;
-        goto done;
-    }
+    THROW_IF((int32_t)kind != kListDatagram && (int32_t)kind != kListStream, kATErrBadParameter);
     if ((int32_t)kind == kListDatagram) {
-        int32_t e;
-
-        AddressToNetworkStack(to);
-        EndpointGetStack(s);
+        ASSERT(to != 0);
+        ASSERT(EndpointGetStack(s) == AddressToNetworkStack(to));
         DatagramGetQueues(s, 0, &freeList, 0, 0);
-        node = (NetChunk *)NetworkQueuePoll(freeList);
+        node = NetworkQueuePoll(freeList);
         if (node == 0) {
-            EndpointGetCallback(s, &proc, &ref);
-            NetworkMakeCallback(proc, ref, s, kEventNeedBuffers);
-            node = (NetChunk *)NetworkQueuePoll(freeList);
-            if (node == 0) {
-                err = kOutOfMemory;
-                goto done;
-            }
+            EndpointGetCallback(s, &proc, &refcon);
+            NetworkMakeCallback(proc, refcon, s, kNetEventNeedBuffers);
+            THROW_IF((node = NetworkQueuePoll(freeList)) == 0, kATErrNoMemory);
         }
         packet = (NetPacket *)node;
         packet->length = size < packet->capacity ? size : packet->capacity;
-        MoveBytes(packet->data, *h, packet->length);
-        AddressDuplicate(&packet->from, to);
+        MemoryCopy(packet->data, *h, packet->length);
+        AddressDuplicate(&packet->address, to);
         err = DatagramSend(s, packet);
         packet = 0;
-        e = err;
-        if (e != 0)
-            err = e;
-        goto done;
-    }
-    StreamGetQueues(s, 0, &freeList, 0, 0);
-    for (total = 0; total < size; total += n) {
-        node = (NetChunk *)NetworkQueuePoll(freeList);
-        if (node == 0) {
-            EndpointGetCallback(s, &proc, &ref);
-            NetworkMakeCallback(proc, ref, s, kEventNeedBuffers);
-            node = (NetChunk *)NetworkQueuePoll(freeList);
+        THROW_ERR(err);
+    } else {
+        StreamGetQueues(s, 0, &freeList, 0, 0);
+        for (total = 0; total < size; total += n) {
+            node = NetworkQueuePoll(freeList);
             if (node == 0) {
-                err = kOutOfMemory;
-                goto done;
+                EndpointGetCallback(s, &proc, &refcon);
+                NetworkMakeCallback(proc, refcon, s, kNetEventNeedBuffers);
+                THROW_IF((node = NetworkQueuePoll(freeList)) == 0, kATErrNoMemory);
             }
+            n = node->size;
+            node->link.next = list;
+            list = &node->link;
         }
-        n = node->size;
-        node->link.next = list;
-        list = &node->link;
-    }
-    for (total = 0; total < size; total += n) {
-        char *from;
-        ULong count;
-        int32_t e;
-
-        chunk = node = (NetChunk *)list;
-        list = list->next;
-        memset(chunk, 0, kNodeBytes);
-        len = size - total;
-        n = chunk->length = len < chunk->size ? len : chunk->size;
-        count = chunk->length;
-        from = (char *)*h + total;
-        if (count != 0)
-            memmove(chunk->data, from, count);
-        err = StreamSend(s, chunk);
-        chunk = 0;
-        e = err;
-        if (e != 0)
-            goto done;
+        for (total = 0; total < size; total += n) {
+            chunk = node = (NetChunk *)list;
+            list = list->next;
+            MemoryClear(chunk, kNodeBytes);
+            n = chunk->length = size - total < chunk->size ? size - total : chunk->size;
+            MemoryCopy(chunk->data, (char *)*h + total, chunk->length);
+            err = StreamSend(s, chunk);
+            chunk = 0;
+            THROW_ERR(err);
+        }
     }
 done:
-    while ((chunk = node = (NetChunk *)list) != 0) {
+    while ((packet = (NetPacket *)(node = (NetChunk *)list)) != 0) {
         list = list->next;
-        memset(chunk, 0, kNodeBytes);
-        QueueInsert(freeList, &chunk->link);
+        MemoryClear(packet, kNodeBytes);
+        QueueInsert(freeList, &packet->link);
     }
-    /* the exe frees the list a second time; this loop always finds it empty */
+    /* the same for chunks: finds the list empty */
     while ((chunk = node = (NetChunk *)list) != 0) {
         list = list->next;
-        memset(chunk, 0, kNodeBytes);
+        MemoryClear(chunk, kNodeBytes);
         QueueInsert(freeList, &chunk->link);
     }
     return err;
 }
 
-#define kUdpSocket          0x268
-#define kNotOpen            -7109
-#define kReceiveFailed      -7107
-#define kSocketFailed       -7102
-#define kBindFailed         -7103
-#define kOptionFailed       -7100
-#define kEventSent          10
-#define kEventReset         11
-
-#define kIpprotoUdp         0x11
-#define kSolSocket          0xffff
-#define kSoBroadcast        0x20
-#define kSoReuseAddr        4
-#define kIpprotoIp          0
-#define kIpTtl              7
-#define kMaxTtl             0xff
-#define kSioUdpConnReset    0x9800000c
 #define kWin32sOr9x         0x80000000
-#define kAddressBytes       0x100
+#define kAddressBytes       256
 
-#define kWsaEintr           10004
-#define kWsaEinval          10022
-#define kWsaEmsgsize        10040
-#define kWsaEconnreset      10054
-#define kWsaEnotsock        10038
 
-#define kOptionReportReset  0x6000
-#define kOptionNoAddress    0x6001
-#define kOptionTtl          0x16000
+#if !TARGET_OS_MAC
+static WSAIoctlProc gDatagramWSAIoctlProc; /* 0x0086cb10 */
 
-typedef int (__stdcall *WSAIoctlProc)(ULong s, ULong code, void *in, ULong inSize,
-                                      void *out, ULong outSize, ULong *returned,
-                                      void *overlapped, void *completion);
+#define NOTIFY(s, event) NetworkMakeCallback((s)->proc, (s)->refcon, (NetSocket *)(s), (event))
 
-static WSAIoctlProc gDatagramWSAIoctlProc;                /* 0x0086cb10 */
-
-ULong __stdcall _DatagramRecvThread(void *param);
-ULong __stdcall _DatagramSendThread(void *param);
-int32_t _DatagramConnResetControl(void *ref, unsigned char enable);
-
-#define NOTIFY(s, event)    NetworkMakeCallback((s)->proc, (s)->ref, (s), (event))
-
-/* DatagramCreate (a new UDP socket with its sender and receiver threads, both suspended; the
-   socket is returned even when a step failed). STATE: MATCH 100%, exe 118 / obj 118,
-   byte-identical yes. OPEN: none */
+/* the socket is returned even when a step failed */
 // FUNCTION: EVNOVA 0x0052a2ae
-#ifndef MAC1010
-NetSocket *DatagramCreate(void *unused, void *ref, NetProc proc, MutexList *sentList,
-                        MutexList *freeList, MutexList *recvList, MutexList *recvList2)
+NetSocket *DatagramCreate(NetStackID stack, void *refcon, NetProc proc, MutexList *sentList,
+                        MutexList *freeList, MutexList *recvList, MutexList *expeditedList)
 {
     NetSocket *s;
     ULong threadId;
-    int32_t err, e;
-
-    err = 0;
-    s = 0;
-    s = MemoryAllocate(kUdpSocket);
-    if (s == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    memset(s, 0, kUdpSocket);
-    s->kind = kListDatagram;
-    s->unk6 = 0;
-    s->state = 0;
-    s->proc = proc;
-    s->ref = ref;
-    s->sentList = sentList;
-    s->freeList = freeList;
-    s->recvList = recvList;
-    s->recvList2 = recvList2;
-    s->reportReset = 0;
-    s->socket = kNoSocket;
-    e = CriticalCreate(s->lock);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    threadId = 0;
-    e = QueueCreate(&s->queue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    if ((s->thread = CreateThread(0, kThreadStack, _DatagramSendThread, s, CREATE_SUSPENDED,
-                                  &threadId)) == 0) {
-        err = GetLastError();
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (SetThreadPriority(s->thread, THREAD_PRIORITY_HIGHEST) == 0)
-        goto noPriority;
-    if ((s->thread2 = CreateThread(0, kThreadStack, _DatagramRecvThread, s, CREATE_SUSPENDED,
-                                   &threadId)) == 0) {
-        err = GetLastError();
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (SetThreadPriority(s->thread2, THREAD_PRIORITY_HIGHEST) == 0) {
-    noPriority:
-        err = GetLastError();
-        err = kThreadFailed;
-        goto done;
-    }
-    _EndpointRegister(s, kListDatagram);
-    NOTIFY(s, kEventCreated);
-    NOTIFY(s, kEventClosed);
-done:
-    return s;
-}
-#endif
-
-/* DatagramTickle (receive buffers were given back: wake the receiver if it waited). STATE:
-   MATCH 100%, exe 31 / obj 31, byte-identical yes. OPEN: none */
-// FUNCTION: EVNOVA 0x0052a421
-#ifndef MAC1010
-void DatagramTickle(NetSocket *s)
-{
-    int32_t state;
     int32_t err;
 
     err = 0;
-    state = s->state;
-    if (state != 0)
-        NOTIFY(s, kEventConnected);
+    s = 0;
+    ASSERT(stack == kStackInet);
+    ASSERT(sentList != 0);
+    ASSERT(freeList != 0);
+    ASSERT(recvList != 0);
+    ASSERT_STATE(gStacks != 0);
+    THROW_IF((s = MemoryAllocate(sizeof(NetSocket))) == 0, kATErrNoMemory);
+    MemoryClear(s, sizeof(NetSocket));
+    s->kind = kListDatagram;
+    s->stack = kStackInet;
+    s->state = kStateClosed;
+    s->proc = proc;
+    s->refcon = refcon;
+    s->sentList = sentList;
+    s->freeList = freeList;
+    s->recvList = recvList;
+    s->expeditedList = expeditedList;
+    s->reportReset = 0;
+    s->socket = INVALID_SOCKET;
+    THROW_ERR(CriticalCreate(s->lock));
+    threadId = 0;
+    THROW_ERR(QueueCreate(&s->queue));
+    THROW_IF_AS((s->sendThread = CreateThread(0, kThreadStack, _DatagramSendThread, s, CREATE_SUSPENDED,
+                                  &threadId)) == 0, GetLastError(), kATErrNoMemory);
+    THROW_IF_AS(SetThreadPriority(s->sendThread, THREAD_PRIORITY_HIGHEST) == 0, GetLastError(), kATErrUnexpected);
+    THROW_IF_AS((s->recvThread = CreateThread(0, kThreadStack, _DatagramRecvThread, s, CREATE_SUSPENDED,
+                                   &threadId)) == 0, GetLastError(), kATErrNoMemory);
+    THROW_IF_AS(SetThreadPriority(s->recvThread, THREAD_PRIORITY_HIGHEST) == 0, GetLastError(),
+                kATErrUnexpected);
+    _EndpointRegister(s, kListDatagram);
+    NOTIFY(s, kNetEventCreated);
+    NOTIFY(s, kNetEventClosed);
+done:
+    return s;
+}
+
+/* the receiver runs again once there are buffers */
+// FUNCTION: EVNOVA 0x0052a421
+void DatagramTickle(void *ref)
+{
+    NetSocket *s;
+    int32_t err;
+
+    s = ref;
+    err = 0;
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
+    if (s->state != kStateClosed)
+        NOTIFY(s, kNetEventTickle);
     if ((s->waitRecv != 0 || s->waitSend != 0) && QueueIsEmpty(s->freeList) == 0) {
         s->waitRecv = 0;
         s->waitSend = 0;
-        _PlatformResumeThread(s->thread2);
+        _PlatformResumeThread(s->recvThread);
     }
 }
-#endif
 
-/* DatagramDispose (dispose of a socket: close it, stop its threads, return its packets).
-   STATE: MATCH 100%, exe 87 / obj 87, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052a474
-#ifndef MAC1010
+#if NOVA_VER <= 10006
 void DatagramDispose(void *ref)
 {
     NetSocket *s;
@@ -753,20 +596,42 @@ void DatagramDispose(void *ref)
 
     s = ref;
     err = 0;
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
     DatagramClose(ref, 0);
-    NetworkMakeCallback(s->proc, s->ref, s, kEventDisposed);
+    NetworkMakeCallback(s->proc, s->refcon, s, kNetEventDisposed);
+    TRACE_IF_TEXT(s->recvThread != 0 && TerminateThread(s->recvThread, 0) == 0, GetLastError(), 0);
+    TRACE_IF_TEXT(s->sendThread != 0 && TerminateThread(s->sendThread, 0) == 0, GetLastError(), 0);
+    QueueTransfer(s->freeList, &s->queue);
+    QueueDispose(&s->queue);
+    CriticalDispose(s->lock);
+    _EndpointUnregister(s, kListDatagram);
+    MemoryDeallocate(s);
+}
+#else
+void DatagramDispose(void *ref)
+{
+    NetSocket *s;
+    int32_t err;
+
+    s = ref;
+    err = 0;
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
+    DatagramClose(ref, 0);
+    NetworkMakeCallback(s->proc, s->refcon, s, kNetEventDisposed);
     s->quit = 1;
-    while ((s->thread != 0 && s->done == 0) || (s->thread2 != 0 && s->done2 == 0)) {
-        if (s->thread != 0 && s->done == 0)
-            _PlatformResumeThread(s->thread);
-        if (s->thread2 != 0 && s->done2 == 0)
-            _PlatformResumeThread(s->thread2);
+    while ((s->sendThread != 0 && s->sendDone == 0) || (s->recvThread != 0 && s->recvDone == 0)) {
+        if (s->sendThread != 0 && s->sendDone == 0)
+            _PlatformResumeThread(s->sendThread);
+        if (s->recvThread != 0 && s->recvDone == 0)
+            _PlatformResumeThread(s->recvThread);
         SleepEx(kSleepMs, 1);
     }
-    if (s->thread2 != 0 && CloseHandle(s->thread2) == 0)
-        err = GetLastError();
-    if (s->thread != 0 && CloseHandle(s->thread) == 0)
-        err = GetLastError();
+    TRACE_IF_TEXT(s->recvThread != 0 && CloseHandle(s->recvThread) == 0, GetLastError(), 0);
+    TRACE_IF_TEXT(s->sendThread != 0 && CloseHandle(s->sendThread) == 0, GetLastError(), 0);
     QueueTransfer(s->freeList, &s->queue);
     QueueDispose(&s->queue);
     CriticalDispose(s->lock);
@@ -775,109 +640,95 @@ void DatagramDispose(void *ref)
 }
 #endif
 
-/* DatagramControl (a UDP socket option: report resets, forget the last reset, the TTL).
-   STATE: MATCH 100%, exe 86 / obj 86, byte-identical yes. OPEN: none */
+#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x0052a570
-#ifndef MAC1010
 int32_t DatagramControl(void *ref, void *out, ULong option, ULong value)
 {
     NetSocket *s;
     NetAddress *address;
     int old;
     int length;
-    int32_t err, e;
+    int32_t err;
 
     s = ref;
     err = 0;
+    ASSERT(s != 0);
     switch (option) {
     case kOptionReportReset:
-        s->reportReset = (value & 1) != 0 ? true : false;
-        if (s->socket >= 0) {
-            e = _DatagramConnResetControl(ref, s->reportReset);
-            if (e != 0)
-                err = e;
-        }
+        s->reportReset = AsByte((value & 1) != 0);
+        if (s->socket >= 0)
+            THROW_ERR(_DatagramConnResetControl(ref, s->reportReset));
         break;
-    case kOptionNoAddress:
+    case kOptionNetMask:
         address = out;
+        ASSERT(address != 0);
         AddressComposeEmpty(address);
         break;
     case kOptionTtl:
         length = sizeof(int);
         if (out != 0) {
-            if (getsockopt(s->socket, kIpprotoIp, kIpTtl, &old, &length) < 0)
-                goto failed;
+            THROW_IF_AS(getsockopt(s->socket, IPPROTO_IP, IP_TTL, (char *)&old, &length) < 0, _EndpointGetError(ref),
+                        kNetErrUnexpected);
             *(int *)out = old;
         }
         old = value < kMaxTtl ? value : kMaxTtl;
-        if (setsockopt(s->socket, kIpprotoIp, kIpTtl, &old, sizeof(int)) >= 0)
-            break;
-    failed:
-        err = _EndpointGetError(ref);
-        err = kOptionFailed;
+        THROW_IF_AS(setsockopt(s->socket, IPPROTO_IP, IP_TTL, (char *)&old, sizeof(int)) < 0, _EndpointGetError(ref),
+                    kNetErrUnexpected);
         break;
     default:
-        err = kUnsupported;
+        THROW(kATErrUnsupported);
         break;
     }
+done:
     return err;
 }
 #endif
 
-/* DatagramOpen (open a UDP socket: create, SO_REUSEADDR, bind to an address or any, the
-   reset option, the local address; then wake the receiver). STATE: MATCH 100%, exe 136 /
-   obj 136, byte-identical yes. OPEN: none */
+/* `address' is the one to bind to, 0 for any, and gets the one bound */
 // FUNCTION: EVNOVA 0x0052a65d
-#ifndef MAC1010
 int32_t DatagramOpen(void *ref, NetAddress *address)
 {
     NetSocket *s;
     NetAddress any;
     int length;
     int on;
-    int32_t err, e;
+    int32_t err;
 
     s = ref;
     err = 0;
-    if ((s->socket = socket(AF_INET, SOCK_DGRAM, kIpprotoUdp)) < 0) {
-        err = _EndpointGetError(ref);
-        err = kSocketFailed;
-        goto done;
-    }
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket < 0);
+    ASSERT_STATE(s->state == kStateClosed);
+    THROW_IF_AS((s->socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) < 0, _EndpointGetError(ref),
+                kNetErrOpenFailed);
+#if NOVA_VER > 10006
     on = 1;
-    if (setsockopt(s->socket, kSolSocket, kSoReuseAddr, &on, sizeof(on)) < 0)
-        goto failed;
+    THROW_IF_AS(setsockopt(s->socket, SOL_SOCKET, SO_REUSEADDR, (char *)&on, sizeof(on)) < 0, _EndpointGetError(ref),
+                kNetErrUnexpected);
+#endif
     if (address == 0) {
         AddressComposeTCPIP(address = &any, 0, 0);
     }
-    if (bind(s->socket, &address->family, address->kind) < 0) {
-        err = _EndpointGetError(ref);
-        err = kBindFailed;
-        goto done;
-    }
+    THROW_IF_AS(bind(s->socket, (struct sockaddr *)&address->family, address->length) < 0, _EndpointGetError(ref),
+                kNetErrBindFailed);
     on = 1;
-    if (setsockopt(s->socket, kSolSocket, kSoReuseAddr, &on, sizeof(on)) < 0)
-        goto failed;
-    e = _DatagramConnResetControl(ref, s->reportReset);
-    if (e != 0)
-        err = e;
+    THROW_IF_AS(setsockopt(s->socket, SOL_SOCKET, SO_REUSEADDR, (char *)&on, sizeof(on)) < 0, _EndpointGetError(ref),
+                kNetErrUnexpected);
+    TRACE_ERR(_DatagramConnResetControl(ref, s->reportReset));
     err = 0;
     AddressComposeEmpty(&s->local);
     length = kAddressBytes;
-    if (getsockname(s->socket, &s->local.family, &length) != 0) {
-        if (_EndpointGetError(ref) != kWsaEinval) {
-        failed:
-            err = _EndpointGetError(ref);
-            err = kOptionFailed;
-            goto done;
-        }
+    if (getsockname(s->socket, (struct sockaddr *)&s->local.family, &length) != 0) {
+        THROW_IF_AS(_EndpointGetError(ref) != WSAEINVAL, _EndpointGetError(ref), kNetErrUnexpected);
         AddressComposeTCPIP(&s->local, 0, 0);
     }
-    s->local.kind = length;
+    s->local.length = length;
     s->state = kStateOpen;
     s->waitRecv = 0;
     s->waitSend = 0;
-    _PlatformResumeThread(s->thread2);
+    _PlatformResumeThread(s->recvThread);
     if (address != 0)
         AddressDuplicate(address, &s->local);
 done:
@@ -885,75 +736,68 @@ done:
         DatagramClose(ref, 0);
     return err;
 }
-#endif
 
-/* DatagramSend (queue a packet to send and wake the sender; a closed socket hands it
-   straight back as sent). STATE: MATCH 100%, exe 52 / obj 52, byte-identical yes.
-   OPEN: none */
+/* a packet for a closed socket comes back as sent */
 // FUNCTION: EVNOVA 0x0052a7f3
-#ifndef MAC1010
 int32_t DatagramSend(void *ref, NetPacket *packet)
 {
-    char token[16];
+    LockData token;
     NetSocket *s;
     int32_t err;
-    int32_t state;
 
     s = ref;
     err = 0;
-    state = s->state;
-    if (state == 0) {
-        err = kNotOpen;
-    } else {
-        AtomicEnterCritical(token);
-        s->sendBytes += packet->length;
-        s->sendCount++;
-        AtomicLeaveCritical(token);
-        QueueInsert(&s->queue, &packet->link);
-        packet = 0;
-        _PlatformResumeThread(s->thread);
-    }
+    ASSERT(s != 0);
+    ASSERT(packet != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
+    ASSERT(packet->address.length != 0);
+    ASSERT_STATE(s->socket >= 0);
+    THROW_IF(s->state == kStateClosed, kNetErrNotOpen);
+    ASSERT_STATE(s->state == kStateOpen);
+    ASSERT_STATE(s->sendThread != 0);
+    AtomicEnterCritical(token);
+    s->sendBytes += packet->length;
+    s->sendCount++;
+    AtomicLeaveCritical(token);
+    QueueInsert(&s->queue, &packet->link);
+    packet = 0;
+    _PlatformResumeThread(s->sendThread);
+done:
     if (packet != 0) {
         QueueInsert(s->sentList, &packet->link);
-        NOTIFY(s, kEventSent);
+        NOTIFY(s, kNetEventSent);
     }
     return err;
 }
-#endif
 
-/* DatagramClose (close a socket). STATE: MATCH 100%, exe 40 / obj 40, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052a87e
-#ifndef MAC1010
-void DatagramClose(void *ref, int32_t unused)
+void DatagramClose(void *ref, unsigned char graceful)
 {
     NetSocket *s;
     int32_t err;
-    int32_t state;
 
     s = ref;
     err = 0;
-    SystemCheckCallback();
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE_TEXT(!SystemCheckCallback(),
+                      "Unsafe operation from interrupt time");
     if (s->socket >= 0) {
-        state = s->state;
-        if (state != 0)
+        if (s->state != kStateClosed)
             s->state = kStateClosing;
-        _PlatformResumeThread(s->thread);
-        if (closesocket(s->socket) < 0)
-            err = _EndpointGetError(ref);
-        s->socket = kNoSocket;
+        _PlatformResumeThread(s->sendThread);
+        TRACE_IF_TEXT(closesocket(s->socket) < 0, _EndpointGetError(ref), 0);
+        s->socket = INVALID_SOCKET;
         s->sendBytes = 0;
         s->sendCount = 0;
     }
-    s->state = 0;
-    NetworkMakeCallback(s->proc, s->ref, s, kEventClosed);
+    s->state = kStateClosed;
+    NetworkMakeCallback(s->proc, s->refcon, s, kNetEventClosed);
 }
-#endif
 
-/* DatagramGetAddress (a UDP socket's local address; cleared when it is not open). STATE: MATCH
-   100%, exe 22 / obj 22, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052a8f2
-#ifndef MAC1010
 int32_t DatagramGetAddress(void *ref, NetAddress *out)
 {
     NetSocket *s;
@@ -961,24 +805,23 @@ int32_t DatagramGetAddress(void *ref, NetAddress *out)
 
     s = ref;
     err = 0;
-    switch (s->state) {
-    case 0:
-        err = kNotOpen;
-        break;
-    }
+    ASSERT(s != 0);
+    ASSERT(out != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    THROW_IF(s->state == kStateClosed, kNetErrNotOpen);
+    ASSERT_STATE(s->state == kStateOpen);
+done:
     if (err != 0)
         AddressComposeEmpty(out);
     else
         AddressDuplicate(out, &s->local);
     return err;
 }
-#endif
 
-/* _DatagramConnResetControl (SIO_UDP_CONNRESET through WSAIoctl, looked up once; on Windows 9x only
-   turning it off succeeds; the input buffer is the one-byte argument with a length of 1).
-   STATE: MATCH 100%, exe 51 / obj 51, byte-identical yes. OPEN: none */
+/* on Windows 9x it can only be turned off */
 // FUNCTION: EVNOVA 0x0052a926
-#ifndef MAC1010
 int32_t _DatagramConnResetControl(void *ref, unsigned char enable)
 {
     NetSocket *s;
@@ -989,29 +832,22 @@ int32_t _DatagramConnResetControl(void *ref, unsigned char enable)
     err = 0;
     returned = 0;
     if ((GetVersion() & kWin32sOr9x) != 0) {
-        if (enable != 0)
-            err = kUnsupported;
-        goto done;
+        THROW_IF(enable != 0, kATErrUnsupported);
+    } else {
+        if (gDatagramWSAIoctlProc == 0)
+            gDatagramWSAIoctlProc = (WSAIoctlProc)GetProcAddress(GetModuleHandleA("WS2_32.dll"),
+                                                        "WSAIoctl");
+        THROW_IF(gDatagramWSAIoctlProc == 0, kATErrUnsupported);
+        TRACE_IF_TEXT(gDatagramWSAIoctlProc(s->socket, SIO_UDP_CONNRESET, &enable, 1, 0, 0,
+                                            &returned, 0, 0) < 0,
+                      _EndpointGetError(ref), 0); /* BUG: 1 for the size of a BOOL, 4 */
     }
-    if (gDatagramWSAIoctlProc == 0)
-        gDatagramWSAIoctlProc = (WSAIoctlProc)GetProcAddress(GetModuleHandleA("WS2_32.dll"),
-                                                    "WSAIoctl");
-    if (gDatagramWSAIoctlProc == 0) {
-        err = kUnsupported;
-        goto done;
-    }
-    if (gDatagramWSAIoctlProc(s->socket, kSioUdpConnReset, &enable, 1, 0, 0, &returned, 0, 0) < 0)
-        err = _EndpointGetError(ref);
 done:
     return err;
 }
-#endif
 
-/* _DatagramReceive (receive one datagram into a free packet: to recvList when it has bytes,
-   back to freeList when empty; a connection reset records the sender once). STATE: MATCH
-   100%, exe 132 / obj 132, byte-identical yes. OPEN: none */
+/* the sender of the first reset is kept in `reset' */
 // FUNCTION: EVNOVA 0x0052a9bd
-#ifndef MAC1010
 int32_t _DatagramReceive(void *ref)
 {
     NetSocket *s;
@@ -1023,106 +859,159 @@ int32_t _DatagramReceive(void *ref)
     s = ref;
     err = 0;
     packet = 0;
-    packet = (NetPacket *)NetworkQueuePoll(s->freeList);
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListDatagram);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    ASSERT_STATE(s->state == kStateOpen);
+    packet = NetworkQueuePoll(s->freeList);
     if (packet == 0) {
         s->waitRecv = 1;
-        NOTIFY(s, kEventNeedBuffers);
-        packet = (NetPacket *)NetworkQueuePoll(s->freeList);
+        NOTIFY(s, kNetEventNeedBuffers);
+        packet = NetworkQueuePoll(s->freeList);
         if (packet != 0)
             s->waitRecv = 0;
     }
-    if (packet == 0)
-        goto done;
-
-    fromLength = kAddressBytes;
-    got = recvfrom(s->socket, packet->data, packet->capacity, 0, &packet->from.family,
-                   &fromLength);
-    packet->from.kind = fromLength;
-    if (got >= 0) {
-        packet->length = got;
-        QueueInsert(packet->length != 0 ? s->recvList : s->freeList, &packet->link);
-        packet = 0;
-    } else {
-        err = _EndpointGetError(ref);
-    }
-
-    if (packet != 0 && err == kWsaEconnreset) {
-        if (s->reportReset != 0 && AddressIsEmpty(&s->reset)) {
-            CriticalEnter(s->lock);
-            AddressDuplicate(&s->reset, &packet->from);
-            CriticalLeave(s->lock);
-            NOTIFY(s, kEventReset);
+    if (packet != 0) {
+        ASSERT_STATE(packet->capacity != 0);
+        fromLength = kAddressBytes;
+        got = recvfrom(s->socket, packet->data, packet->capacity, 0, (struct sockaddr *)&packet->address.family,
+                       &fromLength);
+        packet->address.length = fromLength;
+        if (got >= 0) {
+            packet->length = got;
+            QueueInsert(packet->length != 0 ? s->recvList : s->freeList, &packet->link);
+            packet = 0;
+        } else {
+            err = _EndpointGetError(ref);
         }
-    } else if (packet != 0 && err != kWsaEintr && err != kWsaEinval && err != kWsaEnotsock) {
-        err = kReceiveFailed;
-    } else {
-        err = 0;
-        if (got > 0)
-            NOTIFY(s, kEventReceived);
+
+        if (packet != 0 && err == WSAECONNRESET) {
+            if (s->reportReset != 0 && AddressIsEmpty(&s->reset)) {
+                CriticalEnter(s->lock);
+                AddressDuplicate(&s->reset, &packet->address);
+                CriticalLeave(s->lock);
+                NOTIFY(s, kNetEventReset);
+            }
+        } else {
+            THROW_IF_AS(packet != 0 && err != WSAEINTR && err != WSAEINVAL && err != WSAENOTSOCK, err,
+                        kNetErrReceiveFailed);
+            err = 0;
+            if (got > 0)
+                NOTIFY(s, kNetEventReceived);
+        }
     }
 done:
     if (packet != 0)
         QueueInsert(s->freeList, &packet->link);
     return err;
 }
-#endif
 
-/* _DatagramRecvThread (the receiver thread: receive while open and buffered, else suspend itself).
-   STATE: MATCH 100%, exe 31 / obj 31, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052ab29
-#ifndef MAC1010
-ULong __stdcall _DatagramRecvThread(void *param)
+#if NOVA_VER <= 10006
+DWORD __stdcall _DatagramRecvThread(void *param)
 {
     NetSocket *s;
-    int32_t err, e;
+    int32_t err;
+    NetPacket *packet;
 
     s = param;
-    e = 0;
     err = 0;
+    packet = 0;
+    ASSERT(s != 0);
+    while (1) {
+        if (s->waitRecv == 0 && s->state == kStateOpen) {
+            TRACE_ERR(_DatagramReceive(s));
+        } else {
+            _PlatformSuspendThread(GetCurrentThread());
+        }
+    }
+}
+#else
+DWORD __stdcall _DatagramRecvThread(void *param)
+{
+    NetSocket *s;
+    int32_t err;
+    NetPacket *packet;
+
+    s = param;
+    err = 0;
+    packet = 0;
+    ASSERT(s != 0);
     while (s->quit == 0) {
-        if (s->waitRecv == 0 && (int)s->state == kStateOpen) {
-            e = _DatagramReceive(s);
-            if (e == 0)
-                continue;
+        if (s->waitRecv == 0 && s->state == kStateOpen) {
+            TRACE_ERR(_DatagramReceive(s));
         } else if (s->quit == 0) {
             _PlatformSuspendThread(GetCurrentThread());
         }
     }
-    s->done2 = 1;
+    s->recvDone = 1;
     return 0;
 }
 #endif
 
-/* _DatagramSendThread (the sender thread: send the queue while open, hand each packet back as
-   sent; a closed socket hands back the rest unsent). STATE: MATCH 100%, exe 86 / obj 86,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052ab7c
-#ifndef MAC1010
-ULong __stdcall _DatagramSendThread(void *param)
+#if NOVA_VER <= 10006
+DWORD __stdcall _DatagramSendThread(void *param)
 {
-    char token[16];
+    LockData token;
     NetSocket *s;
     NetPacket *packet;
-    int32_t e;
+    int32_t err;
 
     s = param;
-    e = 0;
+    err = 0;
     packet = 0;
-    while (s->quit == 0) {
-        while (s->quit == 0 && (int)s->state == kStateOpen &&
-               (packet = (NetPacket *)QueueRemove(&s->queue)) != 0) {
-            e = sendto(s->socket, packet->data, packet->length, 0, &packet->from.family,
-                       packet->from.kind);
-            if (e < 0)
-                _EndpointGetError(s);
+    ASSERT(s != 0);
+    while (1) {
+        while (s->state == kStateOpen &&
+               (packet = QueueRemove(&s->queue)) != 0) {
+            ASSERT_STATE(s->sendBytes >= 0);
+            ASSERT_STATE(s->sendCount >= 0);
+            TRACE_IF_TEXT(sendto(s->socket, packet->data, packet->length, 0, (struct sockaddr *)&packet->address.family,
+                                 packet->address.length) < 0, _EndpointGetError(s), 0);
             AtomicEnterCritical(token);
             s->sendBytes -= packet->length;
             s->sendCount--;
             AtomicLeaveCritical(token);
             QueueInsert(s->sentList, &packet->link);
-            NOTIFY(s, kEventSent);
+            NOTIFY(s, kNetEventSent);
         }
-        if ((int)s->state == kStateClosing || (int)s->state == 0) {
+        if (s->state == kStateClosing || s->state == kStateClosed) {
+            s->sendBytes = 0;
+            s->sendCount = 0;
+            QueueTransfer(s->sentList, &s->queue);
+        }
+        _PlatformSuspendThread(GetCurrentThread());
+    }
+}
+#else
+DWORD __stdcall _DatagramSendThread(void *param)
+{
+    LockData token;
+    NetSocket *s;
+    NetPacket *packet;
+    int32_t err;
+
+    s = param;
+    err = 0;
+    packet = 0;
+    ASSERT(s != 0);
+    while (s->quit == 0) {
+        while (s->quit == 0 && s->state == kStateOpen &&
+               (packet = QueueRemove(&s->queue)) != 0) {
+            ASSERT_STATE(s->sendBytes >= 0);
+            ASSERT_STATE(s->sendCount >= 0);
+            TRACE_IF_TEXT(sendto(s->socket, packet->data, packet->length, 0, (struct sockaddr *)&packet->address.family,
+                                 packet->address.length) < 0, _EndpointGetError(s), 0);
+            AtomicEnterCritical(token);
+            s->sendBytes -= packet->length;
+            s->sendCount--;
+            AtomicLeaveCritical(token);
+            QueueInsert(s->sentList, &packet->link);
+            NOTIFY(s, kNetEventSent);
+        }
+        if (s->state == kStateClosing || s->state == kStateClosed) {
             s->sendBytes = 0;
             s->sendCount = 0;
             QueueTransfer(s->sentList, &s->queue);
@@ -1130,189 +1019,141 @@ ULong __stdcall _DatagramSendThread(void *param)
         if (s->quit == 0)
             _PlatformSuspendThread(GetCurrentThread());
     }
-    s->done = 1;
+    s->sendDone = 1;
     return 0;
 }
 #endif
 
-/* The TCP stream socket (NetStream, 0x378 bytes). States: 0 closed, 1 listening, 2 a
-   connection waiting to be taken, 3 connecting, 4 connected, 5 sending shut down, 6 the
-   peer closed, 7 closing, 8 failed. */
+#define kLingerSeconds           5
 
-#define kTcpSocket          0x378
-#define kSockStream         1
-#define kIpprotoTcp         6
-#define kSoLinger           0x80
-#define kLingerSeconds      5
-#define kShutdownSend       1
-#define kShutdownBoth       2
-#define kTimedOut           -7008
-#define kRefused            -7110
-#define kConnectFailed      -7105
-#define kErrorRefused       1225
-#define kWsaEconnaborted    10053
-#define kWsaEconnrefused    10061
-
-#define kStreamListening    1
-#define kStreamWaiting      2
-#define kStreamConnecting   3
-#define kStreamSendDown     5
-#define kStreamPeerClosed   6
-#define kStreamFailed       8
-
-#define kEventIncoming      15
-#define kEventEstablished   16
-
-#define SNOTIFY(s, event) \
-    NetworkMakeCallback((s)->proc, (s)->ref, (NetSocket *)(s), (event))
-
-typedef struct Linger {
-    unsigned short onOff;
-    unsigned short seconds;
-} Linger;
-
-ULong __stdcall _StreamRecvThread(void *param);
-ULong __stdcall _StreamSendThread(void *param);
-int32_t _StreamConnected(NetSocket *sock);
-int32_t _StreamHasPending(NetStream *s);
-void _StreamPeerClosed(NetStream *s, unsigned short event);
-int32_t _StreamReceive(void *ref);
-
-/* StreamCreate (a new TCP socket: an auto-reset event and two suspended threads; the socket
-   is returned even when a step failed). STATE: MATCH 100%, exe 129 / obj 129, byte-identical
-   yes. OPEN: none */
+#if NOVA_VER > 10006
+/* the socket is returned even when a step failed */
 // FUNCTION: EVNOVA 0x0052ac84
-#ifndef MAC1010
-NetStream *StreamCreate(void *unused, void *ref, NetProc proc, MutexList *sentList,
-                        MutexList *freeList, MutexList *recvList, MutexList *recvList2)
+NetStream *StreamCreate(NetStackID stack, void *refcon, NetProc proc, MutexList *sentList,
+                        MutexList *freeList, MutexList *recvList, MutexList *expeditedList)
 {
     NetStream *s;
     ULong threadId;
-    int32_t err, e;
+    int32_t err;
 
     err = 0;
     s = 0;
-    s = MemoryAllocate(kTcpSocket);
-    if (s == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    memset(s, 0, kTcpSocket);
+    ASSERT(stack == kStackInet);
+    ASSERT(sentList != 0);
+    ASSERT(freeList != 0);
+    ASSERT(recvList != 0);
+    ASSERT_STATE(gStacks != 0);
+    THROW_IF((s = MemoryAllocate(sizeof(NetStream))) == 0, kATErrNoMemory);
+    MemoryClear(s, sizeof(NetStream));
     s->kind = kListStream;
-    s->unk6 = 0;
-    s->state = 0;
+    s->stack = kStackInet;
+    s->state = kStateClosed;
     s->proc = proc;
-    s->ref = ref;
+    s->refcon = refcon;
     s->sentList = sentList;
     s->freeList = freeList;
     s->recvList = recvList;
-    s->recvList2 = recvList2;
-    s->socket = kNoSocket;
-    e = CriticalCreate(s->lock);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
+    s->expeditedList = expeditedList;
+    s->socket = INVALID_SOCKET;
+    THROW_ERR(CriticalCreate(s->lock));
     threadId = 0;
-    s->accepted = kNoSocket;
+    s->accepted = INVALID_SOCKET;
     AddressComposeEmpty(&s->acceptedPeer);
-    e = QueueCreate(&s->queue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    if ((s->event = CreateEventA(0, 0, 0, 0)) == 0)
-        goto noThread;
-    if ((s->thread = CreateThread(0, kThreadStack, _StreamSendThread, s, CREATE_SUSPENDED,
-                                  &threadId)) == 0) {
-    noThread:
-        err = GetLastError();
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (SetThreadPriority(s->thread, THREAD_PRIORITY_HIGHEST) == 0)
-        goto noPriority;
-    if ((s->thread2 = CreateThread(0, kThreadStack, _StreamRecvThread, s, CREATE_SUSPENDED,
-                                   &threadId)) == 0) {
-        err = GetLastError();
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (SetThreadPriority(s->thread2, THREAD_PRIORITY_HIGHEST) == 0) {
-    noPriority:
-        err = GetLastError();
-        err = kThreadFailed;
-        goto done;
-    }
+    THROW_ERR(QueueCreate(&s->queue));
+    THROW_IF_AS((s->event = CreateEventA(0, 0, 0, 0)) == 0, GetLastError(), kATErrNoMemory);
+    THROW_IF_AS((s->sendThread = CreateThread(0, kThreadStack, _StreamSendThread, s, CREATE_SUSPENDED,
+                                  &threadId)) == 0, GetLastError(), kATErrNoMemory);
+    THROW_IF_AS(SetThreadPriority(s->sendThread, THREAD_PRIORITY_HIGHEST) == 0, GetLastError(), kATErrUnexpected);
+    THROW_IF_AS((s->recvThread = CreateThread(0, kThreadStack, _StreamRecvThread, s, CREATE_SUSPENDED,
+                                   &threadId)) == 0, GetLastError(), kATErrNoMemory);
+    THROW_IF_AS(SetThreadPriority(s->recvThread, THREAD_PRIORITY_HIGHEST) == 0, GetLastError(),
+                kATErrUnexpected);
     _EndpointRegister((NetSocket *)s, kListStream);
-    SNOTIFY(s, kEventCreated);
-    SNOTIFY(s, kEventClosed);
+    NOTIFY(s, kNetEventCreated);
+    NOTIFY(s, kNetEventClosed);
 done:
     return s;
 }
 #endif
 
-/* StreamTickle (receive buffers were given back: wake the receiver if it waited). STATE:
-   MATCH 100%, exe 31 / obj 31, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052ae20
-#ifndef MAC1010
-void StreamTickle(NetStream *s)
-{
-    int32_t state;
-    int32_t err;
-
-    err = 0;
-    state = s->state;
-    if (state != 0)
-        SNOTIFY(s, kEventConnected);
-    if ((s->waitRecv != 0 || s->waitSend != 0) && QueueIsEmpty(s->freeList) == 0) {
-        s->waitRecv = 0;
-        s->waitSend = 0;
-        _PlatformResumeThread(s->thread2);
-    }
-}
-#endif
-
-/* StreamDispose (dispose of a TCP socket). STATE: MATCH 100%, exe 96 / obj 96,
-   byte-identical yes. OPEN: none */
-// FUNCTION: EVNOVA 0x0052ae7f
-#ifndef MAC1010
-void StreamDispose(NetSocket *sock)
+void StreamTickle(void *ref)
 {
     NetStream *s;
     int32_t err;
 
-    s = (NetStream *)sock;
+    s = ref;
     err = 0;
-    StreamClose(sock, 0);
-    s->quit = 1;
-    while ((s->thread != 0 && s->done == 0) || (s->thread2 != 0 && s->done2 == 0)) {
-        if (s->thread != 0 && s->done == 0)
-            _PlatformResumeThread(s->thread);
-        if (s->thread2 != 0 && s->done2 == 0)
-            _PlatformResumeThread(s->thread2);
-        SleepEx(kSleepMs, 1);
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    if (s->state != kStateClosed)
+        NOTIFY(s, kNetEventTickle);
+    if ((s->waitRecv != 0 || s->waitSend != 0) && QueueIsEmpty(s->freeList) == 0) {
+        s->waitRecv = 0;
+        s->waitSend = 0;
+        _PlatformResumeThread(s->recvThread);
     }
-    if (s->thread2 != 0 && CloseHandle(s->thread2) == 0)
-        err = GetLastError();
-    if (s->thread != 0 && CloseHandle(s->thread) == 0)
-        err = GetLastError();
-    if (s->event != 0 && CloseHandle(s->event) == 0)
-        err = GetLastError();
+}
+
+// FUNCTION: EVNOVA 0x0052ae7f
+#if NOVA_VER <= 10006
+void StreamDispose(void *ref)
+{
+    NetStream *s;
+    int32_t err;
+
+    s = ref;
+    err = 0;
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    StreamClose(ref, 0);
+    TRACE_IF_TEXT(s->recvThread != 0 && TerminateThread(s->recvThread, 0) == 0, GetLastError(), 0);
+    TRACE_IF_TEXT(s->sendThread != 0 && TerminateThread(s->sendThread, 0) == 0, GetLastError(), 0);
+    TRACE_IF_TEXT(s->event != 0 && CloseHandle(s->event) == 0, GetLastError(), 0);
     QueueTransfer(s->freeList, &s->queue);
     QueueDispose(&s->queue);
-    SNOTIFY(s, kEventDisposed);
+    NOTIFY(s, kNetEventDisposed);
+    CriticalDispose(s->lock);
+    _EndpointUnregister((NetSocket *)s, kListStream);
+    MemoryDeallocate(s);
+}
+#else
+void StreamDispose(void *ref)
+{
+    NetStream *s;
+    int32_t err;
+
+    s = ref;
+    err = 0;
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    StreamClose(ref, 0);
+    s->quit = 1;
+    while ((s->sendThread != 0 && s->sendDone == 0) || (s->recvThread != 0 && s->recvDone == 0)) {
+        if (s->sendThread != 0 && s->sendDone == 0)
+            _PlatformResumeThread(s->sendThread);
+        if (s->recvThread != 0 && s->recvDone == 0)
+            _PlatformResumeThread(s->recvThread);
+        SleepEx(kSleepMs, 1);
+    }
+    TRACE_IF_TEXT(s->recvThread != 0 && CloseHandle(s->recvThread) == 0, GetLastError(), 0);
+    TRACE_IF_TEXT(s->sendThread != 0 && CloseHandle(s->sendThread) == 0, GetLastError(), 0);
+    TRACE_IF_TEXT(s->event != 0 && CloseHandle(s->event) == 0, GetLastError(), 0);
+    QueueTransfer(s->freeList, &s->queue);
+    QueueDispose(&s->queue);
+    NOTIFY(s, kNetEventDisposed);
     CriticalDispose(s->lock);
     _EndpointUnregister((NetSocket *)s, kListStream);
     MemoryDeallocate(s);
 }
 #endif
 
-/* StreamAcceptServer (take a listener's waiting connection: onto the listener itself, onto
-   another socket, or, with none, refuse it; refusing leaves the listener's accepted socket 0,
-   not -1). STATE: MATCH 100%, exe 115 / obj 115, byte-identical yes. OPEN: none */
+#if NOVA_VER > 10006
+/* the waiting connection goes to `other', which may be the listener itself; if other is NULL it is refused */
 // FUNCTION: EVNOVA 0x0052af98
-#ifndef MAC1010
 int32_t StreamAcceptServer(void *ref, void *other)
 {
     NetStream *listener;
@@ -1322,102 +1163,102 @@ int32_t StreamAcceptServer(void *ref, void *other)
     listener = ref;
     s = other;
     err = 0;
+    ASSERT(listener != 0);
+    ASSERT(listener->kind == kListStream);
+    ASSERT(listener->stack == kStackInet);
+    if (s != 0 && s != listener) {
+        ASSERT(s->kind == kListStream);
+        ASSERT(s->stack == kStackInet);
+    }
+    ASSERT_STATE(listener->socket >= 0);
+    ASSERT_STATE(listener->state == kStateAccepting);
+    if (s != 0 && s != listener) {
+        ASSERT_STATE(s->socket < 0);
+        ASSERT_STATE(s->state == kStateClosed);
+    }
+    ASSERT_STATE(listener->accepted >= 0);
+    ASSERT_STATE(listener->acceptedPeer.length != 0);
     if (listener == s) {
-        if (closesocket(listener->socket) < 0)
-            err = _EndpointGetError(ref);
+        TRACE_IF_TEXT(closesocket(listener->socket) < 0, _EndpointGetError(ref), 0);
         s->socket = listener->accepted;
-        listener->accepted = kNoSocket;
+        listener->accepted = INVALID_SOCKET;
         AddressDuplicate(&s->remote, &listener->acceptedPeer);
         AddressComposeEmpty(&listener->acceptedPeer);
         s->waitRecv = 0;
         s->waitSend = 0;
-        s->state = kStreamConnected;
-        SNOTIFY(s, kEventEstablished);
+        s->state = kStateOpen;
+        NOTIFY(s, kNetEventEstablished);
+        _PlatformResumeThread(s->recvThread);
     } else if (s != 0) {
         AddressDuplicate(&s->local, &listener->local);
         AddressDuplicate(&s->remote, &listener->remote);
         s->socket = listener->accepted;
-        listener->accepted = kNoSocket;
+        listener->accepted = INVALID_SOCKET;
         AddressDuplicate(&s->remote, &listener->acceptedPeer);
         AddressComposeEmpty(&listener->acceptedPeer);
-        listener->state = kStreamListening;
+        listener->state = kStateListening;
         s->waitRecv = 0;
         s->waitSend = 0;
-        s->state = kStreamConnected;
-        SNOTIFY(s, kEventEstablished);
-        _PlatformResumeThread(listener->thread2);
+        s->state = kStateOpen;
+        NOTIFY(s, kNetEventEstablished);
+        _PlatformResumeThread(listener->recvThread);
+        _PlatformResumeThread(s->recvThread);
     } else {
-        goto refuse;
+        TRACE_IF_TEXT(closesocket(listener->accepted) < 0, _EndpointGetError(ref), 0);
+        listener->accepted = 0; /* BUG: not INVALID_SOCKET, so StreamClose closes socket 0 */
+        AddressComposeEmpty(&listener->acceptedPeer);
+        listener->state = kStateListening;
+        _PlatformResumeThread(listener->recvThread);
     }
-    _PlatformResumeThread(s->thread2);
-    goto done;
-
-refuse:
-    if (closesocket(listener->accepted) < 0)
-        err = _EndpointGetError(ref);
-    listener->accepted = 0;
-    AddressComposeEmpty(&listener->acceptedPeer);
-    listener->state = kStreamListening;
-    _PlatformResumeThread(listener->thread2);
-done:
     return err;
 }
-#endif
 
-/* StreamOpenClient (connect: bind to local or any, then let the sender thread connect; with a
-   timeout, wait for it). STATE: MATCH 100%, exe 108 / obj 108, byte-identical yes.
-   OPEN: none */
+/* the sender thread connects; timeout: the ms to wait for it, 0 to return at once */
 // FUNCTION: EVNOVA 0x0052b104
-#ifndef MAC1010
 int32_t StreamOpenClient(void *ref, NetAddress *local, const NetAddress *remote, ULong timeout)
 {
     NetStream *s;
     NetAddress any;
     int32_t wait;
-    int32_t err, e;
+    int32_t err;
 
     s = ref;
     err = 0;
-    if ((s->socket = socket(AF_INET, kSockStream, kIpprotoTcp)) < 0) {
-        err = _EndpointGetError(ref);
-        err = kSocketFailed;
-        goto done;
-    }
+    ASSERT(s != 0);
+    ASSERT(remote != 0);
+    ASSERT(remote->length != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket < 0);
+    ASSERT_STATE(s->state == kStateClosed);
+    THROW_IF_AS((s->socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)) < 0, _EndpointGetError(ref),
+                kNetErrOpenFailed);
     if (local == 0)
         AddressComposeTCPIP(local = &any, 0, 0);
-    if (bind(s->socket, &local->family, local->kind) < 0) {
-        err = _EndpointGetError(ref);
-        err = kBindFailed;
-        goto done;
-    }
+    THROW_IF_AS(bind(s->socket, (struct sockaddr *)&local->family, local->length) < 0, _EndpointGetError(ref),
+                kNetErrBindFailed);
     if (local != 0)
         AddressDuplicate(&s->local, local);
     AddressDuplicate(&s->remote, remote);
-    s->state = kStreamConnecting;
+    s->state = kStateConnecting;
     s->connectError = 0;
     ResetEvent(s->event);
-    _PlatformResumeThread(s->thread);
+    _PlatformResumeThread(s->sendThread);
     if (timeout != 0) {
         wait = WaitForSingleObject(s->event, timeout);
         switch (wait) {
         case WAIT_TIMEOUT:
-            s->state = kStreamFailed;
-            if (closesocket(s->socket) < 0)
-                err = _EndpointGetError(ref);
+            s->state = kStateDead;
+            TRACE_IF_TEXT(closesocket(s->socket) < 0, _EndpointGetError(ref), 0);
             WaitForSingleObject(s->event, INFINITE);
-            err = kTimedOut;
-            break;
-        case 0:
-        case 0x80:
+            THROW(kATErrTimedOut);
+        case WAIT_OBJECT_0:
+        case WAIT_ABANDONED:
         default:
-            e = s->connectError;
-            if (e != 0)
-                err = e;
+            THROW_ERR(s->connectError);
             break;
         case WAIT_FAILED:
-            err = GetLastError();
-            err = kOptionFailed;
-            break;
+            THROW_AS(GetLastError(), kNetErrUnexpected);
         }
     }
 done:
@@ -1425,100 +1266,100 @@ done:
 }
 #endif
 
-/* StreamSend (queue bytes to send and wake the sender; a closed or failed socket hands the
-   chunk straight back). STATE: MATCH 100%, exe 54 / obj 54, byte-identical yes.
-   OPEN: none */
+/* a chunk for a closed or failed socket comes back as sent */
 // FUNCTION: EVNOVA 0x0052b25b
-#ifndef MAC1010
 int32_t StreamSend(void *ref, NetChunk *chunk)
 {
-    char token[16];
+    LockData token;
     NetStream *s;
     int32_t err;
-    int32_t state;
 
     s = ref;
     err = 0;
-    state = s->state;
-    if (state == 0 || state == kStreamFailed) {
-        err = kNotOpen;
-    } else {
-        AtomicEnterCritical(token);
-        s->sendBytes += chunk->length;
-        s->sendCount++;
-        AtomicLeaveCritical(token);
-        QueueInsert(&s->queue, &chunk->link);
-        chunk = 0;
-        _PlatformResumeThread(s->thread);
-    }
+    ASSERT(s != 0);
+    ASSERT(chunk != 0);
+    ASSERT(chunk->length != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    THROW_IF(s->state == kStateClosed || s->state == kStateDead, kNetErrNotOpen);
+    ASSERT_STATE(s->state == kStateOpen || s->state == kStatePeerClosed);
+    ASSERT_STATE(s->sendThread != 0);
+    AtomicEnterCritical(token);
+    s->sendBytes += chunk->length;
+    s->sendCount++;
+    AtomicLeaveCritical(token);
+    QueueInsert(&s->queue, &chunk->link);
+    chunk = 0;
+    _PlatformResumeThread(s->sendThread);
+done:
     if (chunk != 0) {
         QueueInsert(s->sentList, &chunk->link);
-        SNOTIFY(s, kEventSent);
+        NOTIFY(s, kNetEventSent);
     }
     return err;
 }
-#endif
 
-/* StreamClose (close a TCP socket: SO_LINGER on, 5 s when graceful else 0; a waiting
-   accepted socket is closed too). STATE: MATCH 100%, exe 78 / obj 78, byte-identical yes.
-   OPEN: none */
+/* graceful: what is unsent has 5 s */
 // FUNCTION: EVNOVA 0x0052b2e8
-#ifndef MAC1010
-void StreamClose(NetSocket *sock, unsigned char graceful)
+void StreamClose(void *ref, unsigned char graceful)
 {
-    Linger linger;
+    LINGER linger;
     int32_t err;
-    int32_t state;
     int32_t accepted;
     NetStream *s;
 
-    s = (NetStream *)sock;
+    s = ref;
     err = 0;
-    SystemCheckCallback();
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE_TEXT(!SystemCheckCallback(),
+                      "Unsafe operation from interrupt time");
     if (s->socket >= 0) {
-        state = s->state;
-        if (state != 0)
+        if (s->state != kStateClosed)
             s->state = kStateClosing;
-        linger.onOff = 1;
-        linger.seconds = graceful != 0 ? kLingerSeconds : 0;
-        if (setsockopt(s->socket, kSolSocket, kSoLinger, &linger, sizeof(linger)) < 0)
-            err = _EndpointGetError(sock);
-        _PlatformResumeThread(s->thread);
-        if (closesocket(s->socket) < 0)
-            err = _EndpointGetError(sock);
-        s->socket = kNoSocket;
+        linger.l_onoff = 1;
+        linger.l_linger = graceful != 0 ? kLingerSeconds : 0;
+        TRACE_IF_TEXT(setsockopt(s->socket, SOL_SOCKET, SO_LINGER, (char *)&linger, sizeof(linger)) < 0,
+                      _EndpointGetError(ref), 0);
+        _PlatformResumeThread(s->sendThread);
+        TRACE_IF_TEXT(closesocket(s->socket) < 0, _EndpointGetError(ref), 0);
+        s->socket = INVALID_SOCKET;
         s->sendBytes = 0;
         s->sendCount = 0;
         accepted = s->accepted;
         if (accepted >= 0) {
-            if (closesocket(accepted) < 0)
-                err = _EndpointGetError(sock);
-            s->accepted = kNoSocket;
+            TRACE_IF_TEXT(closesocket(accepted) < 0, _EndpointGetError(ref), 0);
+            s->accepted = INVALID_SOCKET;
         }
         AddressComposeEmpty(&s->acceptedPeer);
     }
-    s->state = 0;
-    SNOTIFY(s, kEventClosed);
+    s->state = kStateClosed;
+    NOTIFY(s, kNetEventClosed);
 }
-#endif
 
-/* StreamGetAddress (a TCP socket's local and remote addresses; cleared when closed). STATE:
-   MATCH 100%, exe 40 / obj 40, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052b3d9
-#ifndef MAC1010
 int32_t StreamGetAddress(void *ref, NetAddress *local, NetAddress *remote)
 {
     NetStream *s;
     int32_t err;
-    int32_t state;
 
     s = ref;
     err = 0;
-    state = s->state;
-    if (state == 0)
-        err = kNotOpen;
-    else if (state == kStreamWaiting)
-        err = 0;
+    ASSERT(s != 0);
+    ASSERT(local != 0);
+    ASSERT(remote != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    THROW_IF(s->state == kStateClosed, kNetErrNotOpen);
+    ASSERT_STATE(s->state == kStateOpen || s->state == kStateListening || s->state == kStateAccepting
+                 || s->state == kStateSendDown || s->state == kStatePeerClosed);
+#if NOVA_VER > 10006
+    TRACE_IF_TEXT(s->state == kStateAccepting, 0, 0);
+#endif
+done:
     if (err != 0) {
         AddressComposeEmpty(local);
         AddressComposeEmpty(remote);
@@ -1528,106 +1369,102 @@ int32_t StreamGetAddress(void *ref, NetAddress *local, NetAddress *remote)
     }
     return err;
 }
-#endif
 
-/* _StreamConnected (the connection is up: read the local address, wake everyone). STATE: MATCH 100%, exe 65 / obj 65, byte-identical yes.
-   OPEN: none */
+#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x0052b434
-#ifndef MAC1010
-int32_t _StreamConnected(NetSocket *sock)
+int32_t _StreamConnected(void *ref)
 {
     NetStream *s;
     int32_t err;
     int length;
-    int32_t state;
 
-    s = (NetStream *)sock;
+    s = ref;
     err = 0;
-    state = s->state;
-    if (state == 0) {
-        err = kNotOpen;
-    } else {
-        AddressComposeEmpty(&s->local);
-        length = kAddressBytes;
-        if (getsockname(s->socket, &s->local.family, &length) < 0) {
-            err = _EndpointGetError((NetSocket *)s);
-            err = kOptionFailed;
-        } else {
-            s->local.kind = length;
-            s->state = kStreamConnected;
-            s->waitRecv = 0;
-            s->waitSend = 0;
-            SetEvent(s->event);
-            SNOTIFY(s, kEventEstablished);
-            _PlatformResumeThread(s->thread2);
-        }
-    }
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    THROW_IF(s->state == kStateClosed, kNetErrNotOpen);
+    ASSERT_STATE(s->state == kStateConnecting);
+    AddressComposeEmpty(&s->local);
+    length = kAddressBytes;
+    THROW_IF_AS(getsockname(s->socket, (struct sockaddr *)&s->local.family, &length) < 0, _EndpointGetError(s),
+                kNetErrUnexpected);
+    s->local.length = length;
+    s->state = kStateOpen;
+    s->waitRecv = 0;
+    s->waitSend = 0;
+    SetEvent(s->event);
+    NOTIFY(s, kNetEventEstablished);
+    _PlatformResumeThread(s->recvThread);
+done:
     if (err != 0) {
-        shutdown(s->socket, kShutdownBoth);
-        _StreamPeerClosed((NetStream *)sock, kEventFailed);
+        shutdown(s->socket, SD_BOTH);
+        _StreamPeerClosed(ref, kNetEventFailed);
     }
     return err;
 }
-#endif
 
-/* _StreamHasPending (a listener has a connection waiting). STATE: MATCH 100%, exe 18 / obj 18,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052b4ef
-#ifndef MAC1010
-int32_t _StreamHasPending(NetStream *s)
+int32_t _StreamHasPending(void *ref)
 {
+    NetStream *s;
     int32_t err;
 
+    s = ref;
     err = 0;
-    switch (s->state) {
-    case 0:
-        err = kNotOpen;
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    THROW_IF(s->state == kStateClosed, kNetErrNotOpen);
+    ASSERT_STATE(s->state == kStateListening);
+    s->state = kStateAccepting;
+    NOTIFY(s, kNetEventIncoming);
+done:
+    return err;
+}
+
+// FUNCTION: EVNOVA 0x0052b520
+void _StreamPeerClosed(void *ref, unsigned short event)
+{
+    LockData token;
+    NetStream *s;
+    int32_t err;
+
+    s = ref;
+    err = 0;
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    ASSERT_STATE(s->state != kStateClosed);
+    switch (event) {
+    case kNetEventPeerClosed:
+        AtomicEnterCritical(token);
+        s->state = kStatePeerClosed;
+        AtomicLeaveCritical(token);
+        NOTIFY(s, kNetEventPeerClosed);
+        break;
+    case kNetEventFailed:
+        AtomicEnterCritical(token);
+        s->state = kStateDead;
+        AtomicLeaveCritical(token);
+        NOTIFY(s, kNetEventFailed);
+        break;
+    case kNetEventAborted:
+        AtomicEnterCritical(token);
+        s->state = kStateClosed;
+        AtomicLeaveCritical(token);
+        NOTIFY(s, kNetEventAborted);
         break;
     default:
-        s->state = kStreamWaiting;
-        SNOTIFY(s, kEventIncoming);
-    }
-    return err;
-}
-#endif
-
-/* _StreamPeerClosed (the peer closed, the connection failed, or it was aborted: the state under
-   the lock, then the event). STATE: MATCH 100%, exe 54 / obj 54, byte-identical yes. OPEN: none */
-// FUNCTION: EVNOVA 0x0052b520
-#ifndef MAC1010
-void _StreamPeerClosed(NetStream *s, unsigned short event)
-{
-    char token[16];
-    int32_t err;
-
-    err = 0;
-    switch (event) {
-    case kEventPeerClosed:
-        AtomicEnterCritical(token);
-        s->state = kStreamPeerClosed;
-        AtomicLeaveCritical(token);
-        SNOTIFY(s, kEventPeerClosed);
-        break;
-    case kEventFailed:
-        AtomicEnterCritical(token);
-        s->state = kStreamFailed;
-        AtomicLeaveCritical(token);
-        SNOTIFY(s, kEventFailed);
-        break;
-    case kEventAborted:
-        AtomicEnterCritical(token);
-        s->state = 0;
-        AtomicLeaveCritical(token);
-        SNOTIFY(s, kEventAborted);
+        ASSERT_FAIL(kATErrBadParameter);
         break;
     }
 }
-#endif
 
-/* _StreamReceive (receive into one free chunk). STATE: MATCH 100%, exe 112 / obj 112,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052b5ae
-#ifndef MAC1010
 int32_t _StreamReceive(void *ref)
 {
     NetStream *s;
@@ -1635,125 +1472,109 @@ int32_t _StreamReceive(void *ref)
     NetChunk *chunk;
     int32_t got;
     unsigned char failed;
-    int32_t code;
 
     s = ref;
     err = 0;
     chunk = 0;
-    chunk = (NetChunk *)NetworkQueuePoll(s->freeList);
+    ASSERT(s != 0);
+    ASSERT(s->kind == kListStream);
+    ASSERT(s->stack == kStackInet);
+    ASSERT_STATE(s->socket >= 0);
+    ASSERT_STATE(s->state == kStateOpen || s->state == kStateSendDown || s->state == kStateClosing);
+    chunk = NetworkQueuePoll(s->freeList);
     if (chunk == 0) {
         s->waitRecv = 1;
-        SNOTIFY(s, kEventNeedBuffers);
-        chunk = (NetChunk *)NetworkQueuePoll(s->freeList);
+        NOTIFY(s, kNetEventNeedBuffers);
+        chunk = NetworkQueuePoll(s->freeList);
         if (chunk != 0)
             s->waitRecv = 0;
     }
-    if (chunk == 0)
-        goto done;
-    got = recv(s->socket, chunk->data, chunk->size, 0);
-    if (got > 0) {
-        chunk->length = got;
-        QueueInsert(s->recvList, &chunk->link);
-        chunk = 0;
-    }
-    if (got > 0) {
-        SNOTIFY(s, kEventReceived);
-    } else if (got == 0) {
-        _StreamPeerClosed(s, kEventPeerClosed);
-    } else {
-        failed = 0;
-        err = _EndpointGetError(ref);
-        switch (err) {
-        case kWsaEintr:
-        case kWsaEnotsock:
-            err = 0;
-            break;
-        case kWsaEconnaborted:
-            _StreamPeerClosed(ref, kEventAborted);
-            break;
-        case kWsaEconnreset:
-            _StreamPeerClosed(ref, kEventFailed);
-            break;
-        default:
-            failed = 1;
-            break;
+    if (chunk != 0) {
+        ASSERT_STATE(chunk->size != 0);
+        got = recv(s->socket, chunk->data, chunk->size, 0);
+        if (got > 0) {
+            chunk->length = got;
+            QueueInsert(s->recvList, &chunk->link);
+            chunk = 0;
         }
-        code = err;
-        if (err != 0)
-            err = (short)(failed != 0 ? kReceiveFailed : kNotOpen);
+        if (got > 0) {
+            NOTIFY(s, kNetEventReceived);
+        } else if (got == 0) {
+            _StreamPeerClosed(s, kNetEventPeerClosed);
+        } else {
+            failed = 0;
+            err = _EndpointGetError(ref);
+            switch (err) {
+            case WSAEINTR:
+            case WSAENOTSOCK:
+                err = 0;
+                break;
+            case WSAECONNABORTED:
+                _StreamPeerClosed(ref, kNetEventAborted);
+                break;
+            case WSAECONNRESET:
+                _StreamPeerClosed(ref, kNetEventFailed);
+                break;
+            default:
+                failed = 1;
+                break;
+            }
+            THROW_ERR_AS_TEXT(err, failed != 0 ? kNetErrReceiveFailed : kNetErrNotOpen, 0);
+        }
     }
 done:
     if (chunk != 0)
         QueueInsert(s->freeList, &chunk->link);
     return err;
 }
-#endif
 
-/* _StreamRecvThread (the receiver thread: accept while listening, receive while connected).
-   STATE: MATCH 100%, exe 86 / obj 86, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0052b6c0
-#ifndef MAC1010
-ULong __stdcall _StreamRecvThread(void *param)
+DWORD __stdcall _StreamRecvThread(void *param)
 {
-    char token[16];
+    LockData token;
     int length;
     NetAddress peer;
     NetStream *s;
     int32_t accepted;
-    int32_t result;
-    int32_t e;
     int32_t err;
-    int state;
-    int32_t code;
+    NetChunk *chunk;
 
     s = param;
     err = 0;
-    code = 0;
+    chunk = 0;
     accepted = 0;
+    ASSERT(s != 0);
     while (s->quit == 0) {
-        state = s->state;
-        if (state == kStreamListening) {
+        if (s->state == kStateListening) {
             AddressComposeEmpty(&peer);
             length = kAddressBytes;
-            accepted = accept(s->socket, &peer.family, &length);
-            peer.kind = length;
+            accepted = accept(s->socket, (struct sockaddr *)&peer.family, &length);
+            peer.length = length;
             if (accepted >= 0) {
                 AtomicEnterCritical(token);
                 s->accepted = accepted;
                 AddressDuplicate(&s->acceptedPeer, &peer);
-                accepted = kNoSocket;
+                accepted = INVALID_SOCKET;
                 AtomicLeaveCritical(token);
-                e = _StreamHasPending(s);
-                if (e != 0)
-                    err = e;
+                TRACE_ERR(_StreamHasPending(s));
             } else {
-                state = s->state;
-                if (state != 0 && state != kStateClosing)
-                    err = _EndpointGetError((NetSocket *)s);
+                TRACE_IF_TEXT(s->state != kStateClosed && s->state != kStateClosing, _EndpointGetError(s), 0);
             }
         } else if (s->waitRecv == 0 &&
-                   (state == kStreamConnected || state == kStreamSendDown)) {
-            result = _StreamReceive(s);
-            if (result != 0)
-                err = result;
+                   (s->state == kStateOpen || s->state == kStateSendDown)) {
+            TRACE_ERR(_StreamReceive(s));
         } else if (s->quit == 0) {
             _PlatformSuspendThread(GetCurrentThread());
         }
     }
-    s->done2 = 1;
+    s->recvDone = 1;
     return 0;
 }
-#endif
 
-/* _StreamSendThread (the sender thread: connect, then send the queue while connected or while
-   the peer has only closed its side; shut sending down on request; a refused connect drops
-   the socket handle without closing it). STATE: MATCH 100%, exe 151 / obj 151,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0052b7c1
-#ifndef MAC1010
-ULong __stdcall _StreamSendThread(void *param)
+DWORD __stdcall _StreamSendThread(void *param)
 {
-    char token[16];
+    LockData token;
     NetStream *s;
     NetChunk *chunk;
     int32_t err, e;
@@ -1761,50 +1582,49 @@ ULong __stdcall _StreamSendThread(void *param)
     s = param;
     err = 0;
     chunk = 0;
+    ASSERT(s != 0);
     while (s->quit == 0) {
-        if ((int)s->state == kStreamConnecting) {
-            if (connect(s->socket, &s->remote.family, s->remote.kind) < 0) {
-                e = _EndpointGetError((NetSocket *)s);
-                if (e == kWsaEconnrefused || e == kErrorRefused) {
-                    err = e;
-                    s->connectError = kRefused;
-                } else if (e == kWsaEintr || e == kWsaEnotsock) {
-                    err = e;
-                    s->connectError = kTimedOut;
+        if (s->state == kStateConnecting) {
+            if (connect(s->socket, (struct sockaddr *)&s->remote.family, s->remote.length) < 0) {
+                e = _EndpointGetError(s);
+                if (e == WSAECONNREFUSED || e == ERROR_CONNECTION_REFUSED) {
+                    TRACE_TEXT(e, 0);
+                    s->connectError = kNetErrRefused;
+                } else if (e == WSAEINTR || e == WSAENOTSOCK) {
+                    TRACE_TEXT(e, 0);
+                    s->connectError = kATErrTimedOut;
                 } else {
-                    err = e;
-                    s->connectError = kConnectFailed;
+                    TRACE_TEXT(e, 0);
+                    s->connectError = kNetErrConnectFailed;
                 }
-                _StreamPeerClosed(s, kEventFailed);
-                s->socket = kNoSocket;
+                _StreamPeerClosed(s, kNetEventFailed);
+                /* BUG: forgets the socket without closing it, so each failed connection leaks one */
+                s->socket = INVALID_SOCKET;
                 s->sendBytes = 0;
                 s->sendCount = 0;
                 SetEvent(s->event);
-            } else {
-                e = _StreamConnected((NetSocket *)s);
-                if (e != 0)
-                    err = e;
-            }
+            } else
+                TRACE_ERR(_StreamConnected(s));
         }
-        while (((int)s->state == kStreamConnected || (int)s->state == kStreamPeerClosed) &&
-               (chunk = (NetChunk *)QueueRemove(&s->queue)) != 0) {
-            if (send(s->socket, chunk->data, chunk->length, 0) < 0)
-                err = _EndpointGetError((NetSocket *)s);
+        while ((s->state == kStateOpen || s->state == kStatePeerClosed) &&
+               (chunk = QueueRemove(&s->queue)) != 0) {
+            ASSERT_STATE(s->sendBytes >= 0);
+            ASSERT_STATE(s->sendCount >= 0);
+            TRACE_IF_TEXT(send(s->socket, chunk->data, chunk->length, 0) < 0, _EndpointGetError(s), 0);
             AtomicEnterCritical(token);
             s->sendBytes -= chunk->length;
             s->sendCount--;
             AtomicLeaveCritical(token);
             QueueInsert(s->sentList, &chunk->link);
-            SNOTIFY(s, kEventSent);
+            NOTIFY(s, kNetEventSent);
         }
         if (s->shutdownSend != 0) {
-            s->state = kStreamSendDown;
-            if (shutdown(s->socket, kShutdownSend) < 0)
-                err = _EndpointGetError((NetSocket *)s);
+            s->state = kStateSendDown;
+            TRACE_IF_TEXT(shutdown(s->socket, SD_SEND) < 0, _EndpointGetError(s), 0);
             s->shutdownSend = 0;
         }
-        if ((int)s->state == kStreamFailed || (int)s->state == kStateClosing ||
-            (int)s->state == kStreamSendDown || (int)s->state == 0) {
+        if (s->state == kStateDead || s->state == kStateClosing ||
+            s->state == kStateSendDown || s->state == kStateClosed) {
             s->sendBytes = 0;
             s->sendCount = 0;
             QueueTransfer(s->sentList, &s->queue);
@@ -1812,8 +1632,8 @@ ULong __stdcall _StreamSendThread(void *param)
         if (s->quit == 0)
             _PlatformSuspendThread(GetCurrentThread());
     }
-    s->done = 1;
+    s->sendDone = 1;
     return 0;
 }
 #endif
-
+#endif

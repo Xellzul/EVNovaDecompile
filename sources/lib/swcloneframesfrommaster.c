@@ -1,26 +1,19 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* swcloneframesfrommaster.c -- SWCloneFramesFromMaster (win 0x00475f70). Notes: Research/notes/swcloneframesfrommaster.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* gives a sprite the frames of another one */
 #include "macport.h"
 #include "burger.h"
 #include "spriteworld.h"
 
-
-/* Leading members only; the layout of record is macport.h's SpriteRec.
-   +0xaa is a short this function zeroes and nothing else here reads, so it is
-   left unnamed rather than guessed -- it falls in the +0xa4..+0xb3 run that
-   SpriteRec also leaves unresolved. */
-
-/* SWCloneFramesFromMaster (mac _SWCloneFramesFromMaster). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475f70
 // MAC: _SWCloneFramesFromMaster i386 0x000ac436 ppc 0x000b74b8
-short SWCloneFramesFromMaster(SpritePtr dstSpriteP, SpritePtr masterSpriteP)
+OSErr SWCloneFramesFromMaster(SpritePtr dstSpriteP, SpritePtr masterSpriteP)
 {
     short i;
 
-    if (masterSpriteP == 0 || dstSpriteP == 0)
+    if (masterSpriteP == NULL || dstSpriteP == NULL)
         return -1;
 
-    if (masterSpriteP->frameArray == 0)
+    if (masterSpriteP->frameArray == NULL)
         return -1;
 
     if (dstSpriteP->ownsRLEData)
@@ -30,17 +23,17 @@ short SWCloneFramesFromMaster(SpritePtr dstSpriteP, SpritePtr masterSpriteP)
         SWLockSprite(masterSpriteP);
 
     if (!dstSpriteP->isEmptySprite) {
-        if (dstSpriteP->frameArray != 0) {
+        if (dstSpriteP->frameArray != NULL) {
             for (i = 0; i < dstSpriteP->maxFrames; i++) {
-                if (dstSpriteP->frameArray[i] != 0)
+                if (dstSpriteP->frameArray[i] != NULL)
                     dstSpriteP->frameArray[i]->useCount--;
             }
 
             DeallocAPointer(dstSpriteP->frameArray);
-            dstSpriteP->frameArray = 0;
+            dstSpriteP->frameArray = NULL;
         }
 
-        dstSpriteP->isEmptySprite = 1;
+        dstSpriteP->isEmptySprite = true;
     }
 
     dstSpriteP->frameArray = masterSpriteP->frameArray;
@@ -60,5 +53,5 @@ short SWCloneFramesFromMaster(SpritePtr dstSpriteP, SpritePtr masterSpriteP)
 
     dstSpriteP->tintMode = 0;
 
-    return 0;
+    return noErr;
 }

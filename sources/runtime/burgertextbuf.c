@@ -1,7 +1,10 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgertextbuf.c -- a text buffer that grows its handle 8 KB at a time (the prefs writer's output), and a 16-bit fill. Notes: Research/notes/burgertextbuf.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib StreamHandle, the writing half, which grows 8 KB at a time; and FastMemSet16 */
 
+#if NOVA_VER <= 10006
+#include <string.h>
+#endif
 #include "burgertypes.h"
 #include "burger.h"
 #include "burgerplat.h"
@@ -12,108 +15,111 @@ extern "C" {
 
 #define kTextGrowth 0x2000
 
-/* StreamHandleInitPut. STATE: MATCH 100%, exe 7 / obj 7 instrs. OPEN: none */
 // FUNCTION: EVNOVA 0x005271d0
-void StreamHandleInitPut(TextBuilder *b)
+void StreamHandleInitPut(StreamHandle_t *Input)
 {
-    b->handle = 0;
-    b->length = 0;
-    b->capacity = 0;
-    b->extent = 0;
-    b->failed = 0;
+    Input->DataHandle = 0;
+    Input->Mark = 0;
+    Input->BufferSize = 0;
+    Input->EOFMark = 0;
+    Input->ErrorFlag = 0;
 }
 
-/* StreamHandleDestroy. STATE: MATCH 100%, exe 13 / obj 13 instrs. OPEN: none */
 // FUNCTION: EVNOVA 0x00527200
-void StreamHandleDestroy(TextBuilder *b)
+void StreamHandleDestroy(StreamHandle_t *Input)
 {
-    if (b != 0) {
-        DeallocAHandle(b->handle);
-        b->handle = 0;
+    if (Input != 0) {
+        DeallocAHandle(Input->DataHandle);
+        Input->DataHandle = 0;
     }
 }
 
-/* StreamHandleEndSave. STATE: MATCH 100%, exe 7 / obj 7 instrs. OPEN: none */
 // FUNCTION: EVNOVA 0x00527230
-void StreamHandleEndSave(TextBuilder *b)
+void StreamHandleEndSave(StreamHandle_t *Input)
 {
-    if (b->failed == 0)
-        b->extent = b->length;
+    if (Input->ErrorFlag == 0)
+        Input->EOFMark = Input->Mark;
 }
 
-/* StreamHandlePutByte. STATE: MATCH 100%, exe 42 / obj 42 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00527250
-void StreamHandlePutByte(TextBuilder *b, int32_t ch)
+void StreamHandlePutByte(StreamHandle_t *Input, Word Val)
 {
     ULong pos;
     ULong end;
 
-    pos = b->length;
+    pos = Input->Mark;
     end = pos + 1;
     for (;;) {
-        if (b->capacity >= end) {
-            b->length = end;
-            if (b->extent < end)
-                b->extent = end;
-            (*b->handle)[pos] = ch;
+        if (Input->BufferSize >= end) {
+            Input->Mark = end;
+            if (Input->EOFMark < end)
+                Input->EOFMark = end;
+            (*Input->DataHandle)[pos] = Val;
             return;
         }
-        b->capacity += kTextGrowth;
-        b->handle = ResizeAHandle(b->handle, b->capacity);
-        if (b->handle == 0) {
-            b->capacity = 0;
-            b->length = 0;
-            b->extent = 0;
-            b->failed = 1;
+        Input->BufferSize += kTextGrowth;
+        Input->DataHandle = ResizeAHandle(Input->DataHandle, Input->BufferSize);
+        if (Input->DataHandle == 0) {
+            Input->BufferSize = 0;
+            Input->Mark = 0;
+            Input->EOFMark = 0;
+            Input->ErrorFlag = 1;
             return;
         }
     }
 }
 
-/* StreamHandlePutStringNoZero. STATE: MATCH 100%, exe 60 / obj 60 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x005272e0
-void StreamHandlePutStringNoZero(TextBuilder *b, const char *s)
+void StreamHandlePutStringNoZero(StreamHandle_t *Input, const char *SrcPtr)
 {
     ULong n;
     ULong pos;
     ULong end;
 
-    n = strlen(s);
-    pos = b->length;
+    n = strlen(SrcPtr);
+    pos = Input->Mark;
     end = pos + n;
     for (;;) {
-        if (b->capacity >= end) {
-            b->length = end;
-            if (b->extent < end)
-                b->extent = end;
-            memcpy(*b->handle + pos, s, n);
+        if (Input->BufferSize >= end) {
+            Input->Mark = end;
+            if (Input->EOFMark < end)
+                Input->EOFMark = end;
+            memcpy(*Input->DataHandle + pos, SrcPtr, n);
             return;
         }
-        b->capacity += n + kTextGrowth;
-        b->handle = ResizeAHandle(b->handle, b->capacity);
-        if (b->handle == 0) {
-            b->capacity = 0;
-            b->length = 0;
-            b->extent = 0;
-            b->failed = 1;
+        Input->BufferSize += n + kTextGrowth;
+        Input->DataHandle = ResizeAHandle(Input->DataHandle, Input->BufferSize);
+        if (Input->DataHandle == 0) {
+            Input->BufferSize = 0;
+            Input->Mark = 0;
+            Input->EOFMark = 0;
+            Input->ErrorFlag = 1;
             return;
         }
     }
 }
 
-/* Fill with a 16-bit value; an odd last byte takes its low half. */
-/* FastMemSet16. STATE: MATCH 100%, exe 15 / obj 15 instrs, byte-identical yes. OPEN: none */
-// FUNCTION: EVNOVA 0x005273c0
-void FastMemSet16(void *dst, ULong value, ULong bytes)
+#if NOVA_VER <= 10006
+/* BUG: fills with the low byte alone */
+// WIN106: 0x00529680
+void FastMemSet16(void *DestPtr, Word Fill, Word32 Length)
 {
-    while (bytes >= 2) {
-        *(unsigned short *)dst = value;
-        dst = (unsigned short *)dst + 1;
-        bytes -= 2;
-    }
-    if (bytes != 0)
-        *(unsigned char *)dst = value;
+    memset(DestPtr, Fill, Length);
 }
+#else
+/* an odd last byte takes the low half */
+// FUNCTION: EVNOVA 0x005273c0
+void FastMemSet16(void *DestPtr, Word Fill, Word32 Length)
+{
+    while (Length >= 2) {
+        *(unsigned short *)DestPtr = Fill;
+        DestPtr = (unsigned short *)DestPtr + 1;
+        Length -= 2;
+    }
+    if (Length != 0)
+        *(unsigned char *)DestPtr = Fill;
+}
+#endif
 
 #ifdef __cplusplus
 }

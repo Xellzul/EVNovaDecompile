@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdmerge.c -- IJG libjpeg 6b jdmerge.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdmerge.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -67,8 +68,6 @@ build_ycc_rgb_table (j_decompress_ptr cinfo)
   }
 }
 
-/* start_pass_merged_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005637af
 METHODDEF(void)
 start_pass_merged_upsample (j_decompress_ptr cinfo)
@@ -80,8 +79,6 @@ start_pass_merged_upsample (j_decompress_ptr cinfo)
   upsample->rows_to_go = cinfo->output_height;
 }
 
-/* merged_2v_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005636fd
 METHODDEF(void)
 merged_2v_upsample (j_decompress_ptr cinfo,
@@ -130,8 +127,6 @@ merged_2v_upsample (j_decompress_ptr cinfo,
     (*in_row_group_ctr)++;
 }
 
-/* merged_1v_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005636c7
 METHODDEF(void)
 merged_1v_upsample (j_decompress_ptr cinfo,
@@ -150,8 +145,6 @@ merged_1v_upsample (j_decompress_ptr cinfo,
   (*in_row_group_ctr)++;
 }
 
-/* h2v1_merged_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563540
 METHODDEF(void)
 h2v1_merged_upsample (j_decompress_ptr cinfo,
@@ -210,8 +203,6 @@ h2v1_merged_upsample (j_decompress_ptr cinfo,
   }
 }
 
-/* h2v2_merged_upsample. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00563306
 METHODDEF(void)
 h2v2_merged_upsample (j_decompress_ptr cinfo,
@@ -286,8 +277,6 @@ h2v2_merged_upsample (j_decompress_ptr cinfo,
   }
 }
 
-/* jinit_merged_upsampler. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005631e1
 GLOBAL(void)
 jinit_merged_upsampler (j_decompress_ptr cinfo)

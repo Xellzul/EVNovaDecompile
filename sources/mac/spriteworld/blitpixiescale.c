@@ -1,4 +1,3 @@
-/* blitpixiescale.c -- BlitPixieScale, the mac 1.1.1 BlitPixieScale.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
@@ -6,7 +5,6 @@
 #define FP_SHIFT			16
 #define TO_SCREEN			true
 
-/* BlitPixieScale8Bit (mac _BlitPixieScale8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieScale8Bit i386 0x000bf669 ppc 0x000cb2c0
 void BlitPixieScale8Bit(
 	unsigned char *src,	uint32_t srcBytes,	int32_t width1, int32_t height1, int32_t startu,
@@ -84,7 +82,6 @@ void BlitPixieScale8Bit(
 
 }
 
-/* BlitPixieScaleMask8Bit (mac _BlitPixieScaleMask8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieScaleMask8Bit i386 0x000bf7a8 ppc 0x000cb3ec
 void BlitPixieScaleMask8Bit(
 	unsigned char *src,	uint32_t srcBytes,	int32_t width1, int32_t height1, int32_t startu,
@@ -176,7 +173,6 @@ void BlitPixieScaleMask8Bit(
 
 }
 
-/* BlitPixieScale16Bit (mac _BlitPixieScale16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieScale16Bit i386 0x000bf95b ppc 0x000cb5ac
 void BlitPixieScale16Bit(
 	unsigned short *src, uint32_t srcBytes,	int32_t width1, int32_t height1, int32_t startu,
@@ -210,7 +206,7 @@ void BlitPixieScale16Bit(
 				u += du;
 
 				*((uint32_t *) dst) = out;
-				dst += sizeof(uint32_t);
+				dst += sizeof(uint32_t); /* BUG: 4 shorts, not 4 bytes */
 			}
 
 				// do shorts
@@ -242,7 +238,6 @@ void BlitPixieScale16Bit(
 
 }
 
-/* BlitPixieScaleMask16Bit (mac _BlitPixieScaleMask16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieScaleMask16Bit i386 0x000bfa2a ppc 0x000cb67c
 void BlitPixieScaleMask16Bit(
 	unsigned short *src, uint32_t srcBytes,	int32_t width1, int32_t height1, int32_t startu,
@@ -280,7 +275,7 @@ void BlitPixieScaleMask16Bit(
 
 				*((uint32_t *) dst) &= outmask;
 				*((uint32_t *) dst) |= outpixel;
-				dst += sizeof(uint32_t);
+				dst += sizeof(uint32_t); /* BUG: 4 shorts, not 4 bytes */
 			}
 
 				// do shorts
@@ -317,7 +312,6 @@ void BlitPixieScaleMask16Bit(
 
 }
 
-/* BlitPixieScale32Bit (mac _BlitPixieScale32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieScale32Bit i386 0x000bfb4a ppc 0x000cb788
 void BlitPixieScale32Bit(
 	uint32_t *src,	uint32_t srcBytes,	int32_t width1, int32_t height1, int32_t startu,
@@ -358,7 +352,6 @@ void BlitPixieScale32Bit(
 
 }
 
-/* BlitPixieScaleMask32Bit (mac _BlitPixieScaleMask32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieScaleMask32Bit i386 0x000bfbd5 ppc 0x000cb824
 void BlitPixieScaleMask32Bit(
 	uint32_t *src,	uint32_t srcBytes,	int32_t width1, int32_t height1, int32_t startu,

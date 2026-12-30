@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdpostct.c -- IJG libjpeg 6b jdpostct.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdpostct.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -39,8 +40,6 @@ METHODDEF(void) post_process_2pass
 	     JSAMPARRAY output_buf, JDIMENSION *out_row_ctr,
 	     JDIMENSION out_rows_avail));
 
-/* start_pass_dpost. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0056462f
 METHODDEF(void)
 start_pass_dpost (j_decompress_ptr cinfo, J_BUF_MODE pass_mode)
@@ -82,8 +81,6 @@ start_pass_dpost (j_decompress_ptr cinfo, J_BUF_MODE pass_mode)
   post->starting_row = post->next_row = 0;
 }
 
-/* post_process_1pass. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005645b7
 METHODDEF(void)
 post_process_1pass (j_decompress_ptr cinfo,
@@ -108,8 +105,6 @@ post_process_1pass (j_decompress_ptr cinfo,
   *out_row_ctr += num_rows;
 }
 
-/* post_process_prepass. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0056452a
 METHODDEF(void)
 post_process_prepass (j_decompress_ptr cinfo,
@@ -145,8 +140,6 @@ post_process_prepass (j_decompress_ptr cinfo,
   }
 }
 
-/* post_process_2pass. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005644a1
 METHODDEF(void)
 post_process_2pass (j_decompress_ptr cinfo,
@@ -185,8 +178,6 @@ post_process_2pass (j_decompress_ptr cinfo,
   }
 }
 
-/* jinit_d_post_controller. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00564418
 GLOBAL(void)
 jinit_d_post_controller (j_decompress_ptr cinfo, boolean need_full_buffer)

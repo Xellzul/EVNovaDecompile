@@ -1,5 +1,8 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* sprites.c -- sprite metric accessors (win region 0x00462340-0x004624c0). Notes: Research/notes/sprites.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* how large the sprites are */
+#if NOVA_VER <= 10009
+#define SW_LINEWIN(n) ((n) - 2)
+#endif
 #include <stddef.h>
 
 #include "shipobj.h"
@@ -11,39 +14,58 @@
 
 EXTERN_C_BEGIN
 
-/*
- * Two rects: the frame the current cel occupies and the sprite's own bounds.
- * unk50 is the validity word every accessor checks first.
- */
+#define kMaxStellarTypes    256
 
-#define kMaxStellarTypes 0x100
-
-#define kDefaultSpriteSize 0x20
+/* for a sprite that is missing */
+#define kDefaultSpriteSize  32
+#define kDefaultStellarSize 150
+#define kDefaultShipSize    75
 
 /* the larger of the frame rect's two dimensions */
-/* GetFrameBiggestSize. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00462340
 // MAC: _GetFrameBiggestSize i386 0x000026a3 ppc 0x000030b8
 short GetFrameBiggestSize(SWFrameRec *frame)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int width;
+    int height;
+
+    if (frame != NULL) {
+        width = frame->frameRect.right - frame->frameRect.left;
+        height = frame->frameRect.bottom - frame->frameRect.top;
+        if (width > height)
+            return width;
+        return height;
+    }
+    return kDefaultSpriteSize;
+#else
     short width;
     short height;
 
     if (frame == NULL)
         return kDefaultSpriteSize;
-    if (frame == NULL)
-        SWAssertFail("Util.c", SW_LINE(0x143));
+    if (frame == NULL) /* unreachable: returned above */
+        SWAssertFail("Util.c", SW_LINE(323));
     width = frame->frameRect.right - frame->frameRect.left;
     height = frame->frameRect.bottom - frame->frameRect.top;
     if (width > height)
         return width;
     return height;
+#endif
 }
 
-/* the current cel's width, but only while the frame index is in range */
-/* GetSpriteXSize. STATE: MATCH, byte-identical. OPEN: none */
+/* only while the frame number is in range */
 // FUNCTION: EVNOVA 0x00462390
 // MAC: _GetSpriteXSize i386 0x000026d4 ppc 0x000030f8
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+int GetSpriteXSize(const SpriteRec *spr)
+{
+    if (spr != NULL && spr->curFrameP != NULL
+            && spr->curFrameIndex >= 0 && spr->curFrameIndex < spr->numFrames)
+        return spr->destFrameRect.right - spr->destFrameRect.left;
+    return kDefaultSpriteSize;
+}
+#else
 short GetSpriteXSize(SpriteRec *spr)
 {
     if (spr == NULL)
@@ -52,10 +74,19 @@ short GetSpriteXSize(SpriteRec *spr)
         return spr->destFrameRect.right - spr->destFrameRect.left;
     return kDefaultSpriteSize;
 }
+#endif
 
-/* GetSpriteYSize. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004623d0
 // MAC: _GetSpriteYSize i386 0x00002703 ppc 0x00003140
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+int GetSpriteYSize(const SpriteRec *spr)
+{
+    if (spr != NULL && spr->curFrameP != NULL
+            && spr->curFrameIndex >= 0 && spr->curFrameIndex < spr->numFrames)
+        return spr->destFrameRect.bottom - spr->destFrameRect.top;
+    return kDefaultSpriteSize;
+}
+#else
 short GetSpriteYSize(SpriteRec *spr)
 {
     if (spr == NULL)
@@ -64,54 +95,89 @@ short GetSpriteYSize(SpriteRec *spr)
         return spr->destFrameRect.bottom - spr->destFrameRect.top;
     return kDefaultSpriteSize;
 }
+#endif
 
-/* GetStellarSpriteXSize (mac _GetStellarSpriteXSize). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00462410
 // MAC: _GetStellarSpriteXSize i386 0x0000ac91 ppc 0x0000d4c0
-short GetStellarSpriteXSize(short id)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+int GetStellarSpriteXSize(int id)
 {
-    short type;
+    int type;
     SpriteRec *spr;
+    SpobRecord *stellar;
 
-    if (id >= 0 && id < kMaxStellars
-            && stellarData[id].system == shipData[0].curSystem) {
-        type = stellarData[id].type;
-        if (type >= 0)
-            if (type < kMaxStellarTypes) {
+    if ((unsigned int)id < kMaxStellars) {
+        stellar = &stellarData[id];
+        if (stellar->system == shipData->curSystem) {
+            type = stellar->type;
+            if ((unsigned int)type < kMaxStellarTypes) {
                 spr = masterStellarSprite[type];
-                if (spr != 0 && spr->curFrameP != 0)
+                if (spr != NULL && spr->curFrameP != NULL)
                     return GetSpriteXSize(spr);
             }
+        }
+    }
+    if (crashlog_isactive()) {
+        LogNumber("warning: tried to get size of nonexistent sprite for stellar ", id + kFirstResourceID);
+    }
+    return kDefaultStellarSize;
+}
+#else
+short GetStellarSpriteXSize(short id)
+{
+    if (id >= 0 && id < kMaxStellars
+            && stellarData[id].system == shipData->curSystem) {
+        if (stellarData[id].type >= 0)
+            if (stellarData[id].type < kMaxStellarTypes)
+                if (masterStellarSprite[stellarData[id].type] != NULL
+                        && masterStellarSprite[stellarData[id].type]->curFrameP != NULL)
+                    return GetSpriteXSize(masterStellarSprite[stellarData[id].type]);
     }
     /* BUG: no call parens, so this tests the function's address and is always true */
     if (crashlog_isactive) {
-        crashlog_print("warning: tried to get size of nonexistent sprite for stellar ");
-        crashlog_print_num(id + 0x80);
-        crashlog_print("\n");
+        LogNumber("warning: tried to get size of nonexistent sprite for stellar ", id + kFirstResourceID);
     }
-    return 150;
+    return kDefaultStellarSize;
 }
+#endif
 
-/* GetMasterShipSpriteXSize (mac _GetMasterShipSpriteXSize). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004624c0
 // MAC: _GetMasterShipSpriteXSize i386 0x0000ad38 ppc 0x0000d5b8
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+int GetMasterShipSpriteXSize(int id)
+{
+    int sprite;
+    SpriteRec *spr;
+    ShipRec *ship;
+
+    if ((unsigned int)id < kMaxShipTypes) {
+        ship = &shipClass[id];
+        sprite = ship->spriteIndex;
+        if ((unsigned int)sprite < kMaxShipTypes) {
+            spr = masterShipSprite[sprite];
+            if (spr->curFrameP != NULL)
+                return GetSpriteXSize(spr);
+        }
+    }
+    if (crashlog_isactive()) {
+        LogNumber("warning: tried to get size of nonexistent sprite for ship class ", id + kFirstResourceID);
+    }
+    return kDefaultShipSize;
+}
+#else
 short GetMasterShipSpriteXSize(short id)
 {
-    short sprite;
-
     if (id >= 0 && id < kMaxShipTypes) {
-        sprite = shipClass[id].spriteIndex;
-        if (sprite >= 0 && sprite < kMaxShipTypes
-                && masterShipSprite[sprite]->curFrameP != 0)
-            return GetSpriteXSize(masterShipSprite[sprite]);
+        if (shipClass[id].spriteIndex >= 0 && shipClass[id].spriteIndex < kMaxShipTypes
+                && masterShipSprite[shipClass[id].spriteIndex]->curFrameP != NULL)
+            return GetSpriteXSize(masterShipSprite[shipClass[id].spriteIndex]);
     }
     /* BUG: no call parens, so this tests the function's address and is always true */
     if (crashlog_isactive) {
-        crashlog_print("warning: tried to get size of nonexistent sprite for ship class ");
-        crashlog_print_num(id + 0x80);
-        crashlog_print("\n");
+        LogNumber("warning: tried to get size of nonexistent sprite for ship class ", id + kFirstResourceID);
     }
-    return 75;
+    return kDefaultShipSize;
 }
+#endif
 
 EXTERN_C_END

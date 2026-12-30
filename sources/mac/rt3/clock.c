@@ -1,26 +1,73 @@
-/* clock.c -- RT3, the network clock: a time server queried by name over UDP (NTP packets) from the registration toolkit's idle proc; the mac 1.1.1 librt3_nonag.a(clock.o) (mac only). Notes: Research/notes/rt3mac.md */
-#include <netinet/in.h>
-#include "rt3_lib.h"
+/* the network clock: a time server asked over UDP from the toolkit's idle proc */
+#include "burgertypes.h"
+#include "burger.h"
+#include "ambrosia.h"
+#include "burgerplat.h"
+#include "atassert.h"
+#include "rt3_mac.h"
 
-#define kMicrosPerSecond 1000000
-#define kOutOfMemory (-7004)
-#define kBadParameters (-7001)
-#define kNoAddress (-7108)
-#define kTimedOut (-7008)
+extern unsigned char NetworkStackGetLoaded(ULong which);
 
-static unsigned char gClockInitialized;
-static struct ClockQuery *gClockQueryList;
-static NetSocket *gClockDatagram;
-static void *gClockResolver;
-static ULongLong gMicrosecondsAdjust;
+#define kNTPPort 123
+#define kResendMs 4000
+#define kMaxAttempts 3
+#define kClientRequest 0x23 /* SNTP version 4, client */
+#define kServerReply 0x24   /* and server */
+#define kVersionAndMode 0x3f
+
+/* a time server query: the list of them is walked by the network callback */
+typedef struct ClockQuery {
+    struct ClockQuery *next;
+    NetAddress address;
+    char server[256];
+    int32_t *errorOut;
+    int32_t error;
+    ULongLong *response;
+    ULongLong *sentTime;
+    ULongLong *receivedTime;
+    ULongLong sentWide;
+    ULongLong sentMillis;
+    unsigned char blocking;
+    ULong attempts;
+    ULong state;
+} ClockQuery;
+
+#define kQueryNew 0
+#define kQueryResolving 1
+#define kQueryResolved 2
+#define kQuerySent 3
+#define kQueryAnswered 4
+#define kQueryDone 5
+
+typedef struct SNTPPacket {
+    unsigned char flags;
+    unsigned char stratum;
+    unsigned char poll;      /* a power of 2, in seconds */
+    signed char precision;   /* one too */
+    ULong rootDelay;
+    ULong rootDispersion;
+    ULong referenceID;
+    ULongLong reference;
+    ULongLong originate;
+    ULongLong receive;
+    ULongLong transmit;
+} SNTPPacket;
+
+static unsigned char gClockInitialized = 0;
+static ULongLong gMicrosecondsAdjust = 0;
+static ClockQuery *gClockQueryList = 0;
+static struct NetResolver *gClockResolver = 0;
+static NetSocket *gClockDatagram = 0;
 static MutexList gClockResolverFreeQ;
 static MutexList gClockResolverRecvQ;
 static MutexList gClockDatagramFreeQ;
 static MutexList gClockDatagramRecvQ;
 
+
 // MAC: __ClockInitialize i386 0x000d61c9 ppc 0x000e1284
 static void _ClockInitialize(void)
 {
+    ULongLong overhead;
     ULong second;
 
     if (!gClockInitialized) {
@@ -28,8 +75,7 @@ static void _ClockInitialize(void)
         MemoryClear(&gClockResolverRecvQ, sizeof(MutexList));
         MemoryClear(&gClockDatagramFreeQ, sizeof(MutexList));
         MemoryClear(&gClockDatagramRecvQ, sizeof(MutexList));
-        TimerGetMicroseconds();
-        TimerGetMicroseconds();
+        overhead = TimerGetMicroseconds() - TimerGetMicroseconds();
         second = TimerGetUTCSeconds();
         while (second == TimerGetUTCSeconds())
             ;
@@ -41,35 +87,17 @@ static void _ClockInitialize(void)
 // MAC: _ClockMakeWideSeconds i386 0x000d6291 ppc 0x000e1348
 ULongLong ClockMakeWideSeconds(ULong seconds, ULongLong micros)
 {
-    ULong fraction;
+    double fraction;
+    ULongLong result;
 
     if (!gClockInitialized)
         _ClockInitialize();
     micros -= gMicrosecondsAdjust;
     micros %= kMicrosPerSecond;
-    fraction = ((ULong)micros * 4294967296.0 / 1000000.0);
-    return ((ULongLong)seconds << 32) | fraction;
+    fraction = (ULong)micros;
+    result = ((ULongLong)seconds << 32) | (ULong)(fraction * 4294967296.0 / kMicrosPerSecond); /* 2^32 */
+    return result;
 }
-
-/* a time server query: the list of them is walked by the network callback */
-typedef struct ClockQuery {
-    struct ClockQuery *next;
-    NetAddress address;
-    char server[0x100];
-    int32_t *errorOut;
-    int32_t error;
-    ULongLong *response;
-    ULongLong *outA;
-    ULongLong *outB;
-    ULongLong sentWide;
-    ULongLong sentMillis;
-    unsigned char blocking;
-    ULong attempts;
-    ULong state;
-} ClockQuery;
-
-#define kQueryDone 5
-#define kErrorDisposed (-7007)
 
 // MAC: _ClockGetWideSeconds i386 0x000d6374 ppc 0x000e1448
 ULongLong ClockGetWideSeconds(void)
@@ -84,352 +112,276 @@ ULongLong ClockGetWideSeconds(void)
     return ClockMakeWideSeconds(seconds, micros);
 }
 
-/* the SNTP request: version 4, client mode, the same timestamp in the three time fields */
-typedef struct SNTPPacket {
-    unsigned char flags;
-    unsigned char stratum;
-    unsigned char poll;
-    unsigned char precision;
-    ULong rootDelay;
-    ULong rootDispersion;
-    ULong referenceID;
-    ULongLong reference;
-    ULongLong originate;
-    ULongLong receive;
-    ULongLong transmit;
-} SNTPPacket;
-
 // MAC: __ClockSendPacket i386 0x000d63b8 ppc 0x000e14a0
 static void _ClockSendPacket(ClockQuery *query)
 {
-    int32_t err;
-    int32_t e;
-    NetPacket *packet;
-    SNTPPacket *sntp;
-    ULongLong now;
+    int32_t err = 0;
+    NetPacket *packet = 0;
+    SNTPPacket *sntp = 0;
 
-    if (query->state == 2 || query->state == 3) {
-        query->state = 3;
-        if (query->attempts > 2) {
-            err = kTimedOut;
-fail:
-            if (query->errorOut != 0)
-                goto store;
-            goto state;
-        }
-        packet = (NetPacket *)QueueRemove(&gClockDatagramFreeQ);
+    if (query->state == kQueryResolved || query->state == kQuerySent) {
+        query->state = kQuerySent;
+        THROW_IF(query->attempts >= kMaxAttempts, kATErrTimedOut);
+        packet = QueueRemove(&gClockDatagramFreeQ);
         if (packet == 0) {
-            err = NetworkQueueFill(&gClockDatagramFreeQ, 2, 4, sizeof(SNTPPacket));
-            e = err;
-            if (e == 0) {
-                packet = (NetPacket *)QueueRemove(&gClockDatagramFreeQ);
-                if (packet == 0)
-                    e = kOutOfMemory;
-            }
+            THROW_ERR(NetworkQueueFill(&gClockDatagramFreeQ, kListDatagram, 4, sizeof(SNTPPacket)));
+            THROW_IF((packet = QueueRemove(&gClockDatagramFreeQ)) == 0, kATErrNoMemory);
         }
-        if (packet != 0) {
-            AddressDuplicate(&packet->address, &query->address);
-            sntp = (SNTPPacket *)packet->data;
-            packet->length = sizeof(SNTPPacket);
-            MemoryClear(sntp, sizeof(SNTPPacket));
-            query->sentMillis = TimerGetMilliseconds();
-            query->attempts++;
-            sntp->flags = 0x23;
-            sntp->stratum = 4;
-            sntp->poll = 0xa;
-            sntp->precision = 0xfa;
-            now = ClockGetWideSeconds();
-            query->sentWide = now;
-            sntp->receive = sntp->transmit = sntp->originate = SWAP64(now);
-            e = DatagramSend(gClockDatagram, packet);
-            if (e != 0)
-                goto sendfail;
-        }
-        if (e != 0) {
-            err = e;
-            goto fail;
-        }
+        AddressDuplicate(&packet->address, &query->address);
+        sntp = (SNTPPacket *)packet->data;
+        packet->length = sizeof(SNTPPacket);
+        MemoryClear(sntp, sizeof(SNTPPacket));
+        query->sentMillis = TimerGetMilliseconds();
+        query->attempts++;
+        sntp->flags = kClientRequest;
+        sntp->stratum = 4;
+        sntp->poll = 10;
+        sntp->precision = -6;
+        query->sentWide = ClockGetWideSeconds();
+        sntp->originate = FromBE64(query->sentWide);
+        sntp->transmit = sntp->originate;
+        sntp->receive = sntp->transmit;
+        THROW_ERR(DatagramSend(gClockDatagram, packet));
+        packet = 0;
     }
-    return;
-store:
-    *query->errorOut = err;
-state:
-    query->error = err;
-    query->state = kQueryDone;
-    return;
-sendfail:
-    QueueInsert(&gClockDatagramFreeQ, packet);
-    err = e;
-    goto fail;
+done:
+    if (packet != 0)
+        QueueInsert(&gClockDatagramFreeQ, packet);
+    if (err != 0) {
+        if (query->errorOut != 0)
+            *query->errorOut = err;
+        query->error = err;
+        query->state = kQueryDone;
+    }
 }
 
-/* the resolver's and the datagram socket's event proc, and the timer tick: events 2 (tick), 9 (name resolved), 12 and 13 (packet received) */
-// MAC: __ClockNetworkCallback i386 0x000d66e4 ppc 0x000e1618
-static void _ClockNetworkCallback(NetSocket *sock, void *ref, unsigned short event)
+static void _ClockReceivePacket(NetPacket *packet)
 {
-    ClockQuery **link;
-    ClockQuery *query;
-    NetPacket *packet;
-    NetAddress *address;
-    unsigned short port;
+    int32_t err = 0;
+    ULongLong now = ClockGetWideSeconds();
+    SNTPPacket *sntp = (SNTPPacket *)packet->data;
+    ClockQuery *query = 0;
+
+    THROW_IF(packet->length < sizeof(SNTPPacket), kATErrBadParameter);
+    THROW_IF((sntp->flags & kVersionAndMode) != kServerReply, kATErrBadParameter);
+    THROW_IF(!(sntp->originate ? 1 : 0), kATErrBadParameter);
+    sntp->rootDelay = FromBE32(sntp->rootDelay);
+    sntp->rootDispersion = FromBE32(sntp->rootDispersion);
+    sntp->referenceID = FromBE32(sntp->referenceID);
+    sntp->reference = FromBE64(sntp->reference);
+    sntp->originate = FromBE64(sntp->originate);
+    sntp->receive = FromBE64(sntp->receive);
+    sntp->transmit = FromBE64(sntp->transmit);
+    for (query = gClockQueryList; query != 0; query = query->next) {
+        if (!(query->sentWide - sntp->originate)) {
+            if (query->state == kQuerySent) {
+                query->state = kQueryAnswered;
+                if (query->receivedTime != 0)
+                    *query->receivedTime = now;
+                if (query->sentTime != 0)
+                    *query->sentTime = query->sentWide;
+                *query->response = (sntp->receive >> 1) + (sntp->transmit >> 1);
+                query->state = kQueryDone;
+            }
+            break;
+        }
+    }
+done:
+    QueueInsert(&gClockDatagramFreeQ, packet);
+    if (err != 0) {
+        /* BUG: query is null when the packet was rejected */
+        if (query->errorOut != 0)
+            *query->errorOut = err;
+        query->error = err;
+        query->state = kQueryDone;
+    }
+}
+
+static void _ClockResolveServer(ClockQuery *query)
+{
+    int32_t err = 0;
+    NetLookup *lookup = 0;
+
+    ASSERT(query != 0);
+    if (query->state == kQueryNew) {
+        query->state = kQueryResolving;
+        lookup = QueueRemove(&gClockResolverFreeQ);
+        if (lookup == 0) {
+            /* BUG: nodes of the wrong kind and size: a waiting name lookup writes past its node */
+            THROW_ERR(NetworkQueueFill(&gClockResolverFreeQ, kListDatagram, 4, sizeof(SNTPPacket)));
+            THROW_IF((lookup = QueueRemove(&gClockResolverFreeQ)) == 0, kATErrNoMemory);
+        }
+        AddressComposeEmpty(&lookup->address);
+        StringCopySafe(lookup->name, query->server, sizeof(lookup->name));
+        lookup->refcon = query;
+        THROW_ERR(ResolveName(gClockResolver, lookup));
+        lookup = 0;
+    }
+done:
+    if (lookup != 0)
+        QueueInsert(&gClockResolverFreeQ, lookup);
+    if (err != 0) {
+        if (query->errorOut != 0)
+            *query->errorOut = err;
+        query->error = err;
+        query->state = kQueryDone;
+    }
+}
+
+static void _ClockServerResolved(NetLookup *lookup)
+{
+    int32_t err = 0;
+    ClockQuery *query = lookup->refcon;
     ULong ip;
-    int32_t err;
-    ULongLong now;
-    SNTPPacket *sntp;
-    ClockQuery *match;
+    unsigned short port;
+
+    ASSERT(lookup != 0);
+    ASSERT(query != 0);
+    if (query->state == kQueryResolving) {
+        query->state = kQueryResolved;
+        THROW_IF(AddressIsEmpty(&lookup->address), kNetErrNoAddress);
+        AddressDecomposeTCPIP(&lookup->address, &port, &ip);
+        AddressComposeTCPIP(&query->address, port != 0 ? port : FromBE16(kNTPPort), ip);
+        _ClockSendPacket(query);
+    }
+done:
+    QueueInsert(&gClockResolverFreeQ, lookup);
+    if (err != 0) {
+        if (query->errorOut != 0)
+            *query->errorOut = err;
+        query->error = err;
+        query->state = kQueryDone;
+    }
+}
+
+// MAC: __ClockNetworkCallback i386 0x000d66e4 ppc 0x000e1618
+static void _ClockNetworkCallback(NetSocket *sock, void *refcon, unsigned short event)
+{
+    int32_t err = 0;
+    struct MutexNode *node = 0;
+    ClockQuery **link = 0;
+    ClockQuery *query = 0;
 
     switch (event) {
-    case 2:
-        link = &gClockQueryList;
-        while ((query = *link) != 0) {
+    case kNetEventTickle:
+        for (link = &gClockQueryList; *link != 0; link = link != 0 ? &(*link)->next : &gClockQueryList) {
+            query = *link;
             switch (query->state) {
-            case 3:
-                if (TimerGetMilliseconds() - query->sentMillis > 3999)
+            case kQueryNew:
+            case kQueryResolving:
+            case kQueryResolved:
+                break;
+            case kQuerySent:
+                if (TimerGetMilliseconds() - query->sentMillis >= kResendMs)
                     _ClockSendPacket(query);
+                break;
+            case kQueryAnswered:
                 break;
             case kQueryDone:
                 if (!query->blocking) {
                     *link = query->next;
                     MemoryDeallocate(query);
-                    link = &gClockQueryList;
-                    continue;
+                    link = 0;
                 }
                 break;
             }
-            link = &(*link)->next;
         }
         break;
-    case 9:
-        while ((packet = (NetPacket *)QueueRemove(&gClockResolverRecvQ)) != 0) {
-            query = *(ClockQuery **)(packet->link + 0x10);
-            err = 0;
-            if (query->state == 1) {
-                query->state = 2;
-                err = kNoAddress;
-                address = &packet->address;
-                if (!AddressIsEmpty(address)) {
-                    AddressDecomposeTCPIP(address, &port, &ip);
-                    AddressComposeTCPIP(&query->address, port != 0 ? port : htons(123), ip);
-                    err = 0;
-                    _ClockSendPacket(query);
-                }
-            }
-            QueueInsert(&gClockResolverFreeQ, packet);
-            if (err != 0) {
-                if (query->errorOut != 0)
-                    *query->errorOut = err;
-                query->error = err;
-                query->state = kQueryDone;
-            }
-        }
+    case kNetEventLookupDone:
+        while ((node = QueueRemove(&gClockResolverRecvQ)) != 0)
+            _ClockServerResolved((NetLookup *)node);
         break;
-    case 12:
-    case 13:
-        while ((packet = (NetPacket *)QueueRemove(&gClockDatagramRecvQ)) != 0) {
-            now = ClockGetWideSeconds();
-            sntp = (SNTPPacket *)packet->data;
-            match = 0;
-            if (packet->length < sizeof(SNTPPacket) || (sntp->flags & 0x3f) != 0x24 || sntp->originate == 0)
-                err = kBadParameters;
-            else {
-                sntp->rootDelay = SWAP32(sntp->rootDelay);
-                sntp->rootDispersion = SWAP32(sntp->rootDispersion);
-                sntp->referenceID = SWAP32(sntp->referenceID);
-                sntp->reference = SWAP64(sntp->reference);
-                sntp->originate = SWAP64(sntp->originate);
-                sntp->receive = SWAP64(sntp->receive);
-                sntp->transmit = SWAP64(sntp->transmit);
-                err = 0;
-                for (match = gClockQueryList; match != 0; match = match->next) {
-                    if (match->sentWide == sntp->originate) {
-                        if (match->state == 3) {
-                            match->state = 4;
-                            if (match->outB != 0)
-                                *match->outB = now;
-                            if (match->outA != 0)
-                                *match->outA = match->sentWide;
-                            *match->response = (sntp->receive >> 1) + (sntp->transmit >> 1);
-                            match->state = kQueryDone;
-                        }
-                        break;
-                    }
-                }
-            }
-            QueueInsert(&gClockDatagramFreeQ, packet);
-            if (err != 0) {
-                /* BUG: match is null when the packet was rejected */
-                if (match->errorOut != 0)
-                    *match->errorOut = err;
-                match->error = err;
-                match->state = kQueryDone;
-            }
-        }
+    case kNetEventReset:
+        break;
+    case kNetEventReceived:
+    case kNetEventExpedited:
+        while ((node = QueueRemove(&gClockDatagramRecvQ)) != 0)
+            _ClockReceivePacket((NetPacket *)node);
         break;
     }
 }
 
-extern void ClockQueryDispose(void);
-
 // MAC: _ClockQueryServer i386 0x000d6e95 ppc 0x000e1a50
-int32_t ClockQueryServer(char *server, ULong timeout, ULongLong *outA, ULongLong *outB, ULongLong *response, int32_t *errorOut)
+int32_t ClockQueryServer(char *server, ULong timeout, ULongLong *sentTime, ULongLong *receivedTime,
+                         ULongLong *response, int32_t *errorOut)
 {
-    char *name;
     int32_t err = 0;
     ClockQuery *query = 0;
-    NetPacket *packet;
-    int32_t e;
     ULong deadline;
 
-    SystemCheckCallback();
+    ASSERT(response != 0);
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
     if (server == 0 || *server == 0)
         server = "time.apple.com:123";
-    if (outA != 0)
-        *outA = 0;
-    if (outB != 0)
-        *outB = 0;
+    if (sentTime != 0)
+        *sentTime = 0;
+    if (receivedTime != 0)
+        *receivedTime = 0;
     if (errorOut != 0)
         *errorOut = 0;
     *response = 0;
     if (!gClockInitialized)
         _ClockInitialize();
-    if (!NetworkStackGetLoaded(0)) {
-        e = NetworkStackLoad(1);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-    }
+    if (!NetworkStackGetLoaded(0))
+        THROW_ERR(NetworkStackLoad(1));
     SystemSetQuitProc(ClockQueryDispose);
     if (gClockResolver == 0) {
-        e = QueueCreate(&gClockResolverFreeQ);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = QueueCreate(&gClockResolverRecvQ);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = NetworkQueueFill(&gClockResolverFreeQ, 1, 4, 0x218);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        gClockResolver = ResolverCreate(0, 0, _ClockNetworkCallback, &gClockResolverRecvQ, &gClockResolverFreeQ);
-        if (gClockResolver == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        e = ResolverOpen(gClockResolver);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(QueueCreate(&gClockResolverFreeQ));
+        THROW_ERR(QueueCreate(&gClockResolverRecvQ));
+        THROW_ERR(NetworkQueueFill(&gClockResolverFreeQ, kListResolver, 4, sizeof(NetLookup)));
+        gClockResolver = ResolverCreate(0, 0, _ClockNetworkCallback, &gClockResolverRecvQ,
+                                        &gClockResolverFreeQ);
+        THROW_IF(gClockResolver == 0, kATErrNoMemory);
+        THROW_ERR(ResolverOpen(gClockResolver));
     }
     if (gClockDatagram == 0) {
-        e = QueueCreate(&gClockDatagramFreeQ);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = QueueCreate(&gClockDatagramRecvQ);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = NetworkQueueFill(&gClockDatagramFreeQ, 2, 4, sizeof(SNTPPacket));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        gClockDatagram = DatagramCreate(0, 0, _ClockNetworkCallback, &gClockDatagramFreeQ, &gClockDatagramFreeQ, &gClockDatagramRecvQ, &gClockDatagramRecvQ);
-        if (gClockDatagram == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        DatagramControl(gClockDatagram, 0, 0x6000, 1);
-        e = DatagramOpen(gClockDatagram, 0);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(QueueCreate(&gClockDatagramFreeQ));
+        THROW_ERR(QueueCreate(&gClockDatagramRecvQ));
+        THROW_ERR(NetworkQueueFill(&gClockDatagramFreeQ, kListDatagram, 4, sizeof(SNTPPacket)));
+        gClockDatagram = DatagramCreate(0, 0, _ClockNetworkCallback, &gClockDatagramFreeQ,
+                                        &gClockDatagramFreeQ, &gClockDatagramRecvQ, &gClockDatagramRecvQ);
+        THROW_IF(gClockDatagram == 0, kATErrNoMemory);
+        DatagramControl(gClockDatagram, 0, kOptionReportReset, 1);
+        THROW_ERR(DatagramOpen(gClockDatagram, 0));
     }
-    err = kOutOfMemory;
-    query = MemoryAllocate(sizeof(ClockQuery));
-    if (query == 0)
-        goto done;
+    THROW_IF((query = MemoryAllocate(sizeof(ClockQuery))) == 0, kATErrNoMemory);
     MemoryClear(query, sizeof(ClockQuery));
-    name = query->server;
-    StringCopySafe(name, server, sizeof(query->server));
+    StringCopySafe(query->server, server, sizeof(query->server));
     query->errorOut = errorOut;
     query->response = response;
-    query->outA = outA;
-    query->outB = outB;
-    query->blocking = timeout != 0;
+    query->sentTime = sentTime;
+    query->receivedTime = receivedTime;
+    query->blocking = timeout != 0 ? true : false;
     query->next = gClockQueryList;
     gClockQueryList = query;
-    if (query->state == 0) {
-        query->state = 1;
-        packet = (NetPacket *)QueueRemove(&gClockResolverFreeQ);
-        if (packet == 0) {
-            e = NetworkQueueFill(&gClockResolverFreeQ, 2, 4, sizeof(SNTPPacket));
-            if (e == 0) {
-                packet = (NetPacket *)QueueRemove(&gClockResolverFreeQ);
-                if (packet == 0)
-                    e = kOutOfMemory;
-            }
-        }
-        if (packet != 0) {
-            AddressComposeEmpty(&packet->address);
-            StringCopySafe(packet->data - 8, name, 0x100);
-            *(ClockQuery **)(packet->link + 0x10) = query;
-            e = ResolveName(gClockResolver, packet);
-            if (e != 0)
-                goto insertFail;
-        }
-        if (e != 0) {
-report:
-            if (query->errorOut != 0)
-                *query->errorOut = e;
-            query->error = e;
-            query->state = kQueryDone;
-        }
-    }
-    err = 0;
+    _ClockResolveServer(query);
     if (timeout != 0) {
         deadline = TimerGetUTCSeconds() + timeout;
-        while (deadline > TimerGetUTCSeconds() && query->state != kQueryDone)
+        while (TimerGetUTCSeconds() < deadline && query->state != kQueryDone)
             SystemIdle();
-        if (*query->response == 0) {
-            err = kTimedOut;
-            if (query->error == 0)
-                goto done;
-        }
+        THROW_IF(timeout != 0 && !*query->response && query->error == 0, kATErrTimedOut);
         err = query->error;
     }
 done:
     if ((err != 0 || timeout != 0) && query != 0) {
-        if (query == gClockQueryList)
+        if (gClockQueryList == query) /* BUG: behind a newer query it stays in the list, freed */
             gClockQueryList = query->next;
         MemoryDeallocate(query);
     }
-    if ((timeout != 0) && gClockQueryList == 0)
+    if (timeout != 0 && gClockQueryList == 0)
         ClockQueryDispose();
     if (errorOut != 0)
         *errorOut = err;
     return err;
-insertFail:
-    QueueInsert(&gClockResolverFreeQ, packet);
-    goto report;
 }
 
 // MAC: _ClockQueryDispose i386 0x000d6d88 ppc 0x000e1920
 void ClockQueryDispose(void)
 {
+    int32_t err = 0;
     ClockQuery *query;
 
-    SystemCheckCallback();
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
     if (gClockResolver != 0) {
         ResolverClose(gClockResolver);
         ResolverDispose(gClockResolver);
@@ -451,7 +403,7 @@ void ClockQueryDispose(void)
     while ((query = gClockQueryList) != 0) {
         gClockQueryList = query->next;
         if (query->state != kQueryDone && query->errorOut != 0)
-            *query->errorOut = kErrorDisposed;
+            *query->errorOut = kATErrCancelled;
         MemoryDeallocate(query);
     }
     gClockInitialized = 0;

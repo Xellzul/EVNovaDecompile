@@ -1,8 +1,9 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgerprefs.c -- the preferences file: open, close, write, lookup. Notes: Research/notes/burgerprefs.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib PgPrefFile */
 
 #include <stdio.h>
+#include <string.h>
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -12,29 +13,35 @@
 extern "C" {
 #endif
 
-/* The INI parser's arities reconcile against the vendor archive:
-   @PrefFileNewFromMemory@8, @PrefFileNewFromFile@4 = OpenPrefsFile,
-   @PrefFileSectionGetString@20 = PrefsGetString, and so on down the surface. */
+enum { LINEENTRY_ROOT, LINEENTRY_SECTION, LINEENTRY_ENTRY, LINEENTRY_COMMENT };
 
-extern char *strchr(const char *s, int c);       /* MSL's, called */
+/* a circular list of lines; the file's own record is the root */
+typedef struct LineEntry_t {
+    int32_t Type;
+    struct LineEntry_t *Next;
+    struct LineEntry_t *Prev;
+} LineEntry_t;
 
-/* The file is a circular list of lines; the file record itself (type 0) is the sentinel. */
-typedef struct PrefsNode {
-    int32_t Type;                                   /* +0x00 */
-    struct PrefsNode *Next;                      /* +0x04 */
-    struct PrefsNode *Prev;                      /* +0x08 */
-    char *ValueText;                             /* +0x0c, type 2 only */
-} PrefsNode;
+typedef struct PrefFile_t {
+    LineEntry_t Root;
+} PrefFile_t;
 
-#define kNodeFile    0
-#define kNodeGroup   1
-#define kNodeKey     2
-#define kNodeText    3
-#define kGroupName   0x0c                        /* inline, types 1 and 3 */
-#define kKeyName     0x10                        /* inline, type 2 */
-#define kLineHeader  0x0c                        /* the record without its text */
-#define kTextLineSize 0x10                       /* a section or verbatim line, text[4] */
-#define kKeyLineSize 0x14                        /* an entry, value pointer and key[4] */
+typedef struct PrefFileSection_t {
+    LineEntry_t Root;
+    char SectionName[1];
+} PrefFileSection_t;
+
+typedef struct PrefFileEntry_t {
+    LineEntry_t Root;
+    char *ValueText;
+    char KeyText[1];
+} PrefFileEntry_t;
+
+typedef struct PrefFileComment_t {
+    LineEntry_t Root;
+    char Text[1];
+} PrefFileComment_t;
+
 #define kLineSize    0x400
 
 #define kOpenBracket  '['
@@ -44,60 +51,62 @@ typedef struct PrefsNode {
 #define kSemicolon    ';'
 #define kSlash        '/'
 
-/* BurgerLib's PrefFileNew: an empty file, its record the list's sentinel. */
-static PrefsNode *PrefFileNew(void)
-{
-    PrefsNode *file;
+#if NOVA_VER <= 10006
+static const char TrueWord[] = "TRUE";
+static const char FalseWord[] = "FALSE";
+#endif
 
-    file = (PrefsNode *)AllocAPointer(kLineHeader);
+static PrefFile_t *PrefFileNew(void)
+{
+    PrefFile_t *file;
+
+    file = (PrefFile_t *)AllocAPointer(sizeof(PrefFile_t));
     if (file != 0) {
-        file->Type = kNodeFile;
-        file->Next = file;
-        file->Prev = file;
+        file->Root.Type = LINEENTRY_ROOT;
+        file->Root.Next = &file->Root;
+        file->Root.Prev = &file->Root;
     }
     return file;
 }
 
-/* BurgerLib's LineEntryAddComment: a verbatim line after last. */
-static void LineEntryAddComment(PrefsNode *last, const char *text)
+/* a verbatim line after last */
+static void LineEntryAddComment(LineEntry_t *last, const char *text)
 {
-    PrefsNode *node;
+    PrefFileComment_t *node;
     Word length;
 
     length = strlen(text);
-    node = (PrefsNode *)AllocAPointer(length + kTextLineSize);
+    node = (PrefFileComment_t *)AllocAPointer(length + sizeof(PrefFileComment_t));
     if (node != 0) {
-        memcpy((char *)node + kGroupName, text, length + 1);
-        node->Type = kNodeText;
-        node->Next = last->Next;
-        node->Prev = last;
-        node->Next->Prev = node;
-        node->Prev->Next = node;
+        memcpy(node->Text, text, length + 1);
+        node->Root.Type = LINEENTRY_COMMENT;
+        node->Root.Next = last->Next;
+        node->Root.Prev = last;
+        node->Root.Next->Prev = &node->Root;
+        node->Root.Prev->Next = &node->Root;
     }
 }
 
-extern PrefsNode *PrefFileAddSection(PrefsNode *file, const char *name);
-extern void PrefFileSectionAddEntry(PrefsNode *group, const char *key, const char *value);
+extern PrefFileSection_t *PrefFileAddSection(PrefFile_t *Input, const char *SectionName);
+extern void PrefFileSectionAddEntry(PrefFileSection_t *Input, const char *EntryName, const char *Default);
 
-/* PrefFileNewFromMemory (BurgerLib PgPrefFile): parse an INI image line by line into
-   sections, "key = value" entries and verbatim lines. STATE: MATCH 100%, exe 149 / obj 149,
-   byte-identical yes. OPEN: none */
+/* sections, "key = value" entries and verbatim lines */
 // FUNCTION: EVNOVA 0x004ffa00
-void *PrefFileNewFromMemory(const char *data, uint32_t length)
+PrefFile_t *PrefFileNewFromMemory(const char *Data, uint32_t Length)
 {
     char line[kLineSize];
     ULong used;
-    PrefsNode *file;
+    PrefFile_t *file;
     char *mark;
     Word c;
 
     file = PrefFileNew();
     if (file != 0) {
-        if (length != 0) do {
-            used = length;
-            ExtractAString2(data, &used, kExtractStrDelimitLF, line, sizeof(line));
-            length -= used;
-            data += used;
+        if (Length != 0) do {
+            used = Length;
+            ExtractAString2(Data, &used, EXTRACTSTRDELIMITLF, line, sizeof(line));
+            Length -= used;
+            Data += used;
             c = (Word8)line[0];
             if (c == kOpenBracket) {
                 mark = strchr(line, kCloseBracket);
@@ -114,85 +123,81 @@ void *PrefFileNewFromMemory(const char *data, uint32_t length)
                     StripLeadingAndTrailingWhiteSpace(line);
                     StripLeadingAndTrailingWhiteSpace(mark + 1);
                     if (line[0] != 0)
-                        PrefFileSectionAddEntry(file->Prev, line, mark + 1);
+                        PrefFileSectionAddEntry((PrefFileSection_t *)file->Root.Prev, line, mark + 1);
                     continue;
                 }
             }
-            LineEntryAddComment(file->Prev, line);
-        } while (length != 0);
+            LineEntryAddComment(file->Root.Prev, line);
+        } while (Length != 0);
         return file;
     }
     return 0;
 }
 
-/* OpenPrefsFile. STATE: MATCH 100%, exe 33 / obj 33 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ffc50
-void *OpenPrefsFile(const char *path)
+PrefFile_t *PrefFileNewFromFile(const char *FileName)
 {
     void *text;
     uint32_t size;
-    void *file;
+    PrefFile_t *file;
 
-    text = LoadAFile(path, &size);
-    if (text == 0)
-        return 0;
-    file = PrefFileNewFromMemory((const char *)text, size);
-    DeallocAPointer(text);
-    return file;
+    text = LoadAFile(FileName, &size);
+    if (text != 0) {
+        file = PrefFileNewFromMemory((const char *)text, size);
+        DeallocAPointer(text);
+        return file;
+    }
+    return 0;
 }
 
-/* ClosePrefsFile. STATE: MATCH 100%, exe 36 / obj 36 instrs, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004ffcc0
-void ClosePrefsFile(PrefsNode *file)
+void PrefFileDelete(PrefFile_t *Input)
 {
-    PrefsNode *node;
-    PrefsNode *next;
+    LineEntry_t *node;
+    LineEntry_t *next;
 
-    if (file != 0) {
-        node = file->Next;
-        while (node != file) {
+    if (Input != 0) {
+        node = Input->Root.Next;
+        while (node != &Input->Root) {
             switch (node->Type) {
-            case kNodeKey:
-                DeallocAPointer(node->ValueText);
+            case LINEENTRY_ENTRY:
+                DeallocAPointer(((PrefFileEntry_t *)node)->ValueText);
                 break;
             }
             next = node->Next;
             DeallocAPointer(node);
             node = next;
         }
-        DeallocAPointer(file);
+        DeallocAPointer(Input);
     }
 }
 
-/* WritePrefsFile. STATE: MATCH 100%, exe 104 / obj 104 instrs, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004ffd30
-int32_t WritePrefsFile(PrefsNode *file, const char *path)
+Word PrefFileSaveFile(PrefFile_t *Input, const char *FileName)
 {
-    TextBuilder text;
-    PrefsNode *node;
+    StreamHandle_t text;
+    LineEntry_t *node;
     FILE *out;
-    int32_t result;                                /* never set on failure, as in the exe */
+    int32_t result;                                /* BUG: never set when the text or the file cannot be made */
 
     StreamHandleInitPut(&text);
 
-    node = file->Next;
-    while (node != file) {
+    node = Input->Root.Next;
+    while (node != &Input->Root) {
         switch (node->Type) {
-        case kNodeText:
+        case LINEENTRY_COMMENT:
         default:
-            StreamHandlePutStringNoZero(&text, ((char *)node + kGroupName));
+            StreamHandlePutStringNoZero(&text, ((PrefFileComment_t *)node)->Text);
             break;
-        case kNodeGroup:
+        case LINEENTRY_SECTION:
             StreamHandlePutByte(&text, kOpenBracket);
-            StreamHandlePutStringNoZero(&text, ((char *)node + kGroupName));
+            StreamHandlePutStringNoZero(&text, ((PrefFileSection_t *)node)->SectionName);
             StreamHandlePutByte(&text, kCloseBracket);
             break;
-        case kNodeKey:
-            StreamHandlePutStringNoZero(&text, ((char *)node + kKeyName));
+        case LINEENTRY_ENTRY:
+            StreamHandlePutStringNoZero(&text, ((PrefFileEntry_t *)node)->KeyText);
             StreamHandlePutStringNoZero(&text, " = ");
-            StreamHandlePutStringNoZero(&text, node->ValueText);
+            StreamHandlePutStringNoZero(&text, ((PrefFileEntry_t *)node)->ValueText);
             break;
         }
         StreamHandlePutByte(&text, kNewline);
@@ -200,10 +205,10 @@ int32_t WritePrefsFile(PrefsNode *file, const char *path)
     }
 
     StreamHandleEndSave(&text);
-    if (text.failed == 0) {
-        out = FOpenExpandedPath(path, "w");
+    if (text.ErrorFlag == 0) {
+        out = OpenAFile(FileName, "w");
         if (out != 0) {
-            fwrite(LockAHandle(text.handle), 1, text.extent, out);
+            fwrite(LockAHandle(text.DataHandle), 1, text.EOFMark, out);
             fclose(out);
             result = 0;
         }
@@ -212,174 +217,186 @@ int32_t WritePrefsFile(PrefsNode *file, const char *path)
     return result;
 }
 
-/* PrefsFindGroup. STATE: MATCH 100%, exe 30 / obj 30 instrs, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ffeb0
-PrefsNode *PrefsFindGroup(PrefsNode *file, const char *name)
+PrefFileSection_t *PrefFileFindSection(PrefFile_t *Input, const char *SectionName)
 {
-    PrefsNode *node;
+    LineEntry_t *node;
 
-    node = file->Next;
-    while (node != file) {
-        if (node->Type == kNodeGroup
-            && stricmp(((char *)node + kGroupName), name) == 0)
-            return node;
+    node = Input->Root.Next;
+    while (node != &Input->Root) {
+        if (node->Type == LINEENTRY_SECTION && stricmp(((PrefFileSection_t *)node)->SectionName, SectionName) == 0)
+            return (PrefFileSection_t *)node;
         node = node->Next;
     }
     return 0;
 }
 
-/* PrefFileAddSection (BurgerLib PgPrefFile): a "[name]" line at the end of the file.
-   STATE: MATCH 100.0%, exe 40 / obj 40, byte-identical yes. OPEN: none */
+/* a "[name]" line at the end of the file */
 // FUNCTION: EVNOVA 0x004fff10
-PrefsNode *PrefFileAddSection(PrefsNode *file, const char *name)
+PrefFileSection_t *PrefFileAddSection(PrefFile_t *Input, const char *SectionName)
 {
-    PrefsNode *node;
+    PrefFileSection_t *node;
     Word length;
 
-    length = strlen(name);
-    node = (PrefsNode *)AllocAPointer(length + kTextLineSize);
+    length = strlen(SectionName);
+    node = (PrefFileSection_t *)AllocAPointer(length + sizeof(PrefFileSection_t));
     if (node != 0) {
-        memcpy((char *)node + kGroupName, name, length + 1);
-        node->Type = kNodeGroup;
-        node->Next = file;
-        node->Prev = file->Prev;
-        node->Next->Prev = node;
-        node->Prev->Next = node;
+        memcpy(node->SectionName, SectionName, length + 1);
+        node->Root.Type = LINEENTRY_SECTION;
+        node->Root.Next = &Input->Root;
+        node->Root.Prev = Input->Root.Prev;
+        node->Root.Next->Prev = &node->Root;
+        node->Root.Prev->Next = &node->Root;
     }
     return node;
 }
 
-/* BurgerLib's PrefFileSectionFindEntry; the exe has no copy of its own, only this one inlined. */
-static PrefsNode *PrefsFindEntry(PrefsNode *group, const char *key)
+static PrefFileEntry_t *PrefFileSectionFindEntry(PrefFileSection_t *Input, const char *EntryName)
 {
-    PrefsNode *node;
+    LineEntry_t *node;
 
-    node = group->Next;
-    while (node->Type > kNodeGroup) {
-        if (node->Type == kNodeKey) {
-            if (stricmp((char *)node + kKeyName, key) == 0)
-                return node;
+    node = Input->Root.Next;
+    while (node->Type > LINEENTRY_SECTION) {
+        if (node->Type == LINEENTRY_ENTRY) {
+            if (stricmp(((PrefFileEntry_t *)node)->KeyText, EntryName) == 0)
+                return (PrefFileEntry_t *)node;
         }
         node = node->Next;
     }
     return 0;
 }
 
-/* PrefFileSectionGetFloat and ...GetDouble (BurgerLib PgPrefFile): a number read from a key,
-   clamped to a range unless an end is zero. Not linked. */
-float PrefFileSectionGetFloat(PrefsNode *group, const char *key, float dflt, float min,
-                              float max)
+#if NOVA_VER <= 10006
+/* TRUE, FALSE or a number */
+Word PrefFileSectionGetBoolean(PrefFileSection_t *Input, const char *EntryName, Word Default)
 {
-    PrefsNode *node;
+    PrefFileEntry_t *node;
+    char *value;
+    char *end;
+    Word32 result;
+
+    node = PrefFileSectionFindEntry(Input, EntryName);
+    value = node != 0 ? node->ValueText : 0;
+    if (value) {
+        if (!stricmp(TrueWord, value))
+            return 1;
+        if (!stricmp(FalseWord, value))
+            return 0;
+        result = AsciiToLongWord2(value, &end);
+        if (end != value)
+            return result != 0;
+    }
+    return Default;
+}
+#endif
+
+/* kept inside Min and Max unless one of them is zero */
+float PrefFileSectionGetFloat(PrefFileSection_t *Input, const char *EntryName, float Default, float Min,
+                              float Max)
+{
+    PrefFileEntry_t *node;
     char *value;
     float result;
 
-    node = PrefsFindEntry(group, key);
+    node = PrefFileSectionFindEntry(Input, EntryName);
     value = node != 0 ? node->ValueText : 0;
     if (value == 0 || sscanf(value, "%f", &result) != 1)
-        return dflt;
-    if (!min || !max)
+        return Default;
+    if (!Min || !Max)
         return result;
-    if (result < min)
-        return min;
-    if (result > max)
-        return max;
+    if (result < Min)
+        return Min;
+    if (result > Max)
+        return Max;
     return result;
 }
 
-double PrefFileSectionGetDouble(PrefsNode *group, const char *key, double dflt, double min,
-                                double max)
+double PrefFileSectionGetDouble(PrefFileSection_t *Input, const char *EntryName, double Default, double Min,
+                                double Max)
 {
-    PrefsNode *node;
+    PrefFileEntry_t *node;
     char *value;
     double result;
 
-    node = PrefsFindEntry(group, key);
+    node = PrefFileSectionFindEntry(Input, EntryName);
     value = node != 0 ? node->ValueText : 0;
     if (value == 0 || sscanf(value, "%lf", &result) != 1)
-        return dflt;
-    if (!min || !max)
+        return Default;
+    if (!Min || !Max)
         return result;
-    if (result < min)
-        return min;
-    if (result > max)
-        return max;
+    if (result < Min)
+        return Min;
+    if (result > Max)
+        return Max;
     return result;
 }
 
-/* The value is unquoted into the caller's buffer first; only if that came
-   back unchanged AND the value is non-empty does the value replace the
-   default, and the copy below runs on whichever survived. */
-/* PrefsGetString. STATE: MATCH 100%, exe 80 / obj 80 instrs, byte-identical yes.
-   OPEN: none */
+/* a quoted value goes out unquoted, even an empty one; an empty plain value leaves the default */
 // FUNCTION: EVNOVA 0x004fff90
-void PrefsGetString(PrefsNode *group, const char *key, const char *dflt,
-                    char *out, int32_t outSize)
+void PrefFileSectionGetString(PrefFileSection_t *Input, const char *EntryName, const char *Default,
+                              char *Buffer, Word BufferSize)
 {
-    PrefsNode *node;
+    PrefFileEntry_t *node;
     char *value;
     ULong len;
 
-    node = PrefsFindEntry(group, key);
+    node = PrefFileSectionFindEntry(Input, EntryName);
     value = node != 0 ? node->ValueText : 0;
     if (value != 0) {
-        if (ParseQuotedString(out, outSize, value) != value)
+        if (ParseQuotedString(Buffer, BufferSize, value) != value)
             return;
         if (*value != 0)
-            dflt = value;
+            Default = value;
     }
-    if (outSize != 0) {
-        if (dflt != 0) {
-            len = strlen(dflt);
-            if (len >= outSize)
-                len = outSize - 1;
-            memcpy(out, dflt, len);
-        } else {
+    if (BufferSize != 0) {
+        if (Default == 0) {
             len = 0;
+        } else {
+            len = strlen(Default);
+            if (len >= BufferSize)
+                len = BufferSize - 1;
+            memcpy(Buffer, Default, len);
         }
-        out[len] = 0;
+        Buffer[len] = 0;
     }
 }
 
-/* PrefFileSectionAddEntry (BurgerLib PgPrefFile): "key = value" as the last line of the
-   section group starts. STATE: MATCH 100.0%, exe 50 / obj 50, byte-identical yes.
-   OPEN: none */
+/* "key = value" as the last line of the section Input starts */
 // FUNCTION: EVNOVA 0x00500080
-void PrefFileSectionAddEntry(PrefsNode *group, const char *key, const char *value)
+void PrefFileSectionAddEntry(PrefFileSection_t *Input, const char *EntryName, const char *Default)
 {
-    PrefsNode *node;
-    PrefsNode *next;
+    PrefFileEntry_t *node;
+    LineEntry_t *next;
     Word length;
 
-    length = strlen(key);
-    node = (PrefsNode *)AllocAPointer(length + kKeyLineSize);
+    length = strlen(EntryName);
+    node = (PrefFileEntry_t *)AllocAPointer(length + sizeof(PrefFileEntry_t));
     if (node != 0) {
-        memcpy((char *)node + kKeyName, key, length + 1);
-        node->ValueText = StrCopy(value);
-        node->Type = kNodeKey;
-        next = group->Next;
-        while (next->Type > kNodeGroup)
+        memcpy(node->KeyText, EntryName, length + 1);
+        node->ValueText = StrCopy(Default);
+        node->Root.Type = LINEENTRY_ENTRY;
+        next = Input->Root.Next;
+        while (next->Type > LINEENTRY_SECTION)
             next = next->Next;
-        node->Next = next;
-        node->Prev = next->Prev;
-        node->Next->Prev = node;
-        node->Prev->Next = node;
+        node->Root.Next = next;
+        node->Root.Prev = next->Prev;
+        node->Root.Next->Prev = &node->Root;
+        node->Root.Prev->Next = &node->Root;
     }
 }
 
-/* PrefFileSectionPutFloat (BurgerLib PgPrefFile): a key set to a number. Not linked. */
-void PrefFileSectionPutFloat(PrefsNode *group, const char *key, float value)
+void PrefFileSectionPutFloat(PrefFileSection_t *Input, const char *EntryName, float Data)
 {
     char text[64];
-    PrefsNode *node;
+    PrefFileEntry_t *node;
 
-    sprintf(text, "%g", value);
-    node = PrefsFindEntry(group, key);
+    sprintf(text, "%g", Data);
+    node = PrefFileSectionFindEntry(Input, EntryName);
     if (node != 0) {
         DeallocAPointer(node->ValueText);
         node->ValueText = StrCopy(text);
     } else {
-        PrefFileSectionAddEntry(group, key, text);
+        PrefFileSectionAddEntry(Input, EntryName, text);
     }
 }
 

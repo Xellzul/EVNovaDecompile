@@ -1,4 +1,5 @@
-/* registry.h -- libvorbis 1.0rc3 lib/registry.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. altered: comments and the VORBISDLL_IMPORT branch (not built) removed. Notes: Research/notes/burgervorbis.md */
+/* libvorbis 1.0rc3 lib/registry.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   altered: comments and the VORBISDLL_IMPORT branch removed */
 #ifndef _V_REG_H_
 #define _V_REG_H_
 

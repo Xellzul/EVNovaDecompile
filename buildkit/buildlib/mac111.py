@@ -4,26 +4,22 @@ tools/mac/maclink.py makes it (Research/mac-link.md).
   compile  every sources/mac/tu umbrella with Apple gcc 4.0.1 (build 5494) to assembly, per slice, the prefix
            header precompiled as Xcode did; cc1 runs with the Darwin qsort preloaded and without address
            randomisation (its sort ties and its PCH address are host facts)
-  names    two rewrites read from the user's image, names only (tools/mac/macprep.py): the statics' numbers
-           (name.<uid>, the declaration counts of headers we do not have) and the debug map's source paths;
-           then cctools' as
+  names    the original's debug map as a list, sources/mac/link/debugmap-1.1.1.tsv: two rewrites give our assembly the statics' numbers
+           (name.<uid>, the declaration counts of headers we do not have) and the source paths; then cctools' as
   link     ld64-97.17 with the original's command line, every input at the path the original link saw
-           (/Users/jerome/..., /Developer), RT3 as a fat librt3_nonag.a; the slices' code signature copied
-           from the user's image, lipo -create
+           (/Users/jerome/..., /Developer), in the list's order and with its times, RT3 as a fat librt3_nonag.a; the slices' code
+           signature copied from the user's image, lipo -create
 """
 import collections
 import concurrent.futures
-import hashlib
 import os
 import re
 import shutil
 import struct
 import tempfile
-import threading
 from pathlib import Path
 
-from . import umbrellas
-from .host import REPO, BuildError, run, say
+from .host import JOBS, PATHS, REPO, BuildError, run, say
 
 TU_DIR = REPO / "sources" / "mac" / "tu"
 PREFIX = REPO / "sources" / "mac" / "include" / "EVNovaPrefix.h"
@@ -53,17 +49,6 @@ class MachO:
             self.lcs.append((cmd, size, off, data[off:off + size]))
             off += size
 
-    def symtab(self):
-        """[(name, type, value)] of the nlist table."""
-        cmd = next(raw for c, _s, _o, raw in self.lcs if c == 0x2)
-        symoff, nsyms, stroff, _ss = struct.unpack_from(self.e + "4I", cmd, 8)
-        out = []
-        for i in range(nsyms):
-            strx, typ, _sect, _desc, value = struct.unpack_from(self.e + "IBBHI", self.data, symoff + 12 * i)
-            q = stroff + strx
-            out.append((self.data[q:self.data.index(b"\0", q)].decode("latin-1"), typ, value))
-        return out
-
     def linkedit(self):
         return next(o for c, _s, o, raw in self.lcs if c == 0x1 and raw[8:24].split(b"\0")[0] == b"__LINKEDIT")
 
@@ -82,7 +67,7 @@ def slices(path):
 
 def resign(unsigned, signed):
     """Graft the signed image's LC_CODE_SIGNATURE and signature blob onto our unsigned slice. The blob's
-    hashes are the original's bytes': the result is valid only if the slice is identical."""
+    hashes are the original's bytes': the result is valid only if the slice is identical. Returns it and the blob's size."""
     u = MachO(unsigned)
     d, e = bytearray(unsigned), u.e
     _c, size, _o, raw = next(x for x in signed.lcs if x[0] == 0x1D)
@@ -98,29 +83,26 @@ def resign(unsigned, signed):
     vmaddr, _vmsize, fileoff, _filesize = struct.unpack_from(e + "4I", d, le + 24)
     filesize = at + datasize - fileoff
     struct.pack_into(e + "4I", d, le + 24, vmaddr, (filesize + 0xFFF) & ~0xFFF, fileoff, filesize)
-    return bytes(d) + signed.data[dataoff:dataoff + datasize]
+    return bytes(d) + signed.data[dataoff:dataoff + datasize], datasize
 
 
 # -- compile ---------------------------------------------------------------------------------------
 class Setup:
-    def __init__(self, cfg, out):
+    def __init__(self, out):
         self.out = out
-        self.gcc = cfg.path("mac111", "applegcc")
-        self.sdk = Path(cfg.get("mac111", "sdk"))              # as written: the rewrite below matches its text
-        self.xcode = cfg.path("mac111", "xcode")
-        self.frameworks = cfg.path("mac111", "frameworks")
-        self.work = cfg.path("mac111", "workdir")
-        self.jobs = cfg.jobs("mac111")
-        self.image = cfg.path("game", "mac111")
+        self.gcc = PATHS["applegcc"]
+        self.sdk = self.gcc / "sdk" / "MacOSX10.4u.sdk"
+        self.xcode = self.gcc / "xcode326"
+        self.frameworks = PATHS["games"] / "mac111" / "Frameworks"
+        self.image = PATHS["games"] / "mac111" / "MacOS" / "EV Nova"
+        self.work = Path("/var/tmp/evnova-buildkit")            # on a Linux file system
         self.qsort = self.gcc / "lib" / "darwin_qsort.so"
-        self.pch_lock = threading.Lock()
-        self.pchs = {}
 
     def cflags(self, sl):
         """The image's compile line beyond -Os -mdynamic-no-pic: the 10.4 target, hidden visibility and DWARF (the
         debug map), ppc's G5 scheduling, Xcode 3's front-end flags, the prefix header, the 10.4u SDK."""
         f = ["-mmacosx-version-min=10.4", "-fvisibility=hidden", "-gdwarf-2"] + (["-mtune=G5"] if sl == "ppc" else [])
-        f += ["-std=gnu99", "-fasm-blocks", "-fpascal-strings", "-DV111", "-DMACBUILD",
+        f += ["-std=gnu99", "-fasm-blocks", "-fpascal-strings", "-DNOVA_VER=10101",
               "-include", str(PREFIX), "-I" + str(REPO / "sources" / "include")]
         return f + ["-isysroot", str(self.sdk), "-isystem", "%s/usr/lib/gcc/%s-apple-darwin10/4.0.1/include" % (self.sdk, ARCH[sl]),
                     "-iwithsysroot", "/usr/include"]
@@ -147,38 +129,32 @@ def umbrella_flags(src):
     return []
 
 
-def pch(s, sl, extra):
-    """The prefix header precompiled for this slice and these extra flags (one directory per text and line)."""
+def pch(s, sl, extra, d):
+    """The prefix header precompiled in D for this slice and these extra flags. It decides code: read as text, its
+    `#pragma GCC fenv` would hold for the unit."""
     flags = s.cflags(sl)
     i = flags.index(str(PREFIX))
     rest = flags[:i - 1] + flags[i + 1:] + [f for f in extra if not f.startswith(("-I", "-iquote", "-isystem"))]
-    key = hashlib.sha1(PREFIX.read_bytes() + "\0".join([sl] + rest).encode()).hexdigest()[:12]
-    d = s.work / "pch" / ("%s-%s" % (sl, key))
-    with s.pch_lock:
-        if not (d / "EVNovaPrefix.h.gch").exists():
-            shutil.rmtree(d, ignore_errors=True)
-            d.mkdir(parents=True)
-            shutil.copyfile(PREFIX, d / "EVNovaPrefix.h")
-            b = s.gcc / ARCH[sl] / "bin"
-            rc, msg = s.cc1([b / "xgcc", "-B%s/" % b, "-Os", "-mdynamic-no-pic"] + rest +
-                            ["-x", "c-header", d / "EVNovaPrefix.h", "-o", d / "EVNovaPrefix.h.gch"], cwd=d)
-            if rc or not (d / "EVNovaPrefix.h.gch").exists():
-                shutil.rmtree(d, ignore_errors=True)
-                raise BuildError("precompiling the prefix (%s) failed\n%s" % (sl, msg[-2000:]))
+    d.mkdir(parents=True)
+    shutil.copyfile(PREFIX, d / "EVNovaPrefix.h")
+    b = s.gcc / ARCH[sl] / "bin"
+    rc, msg = s.cc1([b / "xgcc", "-B%s/" % b, "-Os", "-mdynamic-no-pic"] + rest +
+                    ["-x", "c-header", d / "EVNovaPrefix.h", "-o", d / "EVNovaPrefix.h.gch"], cwd=d)
+    if rc or not (d / "EVNovaPrefix.h.gch").exists():
+        raise BuildError("precompiling the prefix (%s) failed\n%s" % (sl, msg[-2000:]))
     return d
 
 
-def compile_one(s, src, sl, outdir):
-    """SRC to assembly, outdir/<stem>_<slice>.s."""
+def compile_one(s, src, sl, pchs, outdir):
+    """SRC to assembly, outdir/<stem>_<slice>.s. PCHS: {(slice, extra flags): the folder of the precompiled prefix}"""
     extra = umbrella_flags(src)
     flags = s.cflags(sl)
-    if src.suffix == ".m":          # Objective-C: the objc driver, the prefix read as text
-        b = s.gcc / ARCH[sl] / "bin-objc"
+    b = s.gcc / ARCH[sl] / "bin"
+    if src.suffix == ".m":          # the prefix read as text
         flags += ["-x", "objective-c"] + extra
         d = None
     else:
-        b = s.gcc / ARCH[sl] / "bin"
-        d = pch(s, sl, extra)
+        d = pchs[sl, tuple(extra)]
         flags[flags.index(str(PREFIX))] = str(d / "EVNovaPrefix.h")
         flags += ["-Winvalid-pch", "-H"] + extra
     dst = outdir / ("%s_%s.s" % (src.stem, sl))
@@ -192,29 +168,29 @@ def compile_one(s, src, sl, outdir):
 
 
 # -- the two name rewrites -------------------------------------------------------------------------
+DEBUG_MAP = REPO / "sources" / "mac" / "link" / "debugmap-1.1.1.tsv"
 UID = re.compile(r"(_[A-Za-z]\w*)\.(\d+)\b")
 CGEN = re.compile(r"_C\.\d+\.\d+\b")
 
 
-def image_objects(im):
-    """The image's debug map per object: {object: {so, stsym, fun}} in N_OSO order, and the header names under /Users/."""
-    objs, cur, so = collections.OrderedDict(), None, None
-    syms = im.symtab()
-    for name, typ, _v in syms:
-        if typ == 0x64 and name:
-            so = name
-        elif typ == 0x66:
-            m = re.match(r".*\((.*)\)$", name)
-            cur = m.group(1) if m else name.rsplit("/", 1)[-1]
-            objs[cur] = dict(so=so, stsym=[])
-        elif typ == 0x26 and cur:
-            objs[cur]["stsym"].append(name)
-    sols = {n.rsplit("/", 1)[-1]: n for n, typ, _v in syms if typ == 0x84 and n.startswith("/Users/")}
-    return objs, sols
+def debug_map():
+    """([the original's objects, dict(kind, name, so) and by slice time and statics, in the order of the links], {base name: path} of its headers)"""
+    objs, headers = [], {}
+    for line in DEBUG_MAP.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        kind, *f = line.split("\t")
+        if kind == "header":
+            headers[f[0].rsplit("/", 1)[-1]] = JEROME + f[0]
+            continue
+        name, so, times, statics = f[0], f[1], f[2:4], (f[4:] + ["", ""])[:2]
+        objs.append(dict(kind=kind, name=name, so=so if so.startswith("/") else JEROME + so,
+                         time=dict(zip(SLICES, map(int, times))), statics=dict(zip(SLICES, (x.split() for x in statics)))))
+    return objs, headers
 
 
 def rename_statics(txt, stsym):
-    """name.<uid> and _C.<n>.<uid> take the image's numbers, by base name in uid order on both sides."""
+    """name.<uid> and _C.<n>.<uid> take the original's numbers, by base name in uid order on both sides."""
     uid = lambda n: int(n.rsplit(".", 1)[1])  # noqa: E731
     theirs, their_c = collections.defaultdict(list), []
     for n in stsym:
@@ -306,9 +282,14 @@ def rewrite_paths(s, txt, so, sols):
     return "\n".join(lines[:a] + out + lines[b:])
 
 
-def umbrella_objects():
-    """{image object: umbrella stem}: which object each umbrella builds (umbrellas.py)."""
-    return umbrellas.check(str(TU_DIR))
+def umbrellas(objs):
+    """{object: its umbrella in sources/mac/tu}: the same name but for case, spaces, `RT3' in front and `TU' at the end"""
+    key = lambda name: re.sub(r"^rt3|[ _]", "", name.lower())  # noqa: E731
+    have = {key(re.sub("TU$", "", p.stem)): p for p in sorted(TU_DIR.iterdir())}
+    want = {key(o["name"][:-2]): o["name"] for o in objs}
+    if set(have) != set(want):
+        raise BuildError("%s and sources/mac/tu name other objects: %s" % (DEBUG_MAP.name, " ".join(sorted(set(have) ^ set(want)))))
+    return {want[k]: p for k, p in have.items()}
 
 
 # -- link ------------------------------------------------------------------------------------------
@@ -321,7 +302,7 @@ def symlink(link, target):
         link.symlink_to(target)
 
 
-def link(s, objdir, images, signed):
+def link(s, objdir, objs, signed):
     tools = s.gcc / "cctools" / "bin"
     symlink(DEV_SDK, s.sdk)
     for sl in SLICES:
@@ -331,7 +312,6 @@ def link(s, objdir, images, signed):
     Path(RELEASE).mkdir(parents=True, exist_ok=True)
     # the three private frameworks, rebuilt as bundles from their binaries (an extract of the dmg may not keep the links)
     fw = s.work / "Frameworks"
-    shutil.rmtree(fw, ignore_errors=True)
     for name in ("AmbrosiaTools", "ASWDebug", "ShortcutRecorder"):
         binary = "%s.framework/Versions/A/%s" % (name, name)
         (fw / binary).parent.mkdir(parents=True)
@@ -343,42 +323,18 @@ def link(s, objdir, images, signed):
     if rc:
         raise BuildError("install_name_tool failed: " + msg)
     lnk = s.work / "link"
-    shutil.rmtree(lnk, ignore_errors=True)
-    lnk.mkdir(parents=True)
+    lnk.mkdir()
     rt3s, cmds = [], {}
     for sl in SLICES:
-        osos = [(n, v) for n, typ, v in images[sl].symtab() if typ == 0x66]
-        files, members = [], []
-        for path, mtime in osos:          # the inputs in the original's order, at its paths, with its mtimes
-            m = re.match(r"(.*)\((.*)\)$", path)
-            if m:
-                if m.group(1).endswith("librt3_nonag.a"):
-                    members.append((m.group(2), mtime))
-                continue
-            src = objdir / sl / path.rsplit("/", 1)[-1]
-            if not src.exists():
-                raise BuildError("%s: no object for %s" % (sl, path))
-            shutil.copyfile(src, path)
-            os.utime(path, (mtime, mtime))
-            files.append(path)
-        (lnk / ("%s.LinkFileList" % sl)).write_text("\n".join(files) + "\n")
-        # librt3_nonag.a: members in the order of their code in the image (ld gives a member its place in the file)
-        first, cur = {}, None
-        for name, typ, value in images[sl].symtab():
-            if typ == 0x66:
-                m = re.match(r".*\((.*)\)$", name)
-                cur = m.group(1) if m and "librt3" in name else None
-            elif typ == 0x24 and name and cur and cur not in first:
-                first[cur] = value
-        members.sort(key=lambda m: first.get(m[0], 1 << 30))
+        files, paths = [], []
         ar = lnk / ("rt3-" + sl)
         ar.mkdir()
-        paths = []
-        for name, mtime in members:
-            p = ar / name
-            shutil.copyfile(objdir / sl / name, p)
-            os.utime(str(p), (mtime, mtime))         # libtool records each member's mtime; ld copies it into the debug map
-            paths.append(p)
+        for o in objs:              # the inputs in the original's order, at its paths, with its times: the debug map holds them
+            to = Path(OBJDIR + sl if o["kind"] == "obj" else ar) / o["name"]
+            shutil.copyfile(objdir / sl / o["name"], to)
+            os.utime(str(to), (o["time"][sl],) * 2)
+            (files if o["kind"] == "obj" else paths).append(to)
+        (lnk / ("%s.LinkFileList" % sl)).write_text("".join("%s\n" % f for f in files))
         rc, msg = run([tools / "libtool", "-static", "-o", ar / "librt3_nonag.a"] + paths)
         if rc:
             raise BuildError("libtool failed: " + msg)
@@ -391,7 +347,7 @@ def link(s, objdir, images, signed):
     rc, msg = run([tools / "lipo", "-create"] + rt3s + ["-output", RELEASE + "librt3_nonag.a"])
     if rc:
         raise BuildError("lipo (librt3_nonag.a) failed: " + msg)
-    thin = []
+    thin, images = [], slices(s.image) if signed else {}
     for sl in SLICES:
         rc, msg = run(cmds[sl], cwd=lnk)
         (lnk / ("%s.log" % sl)).write_text(msg)
@@ -400,7 +356,9 @@ def link(s, objdir, images, signed):
         f = lnk / ("EV Nova." + sl)
         if signed:
             g = lnk / ("EV Nova.%s.signed" % sl)
-            g.write_bytes(resign(f.read_bytes(), images[sl]))
+            whole, size = resign(f.read_bytes(), images[sl])
+            g.write_bytes(whole)
+            say("  copied from your file: the signature of the %s slice, %d bytes" % (sl, size))
             f = g
         thin.append(f)
     fat = s.out / "EV Nova"
@@ -410,35 +368,32 @@ def link(s, objdir, images, signed):
     return fat
 
 
-def build(cfg, out, signed=True):
+def build(out, signed=True):
     out.mkdir(parents=True, exist_ok=True)
-    s = Setup(cfg, out)
-    s.work.mkdir(parents=True, exist_ok=True)
-    images = slices(s.image)
-    umb = umbrella_objects()
-    srcs = sorted(p for p in TU_DIR.iterdir() if p.suffix in (".c", ".m"))
+    s = Setup(out)
+    shutil.rmtree(s.work, ignore_errors=True)
+    objs, headers = debug_map()
+    umb = umbrellas(objs)
     asm = s.work / "s"
-    shutil.rmtree(asm, ignore_errors=True)
     asm.mkdir(parents=True)
-    say("  [1/3] compile: %d umbrellas x 2 slices (%d at a time) ..." % (len(srcs), s.jobs))
-    with concurrent.futures.ThreadPoolExecutor(s.jobs) as ex:
-        for f in [ex.submit(compile_one, s, src, sl, asm) for sl in SLICES for src in srcs]:
+    say("  [1/3] compile: %d umbrellas x 2 slices (%d at a time) ..." % (len(umb), JOBS))
+    extras = sorted({tuple(umbrella_flags(src)) for src in umb.values()})
+    pchs = {(sl, x): pch(s, sl, x, s.work / "pch" / ("%s-%d" % (sl, i))) for sl in SLICES for i, x in enumerate(extras)}
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as ex:
+        for f in [ex.submit(compile_one, s, src, sl, pchs, asm) for sl in SLICES for src in umb.values()]:
             f.result()
-    say("  [2/3] names from the image, assemble")
+    say("  [2/3] names from the list, assemble")
     objdir = s.work / "obj"
-    shutil.rmtree(objdir, ignore_errors=True)
     for sl in SLICES:
         (objdir / sl).mkdir(parents=True)
-        objs, sols = image_objects(images[sl])
-        for o, info in objs.items():
-            if o not in umb:
-                continue
-            txt = (asm / ("%s_%s.s" % (umb[o], sl))).read_text(errors="surrogateescape")
-            txt = rewrite_paths(s, rename_statics(txt, info["stsym"]), info["so"], sols)
+        for info in objs:
+            o = info["name"]
+            txt = (asm / ("%s_%s.s" % (umb[o].stem, sl))).read_text(errors="surrogateescape")
+            txt = rewrite_paths(s, rename_statics(txt, info["statics"][sl]), info["so"], headers)
             p = asm / ("%s.%s.s" % (o, sl))
             p.write_text(txt, errors="surrogateescape")
             rc, msg = run([s.gcc / "cctools" / "libexec" / "as" / sl / "as", "-arch", sl, p, "-o", objdir / sl / o])
             if rc:
                 raise BuildError("as failed on %s (%s): %s" % (o, sl, msg[-1000:]))
     say("  [3/3] link (ld64, lipo)")
-    return link(s, objdir, images, signed)
+    return link(s, objdir, objs, signed)

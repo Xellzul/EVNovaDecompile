@@ -1,71 +1,57 @@
-/* atnetstack.c -- 1.0.10: is there a usable network? Open Transport first, else MacTCP and AppleTalk, per stack. Notes: Research/notes/maclibs.md */
-#include "burgertypes.h"
+/* is there a usable network? Open Transport first, else MacTCP and AppleTalk; a Carbon program has Open Transport alone */
 #include "burger.h"
+#include "ambrosia.h"
 #include "burgerplat.h"
 #include "atnetmac.h"
+#include "atplatmac.h"
 
-#define kStackBitInet       1
-#define kStackBitAppleTalk  2
-#define kAnyKinds           0xffffffff
-#define kNetErrStartup      -7101
-
-#if !TARGET_API_MAC_CARBON
-
-unsigned char gAppleTalkUsesOT;
-unsigned char gInetUsesOT;
+unsigned char gUseOpenTransportATalk;
+unsigned char gUseOpenTransportTCPIP;
 static ULong gStacks;
 
 void NetworkStackUnload(void);
 void NetworkStackTickle(void);
 
+/* fails unless every wanted stack works, or with -1 any */
 int32_t NetworkStackLoad(ULong wanted)
 {
-    int32_t err, e;
+    int32_t err;
 
     err = 0;
-    if (IsPlatformOpen() == 0) {
-        e = PlatformOpen();
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-    }
+    if (IsPlatformOpen() == 0)
+        THROW_ERR(PlatformOpen());
     if ((wanted & kStackBitInet) != 0) {
-        gInetUsesOT = InetAvailableOT();
-        if (gInetUsesOT == 0)
-            e = StackOpenMacTCP();
-        else
-            e = StackOpenOT(kStackBitInet);
-        if (e != 0)
-            err = e;
+        gUseOpenTransportTCPIP = _IsOpenTransportTCPIPAvail();
+#if TARGET_API_MAC_CARBON
+        THROW_ERR(_NetworkStackLoadOT(kStackBitInet));
+        gStacks |= kStackBitInet;
+#else
+        TRACE_ERR(gUseOpenTransportTCPIP == 0 ? _NetworkStackLoadMacTCP() : _NetworkStackLoadOT(kStackBitInet));
         if (err == 0)
             gStacks |= kStackBitInet;
         else
             err = 0;
+#endif
     }
     if ((wanted & kStackBitAppleTalk) != 0) {
-        gAppleTalkUsesOT = AppleTalkAvailableOT();
-        if (gAppleTalkUsesOT == 0)
-            e = StackOpenAppleTalk();
-        else
-            e = StackOpenOT(kStackBitAppleTalk);
-        if (e != 0)
-            err = e;
+        gUseOpenTransportATalk = _IsOpenTransportATalkAvail();
+#if TARGET_API_MAC_CARBON
+        THROW_ERR(_NetworkStackLoadOT(kStackBitAppleTalk));
+        gStacks |= kStackBitAppleTalk;
+#else
+        TRACE_ERR(gUseOpenTransportATalk == 0 ? _NetworkStackLoadATalk() : _NetworkStackLoadOT(kStackBitAppleTalk));
         if (err == 0)
             gStacks |= kStackBitAppleTalk;
         else
             err = 0;
+#endif
     }
-    _SystemUnpatchTraps();
+    _MacOSRemovePatches();
     SystemSetQuitProc(NetworkStackUnload);
     SystemSetIdleProc(NetworkStackTickle);
-    if (gStacks == 0) {
-        err = kNetErrStartup;
-    } else {
-        wanted &= ~gStacks;
-        if (wanted != 0 && wanted != kAnyKinds)
-            err = kNetErrStartup;
-    }
+    THROW_IF(gStacks == 0, kNetErrNoStack);
+    wanted &= ~gStacks;
+    THROW_IF(wanted != 0 && wanted != -1, kNetErrNoStack);
 done:
     return err;
 }
@@ -73,17 +59,21 @@ done:
 void NetworkStackUnload(void)
 {
     if ((gStacks & kStackBitAppleTalk) != 0) {
-        if (gAppleTalkUsesOT == 0)
-            StackCloseAppleTalk();
+#if !TARGET_API_MAC_CARBON
+        if (gUseOpenTransportATalk == 0)
+            _NetworkStackUnloadATalk();
         else
-            StackCloseOT();
+#endif
+            _NetworkStackUnloadOT();
         gStacks = gStacks & ~kStackBitAppleTalk;
     }
     if ((gStacks & kStackBitInet) != 0) {
-        if (gInetUsesOT == 0)
-            StackCloseMacTCP();
+#if !TARGET_API_MAC_CARBON
+        if (gUseOpenTransportTCPIP == 0)
+            _NetworkStackUnloadMacTCP();
         else
-            StackCloseOT();
+#endif
+            _NetworkStackUnloadOT();
         gStacks = gStacks & ~kStackBitInet;
     }
 }
@@ -95,18 +85,24 @@ void NetworkStackTickle(void)
     tickled = 0;
     /* BUG: tests the Inet bit, not AppleTalk's */
     if ((gStacks & kStackBitInet) != 0) {
-        if (gAppleTalkUsesOT == 0) {
-            StackTickleAppleTalk();
-        } else {
-            StackTickleOT();
+#if !TARGET_API_MAC_CARBON
+        if (gUseOpenTransportATalk == 0) {
+            _NetworkStackTickleATalk();
+        } else
+#endif
+        {
+            _NetworkStackTickleOT();
             tickled = 1;
         }
     }
     if ((gStacks & kStackBitInet) != 0) {
-        if (gInetUsesOT == 0)
-            StackTickleMacTCP();
-        else if (!tickled)
-            StackTickleOT();
+#if !TARGET_API_MAC_CARBON
+        if (gUseOpenTransportTCPIP == 0)
+            _NetworkStackTickleMacTCP();
+        else
+#endif
+        if (!tickled)
+            _NetworkStackTickleOT();
     }
 }
 
@@ -114,27 +110,48 @@ unsigned char NetworkStackGetActive(unsigned short mode)
 {
     unsigned char available;
 
+#if TARGET_API_MAC_CARBON
+    if ((gStacks & (1 << mode)) != 0)
+        available = 1;
+    else
+        available = _NetworkStackGetAvailOT(mode);
+#else
     available = 0;
     if ((gStacks & (1 << mode)) != 0) {
         available = 1;
     } else {
         switch (mode) {
         case kStackInet:
-            if (InetAvailableOT())
-                available = StackGetAvailOT(mode);
+            if (_IsOpenTransportTCPIPAvail())
+                available = _NetworkStackGetAvailOT(mode);
             else
-                available = StackGetAvailMacTCP(mode);
+                available = _NetworkStackGetAvailMacTCP(mode);
             /* BUG: no break, the answer is AppleTalk's */
         case kStackAppleTalk:
-            if (AppleTalkAvailableOT())
-                available = StackGetAvailOT(mode);
+            if (_IsOpenTransportATalkAvail())
+                available = _NetworkStackGetAvailOT(mode);
             else
-                available = StackGetAvailAppleTalk(mode);
+                available = _NetworkStackGetAvailATalk(mode);
             break;
         }
     }
+#endif
     return available;
 }
+
+#if NOVA_VER <= 10006
+short NetworkStackGetSelfAddress(unsigned short kind, NetAddress *out)
+{
+    int32_t err;
+    ULong count;
+
+    count = NetworkStackGetAddressList(kind, out, 1);
+    err = kNetErrNoAddress;
+    if (count != 0)
+        err = 0;
+    return err;
+}
+#endif
 
 ULong NetworkStackGetAddressList(unsigned short kind, NetAddress *out, ULong max)
 {
@@ -149,123 +166,17 @@ ULong NetworkStackGetAddressList(unsigned short kind, NetAddress *out, ULong max
         p++;
     }
     if ((gStacks & (1 << kind)) != 0) {
+#if TARGET_API_MAC_CARBON
+        count = _NetworkStackGetAddressListOT(kind, out, max);
+#else
         if (kind == kStackInet) {
-            count = gInetUsesOT ? StackGetAddressListOT(kind, out, max) : StackGetAddressListMacTCP(kind, out, max);
+            count = gUseOpenTransportTCPIP ? _NetworkStackGetAddressListOT(kind, out, max)
+                                           : _NetworkStackGetAddressListMacTCP(kind, out, max);
         } else if (kind == kStackAppleTalk) {
-            count = gAppleTalkUsesOT ? StackGetAddressListOT(kind, out, max) : StackGetAddressListAppleTalk(kind, out, max);
+            count = gUseOpenTransportATalk ? _NetworkStackGetAddressListOT(kind, out, max)
+                                           : _NetworkStackGetAddressListATalk(kind, out, max);
         }
-    }
-    return count;
-}
-
-
-#else /* Carbon */
-
-unsigned char gAppleTalkUsesOT;
-unsigned char gInetUsesOT;
-static ULong gStacks;
-
-void NetworkStackUnload(void);
-void NetworkStackTickle(void);
-
-int32_t NetworkStackLoad(ULong wanted)
-{
-    int32_t err, e;
-
-    err = 0;
-    if (IsPlatformOpen() == 0) {
-        e = PlatformOpen();
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-    }
-    if ((wanted & kStackBitInet) != 0) {
-        gInetUsesOT = InetAvailableOT();
-        e = StackOpenOT(kStackBitInet);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        gStacks |= kStackBitInet;
-    }
-    if ((wanted & kStackBitAppleTalk) != 0) {
-        gAppleTalkUsesOT = AppleTalkAvailableOT();
-        e = StackOpenOT(kStackBitAppleTalk);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        gStacks |= kStackBitAppleTalk;
-    }
-    _SystemUnpatchTraps();
-    SystemSetQuitProc(NetworkStackUnload);
-    SystemSetIdleProc(NetworkStackTickle);
-    if (gStacks == 0) {
-        err = kNetErrStartup;
-    } else {
-        wanted &= ~gStacks;
-        if (wanted != 0 && wanted != kAnyKinds)
-            err = kNetErrStartup;
-    }
-done:
-    return err;
-}
-
-void NetworkStackUnload(void)
-{
-    if ((gStacks & kStackBitAppleTalk) != 0) {
-        StackCloseOT();
-        gStacks = gStacks & ~kStackBitAppleTalk;
-    }
-    if ((gStacks & kStackBitInet) != 0) {
-        StackCloseOT();
-        gStacks = gStacks & ~kStackBitInet;
-    }
-}
-
-void NetworkStackTickle(void)
-{
-    unsigned char tickled;
-
-    tickled = 0;
-    /* BUG: tests the Inet bit, not AppleTalk's */
-    if ((gStacks & kStackBitInet) != 0) {
-        StackTickleOT();
-        tickled = 1;
-    }
-    if ((gStacks & kStackBitInet) != 0) {
-        if (!tickled)
-            StackTickleOT();
-    }
-}
-
-unsigned char NetworkStackGetActive(unsigned short mode)
-{
-    unsigned char available;
-
-    if ((gStacks & (1 << mode)) != 0)
-        available = 1;
-    else
-        available = StackGetAvailOT(mode);
-    return available;
-}
-
-ULong NetworkStackGetAddressList(unsigned short kind, NetAddress *out, ULong max)
-{
-    NetAddress *p;
-    ULong i;
-    ULong count;
-
-    p = out;
-    count = 0;
-    for (i = 0; i < max; i++) {
-        AddressComposeEmpty(p);
-        p++;
-    }
-    if ((gStacks & (1 << kind)) != 0)
-        count = StackGetAddressListOT(kind, out, max);
-    return count;
-}
-
 #endif
+    }
+    return count;
+}

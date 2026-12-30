@@ -1,39 +1,70 @@
-/* atvideoplatmac.c -- 1.0.10: the Monitor Tool's Toolbox layer: the menu bar, colour and gamma tables, the Display Manager. Notes: Research/notes/maclibs.md */
+/* the Monitor Tool's Toolbox layer: the menu bar, colour and gamma tables, the Display Manager */
 #include "burgertypes.h"
 #if !TARGET_API_MAC_CARBON
 #include "atvideomac.h"
+#include "aterrors.h"
+#include "atfilestr.h"
+#if TARGET_CPU_68K
+#include <ControlStrip.h>
+#endif
 
 static RGBColor gVTBlack;
+#define kStateLocked    (1L << 7) /* HGetState's */
 static unsigned char sVTStripShown = 1;
 static short sVTSavedBarHeight;
 static RgnHandle sVTSavedGray;
+static unsigned char VT_HasDisplayManager(void);
+static int32_t VT_DisplayManagerVersion(void);
 static pascal void VT_ModeProc(void *user, DMListIndexType index, DMDisplayModeListEntryPtr info);
-static RoutineDescriptor sVTModeProcRD = BUILD_ROUTINE_DESCRIPTOR(0xfc0, VT_ModeProc);
+#if TARGET_CPU_68K
+static DMDisplayModeListIteratorUPP sVTModeUPP = VT_ModeProc;
+
+/* the Display Manager destroys d3 */
+#pragma parameter __D0 VT_CallSave
+int32_t VT_CallSave(void) = 0x2003;              /* move.l d3, d0 */
+#pragma parameter VT_CallRestore(__D0)
+void VT_CallRestore(int32_t value) = 0x2600;     /* move.l d0, d3 */
+#define VT_StripVisible() SBIsControlStripVisible()
+#define VT_StripShow(show) SBShowHideControlStrip(show)
+#else
+static RoutineDescriptor sVTModeProcRD = BUILD_ROUTINE_DESCRIPTOR(uppDMDisplayModeListIteratorProcInfo,
+                                                                           VT_ModeProc);
 static DMDisplayModeListIteratorUPP sVTModeUPP = &sVTModeProcRD;
+/* 68K code: the first two read and set the caller's d3, the others are ControlStrip.h's
+   SBIsControlStripVisible and SBShowHideControlStrip */
 static unsigned short kVTSaveCode[12] = { 0x41fa, 0x0010, 0x209f, 0x2003, 0x41fa, 0x0008, 0x2f10, 0x4e75 };
 static unsigned short kVTRestoreCode[12] = { 0x41fa, 0x0010, 0x209f, 0x2600, 0x41fa, 0x0008, 0x2f10, 0x4e75 };
-static unsigned short kVTStripVisibleCode[12] = { 0x41fa, 0x0012, 0x209f, 0x7000, 0xaaf2, 0x41fa, 0x0008, 0x2f10, 0x4e75 };
-static unsigned short kVTStripShowCode[13] = { 0x41fa, 0x0014, 0x209f, 0x303c, 0x0101, 0xaaf2, 0x41fa, 0x0008, 0x2f10, 0x4e75 };
+static unsigned short kVTStripVisibleCode[12] = { 0x41fa, 0x0012, 0x209f, 0x7000, 0xaaf2, 0x41fa, 0x0008,
+    0x2f10, 0x4e75 };
+static unsigned short kVTStripShowCode[13] = { 0x41fa, 0x0014, 0x209f, 0x303c, 0x0101, 0xaaf2, 0x41fa, 0x0008,
+    0x2f10, 0x4e75 };
 
 int32_t VT_CallSave(void)
 {
-    return CallUniversalProc((UniversalProcPtr)kVTSaveCode, 0x32);
+    return CallUniversalProc((UniversalProcPtr)kVTSaveCode,
+                             kRegisterBased | RESULT_SIZE(SIZE_CODE(sizeof(int32_t))));
 }
 
 void VT_CallRestore(int32_t value)
 {
-    CallUniversalProc((UniversalProcPtr)kVTRestoreCode, 0x1802, value);
+    CallUniversalProc((UniversalProcPtr)kVTRestoreCode,
+                      kRegisterBased | REGISTER_ROUTINE_PARAMETER(1, kRegisterD0, SIZE_CODE(sizeof(int32_t))), value);
 }
 
 unsigned char VT_StripVisible(void)
 {
-    return CallUniversalProc((UniversalProcPtr)kVTStripVisibleCode, 0xd8, 0);
+    return CallUniversalProc((UniversalProcPtr)kVTStripVisibleCode,
+                             kD0DispatchedPascalStackBased | RESULT_SIZE(SIZE_CODE(sizeof(Boolean)))
+                                 | DISPATCHED_STACK_ROUTINE_SELECTOR_SIZE(kFourByteCode), 0);
 }
 
 void VT_StripShow(unsigned char show)
 {
-    CallUniversalProc((UniversalProcPtr)kVTStripShowCode, 0x1c8, 1, show);
+    CallUniversalProc((UniversalProcPtr)kVTStripShowCode,
+                      kD0DispatchedPascalStackBased | DISPATCHED_STACK_ROUTINE_SELECTOR_SIZE(kFourByteCode)
+                          | DISPATCHED_STACK_ROUTINE_PARAMETER(1, SIZE_CODE(sizeof(Boolean))), 1, show);
 }
+#endif
 
 int32_t _ShowMenuBar(void)
 {
@@ -45,29 +76,23 @@ int32_t _ShowMenuBar(void)
     GrafPtr port;
     RgnHandle clip;
     Rect r;
-    RGBColor fore;
-    RGBColor black = gVTBlack;
     int32_t response;
+    RGBColor fore;
+    RGBColor black;
     EventRecord event;
     WindowPtr front;
+    short height;
 
     err = 0;
     shown = 0;
     bar = 0;
     clip = 0;
-    if (GetMBarHeight() <= 0 && sVTSavedBarHeight > 0) {
-        if ((shown = NewRgn()) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        if ((bar = NewRgn()) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        if ((clip = NewRgn()) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+    black = gVTBlack;
+    height = GetMBarHeight();
+    if (height <= 0 && sVTSavedBarHeight > 0) {
+        THROW_IF((shown = NewRgn()) == 0, kATErrNoMemory);
+        THROW_IF((bar = NewRgn()) == 0, kATErrNoMemory);
+        THROW_IF((clip = NewRgn()) == 0, kATErrNoMemory);
         gray = GetGrayRgn();
         GetPort(&port);
         GetWMgrPort(&wmgr);
@@ -92,21 +117,21 @@ int32_t _ShowMenuBar(void)
             DisposeRgn(sVTSavedGray);
             sVTSavedGray = 0;
         }
-        front = FrontWindow();
-        if (front != 0) {
+        if ((front = FrontWindow()) != 0) {
             PaintBehind(front, shown);
             CalcVisBehind(front, shown);
         }
         DrawMenuBar();
         SetPort(port);
         sVTSavedBarHeight = 0;
-        if (Gestalt('sdev', &response) == 0 && (response & 1) != 0) {
+        if (Gestalt(gestaltControlStripAttr, &response) == 0 && (response & (1 << gestaltControlStripExists)) != 0) {
             if (sVTStripShown) {
                 if (!VT_StripVisible())
                     VT_StripShow(1);
             }
             sVTStripShown = 1;
         }
+        /* the other processes draw what has come free */
         EventAvail(0, &event);
         EventAvail(0, &event);
         EventAvail(0, &event);
@@ -140,22 +165,13 @@ int32_t _HideMenuBar(void)
     saved = 0;
     height = GetMBarHeight();
     if (height > 0) {
-        if ((saved = NewRgn()) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        if ((hidden = NewRgn()) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        if ((sVTSavedGray = NewRgn()) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((saved = NewRgn()) == 0, kATErrNoMemory);
+        THROW_IF((hidden = NewRgn()) == 0, kATErrNoMemory);
+        THROW_IF((sVTSavedGray = NewRgn()) == 0, kATErrNoMemory);
         gray = GetGrayRgn();
         GetPort(&port);
         CopyRgn(gray, saved);
-        if (Gestalt('sdev', &response) == 0 && (response & 1) != 0) {
+        if (Gestalt(gestaltControlStripAttr, &response) == 0 && (response & (1 << gestaltControlStripExists)) != 0) {
             if ((sVTStripShown = VT_StripVisible()) != 0)
                 VT_StripShow(0);
         }
@@ -171,12 +187,12 @@ int32_t _HideMenuBar(void)
             }
         }
         UnionRgn(hidden, gray, gray);
-        front = FrontWindow();
-        if (front != 0) {
+        if ((front = FrontWindow()) != 0) {
             PaintBehind(front, hidden);
             CalcVisBehind(front, hidden);
         }
         SetPort(port);
+        /* the other processes draw what has come free */
         EventAvail(0, &event);
         EventAvail(0, &event);
         EventAvail(0, &event);
@@ -196,47 +212,62 @@ void VT_LockDevices(void)
 
     for (gd = GetDeviceList(); gd != 0; gd = GetNextDevice(gd)) {
         if (TestDeviceAttribute(gd, screenDevice) && TestDeviceAttribute(gd, screenActive)) {
-            if ((HGetState((Handle)gd) & 0x80) == 0)
+            if ((HGetState((Handle)gd) & kStateLocked) == 0)
                 HLock((Handle)gd);
         }
     }
 }
 
-#define LMPortList (*(short ***)0x0d66)
+/* the Window Manager's list of open ports, from low memory */
+#pragma options align=mac68k
+typedef struct PortList {
+    short count;
+    CGrafPtr port[1];
+} PortList;
+#pragma options align=reset
+#define LMPortList (*(PortList ***)0x0d66)
 
 unsigned char VT_CheckScreens(void)
 {
-    int32_t offset;
-    short **list;
+    PortList **list;
     ULong i;
-    CGrafPtr port;
+    void *ref;
+    GrafPtr port;
+    CGrafPtr cport;
     CGrafPtr wmgr;
+    PixMapHandle pixMap;
+    Ptr addr;
     Ptr base;
     Rect r;
+    int32_t err;
 
     list = LMPortList;
-    _AtomicEnter();
+    SLDisable();
     GetCWMgrPort(&wmgr);
     base = GetPixBaseAddr(wmgr->portPixMap);
-    for (i = 0, offset = 0; i < **list; offset += 4, i++) {
-        port = *(CGrafPtr *)((char *)*list + offset + 2);
+    for (i = 0; i < (*list)->count; i++) {
+        ref = (*list)->port[i];
+        cport = (CGrafPtr)ref;
+        port = (GrafPtr)ref;
         if (port->device != 0)
             break;
-        if (port->portVersion & 0x8000) {
-            if (port->portPixMap == 0)
+        if (port->portBits.rowBytes & 0x8000) {
+            pixMap = cport->portPixMap;
+            if (pixMap == 0)
                 break;
-            if (*port->portPixMap == 0)
+            if (*pixMap == 0)
                 break;
-            if (HandleZone((Handle)port->portPixMap) == 0)
+            if (HandleZone((Handle)pixMap) == 0)
                 break;
-            if (MemError() != 0)
+            if ((err = MemError()) != 0)
                 break;
-            if ((ULong)GetPixBaseAddr(port->portPixMap) > (ULong)base)
+            addr = GetPixBaseAddr(cport->portPixMap);
+            if ((ULong)addr > (ULong)base)
                 break;
         } else {
-            if (((GrafPtr)port)->portBits.baseAddr == 0)
+            if (port->portBits.baseAddr == 0)
                 break;
-            if ((ULong)((GrafPtr)port)->portBits.baseAddr > (ULong)base)
+            if ((ULong)port->portBits.baseAddr > (ULong)base)
                 break;
         }
         r = port->portRect;
@@ -250,7 +281,7 @@ unsigned char VT_CheckScreens(void)
             break;
         if (HandleZone((Handle)port->visRgn) == 0)
             break;
-        if (MemError() != 0)
+        if ((err = MemError()) != 0)
             break;
         if (port->clipRgn == 0)
             break;
@@ -258,11 +289,11 @@ unsigned char VT_CheckScreens(void)
             break;
         if (HandleZone((Handle)port->clipRgn) == 0)
             break;
-        if (MemError() != 0)
+        if ((err = MemError()) != 0)
             break;
     }
-    _AtomicLeave();
-    return 1;                           /* BUG: the walk's break is dropped, a bad port still reads as good */
+    SLEnable();
+    return 1; /* BUG: the walk's break is dropped, a bad port still reads as good */
 }
 
 VTClut *VT_ClutCopy(VTDevice *device)
@@ -323,39 +354,38 @@ done:
     return 0;
 }
 
-static inline void VTCopy(void *dst, const void *src, ULong n)
-{
-    if (n != 0)
-        BlockMoveData(src, dst, n);
-}
-
 GammaTblPtr VT_GammaGet(VTDevice *device)
 {
     GammaTblPtr copy;
-    int32_t size;
+    ULong size;
     ULong data;
-    int32_t head;
+    ULong head;
     GammaTblPtr table;
+    int32_t err;
     CntrlParam pb;
 
-    copy = 0;
     table = 0;
+    copy = 0;
     MemoryClear(&pb, sizeof(CntrlParam));
     pb.csCode = cscGetGamma;
     pb.ioCRefNum = (*device->gd)->gdRefNum;
     *(GammaTblPtr **)pb.csParam = &table;
-    if (PBStatusSync((ParmBlkPtr)&pb) != 0)
+    if ((err = PBStatusSync((ParmBlkPtr)&pb)) != 0)
         goto done;
     head = table->gFormulaSize + kGammaHead;
+#if NOVA_VER <= 10000 /* BUG: no round-up to whole bytes */
+    data = table->gDataCnt * table->gDataWidth / 8;
+#else
     data = table->gDataCnt * ((table->gDataWidth + 7) / 8);
+#endif
     size = head + table->gChanCnt * data;
     if ((copy = MemoryAllocate(head + data * 3)) == 0)
         goto done;
-    VTCopy(copy, table, size);
+    MemoryCopy(copy, table, size);
     if (table->gChanCnt == 1 && copy->gChanCnt != 3) {
         copy->gChanCnt = 3;
-        VTCopy((char *)copy + head + data, (char *)table + head, data);
-        VTCopy((char *)copy + head + data * 2, (char *)table + head, data);
+        MemoryCopy((char *)copy + head + data, (char *)table + head, data);
+        MemoryCopy((char *)copy + head + data * 2, (char *)table + head, data);
     }
 done:
     return copy;
@@ -374,10 +404,7 @@ int32_t VT_GammaSet(VTDevice *device, GammaTblPtr table)
     pb.csCode = cscSetGamma;
     pb.ioCRefNum = (*device->gd)->gdRefNum;
     *(GammaTblPtr **)pb.csParam = &table;
-    if (PBControlSync((ParmBlkPtr)&pb) != 0) {
-        err = kVideoError;
-        goto done;
-    }
+    THROW_ERR_AS(PBControlSync((ParmBlkPtr)&pb), kVTErrUnexpected);
     saved = GetGDevice();
     SetGDevice(device->gd);
     clut = (*(*device->gd)->gdPMap)->pmTable;
@@ -397,9 +424,14 @@ GammaTblPtr VT_GammaCopy(VTDevice *device, void *ref)
     ULong size;
 
     table = ref;
-    size = kGammaHead + table->gFormulaSize + ((table->gDataWidth + 7) / 8) * (table->gChanCnt * table->gDataCnt);
+#if NOVA_VER <= 10000 /* BUG: no round-up to whole bytes */
+    size = kGammaHead + table->gFormulaSize + table->gChanCnt * table->gDataCnt * table->gDataWidth / 8;
+#else
+    size = kGammaHead + table->gFormulaSize + ((table->gDataWidth + 7) / 8)
+        * (table->gChanCnt * table->gDataCnt);
+#endif
     if ((copy = MemoryAllocate(size)) != 0)
-        VTCopy(copy, table, size);
+        MemoryCopy(copy, table, size);
     return copy;
 }
 
@@ -408,58 +440,60 @@ void VT_GammaFree(VTDevice *device, GammaTblPtr table)
     MemoryDeallocate(table);
 }
 
-void VT_GammaBlend(VTDevice *device, GammaTblPtr out, GammaTblPtr from, GammaTblPtr to, ULong num, ULong den)
+void VT_GammaBlend(VTDevice *device, void *outRef, void *fromRef, void *toRef, ULong num, ULong den)
 {
+    GammaTblPtr from = fromRef;
+    GammaTblPtr to = toRef;
+    GammaTblPtr out = outRef;
     ULong most;
-    ULong width;
     int32_t head;
     unsigned char *a;
     unsigned char *b;
     unsigned char *o;
     ULong chan;
     ULong i;
-    int32_t delta;
+    ULong delta;
 
-    width = out->gFormulaSize;
-    head = width + kGammaHead;
-    width = out->gDataWidth;
-    most = (1 << width) - 1;
-    most++;
+    /* presumed: the old Mac programs keep these two reads of `out' and drop what they were compared with */
+    ASSERT(from->gFormulaSize == out->gFormulaSize && to->gFormulaSize == out->gFormulaSize);
+    ASSERT(from->gDataWidth == out->gDataWidth && to->gDataWidth == out->gDataWidth);
+    most = (1 << out->gDataWidth) - 1;
+    head = out->gFormulaSize + kGammaHead;
     a = (unsigned char *)from + head;
     b = (unsigned char *)to + head;
     o = (unsigned char *)out + head;
-    if (den > most) {
-        num = (most * num) / den;
-        den = most;
+    if (den > most + 1) {
+        num = ((most + 1) * num) / den;
+        den = most + 1;
     }
-    if (width <= 8) {
+    if (out->gDataWidth <= 8 * sizeof(unsigned char)) {
         for (chan = 0; chan < out->gChanCnt; chan++) {
             for (i = 0; i < out->gDataCnt; i++) {
-                delta = *b++ - *a;
-                *o++ = *a++ + (num * delta) / den;
+                delta = (*b++ - *a) * num;
+                *o++ = *a++ + delta / den;
             }
         }
-    } else if (width <= 16) {
+    } else if (out->gDataWidth <= 8 * sizeof(unsigned short)) {
         for (chan = 0; chan < out->gChanCnt; chan++) {
             for (i = 0; i < out->gDataCnt; i++) {
-                delta = *((unsigned short *)b)++ - *(unsigned short *)a;
-                *((unsigned short *)o)++ = *((unsigned short *)a)++ + (num * delta) / den;
+                delta = (*((unsigned short *)b)++ - *(unsigned short *)a) * num;
+                *((unsigned short *)o)++ = *((unsigned short *)a)++ + delta / den;
             }
         }
     } else {
         for (chan = 0; chan < out->gChanCnt; chan++) {
             for (i = 0; i < out->gDataCnt; i++) {
-                delta = *((ULong *)b)++ - *(ULong *)a;
-                *((ULong *)o)++ = *((ULong *)a)++ + (num * delta) / den;
+                delta = (*((ULong *)b)++ - *(ULong *)a) * num;
+                *((ULong *)o)++ = *((ULong *)a)++ + delta / den;
             }
         }
     }
 }
 
-void VT_GammaFill(VTDevice *device, GammaTblPtr table, VTMode *color)
+void VT_GammaFill(VTDevice *device, void *ref, const VTColor *color)
 {
+    GammaTblPtr table = ref;
     unsigned char *o;
-    ULong *p;
     ULong chan;
     ULong i;
     ULong level[3];
@@ -468,59 +502,27 @@ void VT_GammaFill(VTDevice *device, GammaTblPtr table, VTMode *color)
 
     head = table->gFormulaSize + kGammaHead;
     o = (unsigned char *)table + head;
-    width = table->gDataWidth;
-    level[0] = color->index;
-    level[1] = color->depth;
-    level[2] = *(ULong *)&color->hasColor;
-    if (width <= 8) {
-        for (p = level, chan = 0; chan < table->gChanCnt; p++, chan++) {
+    level[0] = color->red;
+    level[1] = color->green;
+    level[2] = color->blue;
+    if ((width = table->gDataWidth) <= 8) {
+        for (chan = 0; chan < table->gChanCnt; chan++) {
             for (i = 0; i < table->gDataCnt; i++)
-                *o++ = *p >> (32 - table->gDataWidth);
+                *o++ = level[chan] >> (32 - table->gDataWidth);
         }
     } else if (width <= 16) {
-        for (p = level, chan = 0; chan < table->gChanCnt; p++, chan++) {
+        for (chan = 0; chan < table->gChanCnt; chan++) {
             for (i = 0; i < table->gDataCnt; i++) {
-                *(unsigned short *)o = *p >> (32 - table->gDataWidth);
-                o += 2;
+                *((unsigned short *)o)++ = level[chan] >> (32 - table->gDataWidth);
             }
         }
     } else {
-        for (p = level, chan = 0; chan < table->gChanCnt; p++, chan++) {
+        for (chan = 0; chan < table->gChanCnt; chan++) {
             for (i = 0; i < table->gDataCnt; i++) {
-                *(ULong *)o = *p >> (32 - table->gDataWidth);
-                o += 4;
+                *((ULong *)o)++ = level[chan] >> (32 - table->gDataWidth);
             }
         }
     }
-}
-
-#define kDepthStep (1 + 1)
-
-static inline void VTStrCat(unsigned char *dst, const unsigned char *src)
-{
-    unsigned char *p;
-    const unsigned char *q;
-
-    p = dst - 1;
-    q = src - 1;
-    while (*++p != 0)
-        ;
-    p--;
-    while ((*++p = *++q) != 0)
-        ;
-}
-
-static inline int32_t VTStrLen(const char *s)
-{
-    int32_t n;
-    const unsigned char *p;
-
-    p = (const unsigned char *)s - 1;
-    n = -1;
-    do {
-        n++;
-    } while (*++p != 0);
-    return n;
 }
 
 int32_t VT_DeviceModes(VTDevice *device)
@@ -531,48 +533,31 @@ int32_t VT_DeviceModes(VTDevice *device)
     ULong i;
     VTModeEntry *entry;
     ULong depth;
-    int32_t e;
     VDResolutionInfoRec resolution;
     CntrlParam pb;
 
     err = 0;
     list = 0;
     if (VT_HasDisplayManager()) {
-        if (DMGetDisplayIDByGDevice(device->gd, &device->displayID, 0) != 0) {
-            err = kVideoError;
-            goto done;
-        }
-        if (DMNewDisplayModeList(device->displayID, 0, 0, &count, &list) != 0) {
-            err = kVideoError;
-            goto done;
-        }
-        if ((device->modes = MemoryAllocate(count * sizeof(VTModeEntry))) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_ERR_AS(DMGetDisplayIDByGDevice(device->gd, &device->displayID, 0), kVTErrUnexpected);
+        THROW_ERR_AS(DMNewDisplayModeList(device->displayID, 0, 0, &count, &list), kVTErrUnexpected);
+        THROW_IF((device->modes = MemoryAllocate(count * sizeof(VTModeEntry))) == 0, kATErrNoMemory);
         MemoryClear(device->modes, count * sizeof(VTModeEntry));
         device->modeCount = count;
-        for (i = 0; i < count; i++) {
-            if (DMGetIndexedDisplayModeFromList(list, i, 0, sVTModeUPP, device) != 0) {
-                err = kVideoError;
-                goto done;
-            }
-        }
+        for (i = 0; i < count; i++)
+            THROW_ERR_AS(DMGetIndexedDisplayModeFromList(list, i, 0, sVTModeUPP, device), kVTErrUnexpected);
     } else {
-        if ((device->modes = MemoryAllocate(sizeof(VTModeEntry))) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((device->modes = MemoryAllocate(sizeof(VTModeEntry))) == 0, kATErrNoMemory);
         MemoryClear(device->modes, sizeof(VTModeEntry));
         device->modeCount = 1;
         entry = device->modes;
         entry->width = (*device->gd)->gdRect.right - (*device->gd)->gdRect.left;
         entry->height = (*device->gd)->gdRect.bottom - (*device->gd)->gdRect.top;
         entry->rate = 0;
-        entry->displayMode = * &(*device->gd)->gdMode;
+        entry->displayMode = (*device->gd)->gdMode;
         entry->depthMin = 32;
         entry->depthMax = 1;
-        for (depth = 1; depth <= 32; depth *= kDepthStep) {
+        for (depth = 1; depth <= 32; depth *= 2) {
             if (HasDepth(device->gd, depth, 0, 0) != 0) {
                 entry->depths |= depth;
                 if (entry->depthMin > depth)
@@ -587,16 +572,14 @@ int32_t VT_DeviceModes(VTDevice *device)
         *(VDResolutionInfoRec **)pb.csParam = &resolution;
         MemoryClear(&resolution, sizeof(VDResolutionInfoRec));
         resolution.csPreviousDisplayModeID = 0;
-        e = PBStatusSync((ParmBlkPtr)&pb);
-        if (e != 0)
-            err = e;
+        TRACE_ERR(PBStatusSync((ParmBlkPtr)&pb));
         entry->rate = err == 0 ? Fix2Long(resolution.csRefreshRate) : 60;
         StringFromNumber(entry->name, entry->width);
-        VTStrCat((unsigned char *)entry->name, (const unsigned char *)" x ");
-        StringFromNumber(entry->name + VTStrLen(entry->name), entry->height);
+        StringAppend(entry->name, " x ");
+        StringFromNumber(entry->name + StringGetLength(entry->name), entry->height);
         if (err == 0) {
-            VTStrCat((unsigned char *)entry->name, (const unsigned char *)", ");
-            StringFromNumber(entry->name + VTStrLen(entry->name), entry->rate);
+            StringAppend(entry->name, ", ");
+            StringFromNumber(entry->name + StringGetLength(entry->name), entry->rate);
         }
         err = 0;
     }
@@ -613,7 +596,6 @@ done:
 
 int32_t VT_DMCurrentMode(VTDevice *device, VTMode *mode)
 {
-    ULong count;
     int32_t err;
     ULong i;
     VDSwitchInfoRec info;
@@ -622,21 +604,14 @@ int32_t VT_DMCurrentMode(VTDevice *device, VTMode *mode)
     MemoryClear(mode, sizeof(VTMode));
     mode->index = 0;
     mode->depth = (*(*device->gd)->gdPMap)->pixelSize;
-    mode->hasColor = TestDeviceAttribute(device->gd, gdDevType) != 0;
+    mode->hasColor = AsByte(TestDeviceAttribute(device->gd, gdDevType));
     if (VT_HasDisplayManager()) {
-        if (DMGetDisplayMode(device->gd, &info) != 0) {
-            err = kVideoError;
-            goto done;
-        }
-        count = device->modeCount;
-        for (i = 0; i < count; i++) {
+        THROW_ERR_AS(DMGetDisplayMode(device->gd, &info), kVTErrUnexpected);
+        for (i = 0; i < device->modeCount; i++) {
             if (info.csData == (device->modes)[i].displayMode)
                 break;
         }
-        if (i == count) {
-            err = kVideoError;
-            goto done;
-        }
+        THROW_IF(i == device->modeCount, kVTErrUnexpected);
         mode->index = i;
     }
 done:
@@ -648,25 +623,20 @@ int32_t VT_DMSetMode(VTDevice *device, VTMode *mode)
     Handle token;
     ULong depth;
     int32_t err;
-    ULong color;
-    volatile int32_t saved;
+    unsigned char color;
+    volatile int32_t saved;                      /* the call it spans destroys registers */
 
     err = 0;
     token = 0;
     if (VT_HasDisplayManager() && (gVTDeviceCount == 1 || VT_DisplayManagerVersion() >= 0x20000UL)) {
-        if (DMBeginConfigureDisplays(&token) != 0) {
-            err = kVideoError;
-            goto done;
-        }
+        THROW_ERR_AS(DMBeginConfigureDisplays(&token), kVTErrUnexpected);
         if (device->mode.index != mode->index) {
             depth = mode->depth;
-            err = DMSetDisplayMode(device->gd, device->modes[mode->index].displayMode, &depth, (uint32_t)&device->modes[mode->index].info, token);
+            err = DMSetDisplayMode(device->gd, device->modes[mode->index].displayMode, &depth,
+                                   (uint32_t)&device->modes[mode->index].info, token);
             if (err == kDMDriverNotDisplayMgrAwareErr)
                 err = 0;
-            if (err != 0) {
-                err = kVideoError;
-                goto done;
-            }
+            THROW_ERR_AS(err, kVTErrUnexpected);
         } else {
             depth = (*(*device->gd)->gdPMap)->pixelSize;
         }
@@ -675,8 +645,8 @@ int32_t VT_DMSetMode(VTDevice *device, VTMode *mode)
     }
     color = TestDeviceAttribute(device->gd, gdDevType) ? 1 : 0;
     if (mode->depth != depth || mode->hasColor != color) {
-        if (SetDepth(device->gd, mode->depth, mode->hasColor != color, mode->hasColor ? 1 : 0) != 0)
-            err = kVideoError;
+        THROW_ERR_AS(SetDepth(device->gd, mode->depth, mode->hasColor != color ? 1 : 0, mode->hasColor ? 1 : 0),
+                     kVTErrUnexpected);
     }
 done:
     if (token != 0) {
@@ -694,7 +664,11 @@ static unsigned char VT_HasDisplayManager(void)
     int32_t response;
 
     has = 0;
-    if (Gestalt('dply', &response) == 0 && (response & 1) != 0 && DMGetDisplayMode != 0)
+    if (!Gestalt(gestaltDisplayMgrAttr, &response) && (response & (1 << gestaltDisplayMgrPresent)) != 0
+#if !TARGET_CPU_68K
+        && DMGetDisplayMode != 0
+#endif
+        )
         has = 1;
     return has;
 }
@@ -703,56 +677,48 @@ static int32_t VT_DisplayManagerVersion(void)
 {
     int32_t response;
 
-    if (Gestalt('dplv', &response) != 0)
+    if (Gestalt(gestaltDisplayMgrVers, &response) != 0)
         response = 0;
     return response;
-}
-
-static inline void VTP2C(unsigned char *dst, const unsigned char *src)
-{
-    int32_t n;
-    unsigned char *p;
-
-    n = *src + 1;
-    p = dst - 1;
-    while (--n != 0)
-        *++p = *++src;
-    p[1] = 0;
 }
 
 static pascal void VT_ModeProc(void *user, DMListIndexType index, DMDisplayModeListEntryPtr info)
 {
     VTDevice *device;
     VTModeEntry *entry;
-    ULong interlaced;
+    ULong flags;
+    unsigned char valid; /* unused */
+    unsigned char safe;
     ULong i;
     ULong count;
     VPBlockPtr block;
     char cname[256];
 
     device = user;
-    interlaced = (info->displayModeTimingInfo->csTimingFlags >> 1) & 1;
     entry = device->modes + index;
-    VTP2C((unsigned char *)cname, info->displayModeName);
+    flags = info->displayModeTimingInfo->csTimingFlags;
+    valid = AsByte(flags & (1 << kModeValid));
+    safe = AsByte(flags & (1 << kModeSafe));
+    P2CStringCopy(cname, info->displayModeName);
     StringCopySafe(entry->name, cname, sizeof(entry->name));
     entry->width = info->displayModeResolutionInfo->csHorizontalPixels;
     entry->height = info->displayModeResolutionInfo->csVerticalLines;
     entry->rate = Fix2Long(info->displayModeResolutionInfo->csRefreshRate);
     entry->depthMin = 32;
     entry->depthMax = 1;
-    entry->stretched = AsByte(interlaced == 0);
+    entry->unsafe = safe ? (unsigned char)0 : (unsigned char)1;
     entry->info = *info->displayModeSwitchInfo;
     entry->displayMode = info->displayModeSwitchInfo->csData;
     entry->depthMin = 32;
     entry->depthMax = 1;
-    block = info->displayModeDepthBlockInfo->depthVPBlock->depthVPBlock;
     count = info->displayModeDepthBlockInfo->depthBlockCount;
-    for (i = 0; i < count; i++, block++) {
-        entry->depths |= block->vpPixelSize;
-        if (entry->depthMin > block->vpPixelSize)
-            entry->depthMin = block->vpPixelSize;
-        if (entry->depthMax < block->vpPixelSize)
-            entry->depthMax = block->vpPixelSize;
+    block = info->displayModeDepthBlockInfo->depthVPBlock->depthVPBlock;
+    for (i = 0; i < count; i++) {
+        entry->depths |= block[i].vpPixelSize;
+        if (entry->depthMin > block[i].vpPixelSize)
+            entry->depthMin = block[i].vpPixelSize;
+        if (entry->depthMax < block[i].vpPixelSize)
+            entry->depthMax = block[i].vpPixelSize;
     }
 }
 

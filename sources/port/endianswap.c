@@ -1,39 +1,11 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* endianswap.c -- byte-swap a resource body from a descriptor (win 0x004ce660). Notes: Research/notes/endianswap.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* swaps a resource by a list of endianswap.h's kinds */
 #include "int32.h"
 #include "gametypes.h"
+#include "endianswap.h"
 
 EXTERN_C_BEGIN
 
-/* resource bodies are big-endian: they come off a Mac-authored rez file.
-   Same shape as loaddata.c's helper - `static __inline` is the only spelling
-   that inlines an asm block in C. */
-static __inline short SwapEndianShort(const unsigned short *p)
-{
-    register unsigned short t;
-
-    t = *p;
-    asm { ror t, 8 }
-    return t;
-}
-
-static __inline int32_t SwapEndianLong(const uint32_t *p)
-{
-    register uint32_t t;
-
-    t = *p;
-    asm { bswap t }
-    return t;
-}
-
-#define kSwapSkipByte  0    /* step one byte, swapping nothing */
-#define kSwapShort     1
-#define kSwapLong      2
-#define kSwapSkipN     3    /* step by the following short */
-#define kSwapRun       4    /* a counted run; kind and count follow */
-#define kSwapEnd       5
-
-/* SwapEndianByDescriptor. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce660
 void SwapEndianByDescriptor(unsigned char *data, unsigned short *desc)
 {

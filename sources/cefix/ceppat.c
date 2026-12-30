@@ -1,7 +1,6 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* ceppat.c -- EV Nova CE: the 'ppat' decoder behind the radar interference, 1, 2, 4 and
-   8 bits per pixel, in place of BurgerLib's 8-bit-only ImageParsePPat (CEFIX only).
-   Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* the 'ppat' decoder behind the radar interference, 1, 2, 4 and
+   8 bits per pixel, in place of BurgerLib's 8-bit-only ImageParsePPat */
 #ifdef CEFIX
 
 #include <string.h>
@@ -10,7 +9,7 @@
 #include "burger.h"
 #include "cefix.h"
 
-#define kPixPatFullColor    1                   /* patType */
+#define kPixPatFullColor    1 /* patType */
 
 /* CE bug: the swaps shift the signed value right, so a field whose last byte is >= 0x80
    reads with 0xFF above that byte; such a plug-in ppat fails validation, gets a black
@@ -28,10 +27,9 @@ static int32_t ReadLong(const void *data)
     return SWAP32(*(const int32_t *)data);
 }
 
-/* The PixPat header, its PixMap, the pixels expanded to one byte each and the colour
-   table as RGB triplets: an IMAGE8_PAL image. Returns 0, or 1 with the image released.
-   As CE's decoder has it: the offsets are taken as shorts, ctSize as the entry count, and
-   each colour component's low byte. */
+/* F18: a pattern of 1, 2, 4 or 8 bits a pixel becomes an IMAGE8_PAL image: a byte for each pixel, the
+   colours as RGB triplets. Returns 0, or 1 with the image released. The offsets are taken as
+   shorts, ctSize as the number of colours. */
 int CE_ImageParsePPat(Image_t *image, const void *ppat)
 {
     const unsigned char *src;
@@ -109,4 +107,4 @@ int CE_ImageParsePPat(Image_t *image, const void *ppat)
     return 1;
 }
 
-#endif /* CEFIX */
+#endif

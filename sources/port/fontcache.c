@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* fontcache.c -- the port's font family/size cache (win 0x004bc600-0x004bc75d). Notes: Research/notes/fontcache.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the port's fonts: each family by its Mac name, with the GDI fonts made for it so far */
 #include <stddef.h>
 
 #include "macport.h"
@@ -10,60 +10,57 @@
 #include "win32.h"
 #include "cefix.h"
 
-/* one realised GDI font */
+/* a GDI font at one size and style */
 typedef struct FontEntry {
-    short size;                 /* +0x00 */
-    short style;                /* +0x02 */
-    void *hfont;                /* +0x04 */
+    short size;
+    short style;
+    HFONT hfont;
 } FontEntry;
 
 typedef struct FontFamily {
-    char name[0x100];           /* +0x000 */
-    ListRec fonts;              /* +0x100 */
+    char name[256];
+    LinkedList_t fonts;
 } FontFamily;
 
-short gChicagoFont;
-short gTimesFont;
-ListRec gFontFamilies;
-void *gMacRomanToCP1252;
+short systemFont;
+short timesFont;
+NOVA_STATIC LinkedList_t gFontFamilies;
+NOVA_STATIC void *gMacRomanToCP1252;
 
-/* the Mac-to-Windows substitution table the port ships */
+/* the Windows faces that stand for the Mac's */
 typedef struct FontMap {
-    const char *macName;        /* +0x00 */
-    const char *faceName;       /* +0x04 */
-    int charSet;                /* +0x08 */
-    int boldWeight;             /* +0x0c */
-    int normalWeight;           /* +0x10 */
-    int pitchAndFamily;         /* +0x14 */
-    char useDeviceCaps;         /* +0x18 */
+    const char *macName;
+    const char *faceName;
+    int charSet;
+    int boldWeight;
+    int normalWeight;
+    int pitchAndFamily;
+    char sizeInPoints;
 } FontMap;
 
 #define kFontMapCount 7
-#define OUT_TT_PRECIS 5
 
-#define iconv_open libiconv_open                          /* as GNU iconv.h does */
+#define iconv_open libiconv_open /* as GNU iconv.h does */
 
 static FontEntry *MakeFontEntry(FontFamily *family, int size, int style);
-
 static FontFamily *AddFontFamily(const char *name);
 
-/* InitFonts. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc3e0
 void InitFonts(void)
 {
     short scratch;
 
     LinkedListInit(&gFontFamilies);
-    GetFNum("\pChicago", &gChicagoFont);
-    GetFNum("\pTimes", &gTimesFont);
-    GetFNum("\pNewYork", &scratch);
-    GetFNum("\pGeneva", &scratch);
+    GetFNum(PStrLiteral("Chicago"), &systemFont);
+    GetFNum(PStrLiteral("Times"), &timesFont);
+    GetFNum(PStrLiteral("NewYork"), &scratch);
+    GetFNum(PStrLiteral("Geneva"), &scratch);
 #ifndef CEFIX /* F08.01 */
     gMacRomanToCP1252 = iconv_open("CP1252", "MacRoman");
 #endif
 }
 
-FontMap gFontMap[kFontMapCount] = {                      /* 0x00575d80 (name invented) */
+FontMap gFontMap[kFontMapCount] = { /* 0x00575d80 */
     { "Times",     "Times New Roman", 0, FW_BOLD, FW_NORMAL, 0, 0 },
     { "Helvetica", "Arial",           0, FW_BOLD, FW_NORMAL, 0, 0 },
     { "Geneva",    "Arial",           0, FW_BOLD, FW_NORMAL, 0, 0 },
@@ -73,22 +70,21 @@ FontMap gFontMap[kFontMapCount] = {                      /* 0x00575d80 (name inv
     { "New York",  "Georgia",         0, FW_BOLD, FW_NORMAL, 0, 0 }
 };
 
-/* MakeFontEntry. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc450
 static FontEntry *MakeFontEntry(FontFamily *family, int size, int style)
 {
     const char *faceName;
     int charSet;
-    char useDeviceCaps;
-    int pitchAndFamily;
+    char sizeInPoints;
+    HDC hdc;
     FontEntry *entry;
-    int i;
-    int weight;
     int height;
     int italic;
-    void *hdc;
+    int weight;
+    int pitchAndFamily;
+    int i;
 
-    useDeviceCaps = 0;
+    sizeInPoints = 0;
 #ifdef CEFIX /* F09.01 */
     for (i = 0; i < kCEFontMapCount; i++) {
 #else
@@ -102,7 +98,7 @@ static FontEntry *MakeFontEntry(FontFamily *family, int size, int style)
             charSet = gFontMap[i].charSet;
             pitchAndFamily = gFontMap[i].pitchAndFamily;
             faceName = gFontMap[i].faceName;
-            useDeviceCaps = gFontMap[i].useDeviceCaps;
+            sizeInPoints = gFontMap[i].sizeInPoints;
             break;
         }
     }
@@ -119,10 +115,10 @@ static FontEntry *MakeFontEntry(FontFamily *family, int size, int style)
         pitchAndFamily = 0;
         faceName = family->name;
     }
-    if (useDeviceCaps != 0) {
-        hdc = GetDC(Win95MainWindow);
+    if (sizeInPoints != 0) {
+        hdc = GetDC((HWND)Win95MainWindow);
         height = -MulDiv(size, GetDeviceCaps(hdc, LOGPIXELSY), 72);
-        ReleaseDC(Win95MainWindow, hdc);
+        ReleaseDC((HWND)Win95MainWindow, hdc);
     } else {
         height = -size;
     }
@@ -139,7 +135,6 @@ static FontEntry *MakeFontEntry(FontFamily *family, int size, int style)
     return entry;
 }
 
-/* AddFontFamily. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc5c0
 static FontFamily *AddFontFamily(const char *name)
 {
@@ -152,41 +147,33 @@ static FontFamily *AddFontFamily(const char *name)
     return family;
 }
 
-/* FindFontEntry. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc600
 FontEntry *FindFontEntry(FontFamily *family, short size, short style)
 {
-    ListNode *node;
+    LinkedListEntry_t *node;
     FontEntry *entry;
 
-    node = family->fonts.head;
+    node = family->fonts.First;
     while (node != NULL) {
-        entry = (FontEntry *)node->data;
+        entry = (FontEntry *)node->Data;
         if (entry->size == size && entry->style == style)
             return entry;
-        node = node->next;
+        node = node->Next;
     }
     return NULL;
 }
 
-/* GetFontFamily. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc640
 FontFamily *GetFontFamily(short familyID)
 {
-    ListNode *node;
-    FontFamily *family;
+    LinkedListEntry_t *node;
 
-    node = (ListNode *)LinkedListGetEntryData(&gFontFamilies, familyID);
-    if (node == NULL)
-        family = NULL;
-    else
-        family = (FontFamily *)node->data;
-    return family;
+    node = LinkedListGetEntry(&gFontFamilies, familyID);
+    return node ? (FontFamily *)node->Data : NULL;
 }
 
-/* GetFont. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc670
-void *GetFont(short familyID, short size, short style)
+HFONT GetFont(short familyID, short size, short style)
 {
     FontFamily *family;
     FontEntry *entry;
@@ -202,25 +189,24 @@ void *GetFont(short familyID, short size, short style)
     return entry->hfont;
 }
 
-/* GetFNum. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bc6e0
 void GetFNum(const unsigned char *name, short *familyID)
 {
-    ListNode *node;
+    LinkedListEntry_t *node;
     int index;
     char cname[256];
 
     index = 0;
     PStr2CStr(cname, name);
-    node = gFontFamilies.head;
+    node = gFontFamilies.First;
     while (node != NULL) {
-        if (strcmp((char *)node->data, cname) == 0) {
+        if (strcmp((char *)node->Data, cname) == 0) {
             *familyID = index;
             return;
         }
-        node = node->next;
+        node = node->Next;
         index = index + 1;
     }
     if (AddFontFamily(cname) != NULL)
-        *familyID = (gFontFamilies.count - 1);
+        *familyID = gFontFamilies.Count - 1;
 }

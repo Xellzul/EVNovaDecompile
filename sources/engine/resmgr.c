@@ -1,46 +1,35 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* resmgr.c -- the Mac Resource Manager shims the win port implements over BurgerLib's REZ container (win 0x004cdfa0..0x004ce480). Notes: Research/notes/resmgr.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the Mac Resource Manager over BurgerLib's rez files */
 #include <stddef.h>
 
 #include "macport.h"
-
 #include "gametypes.h"
 #include "gameutil.h"
 #include "burger.h"
 #include "burgerplat.h"
 
-struct ListRec *gRezFiles;
-int32_t gResourcesReleased;
+struct LinkedList_t *gResChain;
+NOVA_STATIC int32_t gResourcesReleased;
 
-/* one (type -> contiguous record run) entry per resource type in a rez file */
-
-/* open rez files hang off gRezFiles, BurgerLib's list; each node's data is the RezFile */
+/* gResChain is the list of open files; each node's data is a RezHeader_t */
 
 /* every tenth release purges the container's cache */
 #define kPurgeEvery 10
-
-/*
- * The named `rez` local, and its position, are the whole function: without it
- * the container pointer takes a scratch register and mwcc gets by on three
- * callee-saved registers where the exe pushes four.
- */
-
-/* nv_FindResourceRecord (mac (port layer)). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cdfa0
-ResRecord *nv_FindResourceRecord(uint32_t type, short id)
+ResRecord *FindResourceRecord(uint32_t type, short id)
 {
-    ListNode *node;
-    ResRecord *rec;
     int32_t remaining;
-    RezFile *rez;
-    int32_t n;
+    LinkedListEntry_t *node;
     RezTypeEntry *entry;
+    RezHeader_t *rez;
+    int32_t n;
+    ResRecord *rec;
 
-    if (gRezFiles == NULL)
+    if (gResChain == NULL)
         return NULL;
 
-    for (node = gRezFiles->head; node != NULL; node = node->next) {
-        rez = (RezFile *)node->data;
+    for (node = gResChain->First; node != NULL; node = node->Next) {
+        rez = (RezHeader_t *)node->Data;
         remaining = rez->typeCount;
         entry = rez->types;
         while (remaining != 0) {
@@ -62,29 +51,27 @@ ResRecord *nv_FindResourceRecord(uint32_t type, short id)
     return NULL;
 }
 
-
-/* index runs across the open files, so a file that has none of the type
-   passes the remainder down to the next one */
-/* nv_FindIndResourceRecord. STATE: MATCH, byte-identical. OPEN: none */
+/* index counts through all open files */
 // FUNCTION: EVNOVA 0x004ce030
-ResRecord *nv_FindIndResourceRecord(uint32_t type, short index)
+ResRecord *FindIndResourceRecord(uint32_t type, short index)
 {
-    ListNode *node;
+    LinkedListEntry_t *node;
     int32_t remaining;
     RezTypeEntry *entry;
 
-    if (gRezFiles == NULL)
+    if (gResChain == NULL)
         return NULL;
 
-    for (node = gRezFiles->head; node != NULL; node = node->next) {
-        remaining = ((RezFile *)node->data)->typeCount;
-        entry = ((RezFile *)node->data)->types;
+    for (node = gResChain->First; node != NULL; node = node->Next) {
+        remaining = ((RezHeader_t *)node->Data)->typeCount;
+        entry = ((RezHeader_t *)node->Data)->types;
         while (remaining != 0) {
             if (entry->type == type) {
-                if (index < entry->count)
-                    return entry->first + index;
-                index -= entry->count;
-                break;
+                if (index >= entry->count) {
+                    index -= entry->count;
+                    break;
+                }
+                return entry->first + index;
             }
             entry++;
             remaining--;
@@ -93,22 +80,21 @@ ResRecord *nv_FindIndResourceRecord(uint32_t type, short index)
     return NULL;
 }
 
-/* nv_CountResourceRecords. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce0b0
-int32_t nv_CountResourceRecords(uint32_t type)
+int32_t CountResourceRecords(uint32_t type)
 {
-    ListNode *node;
+    LinkedListEntry_t *node;
     int32_t remaining;
     RezTypeEntry *entry;
     int32_t total;
 
     total = 0;
-    if (gRezFiles == NULL)
+    if (gResChain == NULL)
         return 0;
 
-    for (node = gRezFiles->head; node != NULL; node = node->next) {
-        remaining = ((RezFile *)node->data)->typeCount;
-        entry = ((RezFile *)node->data)->types;
+    for (node = gResChain->First; node != NULL; node = node->Next) {
+        remaining = ((RezHeader_t *)node->Data)->typeCount;
+        entry = ((RezHeader_t *)node->Data)->types;
         while (remaining != 0) {
             if (entry->type == type) {
                 total += entry->count;
@@ -121,22 +107,21 @@ int32_t nv_CountResourceRecords(uint32_t type)
     return total;
 }
 
-/* nv_FindNamedResourceRecord. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce110
-ResRecord *nv_FindNamedResourceRecord(uint32_t type, const char *name)
+ResRecord *FindNamedResourceRecord(uint32_t type, const char *name)
 {
-    ListNode *node;
+    LinkedListEntry_t *node;
     int32_t remaining;
     RezTypeEntry *entry;
     int32_t count;
     ResRecord *rec;
 
-    if (gRezFiles == NULL)
+    if (gResChain == NULL)
         return NULL;
 
-    for (node = gRezFiles->head; node != NULL; node = node->next) {
-        remaining = ((RezFile *)node->data)->typeCount;
-        entry = ((RezFile *)node->data)->types;
+    for (node = gResChain->First; node != NULL; node = node->Next) {
+        remaining = ((RezHeader_t *)node->Data)->typeCount;
+        entry = ((RezHeader_t *)node->Data)->types;
         while (remaining != 0) {
             if (entry->type == type) {
                 count = entry->count;
@@ -156,33 +141,40 @@ ResRecord *nv_FindNamedResourceRecord(uint32_t type, const char *name)
     return NULL;
 }
 
-/* nv_FindResourceRecordForHandle. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce1a0
-ResRecord *nv_FindResourceRecordForHandle(Handle h)
+ResRecord *FindResourceRecordForHandle(Handle h)
 {
-    ListNode *node;
-    RezFile *rez;
+    LinkedListEntry_t *node;
+    RezHeader_t *rez;
     int32_t index;
     int32_t remaining;
     RezTypeEntry *entry;
     int32_t count;
     ResRecord *rec;
+#if NOVA_VER > 10006
     int idx;
+#endif
 
-    if (gRezFiles == NULL)
+    if (gResChain == NULL)
         return NULL;
 
-    for (node = gRezFiles->head; node != NULL; node = node->next) {
-        rez = (RezFile *)node->data;
+    for (node = gResChain->First; node != NULL; node = node->Next) {
+        rez = (RezHeader_t *)node->Data;
         if (ResourceGetIDFromHandle(rez, h, &index, NULL, 0) == 0) {
             remaining = rez->typeCount;
             entry = rez->types;
             while (remaining != 0) {
                 count = entry->count;
                 rec = entry->first;
+#if NOVA_VER > 10006
                 idx = index;
+#endif
                 while (count != 0) {
+#if NOVA_VER <= 10006
+                    if (rec->index == index)
+#else
                     if (rec->index == idx)
+#endif
                         return rec;
                     rec++;
                     count--;
@@ -196,24 +188,21 @@ ResRecord *nv_FindResourceRecordForHandle(Handle h)
     return NULL;
 }
 
-/* GetResource (mac (Toolbox shim)). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce250
 Handle GetResource(uint32_t type, short id)
 {
     ResRecord *rec;
     Handle h;
 
-    rec = nv_FindResourceRecord(type, id);
-    if (rec != NULL) {
-        h = ResourceLoadHandle(rec->rez, rec->index);
-        if (h != NULL && ResourceJustLoaded != 0)
-            FixupResourceByType(h, type);
-        return h;
-    }
-    return NULL;
+    rec = FindResourceRecord(type, id);
+    if (rec == NULL)
+        return NULL;
+    h = ResourceLoadHandle(rec->rez, rec->index);
+    if (h != NULL && ResourceJustLoaded != 0)
+        FixupResourceByType(h, type);
+    return h;
 }
 
-/* GetIndResource. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce2a0
 Handle GetIndResource(uint32_t type, short index)
 {
@@ -223,17 +212,15 @@ Handle GetIndResource(uint32_t type, short index)
     if (index <= 0)
         return NULL;
 
-    rec = nv_FindIndResourceRecord(type, (index - 1));
-    if (rec != NULL) {
-        h = ResourceLoadHandle(rec->rez, rec->index);
-        if (h != NULL && ResourceJustLoaded != 0)
-            FixupResourceByType(h, type);
-        return h;
-    }
-    return NULL;
+    rec = FindIndResourceRecord(type, index - 1);
+    if (rec == NULL)
+        return NULL;
+    h = ResourceLoadHandle(rec->rez, rec->index);
+    if (h != NULL && ResourceJustLoaded != 0)
+        FixupResourceByType(h, type);
+    return h;
 }
 
-/* GetNamedResource. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce300
 Handle GetNamedResource(uint32_t type, const unsigned char *name)
 {
@@ -242,29 +229,27 @@ Handle GetNamedResource(uint32_t type, const unsigned char *name)
     char cname[256];
 
     PStr2CStr(cname, name);
-    rec = nv_FindNamedResourceRecord(type, cname);
-    if (rec != NULL) {
-        h = ResourceLoadHandle(rec->rez, rec->index);
-        if (h != NULL && ResourceJustLoaded != 0)
-            FixupResourceByType(h, type);
-        return h;
-    }
-    return NULL;
+    rec = FindNamedResourceRecord(type, cname);
+    if (rec == NULL)
+        return NULL;
+    h = ResourceLoadHandle(rec->rez, rec->index);
+    if (h != NULL && ResourceJustLoaded != 0)
+        FixupResourceByType(h, type);
+    return h;
 }
 
-/* ReleaseResource (mac (Toolbox shim)). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce370
 void ReleaseResource(Handle h)
 {
-    ListNode *node;
-    RezFile *rez;
+    LinkedListEntry_t *node;
+    RezHeader_t *rez;
     int32_t index;
 
-    if (gRezFiles == NULL)
+    if (gResChain == NULL)
         return;
 
-    for (node = gRezFiles->head; node != NULL; node = node->next) {
-        rez = (RezFile *)node->data;
+    for (node = gResChain->First; node != NULL; node = node->Next) {
+        rez = (RezHeader_t *)node->Data;
         if (ResourceGetIDFromHandle(rez, h, &index, NULL, 0) == 0) {
             ResourceRelease(rez, index);
             gResourcesReleased++;
@@ -275,19 +260,18 @@ void ReleaseResource(Handle h)
     }
 }
 
-/* DetachResource. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce400
 void DetachResource(Handle h)
 {
-    ListNode *node;
-    RezFile *rez;
+    LinkedListEntry_t *node;
+    RezHeader_t *rez;
     int32_t index;
 
-    if (gRezFiles == NULL)
+    if (gResChain == NULL)
         return;
 
-    for (node = gRezFiles->head; node != NULL; node = node->next) {
-        rez = (RezFile *)node->data;
+    for (node = gResChain->First; node != NULL; node = node->Next) {
+        rez = (RezHeader_t *)node->Data;
         if (ResourceGetIDFromHandle(rez, h, &index, NULL, 0) == 0) {
             ResourceDetach(rez, index);
             return;
@@ -295,27 +279,24 @@ void DetachResource(Handle h)
     }
 }
 
-/* CountResources (mac (Toolbox shim)). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce470
 int32_t CountResources(uint32_t type)
 {
-    return nv_CountResourceRecords(type);
+    return CountResourceRecords(type);
 }
 
-/* GetResInfo (mac (Toolbox shim)). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce480
 void GetResInfo(Handle h, short *id, uint32_t *type, unsigned char *name)
 {
     ResRecord *rec;
 
-    rec = nv_FindResourceRecordForHandle(h);
-    if (rec != NULL) {
-        if (id != NULL)
-            *id = rec->id;
-        if (type != NULL)
-            *type = rec->type;
-        if (name != NULL)
-            CStr2PStr((char *)name, rec->name);
+    rec = FindResourceRecordForHandle(h);
+    if (rec == NULL)
         return;
-    }
+    if (id != NULL)
+        *id = rec->id;
+    if (type != NULL)
+        *type = rec->type;
+    if (name != NULL)
+        CStr2PStr((char *)name, rec->name);
 }

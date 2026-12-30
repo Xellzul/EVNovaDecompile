@@ -1,6 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* cescale.c -- EV Nova CE: the ui_scale factor and the dialog scaling core (CEFIX only).
-   Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* the ui_scale factor and the dialog scaling core */
 #ifdef CEFIX
 
 #include <stddef.h>
@@ -8,9 +7,12 @@
 #include "burger.h"
 #include "cefix.h"
 
+#define kLabelMargin 5              /* left of a popup menu's title */
+
 double ceScaleFactor;
 unsigned char ceScaleEnabled;
-int ceGridCellWidth = 83;           /* the grid pitch tradedlg.c lays out (0x00499150), not 84x55 */
+int ceControlLabelWidth = 100;      /* a popup menu's title, the margin before it included */
+int ceGridCellWidth = 83;           /* the pitch tradedlg.c lays the grid out with */
 int ceGridCellHeight = 54;
 int ceGridThumbSize = 32;
 int ceStatusBarWidth = 194;
@@ -26,13 +28,15 @@ int CE_Round(double value)
     return (value + (value >= 0 ? 0.5 : -0.5));
 }
 
-/* ddraw.ini's ui_scale, read before the fonts are set up. */
+/* F12: ui_scale of ddraw.ini, read before the fonts are set up */
 void CE_InitScaleFactor(void)
 {
     ceScaleFactor = CE_IniDouble("ui_scale", "1.0");
     if (ceScaleFactor == 0)
         ceScaleFactor = 1.0;
     ceScaleEnabled = ceScaleFactor != 1.0;
+    ceControlLabelWidth = CE_Round((ceControlLabelWidth - kLabelMargin) * ceScaleFactor)
+                          + kLabelMargin;
     ceGridCellWidth = CE_Round(ceGridCellWidth * ceScaleFactor);
     ceGridCellHeight = CE_Round(ceGridCellHeight * ceScaleFactor);
     ceGridThumbSize = CE_Round(ceGridThumbSize * ceScaleFactor);
@@ -45,9 +49,9 @@ int CE_Scale(int value)
     return CE_Round(value * ceScaleFactor);
 }
 
-/* CE bug: the grid hit-test is CE's DIV r8, the 16-bit offset by the cell size's low byte,
-   so a cell of 256 px or more (ui_scale 3.08 and up) makes a click divide by 0 or need a
-   quotient over 255, and both fault (#DE). */
+/* F13: the square of the outfitter's or shipyard's grid under the mouse.
+   CE bug: from ui_scale 3.08 on a square is 256 pixels or more, and a click into the grid crashes the
+   game: CE divides by the low byte of the size and has one byte for the result. */
 int CE_GridDivide(int offset, int cell)
 {
     unsigned int quotient;
@@ -68,23 +72,22 @@ void CE_ScaleRect(Rect *r)
     }
 }
 
-/* The pen position set directly, past MoveTo's own scaling inside dialog items: CE's
-   SET_ORIGIN_SCALED sites pass (x - xo + CE_Scale(xo), y - yo + CE_Scale(yo)). */
+/* F12: sets the pen for a caller that has scaled the place itself; CE_MoveTo scales it here */
 void CE_SetPen(short h, short v)
 {
-    /* CE bug: no NULL-port test, as in CE (no caller in play has no port). */
+    /* CE bug: a crash without a current port; in play there always is one */
     CurrentGrafPort->pnLoc.h = h;
     CurrentGrafPort->pnLoc.v = v;
 }
 
-/* A multipart dialog background or the status bar: scaled, then moved into place. */
+/* F12: a part of a dialog's background, or the status bar: scaled, then moved into place */
 void CE_ScaleOffsetRect(Rect *r, int dh, int dv)
 {
     CE_ScaleRect(r);
     OffsetRect(r, dh, dv);
 }
 
-/* The same for a bottom part, which keeps its bottom edge where it was. */
+/* F12: the same for a bottom part, which keeps its bottom edge where it was */
 void CE_ScaleOffsetRectBottom(Rect *r, int dh, int dv)
 {
     short bottom;
@@ -94,9 +97,8 @@ void CE_ScaleOffsetRectBottom(Rect *r, int dh, int dv)
     OffsetRect(r, dh, dv - (r->bottom - bottom));
 }
 
-/* The DLOG bounds, scaled and centred on the screen without the original's rounding of
-   each half down to even; returns the DITL id. The screen size is taken signed, as CE
-   does, so a dialog larger than the screen centres off its top-left edge. */
+/* F12: a dialog's size out of its DLOG resource, scaled and centred on the screen, a larger one off the
+   screen's top left edge; returns the DITL id */
 int32_t CE_SetDialogTemplateBounds(DialogPtr dlg, const unsigned short *tmpl)
 {
     short width;
@@ -104,11 +106,11 @@ int32_t CE_SetDialogTemplateBounds(DialogPtr dlg, const unsigned short *tmpl)
 
     width = CE_Scale(SwapShort(tmpl[3]) - SwapShort(tmpl[1]));
     height = CE_Scale(SwapShort(tmpl[2]) - SwapShort(tmpl[0]));
-    dlg->bounds.top = ((int32_t)gVideoHeight - height) / 2;
-    dlg->bounds.left = ((int32_t)gVideoWidth - width) / 2;
+    dlg->bounds.top = ((int32_t)ScreenHeight - height) / 2;
+    dlg->bounds.left = ((int32_t)ScreenWidth - width) / 2;
     dlg->bounds.bottom = dlg->bounds.top + height;
     dlg->bounds.right = dlg->bounds.left + width;
     return SwapShort(tmpl[9]);
 }
 
-#endif /* CEFIX */
+#endif

@@ -1,22 +1,10 @@
-/* BlitPixieRLETranslucentTU.c -- the mac 1.1.1 BlitPixieRLETranslucent.o. Notes: Research/notes/spriteworld-mac.md */
 #pragma optimization_level 4
-#ifdef MAC1010
+#if NOVA_VER <= 10010
 #include "../../lib/blitpixierletranslucent.c"
 #include "../../lib/blitpixierleaddover.c"
 #include "../../lib/blitpixierletranslucent8.c"
 #include "../../lib/blitpixierleaddover8.c"
-#define MAC_RT_PICK 1
 #include "../../lib/blitpixierletranslucentclipped.c"
-#undef MAC_RT_PICK
-#define MAC_RT_PICK 2
-#include "../../lib/blitpixierletranslucentclipped.c"
-#undef MAC_RT_PICK
-#define MAC_RT_PICK 3
-#include "../../lib/blitpixierletranslucentclipped.c"
-#undef MAC_RT_PICK
-#define MAC_RT_PICK 4
-#include "../../lib/blitpixierletranslucentclipped.c"
-#undef MAC_RT_PICK
 #include "../../lib/fixpoweroftwo.c"
 #include "../../lib/blitpixietranslucentcopy.c"
 #include "../../lib/blitpixieaddovercopy.c"
@@ -53,4 +41,3 @@
 #include "../../lib/blitpixierletranslucentclipped.c"
 #undef MAC_RT_PICK
 #endif
-RGBColor systemColors[256];

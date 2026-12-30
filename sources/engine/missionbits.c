@@ -1,6 +1,7 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* missionbits.c -- mission-bit set-expression entry points (win TU region around 0x00448020). Notes: Research/notes/missionbits.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the set strings of missions, ships and outfits, run by parser.c */
 #include <stdio.h>
+
 #include "burger.h"
 #include "missions.h"
 #include "player.h"
@@ -8,7 +9,6 @@
 
 EXTERN_C_BEGIN
 
-/* EvalMissionBitSetString (mac _EvalMissionBitSetString). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00448020
 // MAC: _EvalMissionBitSetString i386 0x00099dc5 ppc 0x000a5b94
 void EvalMissionBitSetString(char *expr)
@@ -20,7 +20,6 @@ void EvalMissionBitSetString(char *expr)
     ResetPlayerPrecalcedValues();
 }
 
-/* EvalCurrentMissionBitSetString (mac _EvalCurrentMissionBitSetString). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00448050
 // MAC: _EvalCurrentMissionBitSetString i386 0x00099a43 ppc 0x000a5748
 void EvalCurrentMissionBitSetString(char *expr, short mission)
@@ -34,7 +33,7 @@ void EvalCurrentMissionBitSetString(char *expr, short mission)
     ResetPlayerPrecalcedValues();
 }
 
-/* DumpMissionBitLog (mac _DumpMissionBitLog, no caller: dead on win). STATE: see the mac gate. */
+/* unused */
 // MAC: _DumpMissionBitLog i386 0x00099df1 ppc 0x000a5bf4
 void DumpMissionBitLog(void)
 {
@@ -42,21 +41,21 @@ void DumpMissionBitLog(void)
     short i;
 
     log = fopen("ncb_log.txt", "w");
-    fputs("EV Nova control bit state:\n\n", log);
+    fprintf(log, "EV Nova control bit state:\n\n");
     for (i = 0; i < kMaxMissionBits; i++) {
         fprintf(log, "%i   ", i);
         if (i < 10000)
-            fputc(' ', log);
+            fprintf(log, " ");
         if (i < 1000)
-            fputc(' ', log);
+            fprintf(log, " ");
         if (i < 100)
-            fputc(' ', log);
+            fprintf(log, " ");
         if (i < 10)
-            fputc(' ', log);
+            fprintf(log, " ");
         if (missionBit[i])
-            fputs("1\n", log);
+            fprintf(log, "1\n");
         else
-            fputs("0\n", log);
+            fprintf(log, "0\n");
     }
     fclose(log);
 }

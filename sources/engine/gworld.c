@@ -1,27 +1,28 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* gworld.c -- the GWorldContainer wrapper around an offscreen drawing world (win TU region 0x0046f740..0x0046f95a). Notes: Research/notes/gworld.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* GWorldContainer: an offscreen picture to draw into */
+#include <stddef.h>
 #include "macport.h"
 #include "render.h"
 #include "cefix.h"
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 CGrafPtr prevGWorld;
 GDHandle prevGDevice;
 #else
 static CGrafPtr savedPort;
-static void *savedDevice;
+#if NOVA_VER > 10006
+static GDHandle savedDevice;
+#endif
 #endif
 
-
-/* CreateGWorldContainer (mac _CreateGWorldContainer). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046f740
 // MAC: _CreateGWorldContainer i386 0x000a4517 ppc 0x000b001c
-#ifdef MACBUILD
-void CreateGWorldContainer(GWorldContainer *gwc, GDHandle device, short depth,
-                           Rect *bounds)
+#if TARGET_OS_MAC
+void CreateGWorldContainer(GWorldContainer *gwc, GDHandle device, short depth, Rect *bounds)
 {
     PixMapHandle pixMap;
     short pixelDepth;
+    OSErr err;
 
     GetGWorld(&prevGWorld, &prevGDevice);
     if (depth == 0) {
@@ -32,17 +33,18 @@ void CreateGWorldContainer(GWorldContainer *gwc, GDHandle device, short depth,
     } else if (depth > 0) {
         pixelDepth = depth;
     } else {
-#ifdef MAC1010
+#if NOVA_VER <= 10010
         pixelDepth = 8;
 #else
         pixelDepth = 16;
 #endif
     }
-#ifdef MAC1010 /* 1.0.10 real: 0x100b6918 r7 is the device, r8 is 2, noNewDevice */
-    if ((NewGWorld)(&gwc->world, pixelDepth, bounds, NULL, device, noNewDevice) != noErr) {
+#if NOVA_VER <= 10010
+    err = (NewGWorld)(&gwc->world, pixelDepth, bounds, NULL, device, noNewDevice);
 #else
-    if ((NewGWorld)(&gwc->world, pixelDepth, bounds, NULL, NULL, kNativeEndianPixMap) != noErr) {
+    err = (NewGWorld)(&gwc->world, pixelDepth, bounds, NULL, NULL, kNativeEndianPixMap);
 #endif
+    if (err != noErr) {
         gwc->world = NULL;
         return;
     }
@@ -50,26 +52,38 @@ void CreateGWorldContainer(GWorldContainer *gwc, GDHandle device, short depth,
     pixMap = GetGWorldPixMap(gwc->world);
     LockPixels(pixMap);
     HLockHi((Handle)pixMap);
+#if TARGET_OS_MAC
+    gwc->pixMap = (PixMapPtr)StripAddress(*pixMap);
+#else
     gwc->pixMap = *pixMap;
-#ifdef MAC1010 /* 1.0.10 real: 0x100b697c r4 loads the saved device for SetGWorld */
+#endif
+#if NOVA_VER <= 10010
     SetGWorld(prevGWorld, prevGDevice);
 #else
     SetGWorld(prevGWorld, NULL);
 #endif
 }
 #else
-void CreateGWorldContainer(GWorldContainer *gwc, int32_t flags, short depth,
-                           Rect *bounds)
+
+#if NOVA_VER <= 10006
+void (CreateGWorldContainer)(GWorldContainer *gwc, short depth, Rect *bounds)
+#else
+void CreateGWorldContainer(GWorldContainer *gwc, GDHandle device, short depth, Rect *bounds)
+#endif
 {
-    if (gwc != 0) {
+    if (gwc != NULL) {
         RGBColor fore = { 0, 0, 0 };
         RGBColor back = { 0xffff, 0xffff, 0xffff };
         short useDepth;
 
         GetPort(&savedPort);
-        if (depth < 8)
+#if NOVA_VER <= 10006
+        if (depth == 0)
+#else
+        if (depth < 8) /* takes 0 and the negatives too: the next two are unreachable */
             useDepth = 16;
         else if (depth == 0)
+#endif
             useDepth = 16;
         else if (depth <= 0)
             useDepth = 8;
@@ -77,19 +91,13 @@ void CreateGWorldContainer(GWorldContainer *gwc, int32_t flags, short depth,
             useDepth = depth;
 #ifdef CEFIX /* F11.01 */
         if (CE_NewGWorld(&gwc->world, useDepth, bounds, 0) != 0) {
-            gwc->world = 0;
-            return;
-        }
 #else
         if (NewGWorld(&gwc->world, useDepth, bounds, 0) != 0) {
-            gwc->world = 0;
+#endif
+            gwc->world = NULL;
             return;
         }
-#endif
-        gwc->bounds.top = bounds->top;
-        gwc->bounds.left = bounds->left;
-        gwc->bounds.bottom = bounds->bottom;
-        gwc->bounds.right = bounds->right;
+        gwc->bounds = *bounds;
         SetPort(gwc->world);
         RGBForeColor(&fore);
         RGBBackColor(&back);
@@ -101,16 +109,21 @@ void CreateGWorldContainer(GWorldContainer *gwc, int32_t flags, short depth,
 }
 #endif
 
-/* CreateGWorldContainerFromPictResource (mac _CreateGWorldContainerFromPictResource). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046f850
 // MAC: _CreateGWorldContainerFromPictResource i386 0x000a46b7 ppc 0x000b0208
-#ifdef MACBUILD
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+void (CreateGWorldContainerFromPictResource)(GWorldContainer *gwc, short depth, short picID)
+#else
 void CreateGWorldContainerFromPictResource(GWorldContainer *gwc, GDHandle device,
                                            short depth, short picID)
+#endif
 {
     PicHandle pic;
     Rect bounds;
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    if (gwc != NULL) {
+#endif
     pic = GetPicture(picID);
     if (pic != NULL) {
         QDGetPictureBounds(pic, &bounds);
@@ -119,37 +132,18 @@ void CreateGWorldContainerFromPictResource(GWorldContainer *gwc, GDHandle device
         SetGWorldContainer(gwc);
         DrawPicture(pic, &gwc->bounds);
         UnsetGWorldContainer(gwc);
-        ReleaseResource((Handle)pic);
+        QDReleaseResource(pic);
     } else {
         gwc->world = NULL;
     }
-}
-#else
-void CreateGWorldContainerFromPictResource(GWorldContainer *gwc, int32_t flags,
-                                           short depth, short picID)
-{
-    PicHandle pic;
-    Rect bounds;
-
-    pic = GetPicture(picID);
-    if (pic != 0) {
-        QDGetPictureBounds(pic, &bounds);
-        OffsetRect(&bounds, -bounds.left, -bounds.top);
-        CreateGWorldContainer(gwc, flags, depth, &bounds);
-        SetGWorldContainer(gwc);
-        DrawPicHandle(pic, &gwc->bounds);
-        UnsetGWorldContainer(gwc);
-        QDReleaseResource(pic);
-    } else {
-        gwc->world = 0;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
     }
-}
 #endif
+}
 
-/* SetGWorldContainer (mac _SetGWorldContainer). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046f8e0
 // MAC: _SetGWorldContainer i386 0x000a4613 ppc 0x000b0120
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 void SetGWorldContainer(GWorldContainer *gwc)
 {
     GetGWorld(&prevGWorld, &prevGDevice);
@@ -160,19 +154,22 @@ void SetGWorldContainer(GWorldContainer *gwc)
 void SetGWorldContainer(GWorldContainer *gwc)
 {
     GetPort(&savedPort);
+#if NOVA_VER <= 10006
+    if (gwc != NULL && gwc->world != NULL)
+#else
     savedDevice = GetGWorldDevice(savedPort);
-    if (gwc->world != 0)
+    if (gwc->world != NULL)
+#endif
         SetPort(gwc->world);
 }
 #endif
 
-/* UnsetGWorldContainer (mac _UnsetGWorldContainer). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046f910
 // MAC: _UnsetGWorldContainer i386 0x000a464a ppc 0x000b0180
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 void UnsetGWorldContainer(GWorldContainer *gwc)
 {
-#ifdef MAC1010 /* 1.0.10 real: 0x100b6ae4 r4 loads the saved device for SetGWorld */
+#if NOVA_VER <= 10010
     SetGWorld(prevGWorld, prevGDevice);
 #else
     SetGWorld(prevGWorld, NULL);
@@ -185,23 +182,37 @@ void UnsetGWorldContainer(GWorldContainer *gwc)
 }
 #endif
 
-/* DisposeGWorldContainer (mac _DisposeGWorldContainer). STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+// WIN106: 0x004b73c0
+void GWorldContainerSetPort(GWorldContainer *gwc)
+{
+    if (gwc != NULL && gwc->world != NULL)
+        SetPort(gwc->world);
+}
+#endif
+
 // FUNCTION: EVNOVA 0x0046f920
 // MAC: _DisposeGWorldContainer i386 0x000a4669 ppc 0x000b0194
 void DisposeGWorldContainer(GWorldContainer *gwc)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    if (gwc != NULL && gwc->world != NULL) {
+#else
     if (gwc->world != NULL) {
-#ifdef MACBUILD
+#endif
+#if TARGET_OS_MAC
         UnlockPixels(GetGWorldPixMap(gwc->world));
 #endif
         DisposeGWorld(gwc->world);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        gwc->world = NULL;
+#endif
     }
 }
 
-/* GetGWCPixMap (mac _GetGWCPixMap). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046f940
 // MAC: _GetGWCPixMap i386 0x000a469e ppc 0x000b01f0
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 PixMapHandle GetGWCPixMap(GWorldContainer *gwc)
 {
     if (gwc->world != NULL)
@@ -211,7 +222,11 @@ PixMapHandle GetGWCPixMap(GWorldContainer *gwc)
 #else
 PixMapPtr GetGWCPixMap(GWorldContainer *gwc)
 {
-    if (gwc != 0 && gwc->world != 0)
+#if NOVA_VER <= 10006
+    if (gwc != NULL)
+#else
+    if (gwc != NULL && gwc->world != NULL)
+#endif
         return GetCWindowPixMap(gwc->world);
     return 0;
 }

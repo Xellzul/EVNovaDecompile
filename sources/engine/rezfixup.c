@@ -1,233 +1,232 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* rezfixup.c -- post-load fixup for one resource body (win 0x004ce700, neighbour of rezopen.c). Notes: Research/notes/rezfixup.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* a resource just loaded: grown to its full size and swapped to little endian */
 #include "macport.h"
 #include "resources.h"
 #include "gameutil.h"
 #include "burger.h"
+#include "endianswap.h"
 
 EXTERN_C_BEGIN
 
-/* The 25 endian-swap descriptor streams endianswap.c's SwapEndianByDescriptor walks --
-   see Research/data-global-initializers.md rows 13-37. */
-unsigned short addr_00575eb0[18] = {   /* misn: covers 0x7b2 == minSize */
-    4, 1, 14,
-    2,
-    4, 1, 30,
-    3, 1530,
-    2,
-    2,
-    1,
-    3, 320,
-    4, 1, 9,
-    5
+/* how each type is swapped */
+unsigned short misnSwaps[18] = { /* 'mïsn' */
+    kSwapRun, kSwapShort, 14,
+    kSwapLong,
+    kSwapRun, kSwapShort, 30,
+    kSwapSkipN, 1530,
+    kSwapLong,
+    kSwapLong,
+    kSwapShort,
+    kSwapSkipN, 320,
+    kSwapRun, kSwapShort, 9,
+    kSwapEnd
 };
-unsigned short addr_00575ed4[4] = {   /* covers 0xc == minSize */
-    4, 1, 6,
-    5
+unsigned short spinSwaps[4] = { /* 'spïn' */
+    kSwapRun, kSwapShort, 6,
+    kSwapEnd
 };
-unsigned short addr_00575edc[4] = {   /* covers 0xc0 == minSize */
-    4, 1, 96,
-    5
+unsigned short shanSwaps[4] = { /* 'shän' */
+    kSwapRun, kSwapShort, 96,
+    kSwapEnd
 };
-unsigned short addr_00575ee4[22] = {   /* spob: covers 0x45e == minSize */
-    4, 1, 3,
-    2,
-    4, 1, 22,
-    3, 510,
-    2,
-    1,
-    1,
-    2,
-    4, 1, 3,
-    3, 510,
-    4, 1, 13,
-    5
+unsigned short spobSwaps[22] = { /* 'spöb' */
+    kSwapRun, kSwapShort, 3,
+    kSwapLong,
+    kSwapRun, kSwapShort, 22,
+    kSwapSkipN, 510,
+    kSwapLong,
+    kSwapShort,
+    kSwapShort,
+    kSwapLong,
+    kSwapRun, kSwapShort, 3,
+    kSwapSkipN, 510,
+    kSwapRun, kSwapShort, 13,
+    kSwapEnd
 };
-unsigned short addr_00575f10[12] = {   /* syst: covers 0x1ac == minSize */
-    4, 1, 71,
-    2,
-    1,
-    1,
-    3, 256,
-    4, 1, 11,
-    5
+unsigned short systSwaps[12] = { /* 'sÿst' */
+    kSwapRun, kSwapShort, 71,
+    kSwapLong,
+    kSwapShort,
+    kSwapShort,
+    kSwapSkipN, 256,
+    kSwapRun, kSwapShort, 11,
+    kSwapEnd
 };
-unsigned short addr_00575f28[16] = {   /* outf: covers 0x404 == minSize */
-    4, 1, 7,
-    2,
-    4, 1, 6,
-    4, 2, 4,
-    3, 958,
-    4, 1, 12,
-    5
+unsigned short outfSwaps[16] = { /* 'oütf' */
+    kSwapRun, kSwapShort, 7,
+    kSwapLong,
+    kSwapRun, kSwapShort, 6,
+    kSwapRun, kSwapLong, 4,
+    kSwapSkipN, 958,
+    kSwapRun, kSwapShort, 12,
+    kSwapEnd
 };
-unsigned short addr_00575f48[21] = {   /* weap: covers 0x86 == minSize */
-    4, 1, 22,
-    2,
-    1,
-    1,
-    1,
-    2,
-    2,
-    4, 1, 10,
-    2,
-    4, 1, 14,
-    2,
-    4, 1, 8,
-    5
+unsigned short weapSwaps[21] = { /* 'wëap' */
+    kSwapRun, kSwapShort, 22,
+    kSwapLong,
+    kSwapShort,
+    kSwapShort,
+    kSwapShort,
+    kSwapLong,
+    kSwapLong,
+    kSwapRun, kSwapShort, 10,
+    kSwapLong,
+    kSwapRun, kSwapShort, 14,
+    kSwapLong,
+    kSwapRun, kSwapShort, 8,
+    kSwapEnd
 };
-unsigned short addr_00575f72[34] = {   /* ship: covers 0x744 == minSize */
-    4, 1, 24,
-    2,
-    4, 1, 24,
-    2,
-    2,
-    3, 766,
-    4, 1, 11,
-    2,
-    2,
-    4, 1, 36,
-    3, 766,
-    4, 1, 12,
-    3, 64,
-    1,
-    1,
-    2,
-    2,
-    4, 1, 9,
-    5
+unsigned short shipSwaps[34] = { /* 'shïp' */
+    kSwapRun, kSwapShort, 24,
+    kSwapLong,
+    kSwapRun, kSwapShort, 24,
+    kSwapLong,
+    kSwapLong,
+    kSwapSkipN, 766,
+    kSwapRun, kSwapShort, 11,
+    kSwapLong,
+    kSwapLong,
+    kSwapRun, kSwapShort, 36,
+    kSwapSkipN, 766,
+    kSwapRun, kSwapShort, 12,
+    kSwapSkipN, 64,
+    kSwapShort,
+    kSwapShort,
+    kSwapLong,
+    kSwapLong,
+    kSwapRun, kSwapShort, 9,
+    kSwapEnd
 };
-unsigned short addr_00575fb6[4] = {   /* dede: covers 0x58 == minSize */
-    4, 1, 44,
-    5
+unsigned short dudeSwaps[4] = { /* 'düde' */
+    kSwapRun, kSwapShort, 44,
+    kSwapEnd
 };
-unsigned short addr_00575fbe[19] = {   /* govt: covers 0xc0 == minSize */
-    4, 1, 26,
-    3, 32,
-    4, 2, 2,
-    4, 1, 4,
-    3, 64,
-    2,
-    2,
-    4, 1, 10,
-    5
+unsigned short govtSwaps[19] = { /* 'gövt' */
+    kSwapRun, kSwapShort, 26,
+    kSwapSkipN, 32,
+    kSwapRun, kSwapLong, 2,
+    kSwapRun, kSwapShort, 4,
+    kSwapSkipN, 64,
+    kSwapLong,
+    kSwapLong,
+    kSwapRun, kSwapShort, 10,
+    kSwapEnd
 };
-unsigned short addr_00575fe4[19] = {   /* pers: covers 0x190 == minSize */
-    4, 1, 18,
-    2,
-    4, 1, 6,
-    3, 256,
-    1,
-    1,
-    1,
-    3, 64,
-    2,
-    4, 1, 9,
-    5
+unsigned short persSwaps[19] = { /* 'përs' */
+    kSwapRun, kSwapShort, 18,
+    kSwapLong,
+    kSwapRun, kSwapShort, 6,
+    kSwapSkipN, 256,
+    kSwapShort,
+    kSwapShort,
+    kSwapShort,
+    kSwapSkipN, 64,
+    kSwapLong,
+    kSwapRun, kSwapShort, 9,
+    kSwapEnd
 };
-unsigned short addr_0057600a[9] = {   /* covers 0x11a == minSize */
-    4, 1, 5,
-    3, 256,
-    4, 1, 8,
-    5
+unsigned short oopsSwaps[9] = { /* 'öops' */
+    kSwapRun, kSwapShort, 5,
+    kSwapSkipN, 256,
+    kSwapRun, kSwapShort, 8,
+    kSwapEnd
 };
-unsigned short addr_0057601c[6] = {   /* nebu: covers 0x206 == minSize */
-    4, 1, 4,
-    3, 510,
-    5
+unsigned short nebuSwaps[6] = { /* 'nëbu' */
+    kSwapRun, kSwapShort, 4,
+    kSwapSkipN, 510,
+    kSwapEnd
 };
-unsigned short addr_00576028[4] = {   /* char: covers 0x6 == minSize */
-    4, 1, 3,
-    5
+unsigned short boomSwaps[4] = { /* 'bööm' */
+    kSwapRun, kSwapShort, 3,
+    kSwapEnd
 };
-unsigned short addr_00576030[9] = {   /* flet: covers 0x132 == minSize */
-    4, 1, 15,
-    3, 256,
-    4, 1, 10,
-    5
+unsigned short fletSwaps[9] = { /* 'flët' */
+    kSwapRun, kSwapShort, 15,
+    kSwapSkipN, 256,
+    kSwapRun, kSwapShort, 10,
+    kSwapEnd
 };
-unsigned short addr_00576042[6] = {   /* junk: covers 0x2a4 == minSize */
-    4, 1, 19,
-    3, 638,
-    5
+unsigned short junkSwaps[6] = { /* 'jünk' */
+    kSwapRun, kSwapShort, 19,
+    kSwapSkipN, 638,
+    kSwapEnd
 };
-unsigned short addr_0057604e[12] = {   /* covers 0x336 == minSize */
-    4, 1, 12,
-    3, 766,
-    4, 2, 4,
-    4, 1, 8,
-    5
+unsigned short cronSwaps[12] = { /* 'crön' */
+    kSwapRun, kSwapShort, 12,
+    kSwapSkipN, 766,
+    kSwapRun, kSwapLong, 4,
+    kSwapRun, kSwapShort, 8,
+    kSwapEnd
 };
-unsigned short addr_00576066[10] = {   /* covers 0x98 == minSize */
-    1,
-    1,
-    1,
-    4, 2, 4,
-    1,
-    3, 128,
-    5
+unsigned short rankSwaps[10] = { /* 'ränk' */
+    kSwapShort,
+    kSwapShort,
+    kSwapShort,
+    kSwapRun, kSwapLong, 4,
+    kSwapShort,
+    kSwapSkipN, 128,
+    kSwapEnd
 };
-unsigned short addr_0057607a[8] = {   /* roid: covers 0x28 == minSize */
-    4, 1, 5,
-    2,
-    4, 1, 13,
-    5
+unsigned short roidSwaps[8] = { /* 'röid' */
+    kSwapRun, kSwapShort, 5,
+    kSwapLong,
+    kSwapRun, kSwapShort, 13,
+    kSwapEnd
 };
-unsigned short addr_0057608a[4] = {   /* covers 0x40 == minSize */
-    4, 1, 32,
-    5
+unsigned short ebugSwaps[4] = { /* 'ëbug' */
+    kSwapRun, kSwapShort, 32,
+    kSwapEnd
 };
-unsigned short addr_00576092[29] = {   /* covers 0xa6 == minSize */
-    2,
-    2,
-    4, 1, 4,
-    2,
-    2,
-    4, 1, 4,
-    2,
-    4, 1, 4,
-    2,
-    4, 1, 4,
-    2,
-    2,
-    4, 1, 16,
-    3, 64,
-    4, 1, 3,
-    5
+unsigned short intfSwaps[29] = { /* 'ïntf' */
+    kSwapLong,
+    kSwapLong,
+    kSwapRun, kSwapShort, 4,
+    kSwapLong,
+    kSwapLong,
+    kSwapRun, kSwapShort, 4,
+    kSwapLong,
+    kSwapRun, kSwapShort, 4,
+    kSwapLong,
+    kSwapRun, kSwapShort, 4,
+    kSwapLong,
+    kSwapLong,
+    kSwapRun, kSwapShort, 16,
+    kSwapSkipN, 64,
+    kSwapRun, kSwapShort, 3,
+    kSwapEnd
 };
-unsigned short addr_005760cc[4] = {   /* rle8/rleD: covers 0x10 == minSize */
-    4, 1, 8,
-    5
+unsigned short rleSwaps[4] = { /* rlë8, rlëD */
+    kSwapRun, kSwapShort, 8,
+    kSwapEnd
 };
-unsigned short addr_005760d4[27] = {   /* colr: covers 0xf4 == minSize */
-    4, 2, 3,
-    3, 64,
-    1,
-    4, 2, 4,
-    4, 1, 4,
-    4, 2, 3,
-    4, 1, 12,
-    4, 2, 5,
-    3, 64,
-    4, 1, 11,
-    5
+unsigned short colrSwaps[27] = { /* 'cölr' */
+    kSwapRun, kSwapLong, 3,
+    kSwapSkipN, 64,
+    kSwapShort,
+    kSwapRun, kSwapLong, 4,
+    kSwapRun, kSwapShort, 4,
+    kSwapRun, kSwapLong, 3,
+    kSwapRun, kSwapShort, 12,
+    kSwapRun, kSwapLong, 5,
+    kSwapSkipN, 64,
+    kSwapRun, kSwapShort, 11,
+    kSwapEnd
 };
-unsigned short addr_0057610a[17] = {   /* cron: covers 0x16a == minSize */
-    2,
-    4, 1, 23,
-    3, 256,
-    4, 1, 4,
-    3, 16,
-    3, 16,
-    4, 1, 8,
-    5
+unsigned short charSwaps[17] = { /* 'chär' */
+    kSwapLong,
+    kSwapRun, kSwapShort, 23,
+    kSwapSkipN, 256,
+    kSwapRun, kSwapShort, 4,
+    kSwapSkipN, 16,
+    kSwapSkipN, 16,
+    kSwapRun, kSwapShort, 8,
+    kSwapEnd
 };
-unsigned short addr_0057612c[2] = {   /* covers 0x4 == minSize */
-    2,
-    5
+unsigned short csumSwaps[2] = { /* 'csüm' */
+    kSwapLong,
+    kSwapEnd
 };
 
-/* FixupResourceByType. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ce700
 void FixupResourceByType(Handle h, uint32_t type)
 {
@@ -235,34 +234,106 @@ void FixupResourceByType(Handle h, uint32_t type)
     uint32_t minSize = 0;
 
     switch (type) {
-    case kMisnType: desc = addr_00575eb0; minSize = kMisnResSize; break;
-    case kSpinType: desc = addr_00575ed4; minSize = 0xc;   break;
-    case kShanType: desc = addr_00575edc; minSize = 0xc0;  break;
-    case kSpobType: desc = addr_00575ee4; minSize = 0x45e; break;
-    case kSystType: desc = addr_00575f10; minSize = 0x1ac; break;
-    case kOutfType: desc = addr_00575f28; minSize = 0x404; break;
-    case kWeapType: desc = addr_00575f48; minSize = 0x86;  break;
-    case kShipType: desc = addr_00575f72; minSize = 0x744; break;
-    case kDudeType: desc = addr_00575fb6; minSize = 0x58;  break;
-    case kGovtType: desc = addr_00575fbe; minSize = 0xc0;  break;
-    case kPersType: desc = addr_00575fe4; minSize = 0x190; break;
-    case kOopsType: desc = addr_0057600a; minSize = 0x11a; break;
-    case kNebuType: desc = addr_0057601c; minSize = 0x206; break;
-    case kBoomType: desc = addr_00576028; minSize = 6;     break;
-    case kFletType: desc = addr_00576030; minSize = 0x132; break;
-    case kJunkType: desc = addr_00576042; minSize = 0x2a4; break;
-    case kCronType: desc = addr_0057604e; minSize = 0x336; break;
-    case kRankType: desc = addr_00576066; minSize = 0x98;  break;
-    case kRoidType: desc = addr_0057607a; minSize = 0x28;  break;
-    case kEBugType: desc = addr_0057608a; minSize = 0x40;  break;
-    case kIntfType: desc = addr_00576092; minSize = 0xa6;  break;
+    case kMisnType:
+        desc = misnSwaps;
+        minSize = sizeof(MisnRes);
+        break;
+    case kSpinType:
+        desc = spinSwaps;
+        minSize = sizeof(SpinRes);
+        break;
+    case kShanType:
+        desc = shanSwaps;
+        minSize = sizeof(ShanRes);
+        break;
+    case kSpobType:
+        desc = spobSwaps;
+        minSize = sizeof(SpobRes);
+        break;
+    case kSystType:
+        desc = systSwaps;
+        minSize = sizeof(SystRes);
+        break;
+    case kOutfType:
+        desc = outfSwaps;
+        minSize = sizeof(OutfRes);
+        break;
+    case kWeapType:
+        desc = weapSwaps;
+        minSize = sizeof(WeapRes);
+        break;
+    case kShipType:
+        desc = shipSwaps;
+        minSize = sizeof(ShipRes);
+        break;
+    case kDudeType:
+        desc = dudeSwaps;
+        minSize = sizeof(DudeRes);
+        break;
+    case kGovtType:
+        desc = govtSwaps;
+        minSize = sizeof(GovtRes);
+        break;
+    case kPersType:
+        desc = persSwaps;
+        minSize = sizeof(PersRes);
+        break;
+    case kOopsType:
+        desc = oopsSwaps;
+        minSize = sizeof(OopsRes);
+        break;
+    case kNebuType:
+        desc = nebuSwaps;
+        minSize = sizeof(NebuRes);
+        break;
+    case kBoomType:
+        desc = boomSwaps;
+        minSize = sizeof(BoomRes);
+        break;
+    case kFletType:
+        desc = fletSwaps;
+        minSize = sizeof(FletRes);
+        break;
+    case kJunkType:
+        desc = junkSwaps;
+        minSize = sizeof(JunkRes);
+        break;
+    case kCronType:
+        desc = cronSwaps;
+        minSize = sizeof(CronRes);
+        break;
+    case kRankType:
+        desc = rankSwaps;
+        minSize = sizeof(RankRes);
+        break;
+    case kRoidType:
+        desc = roidSwaps;
+        minSize = sizeof(RoidRes);
+        break;
+    case kEBugType:
+        desc = ebugSwaps;
+        minSize = sizeof(EBugRes);
+        break;
+    case kIntfType:
+        desc = intfSwaps;
+        minSize = sizeof(IntfRes);
+        break;
     case kRLE8ResType:
     case kRLEDResType:
-        desc = addr_005760cc;
+        desc = rleSwaps;
         break;
-    case kColrType: desc = addr_005760d4; minSize = 0xf4;  break;
-    case kCharType: desc = addr_0057610a; minSize = 0x16a; break;
-    case 0x63739f6d: desc = addr_0057612c; minSize = 4;     break;
+    case kColrType:
+        desc = colrSwaps;
+        minSize = sizeof(ColrRes);
+        break;
+    case kCharType:
+        desc = charSwaps;
+        minSize = sizeof(CharRes);
+        break;
+    case kChecksumResType:
+        desc = csumSwaps;
+        minSize = sizeof(uint32_t);
+        break;
     default:
         return;
     }
@@ -272,8 +343,8 @@ void FixupResourceByType(Handle h, uint32_t type)
     LockAHandle(h);
     SwapEndianByDescriptor((unsigned char *)*h, desc);
 
-    if (type == 0x726c9138 || type == 0x726c9144)
-        FixupRLEPixelData((unsigned char *)*h + 0x10, (RLEPixelData *)*h);
+    if (type == kRLE8ResType || type == kRLEDResType)
+        FixupRLEPixelData((unsigned char *)*h + sizeof(RLEPixelData), (RLEPixelData *)*h);
     UnlockAHandle(h);
 }
 

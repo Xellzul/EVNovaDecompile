@@ -1,7 +1,6 @@
-/* pngconf.h -- libpng 1.2.7 configuration, Copyright (c) 1998-2004 Glenn Randers-Pehrson;
+/* libpng 1.2.7 configuration, Copyright (c) 1998-2004 Glenn Randers-Pehrson;
    libpng licence in png.h. Altered: reduced to the configuration the exe was built with
-   (PNG_NO_STDIO); png_memcpy and its siblings, malloc, free, strtod and abs through pngcrt.c. Notes:
-   Research/notes/png.md */
+   (PNG_NO_STDIO); png_memcpy and its siblings, malloc, free, strtod and abs through pngcrt.c */
 
 #ifndef PNGCONF_H
 #define PNGCONF_H
@@ -250,28 +249,28 @@ typedef z_stream FAR *  png_zstreamp;
 
 #define CVT_PTR(ptr)         (ptr)
 #define CVT_PTR_NOCHECK(ptr) (ptr)
-#define png_strcpy  pngcrt_strcpy
+#define png_strcpy  __libpng_strcpy
 #define png_strncpy strncpy
-#define png_strlen  pngcrt_strlen
-#define png_memcmp  pngcrt_memcmp
-#define png_memcpy  pngcrt_memcpy
-#define png_memset  pngcrt_memset
+#define png_strlen  __libpng_strlen
+#define png_memcmp  __libpng_memcmp
+#define png_memcpy  __libpng_memcpy
+#define png_memset  __libpng_memset
 
-extern void *pngcrt_malloc(size_t size);
-extern void pngcrt_free(void *ptr);
-extern void *pngcrt_memcpy(void *dest, const void *source, size_t len);
-extern size_t pngcrt_strlen(const char *s);
-extern char *pngcrt_strcpy(char *dest, const char *source);
-extern int pngcrt_memcmp(const void *s1, const void *s2, size_t len);
-extern void *pngcrt_memset(void *dest, int c, size_t len);
-extern double pngcrt_strtod(const char *s, char **endptr);
-extern int pngcrt_abs(int x);
+extern void *__libpng_malloc(size_t size);
+extern void __libpng_free(void *ptr);
+extern void *__libpng_memcpy(void *dest, const void *source, size_t len);
+extern size_t __libpng_strlen(const char *s);
+extern char *__libpng_strcpy(char *dest, const char *source);
+extern int __libpng_memcmp(const void *s1, const void *s2, size_t len);
+extern void *__libpng_memset(void *dest, int c, size_t len);
+extern double __libpng_strtod(const char *s, char **endptr);
+extern int __libpng_abs(int x);
 
 #ifdef PNG_INTERNAL
-#  define malloc pngcrt_malloc
-#  define free   pngcrt_free
-#  define strtod pngcrt_strtod
-#  define abs    pngcrt_abs
+#  define malloc __libpng_malloc
+#  define free   __libpng_free
+#  define strtod __libpng_strtod
+#  define abs    __libpng_abs
 #endif
 
 #if defined(PNG_INTERNAL)

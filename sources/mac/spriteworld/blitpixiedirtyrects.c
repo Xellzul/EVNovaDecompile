@@ -1,4 +1,3 @@
-/* blitpixiedirtyrects.c -- BlitPixieDirtyRects, the mac 1.1.1 BlitPixieDirtyRects.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
@@ -21,7 +20,6 @@ LOCAL		unsigned short	matrixShift;		// bit positions (in depth)
 LOCAL		unsigned short	matrixBits;			// pixel blocks of 32 bytes - matrix bits
 LOCAL		uint32_t	matrixRowBytes;		// bytes per row (in matrix)
 
-/* BlitPixieBlitClearDirtyRects (mac _BlitPixieBlitClearDirtyRects, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieBlitClearDirtyRects i386 0x000bf267 ppc 0x000cae44
 void BlitPixieBlitClearDirtyRects(
 	unsigned char	*src,
@@ -73,7 +71,6 @@ void BlitPixieBlitClearDirtyRects(
 	}
 }
 
-/* BlitPixieBlitEraseDirtyRects (mac _BlitPixieBlitEraseDirtyRects, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieBlitEraseDirtyRects i386 0x000bf323 ppc 0x000caf2c
 void BlitPixieBlitEraseDirtyRects(
 	unsigned char	*src,
@@ -127,7 +124,6 @@ void BlitPixieBlitEraseDirtyRects(
 	}
 }
 
-/* BlitPixieClearDirtyRects (mac _BlitPixieClearDirtyRects, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieClearDirtyRects i386 0x000bf3ec ppc 0x000cb01c
 void BlitPixieClearDirtyRects( void )
 {
@@ -135,7 +131,6 @@ void BlitPixieClearDirtyRects( void )
 	BlitPixieMemSet(matrixDirtyBits,0L, matrixRowBytes * matrixRows);
 }
 
-/* BlitPixieAddDirtyRect (mac _BlitPixieAddDirtyRect, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieAddDirtyRect i386 0x000bf41b ppc 0x000cb040
 void BlitPixieAddDirtyRect( Rect *dirtyRect )
 {
@@ -208,7 +203,6 @@ void BlitPixieAddDirtyRect( Rect *dirtyRect )
 
 }
 
-/* BlitPixieExitDirtyRects (mac _BlitPixieExitDirtyRects, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieExitDirtyRects i386 0x000bf539 ppc 0x000cb184
 void BlitPixieExitDirtyRects(void)
 {
@@ -219,7 +213,6 @@ void BlitPixieExitDirtyRects(void)
 	}
 }
 
-/* BlitPixieInitDirtyRects (mac _BlitPixieInitDirtyRects, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieInitDirtyRects i386 0x000bf55c ppc 0x000cb1c8
 Boolean BlitPixieInitDirtyRects( unsigned char *src, unsigned char *dst,
 	unsigned short width, unsigned short height, unsigned short depth  )

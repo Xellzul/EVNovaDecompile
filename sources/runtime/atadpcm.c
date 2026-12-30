@@ -1,18 +1,14 @@
 // COMPILE: -opt level=2,speed -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: the sound tool is its speed part (16-byte aligned, where 335's level 2 is packed) and calls memset at constant sizes, so no ,intrinsics; -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atadpcm.c -- IMA ADPCM: Jack Jansen's public-domain coder that packs sounds held in memory, and the decoder that resamples and mixes them. Notes: Research/notes/atadpcm.md */
+// COMPILE-WHY: the line of AmbrosiaTools' sound part
+/* IMA ADPCM: Jack Jansen's public-domain coder that packs sounds held in memory, and the decoder that
+   resamples and mixes them */
 
 #include "burgertypes.h"
 #include "burger.h"
 #include "burgerchan.h"
 
 #define kMaxStepIndex 88
-#ifdef MAC1010
-#define FromBE32(v) (v)
-#else
-#define FromBE32(v) Swap32(v)
-#endif
 
 static int indexTable[16] = {                    /* 0x005794e8 */
     -1, -1, -1, -1, 2, 4, 6, 8,
@@ -31,12 +27,6 @@ static int stepsizeTable[kMaxStepIndex + 1] = {  /* 0x00579528 */
     15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
 };
 
-static const double DAT_00579690[4] = {          /* 0x00579690, unreferenced */
-    0.0, -1.0, 1.0, 2147483648.0
-};
-
-/* adpcm_coder. STATE: MATCH 100%, exe 110 / obj 110, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00507e20
 void adpcm_coder(short indata[], char outdata[], int len,
                  struct adpcm_state *state)
@@ -130,12 +120,14 @@ void adpcm_coder(short indata[], char outdata[], int len,
 #define kFracOne          0x100
 #define kLevelShift       7
 
-/* Decode a voice at a 20.12 step, add it into *out (stereo 16-bit, frames
-   long) with linear interpolation, and advance. out 0 decodes only.
-   0xff once the voice has run out. */
-/* ADPCM_Mixer. STATE: MATCH 100%, exe 233 / obj 233, byte-identical yes. OPEN: none */
+/* decodes a voice at a 20.12 step and mixes it into *out, `frames' of stereo 16-bit; out 0 only advances;
+   0xff once the voice has run out */
 // FUNCTION: EVNOVA 0x00507f90
+#if NOVA_VER <= 10001
+char ADPCM_Mixer(ULong *data, short **out, ULong frames,
+#else
 unsigned char ADPCM_Mixer(ULong *data, short **out, ULong frames,
+#endif
                            ULong step, AdpcmVoice *voice,
                            unsigned short left, unsigned short right)
 {
@@ -145,19 +137,19 @@ unsigned char ADPCM_Mixer(ULong *data, short **out, ULong frames,
     int32_t valprev;
     int32_t index;
     ULong *wp;
-    ULong remaining;
-    ULong pos;
     ULong word;
-    ULong accum;
-    ULong lastAccum;
-    int32_t lastL;
-    int32_t lastR;
-    char done;
     ULong delta;
     int32_t r;
     int32_t shift;
     int32_t s;
     int32_t t;
+    ULong remaining;
+    ULong pos;
+    ULong accum;
+    ULong lastAccum;
+    int32_t lastL;
+    int32_t lastR;
+    char done;
 
     accum = lastAccum = 0;
     done = 0;
@@ -166,20 +158,20 @@ unsigned char ADPCM_Mixer(ULong *data, short **out, ULong frames,
     pos = voice->pos;
     lastL = voice->lastLeft;
     lastR = voice->lastRight;
-    if (out != 0)
-        dst = *out;
-    else
-        dst = 0;
+    dst = out ? *out : 0;
 
     wp = data + pos / kNibblesPerWord;
     stepsize = stepsizeTable[index];
     shift = kFirstNibbleShift - (pos & (kNibblesPerWord - 1)) * 4;
     word = *wp++;
     word = FromBE32(word);
-    remaining = voice->total;
-    remaining -= pos;
+#if NOVA_VER <= 10001
+    for (remaining = voice->total - pos; remaining != 0; remaining--) {
+#else
+    remaining = voice->total - pos;
 
     while (remaining != 0) {
+#endif
         if (shift < 0) {
             word = *wp++;
             word = FromBE32(word);
@@ -187,7 +179,9 @@ unsigned char ADPCM_Mixer(ULong *data, short **out, ULong frames,
         }
         delta = (word >> shift) & 0xf;
         shift -= 4;
+#if NOVA_VER > 10001
         remaining--;
+#endif
         pos++;
 
         index += indexTable[delta];
@@ -211,31 +205,37 @@ unsigned char ADPCM_Mixer(ULong *data, short **out, ULong frames,
         delta = (accum >> kRateShift) - (lastAccum >> kRateShift);
         if (delta >= 1) {
             lastAccum = accum;
-            vpdiff = valprev * left >> kLevelShift;
+#if NOVA_VER <= 10001 /* BUG: the two sides are swapped */
+            vpdiff = (valprev * right) >> kLevelShift;
+            r = (valprev * left) >> kLevelShift;
+#else
+            vpdiff = (valprev * left) >> kLevelShift;
             r = (valprev * right) >> kLevelShift;
+#endif
             if (dst != 0) {
                 for (stepsize = kFracOne / delta; stepsize <= kFracOne; stepsize += kFracOne / delta) {
                     s = (((vpdiff - lastL) * stepsize) >> 8) + lastL;
-                    s += dst[0];
+                    s += *dst;
                     if (s < -32768)
                         s = -32768;
                     else if (s > 32767)
                         s = 32767;
-                    dst[0] = s;
+                    *dst++ = s;
                     t = (((r - lastR) * stepsize) >> 8) + lastR;
-                    t += dst[1];
+                    t += *dst;
                     if (t < -32768)
                         t = -32768;
                     else if (t > 32767)
                         t = 32767;
-                    dst[1] = t;
-                    dst += 2;
-                    if (--frames == 0)
+                    *dst++ = t;
+                    frames--;
+                    if (frames == 0)
                         goto finished;
                 }
             } else {
                 for (stepsize = kFracOne / delta; stepsize <= kFracOne; stepsize += kFracOne / delta) {
-                    if (--frames == 0)
+                    frames--;
+                    if (frames == 0)
                         goto finished;
                 }
             }
@@ -245,9 +245,14 @@ unsigned char ADPCM_Mixer(ULong *data, short **out, ULong frames,
         stepsize = stepsizeTable[index];
     }
 
+#if NOVA_VER <= 10001 /* BUG: a sample that ends with the buffer is not reported */
+    done = 0xff;
+finished:
+#else
 finished:
     if (remaining == 0)
         done = 0xff;
+#endif
     voice->valprev = valprev;
     voice->index = index;
     voice->pos = pos;

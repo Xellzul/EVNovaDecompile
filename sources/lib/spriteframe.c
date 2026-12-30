@@ -1,19 +1,30 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* spriteframe.c -- SpriteWorld's SpriteFrame.c, tu-map object O15: frame creation, disposal and locking. Notes: Research/notes/spriteframe.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* SpriteWorld's SpriteFrame.c: the pictures of a sprite */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SW_LINEWIN(n) \
+    ((n) < 200 ? (n) - 33 : (n) < 500 ? (n) - 29 : (n) < 650 ? (n) - 215 : \
+    (n) < 800 ? (n) - 211 : (n) < 810 ? (n) - 213 : (n) < 900 ? (n) - 211 : \
+    (n) < 925 ? (n) - 204 : (n) < 929 ? (n) - 195 : (n) < 1000 ? (n) - 193 : \
+    (n) < 1290 ? (n) - 460 : (n) < 1300 ? (n) - 447 : (n) < 1350 ? (n) - 446 : \
+    (n) < 1400 ? (n) - 467 : (n) < 1500 ? (n) - 395 : (n) - 418)
+#elif NOVA_VER <= 10009
+#define SW_LINEWIN(n) ((n) < 100 ? (n) : (n) - 4)
+#endif
+#include <stddef.h>
 #include "macport.h"
 #include "shipobj.h"
 #include "burger.h"
 #include "spriteworld.h"
 #include "cefix.h"
-#ifdef MACBUILD
 #include "render.h"
+
+#ifndef SW_FILE
+#define SW_FILE "SpriteFrame.c"
 #endif
 
-/* SWCreateFrame (mac _SWCreateFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476400
 // MAC: _SWCreateFrame i386 0x000ad556 ppc 0x000b8a00
-#ifdef MACBUILD
-short SWCreateFrame(void *theGDH, SWFrameRec **newFrameP, Rect *frameRect,
+SW_FUNC OSErr SWCreateFrame(GDHandle theGDH, FramePtr *newFrameP, Rect *frameRect,
                     short depth, unsigned char createGWorld)
 {
     OSErr err = noErr;
@@ -21,54 +32,67 @@ short SWCreateFrame(void *theGDH, SWFrameRec **newFrameP, Rect *frameRect,
     FramePtr tempFrameP;
     int32_t numScanLines;
 
+#if TARGET_OS_MAC
     SW_ASSERT(theGDH != NULL, 64);
+#endif
     SW_ASSERT(frameRect->top >= 0 && frameRect->left >= 0 &&
-              frameRect->right > frameRect->left && frameRect->bottom > frameRect->top, 66);
+              frameRect->right > frameRect->left && frameRect->bottom > frameRect->top, SW_LINES(72, 66));
 
     *newFrameP = NULL;
 
     numScanLines = frameRect->bottom - frameRect->top;
 
-#ifdef MAC1010
-    tempFrameP = (FramePtr)NewPtrClear(sizeof(SWFrameRec) +
+#if NOVA_VER <= 10010
+    tempFrameP = (FramePtr)AllocAPointerClear(sizeof(SWFrameRec) +
             (sizeof(uint32_t) * (numScanLines + 1)));
 #else
-    tempFrameP = (FramePtr)NewPtrClear(sizeof(SWFrameRec) +
+    tempFrameP = (FramePtr)AllocAPointerClear(sizeof(SWFrameRec) +
             (sizeof(uint32_t) * numScanLines));
 #endif
 
     if (tempFrameP != NULL) {
         tempFrameP->frameRect = *frameRect;
         tempFrameP->frameDepth = depth;
+#if NOVA_VER > 10009 /* BUG: 1.0.9 leaves pixelShift 0 on an RLE frame, whose collision test then compares pixels with bytes */
         tempFrameP->pixelShift = depth >> 4;
+#endif
         tempFrameP->numScanLines = numScanLines;
-        tempFrameP->collisionInset.left = 0;
-        tempFrameP->collisionInset.top = 0;
-        tempFrameP->collisionInset.right = 0;
-        tempFrameP->collisionInset.bottom = 0;
+        SW_SET_RECT(tempFrameP->collisionInset, 0, 0, 0, 0);
         tempFrameP->usesCollisionInset = false;
         tempFrameP->rleDataH = NULL;
 
         if (createGWorld) {
+#if TARGET_OS_MAC
             if (useLegacyRenderingPipeline) {
-                if (SWGetPixBitDepth((**(GDHandle)theGDH).gdPMap) == depth)
+                if (SWGetPixBitDepth((**theGDH).gdPMap) == depth)
                     err = (NewGWorld)(&frameGWorld, depth, frameRect, NULL, theGDH, noNewDevice);
                 else
                     err = (NewGWorld)(&frameGWorld, depth, frameRect, NULL, NULL, 0);
             } else {
                 err = (NewGWorld)(&frameGWorld, 16, frameRect, NULL, NULL, kNativeEndianPixMap);
             }
+#else
+#ifdef CEFIX /* F11.02 */
+            err = CE_NewGWorld(&frameGWorld, depth, frameRect, theGDH);
+#else
+            err = NewGWorld(&frameGWorld, depth, frameRect, theGDH);
+#endif
+#endif
 
             if (err == noErr) {
                 tempFrameP->framePort = frameGWorld;
+#if TARGET_OS_MAC || NOVA_VER > 10006
                 tempFrameP->frameDevice = GetGWorldDevice(frameGWorld);
+#endif
                 tempFrameP->framePixHndl = GetGWorldPixMap(frameGWorld);
 
                 SWInitializeFrame(tempFrameP);
             }
         } else {
             tempFrameP->framePort = NULL;
+#if TARGET_OS_MAC || NOVA_VER > 10006
             tempFrameP->frameDevice = NULL;
+#endif
             tempFrameP->framePixHndl = NULL;
             err = noErr;
         }
@@ -85,106 +109,29 @@ short SWCreateFrame(void *theGDH, SWFrameRec **newFrameP, Rect *frameRect,
 
             tempFrameP->rleDataH = NULL;
             tempFrameP->rleTokenStart = NULL;
+#if SW_68K
+            tempFrameP->pixCodeH = NULL;
+            tempFrameP->frameBlitterP = NULL;
+#endif
 
             tempFrameP->useCount = 0;
 
             *newFrameP = tempFrameP;
         }
-    } else {
+    }
+#if TARGET_OS_MAC
+    else {
         err = MemError();
     }
+#elif NOVA_VER > 10006
+    else {
+        err = memFullErr;
+    }
+#endif
 
     if (err != noErr) {
         if (tempFrameP != NULL) {
             if (tempFrameP->framePort != NULL)
-                DisposeGWorld(tempFrameP->framePort);
-            DisposePtr((Ptr)tempFrameP);
-        }
-    }
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#else
-short SWCreateFrame(void *theGDH, SWFrameRec **newFrameP, Rect *frameRect,
-                    short depth, unsigned char createGWorld)
-{
-    short err = 0;
-    CGrafPtr frameGWorld;
-    SWFrameRec *tempFrameP;
-    int32_t numScanLines;
-
-    if (!(frameRect->top >= 0 && frameRect->left >= 0 &&
-            frameRect->right > frameRect->left && frameRect->bottom > frameRect->top))
-        SWAssertFail("SpriteFrame.c", 72);
-
-    *newFrameP = 0;
-
-    numScanLines = frameRect->bottom - frameRect->top;
-
-    tempFrameP = (SWFrameRec *)AllocAPointerClear(sizeof(SWFrameRec) +
-            (sizeof(uint32_t) * (numScanLines + 1)));
-
-    if (tempFrameP != 0) {
-        tempFrameP->frameRect.top = frameRect->top;
-        tempFrameP->frameRect.left = frameRect->left;
-        tempFrameP->frameRect.bottom = frameRect->bottom;
-        tempFrameP->frameRect.right = frameRect->right;
-        tempFrameP->frameDepth = depth;
-        tempFrameP->pixelShift = depth >> 4;
-        tempFrameP->numScanLines = numScanLines;
-        tempFrameP->collisionInset.left = 0;
-        tempFrameP->collisionInset.top = 0;
-        tempFrameP->collisionInset.right = 0;
-        tempFrameP->collisionInset.bottom = 0;
-        tempFrameP->usesCollisionInset = 0;
-        tempFrameP->rleDataH = 0;
-
-        if (createGWorld) {
-#ifdef CEFIX /* F11.02 */
-            err = CE_NewGWorld(&frameGWorld, depth, frameRect, theGDH);
-#else
-            err = NewGWorld(&frameGWorld, depth, frameRect, theGDH);
-#endif
-
-            if ((int)err == noErr) {
-                tempFrameP->framePort = frameGWorld;
-                tempFrameP->frameDevice = GetGWorldDevice(frameGWorld);
-                tempFrameP->framePixHndl = GetCWindowPixMap(frameGWorld);
-
-                SWInitializeFrame(tempFrameP);
-            }
-        } else {
-            tempFrameP->framePort = 0;
-            tempFrameP->frameDevice = 0;
-            tempFrameP->framePixHndl = 0;
-            err = 0;
-        }
-
-        if ((int)err == noErr) {
-            tempFrameP->hotSpotH = 0;
-            tempFrameP->hotSpotV = 0;
-            tempFrameP->tileMaskIsSolid = 0;
-            tempFrameP->sharesGWorld = 0;
-            tempFrameP->isFrameLocked = 0;
-            tempFrameP->isWindowFrame = 0;
-            tempFrameP->interlacingIsOn = 0;
-            tempFrameP->skipOddLines = 1;
-
-            tempFrameP->rleDataH = 0;
-            tempFrameP->rleTokenStart = 0;
-
-            tempFrameP->useCount = 0;
-
-            *newFrameP = tempFrameP;
-        }
-    } else {
-        err = memFullErr;
-    }
-
-    if ((int)err != noErr) {
-        if (tempFrameP != 0) {
-            if (tempFrameP->framePort != 0)
                 DisposeGWorld(tempFrameP->framePort);
             DeallocAPointer(tempFrameP);
         }
@@ -193,26 +140,18 @@ short SWCreateFrame(void *theGDH, SWFrameRec **newFrameP, Rect *frameRect,
     SWSetStickyIfError(err);
     return err;
 }
-#endif
 
-/* SW_MIN/SW_MAX are the donor's double-evaluating macros over a non-inlinable accessor,
-   so each clip mentions its window bound twice and the exe parks the second call out of
-   line. Write the macro; do not hoist the call into a local. */
-
-
-/* SWCreateWindowFrame (mac _SWCreateWindowFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004765d0
 // MAC: _SWCreateWindowFrame i386 0x000ad32f ppc 0x000b877c
-#ifdef MACBUILD
-short SWCreateWindowFrame(CWindowPtr srcWindowP, SWFrameRec **newFrameP,
+SW_FUNC OSErr SWCreateWindowFrame(CWindowPtr srcWindowP, FramePtr *newFrameP,
                           Rect *frameRect, short maxHeight)
 {
     OSErr err = noErr;
     FramePtr tempFrameP = NULL;
     int32_t numScanLines;
 
-    SW_ASSERT(frameRect->top >= 0 && frameRect->left >= 0, 183);
-    SW_ASSERT(frameRect->right > frameRect->left && frameRect->bottom > frameRect->top, 184);
+    SW_ASSERT(frameRect->top >= 0 && frameRect->left >= 0, SW_LINES(190, 183));
+    SW_ASSERT(frameRect->right > frameRect->left && frameRect->bottom > frameRect->top, SW_LINES(191, 184));
 
     *newFrameP = NULL;
 
@@ -225,16 +164,27 @@ short SWCreateWindowFrame(CWindowPtr srcWindowP, SWFrameRec **newFrameP,
     frameRect->bottom = SW_MIN(frameRect->bottom, GetCWindowPortRect((WindowRef)srcWindowP)->bottom);
     frameRect->right = SW_MIN(frameRect->right, GetCWindowPortRect((WindowRef)srcWindowP)->right);
 
-    tempFrameP = (FramePtr)NewPtrClear(sizeof(SWFrameRec) +
+    tempFrameP = (FramePtr)AllocAPointerClear(sizeof(SWFrameRec) +
             (sizeof(uint32_t) * numScanLines));
 
     if (tempFrameP != NULL) {
         tempFrameP->framePort = GetWindowPort(srcWindowP);
+#if TARGET_OS_MAC || NOVA_VER > 10006
         tempFrameP->frameDevice = GetMainDevice();
+#endif
+#if TARGET_OS_MAC
         tempFrameP->framePixHndl = (PixMapHandle)GetCWindowPixMap((WindowRef)srcWindowP);
+#else
+        tempFrameP->framePixHndl = GetWindowPixMap(srcWindowP);
+#endif
+#if TARGET_OS_MAC || NOVA_VER > 10006
         if (tempFrameP->framePixHndl == NULL)
             tempFrameP->framePixHndl = GetGWorldPixMap(GetWindowPort(srcWindowP));
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
+#endif
+#if !TARGET_OS_MAC
+        tempFrameP->frameDepth = GetPixDepth(tempFrameP->framePixHndl);
+        tempFrameP->frameRect = *frameRect;
+#elif !TARGET_API_MAC_CARBON
         tempFrameP->frameDepth = (**srcWindowP->portPixMap).pixelSize;
         tempFrameP->frameRect = *frameRect;
 #else
@@ -255,74 +205,19 @@ short SWCreateWindowFrame(CWindowPtr srcWindowP, SWFrameRec **newFrameP,
         SWInitializeFrame(tempFrameP);
 
         *newFrameP = tempFrameP;
-    } else {
+    }
+#if TARGET_OS_MAC
+    else {
         err = MemError();
     }
+#elif NOVA_VER > 10006
+    else {
+        err = memFullErr;
+    }
+#endif
 
     if (err != noErr) {
         if (tempFrameP != NULL) {
-            DisposePtr((Ptr)tempFrameP);
-        }
-    }
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#else
-short SWCreateWindowFrame(CWindowPtr srcWindowP, SWFrameRec **newFrameP,
-                          Rect *frameRect, short maxHeight)
-{
-    short err = 0;
-    SWFrameRec *tempFrameP = 0;
-    int32_t numScanLines;
-
-    if (!(frameRect->top >= 0 && frameRect->left >= 0))
-        SWAssertFail("SpriteFrame.c", 190);
-    if (!(frameRect->right > frameRect->left && frameRect->bottom > frameRect->top))
-        SWAssertFail("SpriteFrame.c", 191);
-
-    *newFrameP = 0;
-
-    numScanLines = (GetCWindowPortRect(srcWindowP)->bottom -
-                    GetCWindowPortRect(srcWindowP)->top);
-    numScanLines = SW_MAX(numScanLines, maxHeight);
-
-    frameRect->top = SW_MAX(frameRect->top, GetCWindowPortRect(srcWindowP)->top);
-    frameRect->left = SW_MAX(frameRect->left, GetCWindowPortRect(srcWindowP)->left);
-    frameRect->bottom = SW_MIN(frameRect->bottom, GetCWindowPortRect(srcWindowP)->bottom);
-    frameRect->right = SW_MIN(frameRect->right, GetCWindowPortRect(srcWindowP)->right);
-
-    tempFrameP = (SWFrameRec *)AllocAPointerClear(sizeof(SWFrameRec) +
-            (sizeof(uint32_t) * numScanLines));
-
-    if (tempFrameP != 0) {
-        tempFrameP->framePort = GetCWindowGrafPort(srcWindowP);
-        tempFrameP->frameDevice = (void *)GetMainDevice();
-        tempFrameP->framePixHndl = GetWindowPixMap(srcWindowP);
-        if (tempFrameP->framePixHndl == 0)
-            tempFrameP->framePixHndl =
-                    GetCWindowPixMap(GetCWindowGrafPort(srcWindowP));
-        tempFrameP->frameDepth = GetPixDepth(tempFrameP->framePixHndl);
-        tempFrameP->frameRect.top = frameRect->top;
-        tempFrameP->frameRect.left = frameRect->left;
-        tempFrameP->frameRect.bottom = frameRect->bottom;
-        tempFrameP->frameRect.right = frameRect->right;
-        tempFrameP->numScanLines = numScanLines;
-        tempFrameP->sharesGWorld = 0;
-        tempFrameP->isWindowFrame = 1;
-        tempFrameP->isFrameLocked = 0;
-        tempFrameP->interlacingIsOn = 0;
-        tempFrameP->skipOddLines = 1;
-
-        SWInitializeFrame(tempFrameP);
-
-        *newFrameP = tempFrameP;
-    } else {
-        err = memFullErr;
-    }
-
-    if ((int)err != noErr) {
-        if (tempFrameP != 0) {
             DeallocAPointer(tempFrameP);
         }
     }
@@ -330,56 +225,67 @@ short SWCreateWindowFrame(CWindowPtr srcWindowP, SWFrameRec **newFrameP,
     SWSetStickyIfError(err);
     return err;
 }
-#endif
 
-/* `saveGDH = GetGWorldDevice(saveGWorld)' is never read, but the statement has to be
-   written: mwcc keeps the call and drops the store. SpriteWorldRec's mainSWGDH is at
-   +0xc0, immediately in front of the pixelDepth macport.h pins at +0xc4. */
-
-/* SWCreateFrameFromCicnResource (mac _SWCreateFrameFromCicnResource). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476800
 // MAC: _SWCreateFrameFromCicnResource i386 0x000add00 ppc 0x000b91f4
-#ifdef MACBUILD
-short SWCreateFrameFromCicnResource(SpriteWorldRec *destSpriteWorld,
-                                    SWFrameRec **newFrameP, short iconResID,
+SW_FUNC OSErr SWCreateFrameFromCicnResource(SpriteWorldPtr destSpriteWorld,
+                                    FramePtr *newFrameP, short iconResID,
                                     MaskType maskType)
 {
     OSErr err;
     GWorldPtr saveGWorld;
     GDHandle saveGDH;
-    GDHandle theGDH;
     FramePtr tempFrameP;
     CIconHandle cIconH;
+#if TARGET_OS_MAC
+    GDHandle theGDH;
     RgnHandle maskRgn;
+#endif
     Rect frameRect;
 
     *newFrameP = NULL;
     tempFrameP = NULL;
 
-    SW_ASSERT(destSpriteWorld != NULL, 278);
+    SW_ASSERT(destSpriteWorld != NULL, SW_LINES(288, 278));
 
     GetGWorld(&saveGWorld, &saveGDH);
 
     cIconH = GetCIcon(iconResID);
 
     if (cIconH != NULL) {
+#if TARGET_OS_MAC
         HNoPurge((Handle)cIconH);
         frameRect = (**cIconH).iconPMap.bounds;
 
         theGDH = destSpriteWorld->mainSWGDH;
 
-        err = SWCreateFrame(theGDH, &tempFrameP, &frameRect, destSpriteWorld->pixelDepth, kCreateGWorld);
+        err = SWCreateFrame(theGDH, &tempFrameP, &frameRect,
+#else
+        QDGetCIconBounds(cIconH, &frameRect);
+
+#if NOVA_VER <= 10006
+        err = SWCreateFrame(NULL, &tempFrameP, &frameRect,
+#else
+        err = SWCreateFrame(destSpriteWorld->mainSWGDH, &tempFrameP, &frameRect,
+#endif
+#endif
+                destSpriteWorld->pixelDepth, kCreateGWorld);
     } else {
+#if TARGET_OS_MAC
         err = MemError();
         if (err == noErr)
+#endif
             err = resNotFound;
     }
 
     if (err == noErr) {
+#if TARGET_OS_MAC
         LockPixels(tempFrameP->framePixHndl);
+#endif
         SetGWorld(tempFrameP->framePort, NULL);
         EraseRect(&frameRect);
         PlotCIcon(&frameRect, cIconH);
+#if TARGET_OS_MAC
         UnlockPixels(tempFrameP->framePixHndl);
 
         if ((maskType & kRegionMask) != 0) {
@@ -389,14 +295,17 @@ short SWCreateFrameFromCicnResource(SpriteWorldRec *destSpriteWorld,
                 SWSetFrameMaskRgn(tempFrameP, maskRgn);
             }
         }
+#endif
     }
 
     if (err == noErr) {
         if ((maskType & kPixelMask) != 0) {
-            err = SWCreateGWorldFromCIconMask(destSpriteWorld, &tempFrameP->maskPort, (struct Image_t *)cIconH);
+            err = SWCreateGWorldFromCIconMask(destSpriteWorld, &tempFrameP->maskPort, cIconH);
 
             if (err == noErr) {
+#if TARGET_OS_MAC || NOVA_VER > 10006
                 tempFrameP->maskDevice = GetGWorldDevice(tempFrameP->maskPort);
+#endif
                 tempFrameP->maskPixHndl = GetGWorldPixMap(tempFrameP->maskPort);
 
                 SWFixImageGWorld(tempFrameP->framePort, tempFrameP->maskPort, NULL);
@@ -427,89 +336,10 @@ short SWCreateFrameFromCicnResource(SpriteWorldRec *destSpriteWorld,
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWCreateFrameFromCicnResource(SpriteWorldRec *destSpriteWorld,
-                                    SWFrameRec **newFrameP, short iconResID,
-                                    unsigned char maskType)
-{
-    short err;
-    CGrafPtr saveGWorld;
-    void *saveGDH;
-    SWFrameRec *tempFrameP;
-    CIconHandle cIconH;
-    Rect frameRect;
 
-    *newFrameP = 0;
-    tempFrameP = 0;
-
-    if (destSpriteWorld == 0)
-        SWAssertFail("SpriteFrame.c", 288);
-
-    GetPort(&saveGWorld);
-    saveGDH = GetGWorldDevice(saveGWorld);
-
-    cIconH = GetCIcon(iconResID);
-
-    if (cIconH != 0) {
-        QDGetCIconBounds(cIconH, &frameRect);
-
-        err = SWCreateFrame(destSpriteWorld->mainSWGDH, &tempFrameP, &frameRect,
-                destSpriteWorld->pixelDepth, kCreateGWorld);
-    } else {
-        err = resNotFound;
-    }
-
-    if ((int)err == noErr) {
-        SetPort(tempFrameP->framePort);
-        EraseRect(&frameRect);
-        nv_BlitImageOr(&frameRect, cIconH);
-    }
-
-    if ((int)err == noErr) {
-        if ((maskType & kPixelMask) != 0) {
-            err = SWCreateGWorldFromCIconMask(destSpriteWorld,
-                    &tempFrameP->maskPort, cIconH);
-
-            if ((int)err == noErr) {
-                tempFrameP->maskDevice = GetGWorldDevice(tempFrameP->maskPort);
-                tempFrameP->maskPixHndl =
-                        GetCWindowPixMap(tempFrameP->maskPort);
-
-                SWFixImageGWorld(tempFrameP->framePort, tempFrameP->maskPort,
-                        0);
-            }
-
-            if ((int)err == noErr && destSpriteWorld->pixelDepth <= 8) {
-                SWInvertGWorld(tempFrameP->maskPort);
-            }
-        }
-    }
-
-    if (cIconH != 0) {
-        DisposeCIcon(cIconH);
-    }
-
-    if ((int)err == noErr) {
-        *newFrameP = tempFrameP;
-    }
-
-    if ((int)err != noErr) {
-        if (tempFrameP != 0) {
-            SWDisposeFrame(&tempFrameP);
-        }
-    }
-
-    SetPort(saveGWorld);
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#endif
-
-#ifdef MACBUILD
-/* SWCreateFrameFromPictResource (mac _SWCreateFrameFromPictResource, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWCreateFrameFromPictResource i386 0x000ad9dc ppc 0x000b8edc
-short SWCreateFrameFromPictResource(SpriteWorldPtr destSpriteWorldP, FramePtr *newFrameP,
+SW_FUNC OSErr SWCreateFrameFromPictResource(SpriteWorldPtr destSpriteWorldP, FramePtr *newFrameP,
                                     short pictResID, short maskResID, MaskType maskType)
 {
     OSErr err;
@@ -620,9 +450,8 @@ short SWCreateFrameFromPictResource(SpriteWorldPtr destSpriteWorldP, FramePtr *n
     return err;
 }
 
-/* SWCreateFrameFromGWorldAndRect (mac _SWCreateFrameFromGWorldAndRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWCreateFrameFromGWorldAndRect i386 0x000aebdd ppc 0x000ba140
-short SWCreateFrameFromGWorldAndRect(FramePtr *newFrameP, GWorldPtr pictGWorld,
+SW_FUNC OSErr SWCreateFrameFromGWorldAndRect(FramePtr *newFrameP, GWorldPtr pictGWorld,
                                      GWorldPtr maskGWorld, Rect *frameRect, MaskType maskType)
 {
     OSErr err;
@@ -643,61 +472,46 @@ short SWCreateFrameFromGWorldAndRect(FramePtr *newFrameP, GWorldPtr pictGWorld,
 }
 #endif
 
-/* Start's `if ((maskType & kRegionMask) != 0)' arm is GONE, not merely never taken, so
-   its three trailing parameters are dead; they survive because 0x00474d07 still pushes
-   four arguments, which is the only evidence for the signature. */
-
-/* SWCreateFrameFromGWorldAndRectStart (mac _SWCreateFrameFromGWorldAndRectStart). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004769d0
 // MAC: _SWCreateFrameFromGWorldAndRectStart i386 0x000ad091 ppc 0x000b8454
-#ifdef MACBUILD
-short SWCreateFrameFromGWorldAndRectStart(CGrafPtr *tempMaskGWorld, short maxWidth,
+SW_FUNC OSErr SWCreateFrameFromGWorldAndRectStart(GWorldPtr *tempMaskGWorld, short maxWidth,
                                           short maxHeight, MaskType maskType)
 {
     OSErr err = noErr;
 
     *tempMaskGWorld = NULL;
+#if TARGET_OS_MAC
     if ((maskType & kRegionMask) != 0) {
         err = SWCreateRegionFromGWorldAndRectStart(tempMaskGWorld, maxWidth, maxHeight);
     }
-    return err;
-}
-#else
-short SWCreateFrameFromGWorldAndRectStart(CGrafPtr *tempMaskGWorld, short maxWidth,
-                                          short maxHeight, unsigned char maskType)
-{
-    short err = 0;
-
-    *tempMaskGWorld = 0;
-    return err;
-}
 #endif
+    return err;
+}
 
-/* SWCreateFrameFromGWorldAndRectFinish (mac _SWCreateFrameFromGWorldAndRectFinish). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004769e0
 // MAC: _SWCreateFrameFromGWorldAndRectFinish i386 0x000ad0ce ppc 0x000b8490
-void SWCreateFrameFromGWorldAndRectFinish(CGrafPtr tempMaskGWorld)
+SW_FUNC void SWCreateFrameFromGWorldAndRectFinish(GWorldPtr tempMaskGWorld)
 {
     SWCreateRegionFromGWorldAndRectFinish(tempMaskGWorld);
 }
 
-/* SWCreateFrameFromGWorldAndRectPartial (mac _SWCreateFrameFromGWorldAndRectPartial). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004769f0
 // MAC: _SWCreateFrameFromGWorldAndRectPartial i386 0x000ad7f1 ppc 0x000b8cc4
-#ifdef MACBUILD
-short SWCreateFrameFromGWorldAndRectPartial(SWFrameRec **newFrameP,
-        CGrafPtr pictGWorld, CGrafPtr maskGWorld, CGrafPtr tempMaskGWorld,
+SW_FUNC OSErr SWCreateFrameFromGWorldAndRectPartial(FramePtr *newFrameP,
+        GWorldPtr pictGWorld, GWorldPtr maskGWorld, GWorldPtr tempMaskGWorld,
         Rect *frameRect, MaskType maskType)
 {
     OSErr err = noErr;
     short depth;
     int32_t numScanLines;
     FramePtr tempFrameP;
+#if TARGET_OS_MAC
     RgnHandle maskRgn;
+#endif
 
-    SW_ASSERT(pictGWorld != NULL, 607);
+    SW_ASSERT(pictGWorld != NULL, SW_LINES(631, 607));
     SW_ASSERT(frameRect->top >= 0 && frameRect->left >= 0 &&
-              frameRect->right > frameRect->left && frameRect->bottom > frameRect->top, 609);
+              frameRect->right > frameRect->left && frameRect->bottom > frameRect->top, SW_LINES(633, 609));
 
     tempFrameP = NULL;
     *newFrameP = NULL;
@@ -705,19 +519,23 @@ short SWCreateFrameFromGWorldAndRectPartial(SWFrameRec **newFrameP,
     numScanLines = frameRect->bottom - frameRect->top;
     depth = SWGetPixBitDepth(GetGWorldPixMap(pictGWorld));
 
-    tempFrameP = (FramePtr)NewPtrClear(sizeof(SWFrameRec) +
+    tempFrameP = (FramePtr)AllocAPointerClear(sizeof(SWFrameRec) +
             (sizeof(uint32_t) * (numScanLines + 1)));
 
     if (tempFrameP != NULL) {
         tempFrameP->framePort = pictGWorld;
+#if TARGET_OS_MAC || NOVA_VER > 10006
         tempFrameP->frameDevice = GetGWorldDevice(pictGWorld);
+#endif
         tempFrameP->framePixHndl = GetGWorldPixMap(pictGWorld);
         tempFrameP->frameDepth = depth;
 
         if ((maskType & kPixelMask) != 0) {
-            SW_ASSERT(maskGWorld != NULL, 630);
+            SW_ASSERT(maskGWorld != NULL, SW_LINES(654, 630));
             tempFrameP->maskPort = maskGWorld;
+#if TARGET_OS_MAC || NOVA_VER > 10006
             tempFrameP->maskDevice = GetGWorldDevice(maskGWorld);
+#endif
             tempFrameP->maskPixHndl = GetGWorldPixMap(maskGWorld);
         }
 
@@ -729,11 +547,19 @@ short SWCreateFrameFromGWorldAndRectPartial(SWFrameRec **newFrameP,
         tempFrameP->useCount = 0;
 
         SWInitializeFrame(tempFrameP);
-    } else {
+    }
+#if TARGET_OS_MAC
+    else {
         err = MemError();
     }
+#elif NOVA_VER > 10006
+    else {
+        err = memFullErr;
+    }
+#endif
 
     if (err == noErr) {
+#if TARGET_OS_MAC
         if (((maskType & kRegionMask) != 0) && (err == noErr)) {
             SW_ASSERT(maskGWorld != NULL, 659);
 
@@ -744,6 +570,7 @@ short SWCreateFrameFromGWorldAndRectPartial(SWFrameRec **newFrameP,
                 SWSetFrameMaskRgn(tempFrameP, maskRgn);
             }
         }
+#endif
 
         if (err == noErr) {
             *newFrameP = tempFrameP;
@@ -757,86 +584,10 @@ short SWCreateFrameFromGWorldAndRectPartial(SWFrameRec **newFrameP,
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWCreateFrameFromGWorldAndRectPartial(SWFrameRec **newFrameP,
-        CGrafPtr pictGWorld, CGrafPtr maskGWorld, CGrafPtr tempMaskGWorld,
-        Rect *frameRect, unsigned char maskType)
-{
-    short err = 0;
-    short depth;
-    int32_t numScanLines;
-    SWFrameRec *tempFrameP;
-    Rect *destRectP;
 
-    if (pictGWorld == 0)
-        SWAssertFail("SpriteFrame.c", 631);
-    if (!(frameRect->top >= 0 && frameRect->left >= 0 &&
-            frameRect->right > frameRect->left && frameRect->bottom > frameRect->top))
-        SWAssertFail("SpriteFrame.c", 633);
-
-    tempFrameP = 0;
-    *newFrameP = 0;
-
-    numScanLines = frameRect->bottom - frameRect->top;
-    depth = GetPixDepth(GetCWindowPixMap(pictGWorld));
-
-    tempFrameP = (SWFrameRec *)AllocAPointerClear(sizeof(SWFrameRec) +
-            (sizeof(uint32_t) * (numScanLines + 1)));
-
-    if (tempFrameP != 0) {
-        tempFrameP->framePort = pictGWorld;
-        tempFrameP->frameDevice = GetGWorldDevice(pictGWorld);
-        tempFrameP->framePixHndl = GetCWindowPixMap(pictGWorld);
-        tempFrameP->frameDepth = depth;
-
-        if ((maskType & kPixelMask) != 0) {
-            if (maskGWorld == 0)
-                SWAssertFail("SpriteFrame.c", 654);
-            tempFrameP->maskPort = maskGWorld;
-            tempFrameP->maskDevice = GetGWorldDevice(maskGWorld);
-            tempFrameP->maskPixHndl = GetCWindowPixMap(maskGWorld);
-        }
-
-        destRectP = &tempFrameP->frameRect;
-        destRectP->top = frameRect->top;
-        destRectP->left = frameRect->left;
-        destRectP->bottom = frameRect->bottom;
-        destRectP->right = frameRect->right;
-        tempFrameP->sharesGWorld = 1;
-        tempFrameP->isWindowFrame = 0;
-        tempFrameP->numScanLines = numScanLines;
-
-        tempFrameP->useCount = 0;
-
-        SWInitializeFrame(tempFrameP);
-    } else {
-        err = memFullErr;
-    }
-
-    if ((int)err == noErr) {
-        if ((int)err == noErr) {
-            *newFrameP = tempFrameP;
-        } else {
-            if (tempFrameP != 0) {
-                SWDisposeFrame(&tempFrameP);
-            }
-        }
-    }
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#endif
-
-/* The donor's `SW_ASSERT(!oldFrameP->isWindowFrame)' became a guard that RETURNS FALSE
-   through its own exit. useCount is unsigned -- `cmp word ptr [esi+0x58], 1' followed by
-   `ja', not `jg'. */
-
-/* SWDisposeFrame (mac _SWDisposeFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476bd0
 // MAC: _SWDisposeFrame i386 0x000ad0d7 ppc 0x000b8494
-#ifdef MACBUILD
-Boolean SWDisposeFrame(SWFrameRec **oldFramePP)
+SW_FUNC Boolean SWDisposeFrame(FramePtr *oldFramePP)
 {
     Boolean frameDisposed;
     FramePtr oldFrameP = *oldFramePP;
@@ -854,117 +605,73 @@ Boolean SWDisposeFrame(SWFrameRec **oldFramePP)
                 if (!oldFrameP->sharesGWorld)
                     DisposeGWorld(oldFrameP->framePort);
                 oldFrameP->framePort = NULL;
+#if TARGET_OS_MAC || NOVA_VER > 10006
                 oldFrameP->frameDevice = NULL;
+#endif
                 oldFrameP->framePixHndl = NULL;
             }
 
+#if TARGET_OS_MAC
             if (oldFrameP->maskRgn != NULL) {
                 DisposeRgn(oldFrameP->maskRgn);
                 oldFrameP->maskRgn = NULL;
             }
 
+#endif
             if (oldFrameP->maskPort != NULL) {
                 if (!oldFrameP->sharesGWorld)
                     DisposeGWorld(oldFrameP->maskPort);
                 oldFrameP->maskPort = NULL;
+#if TARGET_OS_MAC || NOVA_VER > 10006
                 oldFrameP->maskDevice = NULL;
+#endif
                 oldFrameP->maskPixHndl = NULL;
             }
 
-            DisposePtr((Ptr)oldFrameP);
+#if SW_68K
+            if (oldFrameP->pixCodeH != NULL) {
+                DisposeHandle(oldFrameP->pixCodeH);
+                oldFrameP->pixCodeH = NULL;
+                oldFrameP->frameBlitterP = NULL;
+            }
+
+#endif
+            DeallocAPointer(oldFrameP);
             *oldFramePP = NULL;
         }
     }
 
     return frameDisposed;
 }
-#else
-Boolean SWDisposeFrame(SWFrameRec **oldFramePP)
-{
-    Boolean frameDisposed;
-    SWFrameRec *oldFrameP = *oldFramePP;
 
-    frameDisposed = 0;
-    if (oldFrameP != 0) {
-        if (oldFrameP->isWindowFrame)
-            return 0;
-
-        if (oldFrameP->useCount > 1) {
-            oldFrameP->useCount--;
-        } else {
-            frameDisposed = 1;
-
-            if (oldFrameP->framePort != 0) {
-                if (!oldFrameP->sharesGWorld)
-                    DisposeGWorld(oldFrameP->framePort);
-                oldFrameP->framePort = 0;
-                oldFrameP->frameDevice = 0;
-                oldFrameP->framePixHndl = 0;
-            }
-
-            if (oldFrameP->maskPort != 0) {
-                if (!oldFrameP->sharesGWorld)
-                    DisposeGWorld(oldFrameP->maskPort);
-                oldFrameP->maskPort = 0;
-                oldFrameP->maskDevice = 0;
-                oldFrameP->maskPixHndl = 0;
-            }
-
-            DeallocAPointer(oldFrameP);
-            *oldFramePP = 0;
-        }
-    }
-
-    return frameDisposed;
-}
-#endif
-
-/* SWDisposeWindowFrame (mac _SWDisposeWindowFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476c70
 // MAC: _SWDisposeWindowFrame i386 0x000ad197 ppc 0x000b8574
-void SWDisposeWindowFrame(SWFrameRec **oldFramePP)
+SW_FUNC void SWDisposeWindowFrame(FramePtr *oldFramePP)
 {
     FramePtr oldFrameP = *oldFramePP;
 
     if (oldFrameP != NULL) {
-        if (!oldFrameP->isWindowFrame)
-            SW_ASSERT_FAIL("SpriteFrame.c", 802, 770);
+        SW_ASSERT(oldFrameP->isWindowFrame, SW_LINES(802, 770));
 
-#ifdef MACBUILD
-        DisposePtr((Ptr)oldFrameP);
-#else
         DeallocAPointer(oldFrameP);
-#endif
         *oldFramePP = NULL;
     }
 }
 
-/* SWSetPortToFrame (mac _SWSetPortToFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476cb0
 // MAC: _SWSetPortToFrame i386 0x000ad1dc ppc 0x000b85dc
-void SWSetPortToFrame(SWFrameRec *dstFrameP)
+SW_FUNC void SWSetPortToFrame(FramePtr dstFrameP)
 {
-    if (dstFrameP == NULL)
-        SW_ASSERT_FAIL("SpriteFrame.c", 818, 786);
-    if (dstFrameP->framePort == NULL)
-        SW_ASSERT_FAIL("SpriteFrame.c", 819, 787);
-    if (!dstFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SpriteFrame.c", 820, 788);
+    SW_ASSERT(dstFrameP != NULL, SW_LINES(818, 786));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(819, 787));
+    SW_ASSERT(dstFrameP->isFrameLocked, SW_LINES(820, 788));
 
-#ifdef MACBUILD
-    if (useLegacyRenderingPipeline)
-        SetGWorld(dstFrameP->framePort, dstFrameP->frameDevice);
-    else
-        SetGWorld(dstFrameP->framePort, NULL);
-#else
-    SetPort(dstFrameP->framePort);
-#endif
+    SW_SET_GWORLD(dstFrameP->framePort, dstFrameP->frameDevice);
 }
 
-#ifdef MACBUILD
-/* SWAlignFrameToWindow (mac _SWAlignFrameToWindow, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWAlignFrameToWindow i386 0x000ae7ec ppc 0x000b9ccc
-Boolean SWAlignFrameToWindow(FramePtr dstFrameP, FramePtr windowFrameP)
+SW_FUNC Boolean SWAlignFrameToWindow(FramePtr dstFrameP, FramePtr windowFrameP)
 {
     Rect globalRect;
     GWorldPtr newGWorld;
@@ -1023,53 +730,34 @@ Boolean SWAlignFrameToWindow(FramePtr dstFrameP, FramePtr windowFrameP)
 
         if (wasCurrent)
             SWSetPortToFrame(dstFrameP);
-        else if (useLegacyRenderingPipeline)
-            SetGWorld(oldGWorld, oldDevice);
-        else
-            SetGWorld(oldGWorld, NULL);
+        else SW_SET_GWORLD(oldGWorld, oldDevice);
     }
 
     return redraw;
 }
 #endif
 
-/* SWInitializeFrame (mac _SWInitializeFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476d10
 // MAC: _SWInitializeFrame i386 0x000ad25d ppc 0x000b8678
-void SWInitializeFrame(SWFrameRec *tempFrameP)
+SW_FUNC void SWInitializeFrame(FramePtr tempFrameP)
 {
     int32_t curScanLine;
     int32_t rowOffset;
     short depth;
-#ifdef MACBUILD
     PixMapHandle pixmap;
-#else
-    PixMapPtr pixmap;
-#endif
 
-    if (tempFrameP == NULL)
-        SW_ASSERT_FAIL("SpriteFrame.c", 920, 891);
+    SW_ASSERT(tempFrameP != NULL, SW_LINES(920, 891));
     if (tempFrameP->framePixHndl == NULL) {
         if (tempFrameP->framePort != NULL)
-#ifdef MACBUILD
             tempFrameP->framePixHndl = GetPortPixMap(tempFrameP->framePort);
-#else
-            tempFrameP->framePixHndl = GetCWindowPixMap(tempFrameP->framePort);
-#endif
     }
-    if (tempFrameP->framePixHndl == NULL)
-        SW_ASSERT_FAIL("SpriteFrame.c", 928, 899);
-    if (tempFrameP->frameDepth == 0)
-        SW_ASSERT_FAIL("SpriteFrame.c", 929, 900);
+    SW_ASSERT(tempFrameP->framePixHndl != NULL, SW_LINES(928, 899));
+    SW_ASSERT(tempFrameP->frameDepth != 0, SW_LINES(929, 900));
 
     pixmap = tempFrameP->framePixHndl;
     depth = tempFrameP->frameDepth;
 
-#ifdef MACBUILD
     tempFrameP->frameRowBytes = SWGetPixRowBytes(pixmap);
-#else
-    tempFrameP->frameRowBytes = GetPixRowBytes(pixmap);
-#endif
 
     tempFrameP->rightAlignFactor = (32 / depth) - 1;
     tempFrameP->leftAlignFactor = ~(tempFrameP->rightAlignFactor);
@@ -1085,10 +773,9 @@ void SWInitializeFrame(SWFrameRec *tempFrameP)
     }
 }
 
-#ifdef MACBUILD
-/* SWSetFrameMaskRgn (mac _SWSetFrameMaskRgn, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSetFrameMaskRgn i386 0x000ad77f ppc 0x000b8c34
-void SWSetFrameMaskRgn(FramePtr srcFrameP, RgnHandle maskRgn)
+SW_FUNC void SWSetFrameMaskRgn(FramePtr srcFrameP, RgnHandle maskRgn)
 {
     SW_ASSERT(srcFrameP != NULL, 947);
     SW_ASSERT(maskRgn != NULL, 948);
@@ -1101,9 +788,8 @@ void SWSetFrameMaskRgn(FramePtr srcFrameP, RgnHandle maskRgn)
     }
 }
 
-/* SWSetFrameHotSpot (mac _SWSetFrameHotSpot, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetFrameHotSpot i386 0x000adf1a ppc 0x000b93f8
-void SWSetFrameHotSpot(FramePtr srcFrameP, short hotSpotH, short hotSpotV)
+SW_FUNC void SWSetFrameHotSpot(FramePtr srcFrameP, short hotSpotH, short hotSpotV)
 {
     SW_ASSERT(srcFrameP != NULL, 969);
 
@@ -1111,9 +797,8 @@ void SWSetFrameHotSpot(FramePtr srcFrameP, short hotSpotH, short hotSpotV)
     srcFrameP->hotSpotV = hotSpotV;
 }
 
-/* SWSetFrameCollisionInset (mac _SWSetFrameCollisionInset, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetFrameCollisionInset i386 0x000adf5d ppc 0x000b9448
-void SWSetFrameCollisionInset(FramePtr srcFrameP, short leftInset, short topInset,
+SW_FUNC void SWSetFrameCollisionInset(FramePtr srcFrameP, short leftInset, short topInset,
                               short rightInset, short bottomInset)
 {
     SW_ASSERT(srcFrameP != NULL, 987);
@@ -1129,9 +814,8 @@ void SWSetFrameCollisionInset(FramePtr srcFrameP, short leftInset, short topInse
     srcFrameP->collisionInset.bottom = bottomInset;
 }
 
-/* SWSetFrameInterlacingMode (mac _SWSetFrameInterlacingMode, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetFrameInterlacingMode i386 0x000adff0 ppc 0x000b94e0
-void SWSetFrameInterlacingMode(FramePtr dstFrameP, Boolean skipEveryOtherLine,
+SW_FUNC void SWSetFrameInterlacingMode(FramePtr dstFrameP, Boolean skipEveryOtherLine,
                                Boolean skipOddLines)
 {
     SW_ASSERT(dstFrameP != NULL, 1007);
@@ -1140,9 +824,8 @@ void SWSetFrameInterlacingMode(FramePtr dstFrameP, Boolean skipEveryOtherLine,
     dstFrameP->skipOddLines = skipOddLines;
 }
 
-/* SWCopyFrame (mac _SWCopyFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWCopyFrame i386 0x000ae035 ppc 0x000b9530
-OSErr SWCopyFrame(SpriteWorldPtr destSpriteWorldP, FramePtr oldFrameP, FramePtr *newFrameP,
+SW_FUNC OSErr SWCopyFrame(SpriteWorldPtr destSpriteWorldP, FramePtr oldFrameP, FramePtr *newFrameP,
                   Boolean copyMasks)
 {
     OSErr err;
@@ -1251,9 +934,8 @@ OSErr SWCopyFrame(SpriteWorldPtr destSpriteWorldP, FramePtr oldFrameP, FramePtr 
     return err;
 }
 
-/* SWUpdateFrameMasks (mac _SWUpdateFrameMasks, mac-only). STATE: see the mac gate. */
 // MAC: _SWUpdateFrameMasks i386 0x000ae65a ppc 0x000b9b38
-OSErr SWUpdateFrameMasks(FramePtr srcFrameP)
+SW_FUNC OSErr SWUpdateFrameMasks(FramePtr srcFrameP)
 {
     RGBColor oldTransparentColor, myBlackColor;
     Boolean frameWasUnlocked = false;
@@ -1289,7 +971,7 @@ OSErr SWUpdateFrameMasks(FramePtr srcFrameP)
             if (depth <= 8)
                 SWInvertRect(srcFrameP->maskPort, &srcFrameP->frameRect);
 
-            err = SWCreateRegionFromGWorldAndRect((RgnHandle *)&srcFrameP->maskRgn,
+            err = SWCreateRegionFromGWorldAndRect(&srcFrameP->maskRgn,
                     srcFrameP->maskPort, &srcFrameP->frameRect);
 
             if (err == noErr)
@@ -1314,38 +996,43 @@ OSErr SWUpdateFrameMasks(FramePtr srcFrameP)
 }
 #endif
 
-/* SWLockFrame (mac _SWLockFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476e10
 // MAC: _SWLockFrame i386 0x000ae467 ppc 0x000b98ec
-#ifdef MACBUILD
-void SWLockFrame(SWFrameRec *srcFrameP)
+SW_FUNC void SWLockFrame(FramePtr srcFrameP)
 {
     PixMapHandle pixMapH;
+#if TARGET_OS_MAC
     int32_t offsetX, offsetY;
+#endif
 
     if (srcFrameP == NULL)
         return;
-    SW_ASSERT(srcFrameP != NULL, 1251);
+    SW_ASSERT(srcFrameP != NULL, SW_LINES(1278, 1251));
 
     if (srcFrameP->isWindowFrame)
         return;
-    SW_ASSERT(!srcFrameP->isWindowFrame, 1256);
+    SW_ASSERT(!srcFrameP->isWindowFrame, SW_LINES(1283, 1256));
 
     if (!srcFrameP->isFrameLocked) {
         srcFrameP->isFrameLocked = true;
 
         if (srcFrameP->framePort != NULL) {
-            SW_ASSERT(srcFrameP->framePixHndl != NULL, 1264);
+            SW_ASSERT(srcFrameP->framePixHndl != NULL, SW_LINES(1291, 1264));
 
             pixMapH = srcFrameP->framePixHndl;
+#if TARGET_OS_MAC
             LockPixels(pixMapH);
             HLockHi((Handle)pixMapH);
-            srcFrameP->framePix = *pixMapH;
+            srcFrameP->framePix = (PixMapPtr)StripAddress(*pixMapH);
+#elif NOVA_VER > 10006
+            srcFrameP->framePix = pixMapH;
+#endif
 
             srcFrameP->frameBaseAddr = SWGetPixBaseAddr(pixMapH);
             srcFrameP->frameRowBytes = SWGetPixRowBytes(pixMapH);
             srcFrameP->frameDepth = SWGetPixBitDepth(pixMapH);
 
+#if TARGET_OS_MAC
             offsetX = -(**pixMapH).bounds.left;
             offsetY = -(**pixMapH).bounds.top;
 
@@ -1363,137 +1050,121 @@ void SWLockFrame(SWFrameRec *srcFrameP)
 
                 srcFrameP->worldRectOffset = pixelStart % roundOff;
             } else
+#endif
                 srcFrameP->worldRectOffset = 0;
         }
 
         if (srcFrameP->maskPort != NULL) {
-            SW_ASSERT(srcFrameP->maskPixHndl != NULL, 1309);
+            SW_ASSERT(srcFrameP->maskPixHndl != NULL, SW_LINES(1348, 1309));
 
             pixMapH = srcFrameP->maskPixHndl;
+#if TARGET_OS_MAC
             LockPixels(pixMapH);
             HLockHi((Handle)pixMapH);
-            srcFrameP->maskPix = *pixMapH;
+            srcFrameP->maskPix = (PixMapPtr)StripAddress(*pixMapH);
+#elif NOVA_VER > 10006
+            srcFrameP->maskPix = pixMapH;
+#endif
 
             srcFrameP->maskBaseAddr = SWGetPixBaseAddr(pixMapH);
         }
-    }
-}
-#else
-void SWLockFrame(SWFrameRec *srcFrameP)
-{
-    PixMapPtr pixMapH;
+#if SW_68K
 
-    if (srcFrameP == 0)
-        return;
-    if (srcFrameP == 0)
-        SWAssertFail("SpriteFrame.c", 1278);
-
-    if (srcFrameP->isWindowFrame)
-        return;
-    if (srcFrameP->isWindowFrame)
-        SWAssertFail("SpriteFrame.c", 1283);
-
-    if (!srcFrameP->isFrameLocked) {
-        srcFrameP->isFrameLocked = 1;
-
-        if (srcFrameP->framePort != 0) {
-            if (srcFrameP->framePixHndl == 0)
-                SWAssertFail("SpriteFrame.c", 1291);
-
-            pixMapH = srcFrameP->framePixHndl;
-            srcFrameP->framePix = pixMapH;
-
-            srcFrameP->frameBaseAddr = GetPixBaseAddr(pixMapH);
-            srcFrameP->frameRowBytes = GetPixRowBytes(pixMapH);
-            srcFrameP->frameDepth = GetPixDepth(pixMapH);
-
-            srcFrameP->worldRectOffset = 0;
+        if (srcFrameP->pixCodeH != NULL) {
+            HLockHi(srcFrameP->pixCodeH);
+            srcFrameP->frameBlitterP = StripAddress(*srcFrameP->pixCodeH);
         }
-
-        if (srcFrameP->maskPort != 0) {
-            if (srcFrameP->maskPixHndl == 0)
-                SWAssertFail("SpriteFrame.c", 1348);
-
-            pixMapH = srcFrameP->maskPixHndl;
-            srcFrameP->maskPix = pixMapH;
-
-            srcFrameP->maskBaseAddr = GetPixBaseAddr(pixMapH);
-        }
-    }
-}
 #endif
+    }
+}
 
-/* SWUnlockFrame (mac _SWUnlockFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476f10
 // MAC: _SWUnlockFrame i386 0x000ae5b1 ppc 0x000b9a6c
-void SWUnlockFrame(SWFrameRec *srcFrameP)
+SW_FUNC void SWUnlockFrame(FramePtr srcFrameP)
 {
-    if (srcFrameP == NULL)
-        SW_ASSERT_FAIL("SpriteFrame.c", 1389, 1345);
-    if (srcFrameP->isWindowFrame)
-        SW_ASSERT_FAIL("SpriteFrame.c", 1390, 1346);
+    SW_ASSERT(srcFrameP != NULL, SW_LINES(1389, 1345));
+    SW_ASSERT(!srcFrameP->isWindowFrame, SW_LINES(1390, 1346));
 
     if (srcFrameP->isFrameLocked) {
         srcFrameP->isFrameLocked = false;
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         if (srcFrameP->framePort != NULL && srcFrameP->framePixHndl != NULL) {
             HUnlock((Handle)srcFrameP->framePixHndl);
             UnlockPixels(srcFrameP->framePixHndl);
         }
 
 #endif
+#if TARGET_OS_MAC || NOVA_VER > 10006
         srcFrameP->framePix = NULL;
+#endif
         srcFrameP->frameBaseAddr = NULL;
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         if (srcFrameP->maskPort != NULL && srcFrameP->maskPixHndl != NULL) {
             HUnlock((Handle)srcFrameP->maskPixHndl);
             UnlockPixels(srcFrameP->maskPixHndl);
         }
 
 #endif
+#if TARGET_OS_MAC || NOVA_VER > 10006
         srcFrameP->maskPix = NULL;
+#endif
         srcFrameP->maskBaseAddr = NULL;
+#if SW_68K
+
+        if (srcFrameP->pixCodeH != NULL) {
+            HUnlock(srcFrameP->pixCodeH);
+            srcFrameP->frameBlitterP = NULL;
+        }
+#endif
     }
 }
 
-/* The dead Rect is real and must be written: the exe still brackets a
-   GetWindowPortRect(framePort) whose result goes nowhere, because mwcc keeps the call and
-   drops the copy. worldRectOffset collapses to the constant 0 the exe stores at +0x5a. */
-
-/* SWLockWindowFrame (mac _SWLockWindowFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00476f80
 // MAC: _SWLockWindowFrame i386 0x000ae9d8 ppc 0x000b9ec4
-#ifdef MACBUILD
-void SWLockWindowFrame(SWFrameRec *windowFrameP)
+SW_FUNC void SWLockWindowFrame(FramePtr windowFrameP)
 {
     GrafPtr savePort;
     Rect globalRect;
     PixMapHandle pixMapH;
+#if TARGET_OS_MAC
     GDHandle maxDevice;
     int32_t offsetX, offsetY;
+#endif
 
-    SW_ASSERT(windowFrameP != NULL, 1394);
-    SW_ASSERT(windowFrameP->framePort != NULL, 1395);
-    SW_ASSERT(windowFrameP->framePixHndl != NULL, 1396);
-    SW_ASSERT(windowFrameP->isWindowFrame, 1397);
+    SW_ASSERT(windowFrameP != NULL, SW_LINES(1442, 1394));
+    SW_ASSERT(windowFrameP->framePort != NULL, SW_LINES(1443, 1395));
+    SW_ASSERT(windowFrameP->framePixHndl != NULL, SW_LINES(1444, 1396));
+    SW_ASSERT(windowFrameP->isWindowFrame, SW_LINES(1445, 1397));
 
     if (!windowFrameP->isFrameLocked) {
         windowFrameP->isFrameLocked = true;
+#if TARGET_OS_MAC || NOVA_VER > 10006
         pixMapH = windowFrameP->framePixHndl;
+#endif
+#if TARGET_OS_MAC
         HLockHi((Handle)pixMapH);
-        windowFrameP->framePix = *pixMapH;
+        windowFrameP->framePix = (PixMapPtr)StripAddress(*pixMapH);
+#elif NOVA_VER > 10006
+        windowFrameP->framePix = pixMapH;
+#endif
 
         GetPort(&savePort);
         SetPort((GrafPtr)windowFrameP->framePort);
         globalRect = *GetCPortPortRect(windowFrameP->framePort);
+#if TARGET_OS_MAC
         LocalToGlobal(&topLeft(globalRect));
         LocalToGlobal(&botRight(globalRect));
+#endif
         SetPort(savePort);
 
+#if TARGET_OS_MAC
         maxDevice = GetMainDevice();
         pixMapH = (**maxDevice).gdPMap;
+#elif NOVA_VER <= 10006
+        pixMapH = windowFrameP->framePixHndl;
+#endif
 
         windowFrameP->frameBaseAddr = SWGetPixBaseAddr(pixMapH);
         windowFrameP->frameRowBytes = SWGetPixRowBytes(pixMapH);
@@ -1502,6 +1173,7 @@ void SWLockWindowFrame(SWFrameRec *windowFrameP)
         else
             windowFrameP->frameDepth = 16;
 
+#if TARGET_OS_MAC
         offsetX = globalRect.left - (**maxDevice).gdRect.left;
         offsetY = globalRect.top - (**maxDevice).gdRect.top;
 
@@ -1522,63 +1194,28 @@ void SWLockWindowFrame(SWFrameRec *windowFrameP)
 
             windowFrameP->worldRectOffset = pixelStart % roundOff;
         } else
+#endif
             windowFrameP->worldRectOffset = 0;
 
         SWInitializeFrame(windowFrameP);
     }
 }
-#else
-void SWLockWindowFrame(SWFrameRec *windowFrameP)
-{
-    CGrafPtr savePort;
-    Rect globalRect;
-    PixMapPtr pixMapH;
 
-    if (windowFrameP == 0)
-        SWAssertFail("SpriteFrame.c", 1442);
-    if (windowFrameP->framePort == 0)
-        SWAssertFail("SpriteFrame.c", 1443);
-    if (windowFrameP->framePixHndl == 0)
-        SWAssertFail("SpriteFrame.c", 1444);
-    if (!windowFrameP->isWindowFrame)
-        SWAssertFail("SpriteFrame.c", 1445);
-
-    if (!windowFrameP->isFrameLocked) {
-        windowFrameP->isFrameLocked = 1;
-        pixMapH = windowFrameP->framePixHndl;
-        windowFrameP->framePix = pixMapH;
-
-        GetPort(&savePort);
-        SetPort(windowFrameP->framePort);
-        globalRect = *GetWindowPortRect(windowFrameP->framePort);
-        SetPort(savePort);
-
-        windowFrameP->frameBaseAddr = GetPixBaseAddr(pixMapH);
-        windowFrameP->frameRowBytes = GetPixRowBytes(pixMapH);
-        windowFrameP->frameDepth = GetPixDepth(pixMapH);
-        windowFrameP->worldRectOffset = 0;
-
-        SWInitializeFrame(windowFrameP);
-    }
-}
-#endif
-
-/* SWUnlockWindowFrame (mac _SWUnlockWindowFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477070
 // MAC: _SWUnlockWindowFrame i386 0x000aeb78 ppc 0x000ba0c0
-void SWUnlockWindowFrame(SWFrameRec *windowFrameP)
+SW_FUNC void SWUnlockWindowFrame(FramePtr windowFrameP)
 {
-    if (windowFrameP == NULL)
-        SW_ASSERT_FAIL("SpriteFrame.c", 1528, 1475);
-    if (!windowFrameP->isWindowFrame)
-        SW_ASSERT_FAIL("SpriteFrame.c", 1529, 1476);
+    SW_ASSERT(windowFrameP != NULL, SW_LINES(1528, 1475));
+    SW_ASSERT(windowFrameP->isWindowFrame, SW_LINES(1529, 1476));
 
     if (windowFrameP->isFrameLocked) {
         windowFrameP->isFrameLocked = false;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         HUnlock((Handle)windowFrameP->framePixHndl);
 #endif
+#if TARGET_OS_MAC || NOVA_VER > 10006
         windowFrameP->framePix = NULL;
+#endif
         windowFrameP->frameBaseAddr = NULL;
     }
 }

@@ -1,9 +1,7 @@
-/* blitpixiemaskcollision.c -- BlitPixieMaskCollision, the mac 1.1.1 BlitPixieMaskCollision.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
 
-/* BlitPixieMaskCollision (mac _BlitPixieMaskCollision, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieMaskCollision i386 0x000c066e ppc 0x000cc3b0
 Boolean BlitPixieMaskCollision(
 	unsigned char *maskPtr1,

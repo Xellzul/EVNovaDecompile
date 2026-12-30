@@ -1,6 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* cemap.c -- EV Nova CE: the galaxy map's border grid, recomputed over its visible part only
-   (CEFIX only). Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* the galaxy map's border grid, recomputed over its visible part only */
 #ifdef CEFIX
 
 #include "macport.h"
@@ -10,7 +9,8 @@
 int ceMapBordersVisibleWidth = kCEBordersWidth;
 int ceMapBordersVisibleHeight = kCEBordersHeight;
 
-/* The map item's size in grid cells, taken before each rebuild. As in CE it only shrinks. */
+/* F15, F16: the borders are worked out for the visible part, in cells of the grid: the smallest size that the map has had
+   on the screen */
 void CE_RecalcMapInfluence(int32_t left, int32_t top, int32_t right, int32_t bottom, Rect *r)
 {
     short width;
@@ -25,4 +25,4 @@ void CE_RecalcMapInfluence(int32_t left, int32_t top, int32_t right, int32_t bot
     RecalcMapInfluence(left, top, right, bottom, r);
 }
 
-#endif /* CEFIX */
+#endif

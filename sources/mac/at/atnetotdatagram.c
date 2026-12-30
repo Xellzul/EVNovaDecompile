@@ -1,95 +1,30 @@
-/* atnetotdatagram.c -- 1.0.10: the network layer on Open Transport: UDP and DDP sockets. Notes: Research/notes/maclibs.md */
-#include <OpenTransport.h>
-#include <OpenTptClient.h>
-#include <OpenTptInternet.h>
-#include <OpenTptAppleTalk.h>
+/* Open Transport: UDP and DDP sockets */
+#include "atnetot.h"
 
-#include "burgertypes.h"
-#include "burger.h"
-#include "ambrosia.h"
-#include "burgerplat.h"
-#include "atnetmac.h"
-#if TARGET_API_MAC_CARBON
-#include <Multiprocessing.h>
-#endif
-extern unsigned char _PlatformIsThreaded(void);
-
-extern int32_t CriticalCreateFromProvider(void *lock, ProviderRef provider);
-
-#if TARGET_API_MAC_CARBON
-#define OTOpenEndpoint(c, o, i, e) OTOpenEndpointInContext(c, o, i, e, 0)
-#define OTOpenMapper(c, o, e) OTOpenMapperInContext(c, o, e, 0)
-#define MemoryClear(p, n) BlockZero(p, n)
-#define kDatagramNotifier gDatagramNotifierUPP
-#else
-#define kDatagramNotifier DatagramNotifierOT
-#endif
-
-#define kNetErrConfig       -7100
-#define kErrFlow            -3161
-#define kErrBusy            -3211
-#define kErrLook            -3158
-#define kErrGone            -3153
-#define kErrNoData          -3162
-#define kAcceptFailed       -7103
-#define kBadSyncState       -3155
-
-extern OTNotifyUPP gDatagramNotifierUPP;
-
-#define kOTOpenFailed       -7102
-#define kFlagNoBuffer       4
-#define kNotOpen            -7109
-#define kEventNeedBuffers   14
 #define kFlagInNotifierUDP  20
-#define kEventReset         11
-#define kOTSyncIdleEvent    0x20000011
-#define kOTBindCompleteEvent 0x20000006
 
-extern unsigned char gIdleHookEnabled;
-#define kEventAborted       19
-
-#define kUdpBytes           0x590
-#define kFlagRecvWait       8
+#define kFlagReportReset    16
 #define kFlagUnique         19
-#define kFlagReset          16
-#define kOptionReportReset  0x6000
-#define kOptionNoAddress    0x6001
-#define kOptionTtl          0x16000
-#define kOptionName         0x22000
-#define kUnsupported        -7003
-#define kOptionFailed       -7100
-#define kMaxTtl             0xff
-#define kIP_TTL             3
-#define kNameBytes          0x100
-#define kOTNameTaken -3172
-#define kNameFailedOT -7104
-#define localIP(s) (*(ULong *)&(s)->reply[4])
-#define kFlagSendBusy       7
-#define kFlagFlow           9
-#define kFlagData           2
+#define kFlagResetKnown     17
+#define kFlagResetBusy      18
 #define kMaxUnbinds         3
-#define kEventSent          10
-#define kEventReceived      12
-#define kEventReceived2     13
 
 /* a socket on Open Transport's UDP or DDP */
-
 typedef struct OTSocket {
     struct OTSocket *next;
     unsigned short kind;
     unsigned short stack;
     unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
+    LockData lock;
     NetProc proc;
-    void *ref;
+    void *refcon;
     ULong flags;
     MutexList *sentList;
     MutexList *freeList;
     MutexList *recvList;
-    MutexList *recvList2;
+    MutexList *expeditedList;
     NetAddress local;
-    int32_t unk13c;
+    int32_t unk13c; /* stand-in: only cleared */
     EndpointRef endpoint;
     MapperRef mapper;
     int32_t nameID;
@@ -97,142 +32,93 @@ typedef struct OTSocket {
     NetPacket *sending;
     int32_t sendBytes;
     NetAddress reset;
-    char reply[0x228];
-    char name[0x100];
+    InetInterfaceInfo info; /* only ever cleared */
+    char name[256];
 } OTSocket;
 
 int32_t gOTSocketCount = 0;
 
 extern int32_t ConfigureDatagramOT(OTSocket *s, unsigned char reportReset);
-extern int32_t GetNameResource(char *out);
-extern void DatagramPostOT(OTSocket *s);
-extern void DatagramReceiveOT(void *ref);
-extern void DatagramLookOT(OTSocket *s);
-extern pascal void DatagramNotifierOT(void *ref, OTEventCode code, OTResult result, void *cookie);
-void MakeUniqueNBPNameOT(const char *name, char *out, ULong serial);
+extern void _DatagramChainSend(OTSocket *s);
+extern void _DatagramChainRecv(void *ref);
+extern void _DatagramChainLook(OTSocket *s);
 
-/* MSL's strcpy and strlen, which the exe has inline */
-static inline char *MslCopy(char *dst, const char *src)
+#line 52
+NetSocket *_DatagramCreateOT(NetStackID stack, void *refcon, NetProc proc, MutexList *sentList, MutexList *freeList, MutexList *recvList, MutexList *expeditedList)
 {
-    unsigned char *q = (unsigned char *)dst - 1;
-    const unsigned char *p = (const unsigned char *)src - 1;
-
-    while ((*++q = *++p) != 0)
-        ;
-    return dst;
-}
-
-static inline char *MslAppend(char *dst, const char *src)
-{
-    const unsigned char *p = (const unsigned char *)src - 1;
-    unsigned char *q = (unsigned char *)dst - 1;
-
-    while (*++q != 0)
-        ;
-    q--;
-    while ((*++q = *++p) != 0)
-        ;
-    return dst;
-}
-
-static inline int32_t MslLength(const char *s)
-{
-    const unsigned char *p;
-    int32_t n;
-
-    p = (const unsigned char *)s - 1;
-    n = -1;
-    do {
-        n++;
-    } while (*++p != 0);
-    return n;
-}
-
-NetSocket *DatagramCreateOT(NetStackID stack, void *ref, NetProc proc, MutexList *sentList, MutexList *freeList, MutexList *recvList, MutexList *recvList2)
-{
-    int32_t err, e;
+    int32_t err;
     OTSocket *s;
 
     err = 0;
-    s = MemoryAllocate(kUdpBytes);
-    if (s == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    MemoryClear(s, kUdpBytes);
-    s->kind = 2;
+    s = MemoryAllocate(sizeof(OTSocket));
+    THROW_IF(s == 0, kATErrNoMemory);
+    MemoryClear(s, sizeof(OTSocket));
+    s->kind = kListDatagram;
     s->stack = stack;
-    s->state = 0;
+    s->state = kStateClosed;
     s->proc = proc;
-    s->ref = ref;
+    s->refcon = refcon;
     s->flags = 0;
     s->freeList = freeList;
     s->sentList = sentList;
     s->recvList = recvList;
-    s->recvList2 = recvList2;
+    s->expeditedList = expeditedList;
     s->sending = 0;
     s->sendBytes = 0;
-    e = QueueCreate(&s->sendQueue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
+    THROW_ERR(QueueCreate(&s->sendQueue));
     s->unk13c = 0;
-    _EndpointRegister((NetSocket *)s, 2);
+    _EndpointRegister((NetSocket *)s, kListDatagram);
     gOTSocketCount++;
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventCreated);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventCreated);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 done:
     if (err != 0 && s != 0) {
-        DatagramDisposeOT(s);
+        _DatagramDisposeOT(s);
         s = 0;
     }
     return (NetSocket *)s;
 }
 
-void DatagramTickleOT(NetSocket *ref)
+void _DatagramTickleOT(NetSocket *ref)
 {
     OTSocket *s;
-    int32_t state;
     Boolean entered;
 
     s = (OTSocket *)ref;
-    state = s->state;
-    if (state != 0)
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventConnected);
+    if (s->state != kStateClosed)
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventTickle);
     if (s->endpoint != 0) {
         if (!QueueIsEmpty(s->freeList) && AtomicMaskClear(&s->flags, kFlagNoBuffer)) {
             entered = OTEnterNotifier(s->endpoint);
-            DatagramReceiveOT(s);
+            _DatagramChainRecv(s);
             if (entered)
                 OTLeaveNotifier(s->endpoint);
         }
-        if (AtomicMaskClear(&s->flags, kFlagRecvWait)) {
+        if (AtomicMaskClear(&s->flags, kFlagSendRetry)) {
             entered = OTEnterNotifier(s->endpoint);
-            DatagramPostOT(s);
+            _DatagramChainSend(s);
             if (entered)
                 OTLeaveNotifier(s->endpoint);
         }
     }
 }
 
-void DatagramDisposeOT(OTSocket *s)
+void _DatagramDisposeOT(OTSocket *s)
 {
-    DatagramCloseOT(s, 0);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventDisposed);
+    _DatagramCloseOT(s, 0);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventDisposed);
     QueueDispose(&s->sendQueue);
-    _EndpointUnregister((NetSocket *)s, 2);
+    _EndpointUnregister((NetSocket *)s, kListDatagram);
     MemoryDeallocate(s);
     gOTSocketCount--;
 }
 
-int32_t DatagramControlOT(void *ref, void *out, ULong option, ULong value)
+int32_t _DatagramControlOT(void *ref, void *out, ULong option, ULong value)
 {
     OTSocket *s;
     int32_t err;
-    int32_t e;
     const char *name;
-    char text[0x100];
+    char text[256];
     TOption ttl;
     TOptMgmt request;
     TOptMgmt reply;
@@ -243,20 +129,13 @@ int32_t DatagramControlOT(void *ref, void *out, ULong option, ULong value)
     switch (option) {
     case kOptionName:
         name = out;
-        if (s->stack != kStackAppleTalk) {
-            err = kUnsupported;
-            break;
-        }
+        THROW_IF(s->stack != kStackAppleTalk, kATErrUnsupported);
         s->name[0] = 0;
         if (value != 0) {
             if (name[0] == '=' && name[1] == ':') {
-                e = GetNameResource(text);
-                if (e != 0) {
-                    err = e;
-                    break;
-                }
+                THROW_ERR(_GetOpenTransportFlagshipName(text));
                 AtomicMaskApply(&s->flags, kFlagUnique);
-                StringAppendSafe((unsigned char *)text, (const unsigned char *)(name + 1), kNameBytes);
+                StringAppendSafe(text, name + 1, kNameBytes);
                 StringCopySafe(s->name, text, kNameBytes);
             } else {
                 AtomicMaskClear(&s->flags, kFlagUnique);
@@ -267,36 +146,33 @@ int32_t DatagramControlOT(void *ref, void *out, ULong option, ULong value)
     case kOptionReportReset:
         if ((value & 1) != 0) {
             ConfigureDatagramOT(s, 1);
-            AtomicMaskApply(&s->flags, kFlagReset);
+            AtomicMaskApply(&s->flags, kFlagReportReset);
         } else {
             ConfigureDatagramOT(s, 0);
-            AtomicMaskClear(&s->flags, kFlagReset);
-            AtomicMaskClear(&s->flags, 17);
-            AtomicMaskClear(&s->flags, 18);
+            AtomicMaskClear(&s->flags, kFlagReportReset);
+            AtomicMaskClear(&s->flags, kFlagResetKnown);
+            AtomicMaskClear(&s->flags, kFlagResetBusy);
         }
         break;
-    case kOptionNoAddress: {
+    case kOptionNetMask: {
         NetAddress *address;
 
         address = out;
         switch (s->stack) {
         case kStackInet:
-            if (localIP(s) != 0)
-                AddressComposeTCPIP(address, 0, localIP(s));
+            if (s->info.fNetmask != 0)
+                AddressComposeTCPIP(address, 0, s->info.fNetmask);
             else
                 AddressComposeEmpty(address);
             break;
         case kStackAppleTalk:
-            AddressComposeAppleTalk(address, 0, 0xff, 0, 0);
+            AddressComposeATalk(address, 0, 0xff, 0, 0);
             break;
         }
         break;
     }
     case kOptionTtl:
-        if (s->stack != kStackInet) {
-            err = kUnsupported;
-            break;
-        }
+        THROW_IF(s->stack != kStackInet, kATErrUnsupported);
         if (out != 0) {
             buf = (UInt8 *)&ttl;
             ttl.level = INET_IP;
@@ -309,10 +185,7 @@ int32_t DatagramControlOT(void *ref, void *out, ULong option, ULong value)
             request.flags = T_CURRENT;
             reply.opt.buf = buf;
             reply.opt.maxlen = kOTOneByteOptionSize;
-            if (OTOptionManagement(s->endpoint, &request, &reply) != 0) {
-                err = kOptionFailed;
-                break;
-            }
+            THROW_ERR_AS(OTOptionManagement(s->endpoint, &request, &reply), kNetErrUnexpected);
             *(ULong *)out = *(unsigned char *)ttl.value;
         }
         if (value != 0) {
@@ -326,18 +199,17 @@ int32_t DatagramControlOT(void *ref, void *out, ULong option, ULong value)
             request.flags = T_NEGOTIATE;
             reply.opt.buf = (UInt8 *)&ttl;
             reply.opt.maxlen = kOTFourByteOptionSize;
-            if (OTOptionManagement(s->endpoint, &request, &reply) != 0)
-                err = kOptionFailed;
+            THROW_ERR_AS(OTOptionManagement(s->endpoint, &request, &reply), kNetErrUnexpected);
         }
         break;
     default:
-        err = kUnsupported;
-        break;
+        THROW(kATErrUnsupported);
     }
+done:
     return err;
 }
 
-int32_t DatagramOpenOT(void *ref, NetAddress *address)
+int32_t _DatagramOpenOT(void *ref, NetAddress *address)
 {
     OTSocket *s;
     OSStatus status;
@@ -353,9 +225,11 @@ int32_t DatagramOpenOT(void *ref, NetAddress *address)
     TBind reply;
     TRegisterReply registerReply;
     TOptMgmt option;
-    unsigned char nbp[0x6c];
-    Str255 unique;
+    NBPAddress nbp;
+    char unique[256];
+#if NOVA_VER > 10006
     NetAddress any;
+#endif
     OTConfigurationRef config;
     int32_t err;
     ULong tries;
@@ -374,39 +248,23 @@ int32_t DatagramOpenOT(void *ref, NetAddress *address)
     s->state = kStateOpen;
     AtomicMaskClear(&s->flags, kFlagNoBuffer);
     AtomicMaskClear(&s->flags, kFlagData);
-    AtomicMaskClear(&s->flags, 8);
+    AtomicMaskClear(&s->flags, kFlagSendRetry);
     AtomicMaskClear(&s->flags, kFlagFlow);
-    AtomicMaskClear(&s->flags, 17);
-    AtomicMaskClear(&s->flags, 18);
+    AtomicMaskClear(&s->flags, kFlagResetKnown);
+    AtomicMaskClear(&s->flags, kFlagResetBusy);
     switch (s->stack) {
     case kStackInet:
         config = OTCreateConfiguration("udp");
-        if (config == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF(config == 0, kATErrNoMemory);
         break;
     case kStackAppleTalk:
-        if (OTCreateConfiguration("ddp") == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        /* BUG: the first configuration is only tested and leaks, the second is not tested */
+        THROW_IF(OTCreateConfiguration("ddp") == 0, kATErrNoMemory);
         config = OTCreateConfiguration("ddp");
         break;
     }
-    if ((s->endpoint = OTOpenEndpoint(config, 0, 0, &status)) == 0) {
-        err = kOTOpenFailed;
-        goto done;
-    }
-    {
-        int32_t e;
-
-        e = CriticalCreateFromProvider(s->lock, s->endpoint);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-    }
+    THROW_IF((s->endpoint = OTOpenEndpoint(config, 0, 0, &status)) == 0, kNetErrOpenFailed);
+    THROW_ERR(CriticalCreateFromOTProvider(s->lock, s->endpoint));
     if (address != 0) {
         switch (s->stack) {
         case kStackInet:
@@ -414,14 +272,15 @@ int32_t DatagramOpenOT(void *ref, NetAddress *address)
             bind = (port != 0 || ip != 0) != 0;
             break;
         case kStackAppleTalk:
-            AddressDecomposeAppleTalk(address, &net, &node, &socket, &type);
+            AddressDecomposeATalk(address, &net, &node, &socket, &type);
             bind = (socket != 0 || type != 0) != 0;
             break;
         default:
             bind = 1;
             break;
         }
-    } else if (_PlatformIsThreaded()) {
+#if NOVA_VER > 10006
+    } else if (SystemMacOSXOrLater()) {
         switch (s->stack) {
         case kStackInet:
             address = &any;
@@ -430,19 +289,20 @@ int32_t DatagramOpenOT(void *ref, NetAddress *address)
             break;
         case kStackAppleTalk:
             address = &any;
-            AddressComposeAppleTalk(address, 0, 0, 0, 0);
+            AddressComposeATalk(address, 0, 0, 0, 0);
             bind = 1;
             break;
         default:
             bind = 0;
             break;
         }
+#endif
     } else {
         bind = 0;
     }
     if (bind) {
         request.addr.maxlen = kNameBytes;
-        request.addr.len = address->kind;
+        request.addr.len = address->length;
         request.addr.buf = (UInt8 *)&address->family;
     } else {
         request.addr.maxlen = 0;
@@ -451,20 +311,14 @@ int32_t DatagramOpenOT(void *ref, NetAddress *address)
     }
     request.qlen = 0;
     reply.addr.maxlen = kNameBytes;
-    reply.addr.len = s->local.kind;
+    reply.addr.len = s->local.length;
     reply.addr.buf = (UInt8 *)&s->local.family;
     reply.qlen = 0;
-    if (OTBind(s->endpoint, &request, &reply) != 0) {
-        err = kAcceptFailed;
-        goto done;
-    }
-    AtomicMaskApply(&s->flags, 0);
-    s->local.kind = reply.addr.len;
+    THROW_ERR_AS(OTBind(s->endpoint, &request, &reply), kNetErrBindFailed);
+    AtomicMaskApply(&s->flags, kFlagSocket);
+    s->local.length = reply.addr.len;
     if (s->name[0] != 0 && s->stack == kStackAppleTalk) {
-        if ((s->mapper = OTOpenMapper(OTCreateConfiguration("nbp"), 0, &status)) == 0) {
-            err = kOTOpenFailed;
-            goto done;
-        }
+        THROW_IF((s->mapper = OTOpenMapper(OTCreateConfiguration("nbp"), 0, &status)) == 0, kNetErrOpenFailed);
         registerRequest.addr.maxlen = reply.addr.maxlen;
         registerRequest.addr.len = reply.addr.len;
         registerRequest.addr.buf = reply.addr.buf;
@@ -473,136 +327,108 @@ int32_t DatagramOpenOT(void *ref, NetAddress *address)
         registerReply.addr.len = 0;
         registerReply.addr.buf = 0;
         registerReply.nameid = 0;
-        for (tries = 0; tries < 4; tries++) {
-            MakeUniqueNBPNameOT(s->name, (char *)unique, tries);
+        for (tries = 0; tries < kNameRetries; tries++) {
+            _GetOpenTransportATalkUniqueName(s->name, unique, tries);
             registerRequest.name.maxlen = sizeof(nbp);
-            registerRequest.name.len = OTInitNBPAddress((NBPAddress *)nbp, (char *)unique);
-            registerRequest.name.buf = nbp;
+            registerRequest.name.len = OTInitNBPAddress(&nbp, unique);
+            registerRequest.name.buf = (UInt8 *)&nbp;
             err = OTRegisterName(s->mapper, &registerRequest, &registerReply);
-            if (err != kOTNameTaken)
+            if (err != kOTAddressBusyErr)
                 break;
         }
-        if (err != 0) {
-            err = kNameFailedOT;
-            goto done;
-        }
-        AtomicMaskApply(&s->flags, 1);
+        THROW_ERR_AS(err, kNetErrNameFailed);
+        AtomicMaskApply(&s->flags, kFlagHasName);
         s->nameID = registerReply.nameid;
     }
     if (address != 0 && s->stack == kStackInet) {
         option.opt.maxlen = kOTFourByteOptionSize;
         option.opt.len = kOTFourByteOptionSize;
         option.opt.buf = (UInt8 *)&value;
-        option.flags = 4;
+        option.flags = T_NEGOTIATE;
         value.len = kOTFourByteOptionSize;
-        value.level = 0;
-        value.name = 4;
+        value.level = INET_IP;
+        value.name = kIP_REUSEADDR;
         value.status = 0;
         value.value[0] = 1;
-        if (OTOptionManagement(s->endpoint, &option, 0) != 0) {
-            err = kNetErrConfig;
-            goto done;
-        }
+        THROW_ERR_AS(OTOptionManagement(s->endpoint, &option, 0), kNetErrUnexpected); /* BUG: too late, OTBind is done */
     }
     s->state = kStateOpen;
     if (address != 0) {
-        if (s->stack == kStackAppleTalk && *(unsigned short *)&s->local == 0x101) {
-            *(unsigned short *)&s->local = kNetFamilyIPX;
-            ((unsigned char *)&s->local)[8] = 0;
-            ((unsigned char *)&s->local)[7] = 0;
+        DDPNBPAddress *ddp = (DDPNBPAddress *)&s->local; /* BUG: never true, &s->local.family is meant */
+
+        if (s->stack == kStackAppleTalk && ddp->fAddressType == AF_ATALK_DDPNBP) {
+            ddp->fAddressType = AF_ATALK_DDP;
+            ddp->fNBPNameBuffer[0] = 0;
+            ddp->fPad = 0;
         }
         AddressDuplicate(address, &s->local);
     }
-    {
-        int32_t e;
-
-        e = ConfigureDatagramOT(s, AtomicMaskTest(&s->flags, kFlagReset));
-        if (e != 0)
-            err = e;
-    }
-    if (OTInstallNotifier(s->endpoint, kDatagramNotifier, s) != 0) {
-        err = kNetErrConfig;
-        goto done;
-    }
-    if (OTSetAsynchronous(s->endpoint) != 0) {
-        err = kNetErrConfig;
-        goto done;
-    }
-    if (OTUseSyncIdleEvents != 0 && OTUseSyncIdleEvents(s->endpoint, true) != 0)
-        err = kNetErrConfig;
+    TRACE_ERR(ConfigureDatagramOT(s, AtomicMaskTest(&s->flags, kFlagReportReset)));
+    THROW_ERR_AS(OTInstallNotifier(s->endpoint, kDatagramNotifier, s), kNetErrUnexpected);
+    THROW_ERR_AS(OTSetAsynchronous(s->endpoint), kNetErrUnexpected);
+    THROW_IF(OTUseSyncIdleEvents != 0 && OTUseSyncIdleEvents(s->endpoint, true) != 0, kNetErrUnexpected);
 done:
     if (err != 0)
         DatagramClose(s, 0);
     return err;
 }
 
-int32_t DatagramSendOT(OTSocket *s, NetPacket *packet)
+int32_t _DatagramSendOT(OTSocket *s, NetPacket *packet)
 {
     int32_t err;
-    NetPacket *p;
     Boolean entered;
-    int32_t state;
 
     err = 0;
-    state = s->state;
-    if (state == 0) {
-        err = kNotOpen;
-    } else {
-        entered = OTEnterNotifier(s->endpoint);
-        QueueInsert(&s->sendQueue, &packet->link);
-        AtomicIncrement(&s->sendBytes, packet->length);
-        DatagramPostOT(s);
-        if (entered)
-            OTLeaveNotifier(s->endpoint);
-    }
+    THROW_IF(s->state == kStateClosed, kNetErrNotOpen);
+    entered = OTEnterNotifier(s->endpoint);
+    QueueInsert(&s->sendQueue, &packet->link);
+    AtomicIncrement(&s->sendBytes, packet->length);
+    _DatagramChainSend(s);
+    if (entered)
+        OTLeaveNotifier(s->endpoint);
+done:
     return err;
 }
 
-void DatagramCloseOT(void *ref, int32_t graceful)
+void _DatagramCloseOT(void *ref, unsigned char graceful)
 {
     OTSocket *s;
-    OSStatus status, e;
+    int32_t err;
     char wait;
     ULong tries;
 
     s = ref;
-    status = 0;
-    SystemCheckCallback();
+    err = 0;
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
     if (s->endpoint != 0) {
         OTRemoveNotifier(s->endpoint);
-        e = OTSetSynchronous(s->endpoint);
-        if (e != 0)
-            status = e;
-        if (status == kBadSyncState)
+        TRACE_ERR(OTSetSynchronous(s->endpoint));
+        if (err == kOTOutStateErr)
             s->endpoint = 0;
     }
     if (s->endpoint != 0) {
-        DatagramLookOT(s);
+        _DatagramChainLook(s);
         wait = graceful;
         while ((unsigned char)wait != 0 && s->sending != 0) {
             SystemIdle();
-            DatagramLookOT(s);
-            DatagramPostOT(s);
+            _DatagramChainLook(s);
+            _DatagramChainSend(s);
         }
-        if (AtomicMaskClear(&s->flags, 1) && s->mapper != 0 && s->nameID != 0) {
-            e = OTDeleteNameByID(s->mapper, s->nameID);
-            if (e != 0)
-                status = e;
+        if (AtomicMaskClear(&s->flags, kFlagHasName) && s->mapper != 0 && s->nameID != 0) {
+            TRACE_ERR(OTDeleteNameByID(s->mapper, s->nameID));
             s->nameID = 0;
         }
         if (s->mapper != 0) {
-            e = OTSetSynchronous(s->mapper);
-            if (e != 0)
-                status = e;
-            if (status != kBadSyncState)
+            TRACE_ERR(OTSetSynchronous(s->mapper));
+            if (err != kOTOutStateErr)
                 OTCloseProvider(s->mapper);
             s->mapper = 0;
         }
-        if (AtomicMaskClear(&s->flags, 0)) {
+        if (AtomicMaskClear(&s->flags, kFlagSocket)) {
             tries = 0;
-            while (OTUnbind(s->endpoint) == kErrLook && (unsigned char)graceful != 0) {
+            while (OTUnbind(s->endpoint) == kOTLookErr && graceful) {
                 SystemIdle();
-                DatagramLookOT(s);
+                _DatagramChainLook(s);
                 if (tries >= kMaxUnbinds)
                     graceful = 0;
                 tries++;
@@ -610,7 +436,7 @@ void DatagramCloseOT(void *ref, int32_t graceful)
         }
         OTCloseProvider(s->endpoint);
 #if TARGET_API_MAC_CARBON
-        if (_PlatformIsThreaded() && AtomicMaskTest(&s->flags, kFlagInNotifierUDP)) {
+        if (SystemMacOSXOrLater() && AtomicMaskTest(&s->flags, kFlagInNotifierUDP)) {
             do {
                 SystemIdle();
                 MPYield();
@@ -620,29 +446,26 @@ void DatagramCloseOT(void *ref, int32_t graceful)
     }
     s->endpoint = 0;
     CriticalDispose(s->lock);
-    s->state = 0;
+    s->state = kStateClosed;
     AtomicMaskClear(&s->flags, kFlagNoBuffer);
     AtomicMaskClear(&s->flags, kFlagData);
-    AtomicMaskClear(&s->flags, 8);
+    AtomicMaskClear(&s->flags, kFlagSendRetry);
     AtomicMaskClear(&s->flags, kFlagFlow);
-    AtomicMaskClear(&s->flags, 17);
-    AtomicMaskClear(&s->flags, 18);
+    AtomicMaskClear(&s->flags, kFlagResetKnown);
+    AtomicMaskClear(&s->flags, kFlagResetBusy);
     QueueTransfer(s->freeList, &s->sendQueue);
-    MemoryClear(s->reply, sizeof(s->reply));
+    MemoryClear(&s->info, sizeof(s->info));
     s->sendBytes = 0;
     s->sending = 0;
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 }
 
-int32_t DatagramGetAddressOT(OTSocket *s, NetAddress *out)
+int32_t _DatagramGetAddressOT(OTSocket *s, NetAddress *out)
 {
     int32_t err;
-    int32_t state;
 
     err = 0;
-    state = s->state;
-    if (state == 0)
-        err = kNotOpen;
+    TRACE_IF(s->state == kStateClosed, kNetErrNotOpen);
     if (err != 0)
         AddressComposeEmpty(out);
     else
@@ -654,20 +477,18 @@ static inline NetPacket *_DatagramNextPacket(OTSocket *s)
 {
     if (s->sending != 0)
         return s->sending;
-    return (NetPacket *)NetworkQueuePoll(&s->sendQueue);
+    return NetworkQueuePoll(&s->sendQueue);
 }
 
-void DatagramPostOT(OTSocket *s)
+void _DatagramChainSend(OTSocket *s)
 {
     unsigned char held;
-    int32_t state;
     NetPacket *packet;
     TUnitData data;
-    OTResult result;
+    OTResult err;
     unsigned char done;
 
-    state = s->state;
-    if (state != 0) {
+    if (s->state != kStateClosed) {
         held = AtomicMaskApply(&s->flags, kFlagSendBusy);
         done = held;
         while (done == 0 && !AtomicMaskTest(&s->flags, kFlagFlow)) {
@@ -676,161 +497,141 @@ void DatagramPostOT(OTSocket *s)
             if (packet == 0)
                 break;
             data.addr.maxlen = kNameBytes;
-            data.addr.len = packet->from.kind;
-            data.addr.buf = (UInt8 *)&packet->from.family;
+            data.addr.len = packet->address.length;
+            data.addr.buf = (UInt8 *)&packet->address.family;
             data.opt.maxlen = 0;
             data.opt.len = 0;
             data.opt.buf = 0;
             data.udata.maxlen = packet->capacity;
             data.udata.len = packet->length;
             data.udata.buf = (UInt8 *)packet->data;
-            result = OTSndUData(s->endpoint, &data);
-            if (result == kErrFlow) {
+            err = OTSndUData(s->endpoint, &data);
+            if (err == kOTFlowErr) {
                 AtomicMaskApply(&s->flags, kFlagFlow);
                 s->sending = packet;
                 break;
             }
-            if (result == kErrBusy) {
-                AtomicMaskApply(&s->flags, 8);
+            if (err == kOTOutOfMemoryErr) {
+                AtomicMaskApply(&s->flags, kFlagSendRetry);
                 s->sending = packet;
                 break;
             }
-            if (result == kErrLook) {
-                DatagramLookOT(s);
-            } else if (result == kErrGone) {
-                state = s->state;
-                if (state != 0) {
-                    s->state = 0;
-                    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventAborted);
-                    result = kNotOpen;
+            if (err == kOTLookErr) {
+                _DatagramChainLook(s);
+            } else if (err == kOTBadReferenceErr) {
+                if (s->state != kStateClosed) {
+                    s->state = kStateClosed;
+                    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventAborted);
+                    TRACE(kNetErrNotOpen);
                 }
                 if (s->endpoint != 0) {
-                    OSStatus e;
-
                     OTRemoveNotifier(s->endpoint);
-                    e = OTSetSynchronous(s->endpoint);
-                    if (e != 0)
-                        result = e;
-                    if (result != kBadSyncState)
+                    TRACE_ERR(OTSetSynchronous(s->endpoint));
+                    if (err != kOTOutStateErr)
                         OTCloseProvider(s->endpoint);
                     s->endpoint = 0;
                 }
                 AtomicIncrement(&s->sendBytes, -packet->length);
                 QueueInsert(s->sentList, &packet->link);
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventSent);
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventSent);
             } else {
                 AtomicIncrement(&s->sendBytes, -packet->length);
                 QueueInsert(s->sentList, &packet->link);
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventSent);
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventSent);
             }
         }
         if (!held) {
             AtomicMaskClear(&s->flags, kFlagSendBusy);
-            if (!QueueIsEmpty(&s->sendQueue) && !AtomicMaskTest(&s->flags, kFlagFlow) && !AtomicMaskTest(&s->flags, 8))
-                DatagramPostOT(s);
+            if (!QueueIsEmpty(&s->sendQueue) && !AtomicMaskTest(&s->flags, kFlagFlow)
+                && !AtomicMaskTest(&s->flags, kFlagSendRetry))
+                _DatagramChainSend(s);
         }
     }
 }
 
-void DatagramReceiveOT(void *ref)
+void _DatagramChainRecv(void *ref)
 {
     OTSocket *s;
     OTResult err;
+    OTResult got;
     NetPacket *packet;
     size_t count;
     OTFlags flags;
     TUnitData data;
-    int32_t state;
     int32_t event;
 
     s = ref;
     err = 0;
     flags = 0;
-    state = s->state;
-    if (state != 0)
-    while (err == 0 && AtomicMaskTest(&s->flags, kFlagData) && !AtomicMaskTest(&s->flags, kFlagNoBuffer)) {
-        packet = (NetPacket *)NetworkQueuePoll(s->freeList);
-        if (packet == 0 && !AtomicMaskApply(&s->flags, kFlagNoBuffer)) {
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventNeedBuffers);
-            packet = (NetPacket *)NetworkQueuePoll(s->freeList);
-        }
-        if (packet == 0)
-            break;
-        AtomicMaskClear(&s->flags, kFlagNoBuffer);
-        data.addr.maxlen = kNameBytes;
-        data.addr.len = packet->from.kind;
-        data.addr.buf = (UInt8 *)&packet->from.family;
-        data.opt.maxlen = 0;
-        data.opt.len = 0;
-        data.opt.buf = 0;
-        data.udata.maxlen = packet->capacity;
-        data.udata.len = packet->length;
-        data.udata.buf = (UInt8 *)packet->data;
-        {
-            OTResult got;
-
+    if (s->state != kStateClosed)
+        while (err == 0 && AtomicMaskTest(&s->flags, kFlagData) && !AtomicMaskTest(&s->flags, kFlagNoBuffer)) {
+            packet = NetworkQueuePoll(s->freeList);
+            if (packet == 0 && !AtomicMaskApply(&s->flags, kFlagNoBuffer)) {
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventNeedBuffers);
+                packet = NetworkQueuePoll(s->freeList);
+            }
+            if (packet == 0)
+                break;
+            AtomicMaskClear(&s->flags, kFlagNoBuffer);
+            data.addr.maxlen = kNameBytes;
+            data.addr.len = packet->address.length;
+            data.addr.buf = (UInt8 *)&packet->address.family;
+            data.opt.maxlen = 0;
+            data.opt.len = 0;
+            data.opt.buf = 0;
+            data.udata.maxlen = packet->capacity;
+            data.udata.len = packet->length;
+            data.udata.buf = (UInt8 *)packet->data;
             got = OTRcvUData(s->endpoint, &data, &flags);
-            if (got < 0)
-                err = got;
-        }
-        if (err == kErrNoData || OTCountDataBytes(s->endpoint, &count) == kErrNoData || count == 0)
-            AtomicMaskClear(&s->flags, kFlagData);
-        if (err == 0) {
-            packet->from.kind = data.addr.len;
-            packet->length = data.udata.len;
-            QueueInsert((flags & T_EXPEDITED) != 0 ? s->recvList2 : s->recvList, &packet->link);
-            {
+            TRACE_IF_TEXT(got < 0, got, 0);
+            if (err == kOTNoDataErr || OTCountDataBytes(s->endpoint, &count) == kOTNoDataErr || count == 0)
+                AtomicMaskClear(&s->flags, kFlagData);
+            if (err == 0) {
                 NetProc proc;
                 void *cbref;
                 NetSocket *sock;
 
+                packet->address.length = data.addr.len;
+                packet->length = data.udata.len;
+                QueueInsert((flags & T_EXPEDITED) != 0 ? s->expeditedList : s->recvList, &packet->link);
                 proc = s->proc;
-                cbref = s->ref;
+                cbref = s->refcon;
                 sock = (NetSocket *)s;
-                event = kEventReceived;
+                event = kNetEventReceived;
                 if ((flags & T_EXPEDITED) != 0)
-                    event = kEventReceived2;
+                    event = kNetEventExpedited;
                 NetworkMakeCallback(proc, cbref, sock, event);
-            }
-        } else if (err == kErrGone) {
-            state = s->state;
-            if (state != 0) {
-                s->state = 0;
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventAborted);
-                err = kNotOpen;
-            }
-            if (s->endpoint != 0) {
-                OSStatus e;
-
-                OTRemoveNotifier(s->endpoint);
-                e = OTSetSynchronous(s->endpoint);
-                if (e != 0)
-                    err = e;
-                if (err != kBadSyncState) {
-                    e = OTCloseProvider(s->endpoint);
-                    if (e != 0)
-                        err = e;
+            } else if (err == kOTBadReferenceErr) {
+                if (s->state != kStateClosed) {
+                    s->state = kStateClosed;
+                    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventAborted);
+                    TRACE(kNetErrNotOpen);
                 }
-                s->endpoint = 0;
-            }
-        } else {
-            QueueInsert(s->freeList, &packet->link);
-            if (err == kErrLook) {
-                DatagramLookOT(s);
+                if (s->endpoint != 0) {
+                    OTRemoveNotifier(s->endpoint);
+                    TRACE_ERR(OTSetSynchronous(s->endpoint));
+                    if (err != kOTOutStateErr)
+                        TRACE_ERR(OTCloseProvider(s->endpoint));
+                    s->endpoint = 0;
+                }
+            } else {
+                QueueInsert(s->freeList, &packet->link);
+                if (err == kOTLookErr) {
+                    _DatagramChainLook(s);
+                    return;
+                }
                 return;
             }
-            return;
         }
-    }
 }
 
-void DatagramLookOT(OTSocket *s)
+void _DatagramChainLook(OTSocket *s)
 {
     OTResult code;
 
     code = OTLook(s->endpoint);
     if (code != 0)
-        DatagramNotifierOT(s, code, 0, s);
+        _DatagramNotifyOT(s, code, 0, s);
 }
 
 int32_t ConfigureDatagramOT(OTSocket *s, unsigned char reportReset)
@@ -840,57 +641,50 @@ int32_t ConfigureDatagramOT(OTSocket *s, unsigned char reportReset)
     TOptMgmt request;
 
     err = 0;
-    if (s != 0 && (int32_t)s->state == kStateOpen) {
+    if (s != 0 && s->state == kStateOpen) {
         option.len = kOTOneByteOptionSize;
         option.level = INET_UDP;
-        option.name = 2;
+        option.name = UDP_RX_ICMP;
         option.status = 0;
         *(unsigned char *)option.value = reportReset != 0;
         request.opt.buf = (UInt8 *)&option;
         request.opt.len = kOTFourByteOptionSize;
         request.flags = T_NEGOTIATE;
-        if (OTOptionManagement(s->endpoint, &request, 0) != 0)
-            err = kOptionFailed;
+        THROW_ERR_AS(OTOptionManagement(s->endpoint, &request, 0), kNetErrUnexpected);
     }
+done:
     return err;
 }
 
-pascal void DatagramNotifierOT(void *ref, OTEventCode code, OTResult result, void *cookie)
+pascal void _DatagramNotifyOT(void *ref, OTEventCode code, OTResult result, void *cookie)
 {
     OTSocket *s;
-    OSStatus status;
+    int32_t err;
     unsigned char held;
+    Boolean entered;
 
     s = ref;
-    status = 0;
+    err = 0;
     held = 0;
-    if (result != 0)
-        status = result;
-    if (_PlatformIsThreaded())
+    TRACE_ERR(result);
+    if (SystemMacOSXOrLater())
         held = AtomicMaskApply(&s->flags, kFlagInNotifierUDP);
     if (OTIsSynchronous(s->endpoint) == 0) {
         switch (code) {
         case T_DATA:
         case T_EXDATA: {
-            Boolean entered;
-
-            entered = OTEnterNotifier(s->endpoint);
-            SystemEnterCallback(0);
+            EnterNotifier(s->endpoint, entered);
             AtomicMaskApply(&s->flags, kFlagData);
-            DatagramReceiveOT(s);
-            SystemLeaveCallback(0);
-            if (entered)
-                OTLeaveNotifier(s->endpoint);
+            _DatagramChainRecv(s);
+            LeaveNotifier(s->endpoint, entered);
             break;
         }
         case T_UDERR: {
-            Boolean entered;
             TUDErr error;
             char option[kNameBytes];
             NetAddress from;
 
-            entered = OTEnterNotifier(s->endpoint);
-            SystemEnterCallback(0);
+            EnterNotifier(s->endpoint, entered);
             error.addr.maxlen = kNameBytes;
             error.addr.len = 0;
             error.addr.buf = (UInt8 *)&from.family;
@@ -898,78 +692,57 @@ pascal void DatagramNotifierOT(void *ref, OTEventCode code, OTResult result, voi
             error.opt.len = 0;
             error.opt.buf = (UInt8 *)option;
             error.error = 0;
-            {
-                OSStatus e;
-
-                e = OTRcvUDErr(s->endpoint, &error);
-                if (e != 0)
-                    status = e;
-            }
-            if (status == 0 && (ULong)(from.kind = error.addr.len) != 0 && AtomicMaskTest(&s->flags, kFlagReset) && !AtomicMaskTest(&s->flags, 17) && !AtomicMaskApply(&s->flags, 18)) {
+            TRACE_ERR(OTRcvUDErr(s->endpoint, &error));
+            if (err == 0 && (from.length = error.addr.len) != 0 && AtomicMaskTest(&s->flags, kFlagReportReset)
+                && !AtomicMaskTest(&s->flags, kFlagResetKnown) && !AtomicMaskApply(&s->flags, kFlagResetBusy)) {
                 AddressDuplicate(&s->reset, &from);
-                AtomicMaskApply(&s->flags, 17);
-                AtomicMaskClear(&s->flags, 18);
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventReset);
+                AtomicMaskApply(&s->flags, kFlagResetKnown);
+                AtomicMaskClear(&s->flags, kFlagResetBusy);
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventReset);
             }
-            SystemLeaveCallback(0);
-            if (entered)
-                OTLeaveNotifier(s->endpoint);
+            LeaveNotifier(s->endpoint, entered);
             break;
         }
         case T_GODATA:
         case T_GOEXDATA: {
-            Boolean e2;
-
-            e2 = OTEnterNotifier(s->endpoint);
-            SystemEnterCallback(0);
+            EnterNotifier(s->endpoint, entered);
             AtomicMaskClear(&s->flags, kFlagFlow);
-            DatagramPostOT(s);
-            SystemLeaveCallback(0);
-            if (e2)
-                OTLeaveNotifier(s->endpoint);
+            _DatagramChainSend(s);
+            LeaveNotifier(s->endpoint, entered);
             break;
         }
         case kOTSyncIdleEvent:
-            if (gIdleHookEnabled)
+            if (gHasThreads)
                 SystemIdle();
-            DatagramTickle((NetSocket *)s);
+            DatagramTickle(s);
             break;
-        case kOTBindCompleteEvent:
+#if NOVA_VER > 10006
+        case T_OPTMGMTCOMPLETE:
             break;
+#endif
         case kOTProviderWillClose:
         case kOTProviderIsClosed: {
-            int32_t state;
-            OSStatus e;
-
-            state = s->state;
-            if (state != 0) {
-                s->state = 0;
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventAborted);
-                status = kNotOpen;
+            if (s->state != kStateClosed) {
+                s->state = kStateClosed;
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventAborted);
+                TRACE(kNetErrNotOpen);
             }
             if (s->endpoint != 0) {
                 OTRemoveNotifier(s->endpoint);
-                e = OTSetSynchronous(s->endpoint);
-                if (e != 0)
-                    status = e;
-                if (status != kBadSyncState)
+                TRACE_ERR(OTSetSynchronous(s->endpoint));
+                if (err != kOTOutStateErr)
                     OTCloseProvider(s->endpoint);
                 s->endpoint = 0;
             }
             break;
         }
         default: {
-            Boolean e3;
-
-            e3 = OTEnterNotifier(s->endpoint);
-            SystemEnterCallback(0);
-            SystemLeaveCallback(0);
-            if (e3)
-                OTLeaveNotifier(s->endpoint);
+            EnterNotifier(s->endpoint, entered);
+            LeaveNotifier(s->endpoint, entered);
             break;
         }
         }
     }
-    if (_PlatformIsThreaded() && !held)
+    if (SystemMacOSXOrLater() && !held)
         AtomicMaskClear(&s->flags, kFlagInNotifierUDP);
 }

@@ -1,11 +1,8 @@
-/* ASWRegistrationCarbonAPI.h -- Ambrosia's registration window, run from its Carbon bridge bundle
-   (a private framework of the app bundle): static functions, out of line in EVEventLoop.o (two
-   callers), inlined in Main Screen.o and Escape Velocity.o (one). Notes: Research/notes/mainscreen.md */
+/* Ambrosia's registration window, a private framework of the app bundle */
 #ifndef ASWREGISTRATIONCARBONAPI_H
 #define ASWREGISTRATIONCARBONAPI_H
 
-#if V111
-/* ASWRegistrationLoadPrivateFrameworkBundle (mac _ASWRegistrationLoadPrivateFrameworkBundle, mac-only). STATE: see the mac gate. */
+#if NOVA_VER > 10010
 // MAC: _ASWRegistrationLoadPrivateFrameworkBundle i386 0x000cc481 ppc 0x000d8004
 static void ASWRegistrationLoadPrivateFrameworkBundle(CFStringRef name, CFBundleRef *outBundle)
 {
@@ -19,7 +16,8 @@ static void ASWRegistrationLoadPrivateFrameworkBundle(CFStringRef name, CFBundle
         if (mainBundle != NULL) {
             frameworksURL = CFBundleCopyPrivateFrameworksURL(mainBundle);
             if (frameworksURL != NULL) {
-                bundleURL = CFURLCreateCopyAppendingPathComponent(kCFAllocatorSystemDefault, frameworksURL, name, false);
+                bundleURL = CFURLCreateCopyAppendingPathComponent(kCFAllocatorSystemDefault, frameworksURL,
+                                                                  name, false);
                 if (bundleURL != NULL) {
                     *outBundle = CFBundleCreate(kCFAllocatorSystemDefault, bundleURL);
                     if (*outBundle != NULL && !CFBundleLoadExecutable(*outBundle)) {
@@ -36,7 +34,6 @@ static void ASWRegistrationLoadPrivateFrameworkBundle(CFStringRef name, CFBundle
     }
 }
 
-/* ASWReg_ShowDialogWithOptions (mac _ASWReg_ShowDialogWithOptions, mac-only). STATE: see the mac gate. */
 // MAC: _ASWReg_ShowDialogWithOptions i386 0x000cc52b ppc 0x000d80cc
 static int32_t ASWReg_ShowDialogWithOptions(Boolean modal, Boolean countdown)
 {

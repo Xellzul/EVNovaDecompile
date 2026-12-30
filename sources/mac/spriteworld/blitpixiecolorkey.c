@@ -1,12 +1,7 @@
-/* blitpixiecolorkey.c -- BlitPixieColorKey8/16/32Bit, the mac 1.1.1 BlitPixieColorkey.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
 
-#define kAlphaMask16	0x7FFF
-#define kAlphaMask32	0x00FFFFFFL
-
-/* BlitPixieColorKey8Bit (mac _BlitPixieColorKey8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieColorKey8Bit i386 0x000c0b32 ppc 0x000cc928
 void BlitPixieColorKey8Bit(
 	unsigned char *src,
@@ -38,7 +33,6 @@ void BlitPixieColorKey8Bit(
 	}
 }
 
-/* BlitPixieColorKey16Bit (mac _BlitPixieColorKey16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieColorKey16Bit i386 0x000c0b9b ppc 0x000cc98c
 void BlitPixieColorKey16Bit(
 	unsigned short *src,
@@ -71,7 +65,6 @@ void BlitPixieColorKey16Bit(
 	}
 }
 
-/* BlitPixieColorKey32Bit (mac _BlitPixieColorKey32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieColorKey32Bit i386 0x000c0c17 ppc 0x000cc9f0
 void BlitPixieColorKey32Bit(
 	uint32_t *src,
@@ -93,7 +86,7 @@ void BlitPixieColorKey32Bit(
 		for (x = 0; x < width; x++)
 		{
 			if ( (*src & kAlphaMask32) != colorKey)
-				*dst++ = *src;
+				*dst++ = *src; /* BUG: dst moves on twice */
 
 			src++;
 			dst++;

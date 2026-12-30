@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; no veto here, so the library's one line); Research/notes/burgervorbis.md
-/* bitwise.c -- libogg 1.0rc3 src/bitwise.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in ogg.h. BurgerLib's copy (4 KB growth, allocation checks, bit counts clamped to 32, unsigned fields); altered: comments and the functions the exe does not link removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libogg 1.0rc3 src/bitwise.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in ogg.h.
+   BurgerLib's copy (4 KB growth, allocation checks, bit counts clamped to 32, unsigned fields); altered:
+   comments and unlinked functions removed */
 
 #include <string.h>
 #include <stdlib.h>
@@ -17,8 +19,6 @@ static const uint32_t mask[]=
  0x01ffffff,0x03ffffff,0x07ffffff,0x0fffffff,0x1fffffff,
  0x3fffffff,0x7fffffff,0xffffffff };
 
-/* oggpack_writeinit. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x00543cf0
 void oggpack_writeinit(oggpack_buffer *b){
   unsigned char *buffer;
@@ -32,16 +32,12 @@ void oggpack_writeinit(oggpack_buffer *b){
   }
 }
 
-/* oggpack_writeclear. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00543d40
 void oggpack_writeclear(oggpack_buffer *b){
   _ogg_free(b->buffer);
   FastMemSet(b,0,sizeof(*b));
 }
 
-/* oggpack_readinit. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x00543d80
 void oggpack_readinit(oggpack_buffer *b,unsigned char *buf,int bytes){
   FastMemSet(b,0,sizeof(*b));
@@ -50,8 +46,7 @@ void oggpack_readinit(oggpack_buffer *b,unsigned char *buf,int bytes){
   b->storage=bytes;
 }
 
-/* oggpack_write. STATE: BurgerLib's libogg 1.0rc3, the buffer fields in locals like its
-   reader (MATCH, byte-identical). OPEN: none. */
+/* the buffer fields in locals like its reader */
 // FUNCTION: EVNOVA 0x00543dc0
 void oggpack_write(oggpack_buffer *b,uint32_t value,unsigned int bits){
   uint32_t storage=b->storage;
@@ -102,8 +97,6 @@ void oggpack_write(oggpack_buffer *b,uint32_t value,unsigned int bits){
   b->endbit=bits&7;
 }
 
-/* oggpack_look. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x00543f20
 int32_t oggpack_look(oggpack_buffer *b,unsigned int bits){
   uint32_t ret;
@@ -134,8 +127,6 @@ int32_t oggpack_look(oggpack_buffer *b,unsigned int bits){
   return(m&ret);
 }
 
-/* oggpack_adv. STATE: genuine libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544000
 void oggpack_adv(oggpack_buffer *b,unsigned int bits){
   bits+=b->endbit;
@@ -144,8 +135,6 @@ void oggpack_adv(oggpack_buffer *b,unsigned int bits){
   b->endbit=bits&7;
 }
 
-/* oggpack_read. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x00544020
 int32_t oggpack_read(oggpack_buffer *b,unsigned int bits){
   uint32_t ret;
@@ -189,8 +178,6 @@ int32_t oggpack_read(oggpack_buffer *b,unsigned int bits){
   return(ret);
 }
 
-/* oggpack_read1. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x00544110
 int32_t oggpack_read1(oggpack_buffer *b){
   uint32_t ret;
@@ -216,8 +203,6 @@ int32_t oggpack_read1(oggpack_buffer *b){
   return(ret);
 }
 
-/* oggpack_bits. STATE: genuine libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544160
 int32_t oggpack_bits(oggpack_buffer *b){
   return(b->endbyte*8+b->endbit);

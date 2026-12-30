@@ -1,7 +1,9 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler (zlib's compiler and line, plus -align 8). -align 8 puts output_gamma (double) at 0x38, sizeof(struct jpeg_decompress_struct) 0x1a0 as the exe checks (335's default -align 4 gives 0x19c); -enum min: its enums are one byte; build 335 has no -proc generic, its default is generic x86; Research/notes/jpeg.md
-/* jdmarker.c -- IJG libjpeg 6b jdmarker.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+/* IJG libjpeg 6b jdmarker.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h;
+   altered: comments and other builds' #if branches removed (functions that the linker drops stay,
+   marked so) */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"
@@ -123,8 +125,6 @@ typedef my_marker_reader * my_marker_ptr;
 		  bytes_in_buffer--; \
 		  V += GETJOCTET(*next_input_byte++); )
 
-/* get_soi. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00536aed
 LOCAL(boolean)
 get_soi (j_decompress_ptr cinfo)
@@ -161,8 +161,6 @@ get_soi (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* get_sof. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005367ab
 LOCAL(boolean)
 get_sof (j_decompress_ptr cinfo, boolean is_prog, boolean is_arith)
@@ -224,8 +222,6 @@ get_sof (j_decompress_ptr cinfo, boolean is_prog, boolean is_arith)
   return TRUE;
 }
 
-/* get_sos. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053649e
 LOCAL(boolean)
 get_sos (j_decompress_ptr cinfo)
@@ -295,8 +291,6 @@ get_sos (j_decompress_ptr cinfo)
 
 #define get_dac(cinfo)  skip_variable(cinfo)
 
-/* get_dht. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053618c
 LOCAL(boolean)
 get_dht (j_decompress_ptr cinfo)
@@ -367,8 +361,6 @@ get_dht (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* get_dqt. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535ebb
 LOCAL(boolean)
 get_dqt (j_decompress_ptr cinfo)
@@ -427,8 +419,6 @@ get_dqt (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* get_dri. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535dae
 LOCAL(boolean)
 get_dri (j_decompress_ptr cinfo)
@@ -457,8 +447,6 @@ get_dri (j_decompress_ptr cinfo)
 #define APP14_DATA_LEN	12
 #define APPN_DATA_LEN	14
 
-/* examine_app0. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535b87
 LOCAL(void)
 examine_app0 (j_decompress_ptr cinfo, JOCTET FAR * data,
@@ -524,8 +512,6 @@ examine_app0 (j_decompress_ptr cinfo, JOCTET FAR * data,
   }
 }
 
-/* examine_app14. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535ab9
 LOCAL(void)
 examine_app14 (j_decompress_ptr cinfo, JOCTET FAR * data,
@@ -554,8 +540,6 @@ examine_app14 (j_decompress_ptr cinfo, JOCTET FAR * data,
   }
 }
 
-/* get_interesting_appn. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535958
 METHODDEF(boolean)
 get_interesting_appn (j_decompress_ptr cinfo)
@@ -599,7 +583,7 @@ get_interesting_appn (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 METHODDEF(boolean)
 save_marker (j_decompress_ptr cinfo)
 
@@ -700,8 +684,6 @@ save_marker (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* skip_variable. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005358a3
 METHODDEF(boolean)
 skip_variable (j_decompress_ptr cinfo)
@@ -722,8 +704,6 @@ skip_variable (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* next_marker. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535788
 LOCAL(boolean)
 next_marker (j_decompress_ptr cinfo)
@@ -761,8 +741,6 @@ next_marker (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* first_marker. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005356d5
 LOCAL(boolean)
 first_marker (j_decompress_ptr cinfo)
@@ -782,8 +760,6 @@ first_marker (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* read_markers. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005354c5
 METHODDEF(int)
 read_markers (j_decompress_ptr cinfo)
@@ -924,8 +900,6 @@ read_markers (j_decompress_ptr cinfo)
   }
 }
 
-/* read_restart_marker. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535442
 METHODDEF(boolean)
 read_restart_marker (j_decompress_ptr cinfo)
@@ -953,8 +927,6 @@ read_restart_marker (j_decompress_ptr cinfo)
   return TRUE;
 }
 
-/* jpeg_resync_to_restart. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053533d
 GLOBAL(boolean)
 jpeg_resync_to_restart (j_decompress_ptr cinfo, int desired)
@@ -998,8 +970,6 @@ jpeg_resync_to_restart (j_decompress_ptr cinfo, int desired)
   }
 }
 
-/* reset_marker_reader. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00535304
 METHODDEF(void)
 reset_marker_reader (j_decompress_ptr cinfo)
@@ -1015,8 +985,6 @@ reset_marker_reader (j_decompress_ptr cinfo)
   marker->cur_marker = NULL;
 }
 
-/* jinit_marker_reader. STATE: genuine libjpeg 6b; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053526d
 GLOBAL(void)
 jinit_marker_reader (j_decompress_ptr cinfo)
@@ -1045,7 +1013,7 @@ jinit_marker_reader (j_decompress_ptr cinfo)
   reset_marker_reader(cinfo);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(void)
 jpeg_save_markers (j_decompress_ptr cinfo, int marker_code,
 		   unsigned int length_limit)
@@ -1082,7 +1050,7 @@ jpeg_save_markers (j_decompress_ptr cinfo, int marker_code,
     ERREXIT1(cinfo, JERR_UNKNOWN_MARKER, marker_code);
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 GLOBAL(void)
 jpeg_set_marker_processor (j_decompress_ptr cinfo, int marker_code,
 			   jpeg_marker_parser_method routine)

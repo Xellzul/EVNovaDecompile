@@ -1,17 +1,13 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* swcliplinewithrect.c -- SWClipLineWithRect (win 0x0047b3c0, donor SWFastLine.c line 659). Notes: Research/notes/swcliplinewithrect.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 #include "macport.h"
+#include "burger.h"
 
 EXTERN_C_BEGIN
 
 
-/* SWClipLineWithRect (mac _SWClipLineWithRect). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047b3c0
 // MAC: _SWClipLineWithRect i386 0x000c65ea ppc 0x000d28d0
-#define SIGN(x) ((x) < 0 ? -1 : ((x) > 0 ? 1 : 0))
-#undef ABS
-#define ABS(x) ((x) < 0 ? -(x) : (x))
-Boolean SWClipLineWithRect(
+SW_FUNC Boolean SWClipLineWithRect(
 	Point *srcPoint,
 	Point *dstPoint,
 	Rect *clipRectP)

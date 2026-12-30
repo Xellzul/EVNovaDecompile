@@ -1,63 +1,95 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixierle.c -- BlitPixieRLE (win 0x00471e10). Notes: Research/notes/blitpixierle.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* RLE frames (runs of skipped and drawn pixels): drawn whole */
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
 
-/* BlitPixieRLE (mac _BlitPixieRLE). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00471e10
 // MAC: _BlitPixieRLE i386 0x000bddd0 ppc 0x000c9820
-void BlitPixieRLE(unsigned char *rleTokens, unsigned char *dstPixel,
+void BlitPixieRLE(unsigned char *srcTokens, unsigned char *dstPixel,
         int32_t dstRowBytes)
 {
-    uint32_t token, opcode, count;
-    unsigned char *rowStart = dstPixel;
+    uint32_t token, op, count;
+    unsigned char *dstRow;
+
+    dstRow = dstPixel;
 
     do {
-        token = *(uint32_t *)rleTokens;
-        opcode = token >> 24;
-        rleTokens += 4;
-        count = token & 0xffffff;
+        token = *((TokenDataType *) srcTokens);
+        srcTokens += sizeof(TokenDataType);
 
-        switch (opcode) {
-        case 2:
-            BlitPixieMemCopy(dstPixel, rleTokens, count);
-            rleTokens += count;
-            PtrAddBytes(rleTokens, (-(int32_t)rleTokens) & 3);
+        op = token >> kTokenShift;
+        count = token & kCountMask;
+
+        switch (op) {
+        case kDrawPixelsToken:
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            if (count != 0) {
+                uint32_t i;
+
+                for (i = count >> 2; i != 0; i--)
+                    *((uint32_t *)dstPixel)++ = *((uint32_t *)srcTokens)++;
+                if (count & 2)
+                    *((unsigned short *)dstPixel)++ = *((unsigned short *)srcTokens)++;
+                if (count & 1)
+                    *dstPixel++ = *srcTokens++;
+            }
+            PtrAddBytes(srcTokens, ALIGN_PTR(srcTokens));
+#else
+            BlitPixieMemCopy(dstPixel, srcTokens, count);
+            srcTokens += count;
+            PtrAddBytes(srcTokens, ALIGN_PTR(srcTokens));
+            dstPixel += count;
+#endif
+            break;
+
+        case kSkipPixelsToken:
             dstPixel += count;
             break;
 
-        case 3:
+        case kSingleColorToken:
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            if (count != 0) {
+                uint32_t i;
+                uint32_t value;
+
+                value = *(uint32_t *)srcTokens;
+                for (i = count >> 2; i != 0; i--)
+                    *((uint32_t *)dstPixel)++ = value;
+                if (count & 2)
+                    *((unsigned short *)dstPixel)++ = value;
+                if (count & 1)
+                    *dstPixel++ = value;
+            }
+            srcTokens += 4;
+#else
+            BlitPixieMemSet(dstPixel, *(uint32_t *)srcTokens, count);
+            srcTokens += sizeof(int32_t);
             dstPixel += count;
+#endif
             break;
 
-        case 4:
-            BlitPixieMemSet(dstPixel, *(uint32_t *)rleTokens, count);
-            rleTokens += 4;
-            dstPixel += count;
+        case kLineStartToken:
+            dstPixel = dstRow;
+            dstRow += dstRowBytes;
             break;
 
-        case 1:
-            dstPixel = rowStart;
-            rowStart += dstRowBytes;
-            break;
-
-        case 0:
+        case kEndShapeToken:
             break;
 
         default:
             return;
         }
-    } while (opcode != 0);
+    } while (op != kEndShapeToken);
 }
 
-#ifdef MACBUILD
-/* BlitPixieRLESwap (mac _BlitPixieRLESwap, mac-only; win has FixupRLEPixelData). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* win has FixupRLEPixelData */
 // MAC: _BlitPixieRLESwap i386 0x000be3a8 ppc 0x000c9934
 void BlitPixieRLESwap(unsigned char *tokens, RLEPixelData *header)
 {
 #if TARGET_RT_LITTLE_ENDIAN
-    uint32_t token, opcode, count;
+    uint32_t token, op, count;
     unsigned short depth;
     uint32_t frames;
 
@@ -70,12 +102,12 @@ void BlitPixieRLESwap(unsigned char *tokens, RLEPixelData *header)
     do {
         token = Endian32_Swap(*(uint32_t *)tokens);
         *(uint32_t *)tokens = token;
-        opcode = token >> 24;
-        tokens += 4;
-        count = token & 0xffffff;
+        op = token >> kTokenShift;
+        tokens += sizeof(TokenDataType);
+        count = token & kCountMask;
 
-        switch (opcode) {
-        case 2:
+        switch (op) {
+        case kDrawPixelsToken:
             switch (depth) {
             case 8:
                 tokens += count;
@@ -95,20 +127,20 @@ void BlitPixieRLESwap(unsigned char *tokens, RLEPixelData *header)
                 } while (--count);
                 break;
             }
-            tokens += (-(int32_t)tokens) & 3;
+            tokens += ALIGN_PTR(tokens);
             break;
-        case 4:
+        case kSingleColorToken:
             *(uint32_t *)tokens = Endian32_Swap(*(uint32_t *)tokens);
             tokens += 4;
             break;
-        case 0:
-        case 1:
-        case 3:
+        case kEndShapeToken:
+        case kLineStartToken:
+        case kSkipPixelsToken:
             break;
         default:
             return;
         }
-    } while (opcode != 0 || --frames != 0);
+    } while (op != kEndShapeToken || --frames != 0);
 #endif
 }
 #endif

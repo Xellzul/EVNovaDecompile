@@ -1,4 +1,4 @@
-/* dnr.c -- Apple's MacTCP DNR.c (the name resolver's loader), verbatim but for the Classic-only guard and LF line ends; the exe's Classic fragment links six of its bodies. Notes: Research/notes/dnr.md */
+/* Apple's MacTCP DNR.c, verbatim but for the Classic-only guard and LF line ends */
 #if !TARGET_API_MAC_CARBON
 
 /* 	

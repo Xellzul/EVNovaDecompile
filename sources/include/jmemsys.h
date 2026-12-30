@@ -1,4 +1,5 @@
-/* jmemsys.h -- IJG libjpeg 6b jmemsys.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+/* IJG libjpeg 6b jmemsys.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 EXTERN(void *) jpeg_get_small JPP((j_common_ptr cinfo, size_t sizeofobject));
 EXTERN(void) jpeg_free_small JPP((j_common_ptr cinfo, void * object,
 				  size_t sizeofobject));

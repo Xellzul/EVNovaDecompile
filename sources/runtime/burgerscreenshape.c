@@ -1,57 +1,27 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-// LINK: after itmarkup; data EVNOVA 0x0057ca90
-/* burgerscreenshape.c -- BurgerLib SSScreenShape: the filtering mode, the 2D coordinate switch and the scaled sub-rectangle draw; not linked. Notes: Research/notes/burgerscreenshape.md */
+// COMPILE-WHY: BurgerLib's line
+// LINK: after burgertextbuf; data EVNOVA 0x0057ca90
+/* BurgerLib SSScreenShape */
 
 #include "burgertypes.h"
 #include "burger.h"
 #include "burgergl.h"
+#include "burgerfp.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef struct LBRect {
-    int left;
-    int top;
-    int right;
-    int bottom;
-} LBRect;
+#define kTwoStateRenders          0x20808 /* D3DINSTRUCTION: D3DOP_STATERENDER (8), eight bytes a state, two states */
+#define kTwoStateBytes            (sizeof(Word32) + 2 * 8)
+#define D3DRENDERSTATE_TEXTUREMAG 17
+#define D3DRENDERSTATE_TEXTUREMIN 18
+#define D3DFILTER_NEAREST         1
+#define D3DFILTER_LINEAR          2
 
-typedef struct ScreenShape_t {
-    void *Data1;
-    void *Data2;
-    void *Data3;
-    void *ActionProc;
-    void *DrawProc;
-    Word Flags;
-    Word Width, Height;
-    int XOffset, YOffset;
-} ScreenShape_t;
-
-struct Direct3DTexture_t;
-
-enum { kApiOpenGL = 1, kApiDirect3D = 2 };
-enum { kFilterOff, kFilterBilinear };
-
-#define kShapeTypeMask   0xf
-#define kShapeSoft       0
-#define kShapeDirect3D   1
-#define kShapeOpenGL     2
-#define kShapeMasked     0x10
-#define kShapePurgeable  0x40
-#define kRecipTableSize  1024
-
-#define kD3DStateRender  0x20808
-#define kD3DTextureMag   0x11
-#define kD3DTextureMin   0x12
-#define kD3DFilterPoint  1
-#define kD3DFilterLinear 2
-
-/* SSScreenShape's COMMON data, in the member's order. */
 Word ScreenAPI;
 Word ScreenTranslucencyMode;
-Word ScreenFilteringMode;
+FilteringMode_e ScreenFilteringMode;
 Word ScreenShadingMode;
 Word ScreenDepthTestMode;
 Word ScreenDepthWriteMode;
@@ -63,65 +33,54 @@ Word32 ScreenCurrentTexture;
 void *ScreenInit;
 void *ScreenSolidRect;
 
-/* The member's 8 bytes of .bss, in its order. */
+#ifdef __cplusplus
 extern "C++" {
+#endif
 static Word ScreenShapeBytesPerPixel;
 static Word8 *ScreenITable;
+#ifdef __cplusplus
 }
+#endif
 
 Word8 *Direct3DExecInstPtr;
-extern float FloatRecipTable[kRecipTableSize];
 
-extern void Direct3DCheckExecBuffer(Word InstCount, Word VertexCount);
-extern Word ScreenShapeLoad(ScreenShape_t *Input);
-extern void Direct3DTextureDraw2DSubRect(struct Direct3DTexture_t *Input, int x, int y, Word Width,
-                                         Word Height, const float *UVPtr);
-extern void DrawShapeLowLevelScaledClipped(const LBRect *Dest, Word Width, Word Height, Word Skip,
-                                           void *Src);
-extern void DrawShapeLowLevelScaledClipped16(const LBRect *Dest, Word Width, Word Height, Word Skip,
-                                             void *Src);
-extern void DrawMShapeLowLevelScaledClipped(const LBRect *Dest, Word Width, Word Height, Word Skip,
-                                            void *Src);
-extern void DrawMShapeLowLevelScaledClipped16(const LBRect *Dest, Word Width, Word Height,
-                                              Word Skip, void *Src);
+#define FloatReciprocal(x) ((x) < FLOATRECIPTABLESIZE ? FloatRecipTable[x] : 1.0f / (x))
 
-#define FloatReciprocal(x) ((x) < kRecipTableSize ? FloatRecipTable[x] : 1.0f / (x))
-
-void ScreenForceFilteringMode(Word Input)
+void ScreenForceFilteringMode(FilteringMode_e NewMode)
 {
     Word32 *Ptr;
 
-    ScreenFilteringMode = Input;
+    ScreenFilteringMode = NewMode;
     switch (ScreenAPI) {
-    case kApiDirect3D:
-        Direct3DCheckExecBuffer(0x14, 0);
+    case VIDEOAPIDIRECT3D:
+        Direct3DCheckExecBuffer(kTwoStateBytes, 0);
         Ptr = (Word32 *)Direct3DExecInstPtr;
-        *Ptr++ = kD3DStateRender;
-        switch (Input) {
-        case kFilterOff:
-            Ptr[0] = kD3DTextureMag;
-            Ptr[1] = kD3DFilterPoint;
-            Ptr[2] = kD3DTextureMin;
-            Ptr[3] = kD3DFilterPoint;
+        *Ptr++ = kTwoStateRenders;
+        switch (NewMode) {
+        case FILTERINGMODE_OFF:
+            Ptr[0] = D3DRENDERSTATE_TEXTUREMAG;
+            Ptr[1] = D3DFILTER_NEAREST;
+            Ptr[2] = D3DRENDERSTATE_TEXTUREMIN;
+            Ptr[3] = D3DFILTER_NEAREST;
             Ptr += 4;
             break;
-        case kFilterBilinear:
-            Ptr[0] = kD3DTextureMag;
-            Ptr[1] = kD3DFilterLinear;
-            Ptr[2] = kD3DTextureMin;
-            Ptr[3] = kD3DFilterLinear;
+        case FILTERINGMODE_BILINEAR:
+            Ptr[0] = D3DRENDERSTATE_TEXTUREMAG;
+            Ptr[1] = D3DFILTER_LINEAR;
+            Ptr[2] = D3DRENDERSTATE_TEXTUREMIN;
+            Ptr[3] = D3DFILTER_LINEAR;
             Ptr += 4;
             break;
         }
         Direct3DExecInstPtr = (Word8 *)Ptr;
         /* BUG: falls into the OpenGL arm */
-    case kApiOpenGL:
-        switch (Input) {
-        case kFilterOff:
+    case VIDEOAPIOPENGL:
+        switch (NewMode) {
+        case FILTERINGMODE_OFF:
             glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             break;
-        case kFilterBilinear:
+        case FILTERINGMODE_BILINEAR:
             glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             break;
@@ -129,11 +88,11 @@ void ScreenForceFilteringMode(Word Input)
     }
 }
 
-void ScreenForceUse2DCoords(Word Input)
+void ScreenForceUse2DCoords(Word use2d)
 {
     switch (ScreenAPI) {
-    case kApiOpenGL:
-        if (Input) {
+    case VIDEOAPIOPENGL:
+        if (use2d) {
             if (!ScreenUsing2DCoords) {
                 glMatrixMode(GL_PROJECTION);
                 glPushMatrix();
@@ -152,7 +111,7 @@ void ScreenForceUse2DCoords(Word Input)
             }
         }
     }
-    ScreenUsing2DCoords = Input;
+    ScreenUsing2DCoords = use2d;
 }
 
 void ScreenShapeDrawScaledSubRect(ScreenShape_t *Input, const LBRect *DestRect, const LBRect *SrcRect)
@@ -169,8 +128,8 @@ void ScreenShapeDrawScaledSubRect(ScreenShape_t *Input, const LBRect *DestRect, 
 
     if (ScreenShapeLoad(Input))
         return;
-    switch (Input->Flags & kShapeTypeMask) {
-    case kShapeSoft:
+    switch (Input->Flags & SCREENSHAPEFLAGMODEMASK) {
+    case SCREENSHAPEMODESOFTWARE:
         Handle = (void **)Input->Data1;
         LockVideoPage();
         Bpp = (VideoColorDepth + 7) >> 3;
@@ -179,7 +138,7 @@ void ScreenShapeDrawScaledSubRect(ScreenShape_t *Input, const LBRect *DestRect, 
         Width = SrcRect->right - SrcRect->left;
         Height = SrcRect->bottom - SrcRect->top;
         Skip = Stride - Width * Bpp;
-        if (Input->Flags & kShapeMasked) {
+        if (Input->Flags & SCREENSHAPEFLAGMASK) {
             if (VideoColorDepth == 8)
                 DrawMShapeLowLevelScaledClipped(DestRect, Width, Height, Skip, SrcPtr);
             else
@@ -190,10 +149,10 @@ void ScreenShapeDrawScaledSubRect(ScreenShape_t *Input, const LBRect *DestRect, 
             else
                 DrawShapeLowLevelScaledClipped16(DestRect, Width, Height, Skip, SrcPtr);
         }
-        if (Input->Flags & kShapePurgeable)
+        if (Input->Flags & SCREENSHAPEFLAGPURGEABLE)
             SetHandlePurgeFlag(Handle, 1);
         break;
-    case kShapeDirect3D:
+    case SCREENSHAPEMODEDIRECT3D:
         XScale = FloatReciprocal(Input->Width);
         YScale = FloatReciprocal(Input->Height);
         UV[0] = SrcRect->left * XScale;
@@ -204,7 +163,7 @@ void ScreenShapeDrawScaledSubRect(ScreenShape_t *Input, const LBRect *DestRect, 
                                      DestRect->right - DestRect->left, DestRect->bottom - DestRect->top,
                                      UV);
         break;
-    case kShapeOpenGL:
+    case SCREENSHAPEMODEOPENGL:
         XScale = FloatReciprocal(Input->Width);
         YScale = FloatReciprocal(Input->Height);
         UV[0] = SrcRect->left * XScale;
@@ -220,4 +179,8 @@ void ScreenShapeDrawScaledSubRect(ScreenShape_t *Input, const LBRect *DestRect, 
 
 #ifdef __cplusplus
 }
+#endif
+
+#if NOVA_VER <= 10006 /* a global no code reads */
+void *ScreenPixel;
 #endif

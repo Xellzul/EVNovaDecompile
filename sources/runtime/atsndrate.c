@@ -1,21 +1,21 @@
 // COMPILE: -opt level=2,intrinsics,space -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: its platform, network, file and interface parts inline memset (rep stos in the exe), so ,intrinsics (inert in this file: it has no constant-size memset); -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atsndrate.c -- the sound driver's 16.16 rate helpers: to whole hertz, and the saturating multiply and divide. Notes: Research/notes/atsnddrv.md */
+// COMPILE-WHY: AmbrosiaTools' line
+/* 16.16 numbers for the sound driver's rates */
 
 #include "burgertypes.h"
 #include "burger.h"
 
+#define kUFixedMax 0xffffffffUL
 
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
 int32_t SInt32_To_SFix32(int32_t value)
 {
     int32_t result;
 
     if (value > 0x7fff)
-        result = 0x7fffffff;
+        result = kFixedMax;
     else if (value < -0x8000)
-        result = 0x80000000;
+        result = kFixedMin;
     else
         result = value << 16;
     return result;
@@ -23,10 +23,12 @@ int32_t SInt32_To_SFix32(int32_t value)
 
 ULong UInt32_To_UFix32(ULong value)
 {
-    return value > 0xffff ? 0xffffffff : value << 16;
+    if (value > 0xffff)
+        return kUFixedMax;
+    return value << 16;
 }
 
-int32_t SFix32_To_SInt32(Fixed value)
+int32_t SFix32_To_SInt32(int32_t value)
 {
     if (value >= 0) {
         value >>= 15;
@@ -34,18 +36,17 @@ int32_t SFix32_To_SInt32(Fixed value)
     }
     return ((value >> 15) - 1) >> 1;
 }
-#endif
 
-/* A 16.16 rate to whole hertz, rounded. */
-/* UFix32_To_UInt32. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00507d0b
 ULong UFix32_To_UInt32(ULong rate)
 {
-    return ((rate >> 15) + 1) >> 1;
+    ULong result;
+
+    result = ((rate >> 15) + 1) >> 1;
+    return result;
 }
 
-/* 16.16 multiply and divide, saturating; 0 if either side is 0. */
-/* UFix32_Multiply. STATE: MATCH 100%, exe 47 / obj 47, byte-identical yes. OPEN: none */
+/* multiply and divide saturate, and give 0 if either side is 0 */
 // FUNCTION: EVNOVA 0x00507d16
 ULong UFix32_Multiply(ULong ratio, ULong rate)
 {
@@ -58,8 +59,8 @@ ULong UFix32_Multiply(ULong ratio, ULong rate)
         a = ratio;
         b = rate;
         product = (a * b) >> kFixedShift;
-        if (product > 0xffffffffUL)
-            result = 0xffffffffUL;
+        if (product > kUFixedMax)
+            result = kUFixedMax;
         else
             result = product;
     } else
@@ -67,7 +68,6 @@ ULong UFix32_Multiply(ULong ratio, ULong rate)
     return result;
 }
 
-/* UFix32_Divide. STATE: MATCH 100%, exe 48 / obj 48, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00507d96
 ULong UFix32_Divide(ULong device, ULong rate)
 {
@@ -80,8 +80,8 @@ ULong UFix32_Divide(ULong device, ULong rate)
         a = device;
         b = rate;
         quotient = (a << kFixedShift) / b;
-        if (quotient > 0xffffffffUL)
-            result = 0xffffffffUL;
+        if (quotient > kUFixedMax)
+            result = kUFixedMax;
         else
             result = quotient;
     } else

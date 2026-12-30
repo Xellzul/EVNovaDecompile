@@ -1,9 +1,7 @@
-/* blitpixieflip.c -- BlitPixieFlip*, the mac 1.1.1 BlitPixieFlip.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
 
-/* BlitPixieFlip8Bit (mac _BlitPixieFlip8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlip8Bit i386 0x000bfe69 ppc 0x000cba9c
 void BlitPixieFlip8Bit(
 	unsigned char *src,				unsigned char *dst,
@@ -27,7 +25,6 @@ void BlitPixieFlip8Bit(
 	}
 }
 
-/* BlitPixieFlip16Bit (mac _BlitPixieFlip16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlip16Bit i386 0x000bfebd ppc 0x000cbafc
 void BlitPixieFlip16Bit(
 	unsigned short *src,			unsigned short *dst,
@@ -51,7 +48,6 @@ void BlitPixieFlip16Bit(
 	}
 }
 
-/* BlitPixieFlip32Bit (mac _BlitPixieFlip32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlip32Bit i386 0x000bff18 ppc 0x000cbb54
 void BlitPixieFlip32Bit(
 	uint32_t *src,				uint32_t *dst,
@@ -75,7 +71,6 @@ void BlitPixieFlip32Bit(
 	}
 }
 
-/* BlitPixieFlipMask8Bit (mac _BlitPixieFlipMask8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMask8Bit i386 0x000bff75 ppc 0x000cbbac
 void BlitPixieFlipMask8Bit(
 	unsigned char *src,				unsigned char *dst,			unsigned char *mask,
@@ -105,7 +100,6 @@ void BlitPixieFlipMask8Bit(
 	}
 }
 
-/* BlitPixieFlipMask16Bit (mac _BlitPixieFlipMask16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMask16Bit i386 0x000bfff0 ppc 0x000cbc38
 void BlitPixieFlipMask16Bit(
 	unsigned short *src,			unsigned short *dst,			unsigned short *mask,
@@ -135,7 +129,6 @@ void BlitPixieFlipMask16Bit(
 	}
 }
 
-/* BlitPixieFlipMask32Bit (mac _BlitPixieFlipMask32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMask32Bit i386 0x000c0088 ppc 0x000cbcb0
 void BlitPixieFlipMask32Bit(
 	uint32_t *src,				uint32_t *dst,				uint32_t *mask,
@@ -165,7 +158,6 @@ void BlitPixieFlipMask32Bit(
 	}
 }
 
-/* BlitPixieFlipMaskCollision (mac _BlitPixieFlipMaskCollision, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMaskCollision i386 0x000c011d ppc 0x000cbd28
 Boolean BlitPixieFlipMaskCollision(
 	unsigned char *maskPtr1,	unsigned char *maskPtr2,
@@ -192,7 +184,6 @@ Boolean BlitPixieFlipMaskCollision(
 	return false;
 }
 
-/* BlitPixieFlipMaskColor (mac _BlitPixieFlipMaskColor, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMaskColor i386 0x000c017d ppc 0x000cbdac
 void BlitPixieFlipMaskColor(
 	uint32_t srcColor,			unsigned char *dstPixelP,		unsigned char *maskPixelP,

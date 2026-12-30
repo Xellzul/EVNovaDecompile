@@ -1,9 +1,7 @@
-/* blitpixiedoubled.c -- BlitPixieDoubled8/16/32Bit, the mac 1.1.1 BlitPixieDoubled.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
 
-/* BlitPixieDoubled8Bit (mac _BlitPixieDoubled8Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieDoubled8Bit i386 0x000bfcc9 ppc 0x000cb94c
 void BlitPixieDoubled8Bit(
 	unsigned char *source,			unsigned char *destination,
@@ -28,7 +26,6 @@ void BlitPixieDoubled8Bit(
 	}
 }
 
-/* BlitPixieDoubled16Bit (mac _BlitPixieDoubled16Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieDoubled16Bit i386 0x000bfd52 ppc 0x000cb9b4
 void BlitPixieDoubled16Bit(
 	unsigned short *source,			unsigned short *destination,
@@ -53,7 +50,6 @@ void BlitPixieDoubled16Bit(
 	}
 }
 
-/* BlitPixieDoubled32Bit (mac _BlitPixieDoubled32Bit, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieDoubled32Bit i386 0x000bfde0 ppc 0x000cba28
 void BlitPixieDoubled32Bit(
 	uint32_t *source,			uint32_t *destination,

@@ -1,5 +1,10 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* swparticles.c -- SpriteWorld's SWParticles.c, the whole object (win 0x0047b7d0-0x0047c800). Notes: Research/notes/swparticles.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* particles: single pixels that fly and fade */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SW_LINEWIN(n) \
+    ((n) < 100 ? (n) + 1 : (n) < 200 ? (n) + 2 : (n) < 400 ? (n) - 65 : \
+    (n) < 500 ? (n) - 125 : (n) - 142)
+#endif
 #include <stddef.h>
 
 #include "gametypes.h"
@@ -8,35 +13,52 @@
 #include "macport.h"
 #include "spriteworld.h"
 
+#ifndef SW_FILE
+#define SW_FILE "SWParticles.c"
+#endif
+
+#define kFullShade 32 /* of a blend; a particle fades over its last 32 ticks */
+
 EXTERN_C_BEGIN
 
-#ifdef MAC_GAMEUTILS_ONLY
-static ParticlePtr gParticleArray = NULL;
-static int gLowestUnusedElement = 0;
-static int32_t gLastElementInUse = 0;
-static int gNumberOfParticlesActive = 0;
-static int gGravity = 0;
-static uint32_t gNumArrayElements = 0;
-static Boolean gParticlesInitialized = false;
-static int32_t scrollOffsetHoriz = 0;
-static int32_t scrollOffsetVert = 0;
+#ifndef MAC_GAMEUTILS_ONLY
+#if !TARGET_OS_MAC && NOVA_VER <= 10006 /* an initialiser would move it in front of the others */
+static ParticlePtr gParticleArray;
 #else
 static ParticlePtr gParticleArray = NULL;
-static int gLowestUnusedElement;
-static int32_t gLastElementInUse;
-static int gNumberOfParticlesActive;
-static int gGravity;
-static uint32_t gNumArrayElements;
-static Boolean gParticlesInitialized = false;
-static int32_t scrollOffsetHoriz;
-static int32_t scrollOffsetVert;
 #endif
-#ifndef MACBUILD
-static unsigned char DAT_007d053c[260];
+static int32_t gLowestUnusedElement;
+static int32_t gLastElementInUse;
+static int32_t gNumberOfParticlesActive;
+static int32_t gGravity;
+static uint32_t gNumArrayElements;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static Boolean gParticlesInitialized;
+#else
+static Boolean gParticlesInitialized = false;
+#endif
+static int scrollOffsetHoriz;
+static int scrollOffsetVert;
+#elif TARGET_OS_MAC || NOVA_VER > 10006 /* SWGameUtils.o has none in Windows' 1.0.6 */
+static ParticlePtr gParticleArray = NULL;
+static int32_t gLowestUnusedElement = 0;
+static int32_t gLastElementInUse = 0;
+static int32_t gNumberOfParticlesActive = 0;
+static int32_t gGravity = 0;
+static uint32_t gNumArrayElements = 0;
+static Boolean gParticlesInitialized = false;
+static int scrollOffsetHoriz = 0;
+static int scrollOffsetVert = 0;
 #endif
 
 #ifndef MAC_PARTICLES_ONLY
-/* RestoreControlStrip. STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+// WIN106: 0x004c3440
+void HideControlStrip(void)
+{
+}
+#endif
+
 // FUNCTION: EVNOVA 0x0047b7d0
 // MAC: _RestoreControlStrip i386 0x000c95d6 ppc 0x000d55dc
 void RestoreControlStrip(void)
@@ -49,49 +71,49 @@ void RestoreControlStrip(void)
 #endif
 }
 
-#if TARGET_API_MAC_OS8
-Boolean SBIsControlStripVisible(void)
+#if TARGET_API_MAC_OS8 && !SW_68K
+pascal Boolean SBIsControlStripVisible(void)
 {
-    return CallUniversalProc(GetToolTrapAddress(_ControlStripDispatch), 0xd8, 0);
+    return CallUniversalProc(GetToolTrapAddress(_ControlStripDispatch),
+                             kD0DispatchedPascalStackBased | RESULT_SIZE(SIZE_CODE(sizeof(Boolean)))
+                                 | DISPATCHED_STACK_ROUTINE_SELECTOR_SIZE(kFourByteCode), 0);
 }
 
-void SBShowHideControlStrip(Boolean showIt)
+pascal void SBShowHideControlStrip(Boolean showIt)
 {
-    CallUniversalProc(GetToolTrapAddress(_ControlStripDispatch), 0x1c8, 1, showIt);
+    CallUniversalProc(GetToolTrapAddress(_ControlStripDispatch),
+                      kD0DispatchedPascalStackBased | DISPATCHED_STACK_ROUTINE_SELECTOR_SIZE(kFourByteCode)
+                          | DISPATCHED_STACK_ROUTINE_PARAMETER(1, SIZE_CODE(sizeof(Boolean))), 1, showIt);
 }
 #endif
 #endif
 
 #ifndef MAC_GAMEUTILS_ONLY
 
-/* InitParticles (mac _InitParticles). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047b7e0
 // MAC: _InitParticles i386 0x000c4f83 ppc 0x000d11c0
-short InitParticles(int numElements, int gravity)
+SW_FUNC OSErr InitParticles(int32_t maxNumParticles, int32_t gravity)
 {
-    short err;
+    OSErr err = noErr;
 
-    err = 0;
-    gNumArrayElements = numElements;
+    gNumArrayElements = maxNumParticles;
     gGravity = gravity;
-    numElements = numElements * sizeof(Particle);
-    gParticleArray = (ParticlePtr)AllocAPointer(numElements);
+    gParticleArray = (ParticlePtr)AllocAPointer(sizeof(Particle) * gNumArrayElements);
     if (gParticleArray == NULL)
         err = memFullErr;
     else
-        ClearParticles(0);
+        ClearParticles(false);
     gLowestUnusedElement = 0;
     gLastElementInUse = 0;
     gNumberOfParticlesActive = 0;
     scrollOffsetHoriz = scrollOffsetVert = 0;
-    if ((int)err == 0)
-        gParticlesInitialized = 1;
+    if (err == noErr)
+        gParticlesInitialized = true;
     else
-        gParticlesInitialized = 0;
+        gParticlesInitialized = false;
     return err;
 }
 
-/* DisposeParticles (mac _DisposeParticles). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047b870
 // MAC: _DisposeParticles i386 0x000c4e80 ppc 0x000d1030
 void DisposeParticles(void)
@@ -103,55 +125,51 @@ void DisposeParticles(void)
         gLastElementInUse = 0;
         gNumberOfParticlesActive = 0;
     }
-    gParticlesInitialized = 0;
+    gParticlesInitialized = false;
 }
 
-/* ClearParticles. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047b8c0
 // MAC: _ClearParticles i386 0x000c4ec8 ppc 0x000d10a4
-void ClearParticles(Boolean active)
+SW_FUNC void ClearParticles(Boolean active)
 {
-    int32_t i;
+    int32_t curParticle;
 
-    if (gParticleArray == NULL)
-        SW_ASSERT_FAIL("SWParticles.c", 0x5d, 0x5d);
-    for (i = 0; i < gNumArrayElements; i++) {
-        if (active != 0 && gParticleArray[i].lifeRemaining > 1)
-            gParticleArray[i].lifeRemaining = 1;
+    SW_ASSERT(gParticleArray != NULL, 93);
+    for (curParticle = 0; curParticle < gNumArrayElements; curParticle++) {
+        if (active && gParticleArray[curParticle].lifeRemaining > 1)
+            gParticleArray[curParticle].lifeRemaining = 1;
         else
-            gParticleArray[i].lifeRemaining = 0;
+            gParticleArray[curParticle].lifeRemaining = 0;
     }
     gLowestUnusedElement = 0;
     gLastElementInUse = 0;
     gNumberOfParticlesActive = 0;
 }
 
-/* SetParticleScrollOffset (mac _SetParticleScrollOffset). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047b940
 // MAC: _SetParticleScrollOffset i386 0x000c5008 ppc 0x000d129c
-void SetParticleScrollOffset(int h, int v)
+SW_FUNC void SetParticleScrollOffset(int h, int v)
 {
     scrollOffsetHoriz = h;
     scrollOffsetVert = v;
 }
 
-/* NewParticle. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047b960
 // MAC: _NewParticle i386 0x000c501d ppc 0x000d12b0
-void NewParticle(int32_t color, int32_t horizLoc, int32_t vertLoc, int32_t horizSpeed,
-                 int32_t vertSpeed, short shade, short lifeCount)
+SW_FUNC void NewParticle(int32_t color, int32_t horizLoc, int32_t vertLoc, int32_t horizSpeed,
+                 int32_t vertSpeed, short shade, short lifeRemaining)
 {
-    if (!gParticlesInitialized)
+    if (gParticlesInitialized == false)
         return;
 
     if (gNumberOfParticlesActive < gNumArrayElements) {
-        while (gParticleArray[gLowestUnusedElement].lifeRemaining > 0)
+        while (gParticleArray[gLowestUnusedElement].lifeRemaining > 0) /* BUG: gNumArrayElements is not asked before the read */
             gLowestUnusedElement++;
 
         if (gLowestUnusedElement >= gNumArrayElements || gLowestUnusedElement < 0)
             return;
 
-        gParticleArray[gLowestUnusedElement].lifeRemaining = lifeCount;
+        gParticleArray[gLowestUnusedElement].lifeRemaining = lifeRemaining;
         gParticleArray[gLowestUnusedElement].color = color;
         gParticleArray[gLowestUnusedElement].horizSpeed = horizSpeed;
         gParticleArray[gLowestUnusedElement].vertSpeed = vertSpeed;
@@ -171,10 +189,9 @@ void NewParticle(int32_t color, int32_t horizLoc, int32_t vertLoc, int32_t horiz
     }
 }
 
-/* EraseParticlesOffscreen (mac _EraseParticlesOffscreen). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047bb30
 // MAC: _EraseParticlesOffscreen i386 0x000c511b ppc 0x000d13c8
-void EraseParticlesOffscreen(SpriteWorldPtr spriteWorldP)
+SW_FUNC void EraseParticlesOffscreen(SpriteWorldPtr spriteWorldP)
 {
     Particle *particlePtr;
     FramePtr workFrameP = spriteWorldP->workFrameP,
@@ -183,39 +200,37 @@ void EraseParticlesOffscreen(SpriteWorldPtr spriteWorldP)
     int horizLoc, vertLoc;
     int32_t index, count = gLastElementInUse;
 
-    if (spriteWorldP == 0)
-        SW_ASSERT_FAIL("SWParticles.c", 185, 185);
-    if (workFrameP == 0 || !workFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SWParticles.c", 186, 186);
-    if (workFrameP->frameDepth < 8)
-        SW_ASSERT_FAIL("SWParticles.c", 187, 187);
-    if (gParticlesInitialized != 1)
-        SW_ASSERT_FAIL("SWParticles.c", 188, 188);
+    SW_ASSERT(spriteWorldP != NULL, 185);
+    SW_ASSERT(workFrameP != NULL && workFrameP->isFrameLocked, 186);
+    SW_ASSERT(workFrameP->frameDepth >= 8, 187);
+    SW_ASSERT(gParticlesInitialized == true, 188);
 
     visBoundsLeft = workFrameP->frameRect.left;
     visBoundsRight = workFrameP->frameRect.right;
     visBoundsTop = workFrameP->frameRect.top;
     visBoundsBottom = workFrameP->frameRect.bottom;
 
+    START_32_BIT_MODE
+
     FOREACH_DEPTH_DO
     (
         spriteWorldP->pixelDepth,
-        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++)
-        {
-            if (particlePtr->lifeRemaining>0)
-            {
+        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++) {
+            if (particlePtr->lifeRemaining > 0) {
                 horizLoc = particlePtr->drawnHorizLoc;
                 vertLoc = particlePtr->drawnVertLoc;
 
-                if ((horizLoc<visBoundsRight)&&(horizLoc>visBoundsLeft)&&
-                    (vertLoc<visBoundsBottom)&&(vertLoc>visBoundsTop))
+                if ((horizLoc < visBoundsRight) && (horizLoc > visBoundsLeft) &&
+                    (vertLoc < visBoundsBottom) && (vertLoc > visBoundsTop))
                 {
-                    SET_DEPTH_PIXEL( workFrameP, horizLoc, vertLoc ,
-                        GET_DEPTH_PIXEL( backFrameP, horizLoc, vertLoc ) )
+                    SET_DEPTH_PIXEL(workFrameP, horizLoc, vertLoc,
+                        GET_DEPTH_PIXEL(backFrameP, horizLoc, vertLoc))
                 }
             }
         }
     )
+
+    END_32_BIT_MODE
 }
 
 #define SET_TRANS_PIXEL(frame, x, y, c, level)                                  \
@@ -226,69 +241,62 @@ void EraseParticlesOffscreen(SpriteWorldPtr spriteWorldP)
     else                                                                        \
         *SW_PIXELPTR32(frame, x, y) = c;
 
-#if V111
-#ifdef MACBUILD
-/* EraseParticlesScrollingOffscreen (mac _EraseParticlesScrollingOffscreen, mac-only). STATE: see the mac gate. */
+#if NOVA_VER > 10010
 // MAC: _EraseParticlesScrollingOffscreen i386 0x000c5403 ppc 0x000d16b4
-void	EraseParticlesScrollingOffscreen( SpriteWorldPtr spriteWorldP )
+SW_FUNC void EraseParticlesScrollingOffscreen(SpriteWorldPtr spriteWorldP)
 {
-	Particle	*particlePtr;
-	FramePtr	workFrameP = spriteWorldP->workFrameP,
-				backFrameP = spriteWorldP->backFrameP;
-	int			visBoundsLeft, visBoundsRight, visBoundsTop, visBoundsBottom;
-	int			horizLoc, vertLoc;
-	int32_t		index, count = gLastElementInUse;
+    Particle *particlePtr;
+    FramePtr workFrameP = spriteWorldP->workFrameP,
+                backFrameP = spriteWorldP->backFrameP;
+    int visBoundsLeft, visBoundsRight, visBoundsTop, visBoundsBottom;
+    int horizLoc, vertLoc;
+    int32_t index, count = gLastElementInUse;
 
-	SW_ASSERT(spriteWorldP != NULL, 234);
-	SW_ASSERT(spriteWorldP->workFrameP != NULL && workFrameP->isFrameLocked, 235);
-	SW_ASSERT(workFrameP->frameDepth >= 8, 236);
-	SW_ASSERT(gParticlesInitialized == true, 237);
+    SW_ASSERT(spriteWorldP != NULL, 234);
+    SW_ASSERT(spriteWorldP->workFrameP != NULL && workFrameP->isFrameLocked, 235);
+    SW_ASSERT(workFrameP->frameDepth >= 8, 236);
+    SW_ASSERT(gParticlesInitialized == true, 237);
 
-	visBoundsLeft = spriteWorldP->oldVisScrollRect.left;
-	visBoundsRight = spriteWorldP->oldVisScrollRect.right;
-	visBoundsTop = spriteWorldP->oldVisScrollRect.top;
-	visBoundsBottom = spriteWorldP->oldVisScrollRect.bottom;
-	FOREACH_DEPTH_DO
-	(
-		spriteWorldP->pixelDepth,
-		for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++)
-		{
-			if (particlePtr->lifeRemaining>0)
-			{
-				horizLoc = (particlePtr->oldHorizLoc >> 8);
-				vertLoc = (particlePtr->oldVertLoc >> 8);
+    visBoundsLeft = spriteWorldP->oldVisScrollRect.left;
+    visBoundsRight = spriteWorldP->oldVisScrollRect.right;
+    visBoundsTop = spriteWorldP->oldVisScrollRect.top;
+    visBoundsBottom = spriteWorldP->oldVisScrollRect.bottom;
+    FOREACH_DEPTH_DO
+    (
+        spriteWorldP->pixelDepth,
+        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++) {
+            if (particlePtr->lifeRemaining > 0) {
+                horizLoc = SW_FIX2INT(particlePtr->oldHorizLoc);
+                vertLoc = SW_FIX2INT(particlePtr->oldVertLoc);
 
-				if ((horizLoc<visBoundsRight)&&(horizLoc>visBoundsLeft)&&
-					(vertLoc<visBoundsBottom)&&(vertLoc>visBoundsTop))
-				{
-					horizLoc -= spriteWorldP->backRect.right * (spriteWorldP->oldVisScrollRect.left / spriteWorldP->backRect.right);
-					vertLoc -= spriteWorldP->backRect.bottom * (spriteWorldP->oldVisScrollRect.top / spriteWorldP->backRect.bottom);
+                if ((horizLoc < visBoundsRight) && (horizLoc > visBoundsLeft) &&
+                    (vertLoc < visBoundsBottom) && (vertLoc > visBoundsTop))
+                {
+                    horizLoc -= spriteWorldP->backRect.right * (spriteWorldP->oldVisScrollRect.left / spriteWorldP->backRect.right);
+                    vertLoc -= spriteWorldP->backRect.bottom * (spriteWorldP->oldVisScrollRect.top / spriteWorldP->backRect.bottom);
 
-					if (horizLoc >=  workFrameP->frameRect.right)
-						horizLoc -= workFrameP->frameRect.right;
-					else if (horizLoc < workFrameP->frameRect.left)
-						horizLoc += workFrameP->frameRect.right;
+                    if (horizLoc >=  workFrameP->frameRect.right)
+                        horizLoc -= workFrameP->frameRect.right;
+                    else if (horizLoc < workFrameP->frameRect.left)
+                        horizLoc += workFrameP->frameRect.right;
 
-					if (vertLoc >= workFrameP->frameRect.bottom)
-						vertLoc -= workFrameP->frameRect.bottom;
-					else if (vertLoc < workFrameP->frameRect.top)
-						vertLoc += workFrameP->frameRect.bottom;
+                    if (vertLoc >= workFrameP->frameRect.bottom)
+                        vertLoc -= workFrameP->frameRect.bottom;
+                    else if (vertLoc < workFrameP->frameRect.top)
+                        vertLoc += workFrameP->frameRect.bottom;
 
-					SET_DEPTH_PIXEL( workFrameP, horizLoc, vertLoc ,
-						GET_DEPTH_PIXEL( backFrameP, horizLoc, vertLoc ) )
-				}
-			}
-		}
-	)
+                    SET_DEPTH_PIXEL(workFrameP, horizLoc, vertLoc,
+                        GET_DEPTH_PIXEL(backFrameP, horizLoc, vertLoc))
+                }
+            }
+        }
+    )
 }
 #endif
-#endif
 
-/* DrawParticlesOffscreen (mac _DrawParticlesOffscreen). STATE: MATCH, byte-identical.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0047bdd0
 // MAC: _DrawParticlesOffscreen i386 0x000c590a ppc 0x000d1b24
-void DrawParticlesOffscreen(SpriteWorldPtr spriteWorldP)
+SW_FUNC void DrawParticlesOffscreen(SpriteWorldPtr spriteWorldP)
 {
     Particle *particlePtr;
     FramePtr workFrameP = spriteWorldP->workFrameP;
@@ -296,116 +304,107 @@ void DrawParticlesOffscreen(SpriteWorldPtr spriteWorldP)
     int horizLoc, vertLoc;
     int32_t index, count = gLastElementInUse;
 
-    if (spriteWorldP == 0)
-        SW_ASSERT_FAIL("SWParticles.c", 299, 299);
-    if (workFrameP == 0 || !workFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SWParticles.c", 300, 300);
-    if (workFrameP->frameDepth < 8)
-        SW_ASSERT_FAIL("SWParticles.c", 301, 301);
-    if (gParticlesInitialized != 1)
-        SW_ASSERT_FAIL("SWParticles.c", 302, 302);
+    SW_ASSERT(spriteWorldP != NULL, 299);
+    SW_ASSERT(workFrameP != NULL && workFrameP->isFrameLocked, 300);
+    SW_ASSERT(workFrameP->frameDepth >= 8, 301);
+    SW_ASSERT(gParticlesInitialized == true, 302);
 
     visBoundsLeft = workFrameP->frameRect.left;
     visBoundsRight = workFrameP->frameRect.right;
     visBoundsTop = workFrameP->frameRect.top;
     visBoundsBottom = workFrameP->frameRect.bottom;
 
+    START_32_BIT_MODE
+
     FOREACH_DEPTH_DO
     (
         spriteWorldP->pixelDepth,
-        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++)
-        {
-            if (particlePtr->lifeRemaining>1)
-            {
-                horizLoc = (particlePtr->horizLoc >> 8) - scrollOffsetHoriz;
-                vertLoc = (particlePtr->vertLoc >> 8) - scrollOffsetVert;
+        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++) {
+            if (particlePtr->lifeRemaining > 1) {
+                horizLoc = SW_FIX2INT(particlePtr->horizLoc) - scrollOffsetHoriz;
+                vertLoc = SW_FIX2INT(particlePtr->vertLoc) - scrollOffsetVert;
 
-                if ((horizLoc<visBoundsRight)&&(horizLoc>visBoundsLeft)&&
-                (vertLoc<visBoundsBottom)&&(vertLoc>visBoundsTop))
+                if ((horizLoc < visBoundsRight) && (horizLoc > visBoundsLeft) &&
+                (vertLoc < visBoundsBottom) && (vertLoc > visBoundsTop))
                 {
-                    if ((int32_t)particlePtr->shade != 32)
-                    {
-                        if (particlePtr->lifeRemaining > 32)
-                            SET_DEPTH_PIXEL( workFrameP, horizLoc, vertLoc,
+                    if (particlePtr->shade != kFullShade) {
+                        if (particlePtr->lifeRemaining > kFullShade)
+                            SET_DEPTH_PIXEL(workFrameP, horizLoc, vertLoc,
                                 particlePtr->color)
                         else
-                            SET_TRANS_PIXEL( workFrameP, horizLoc, vertLoc,
+                            SET_TRANS_PIXEL(workFrameP, horizLoc, vertLoc,
                                 particlePtr->color, particlePtr->lifeRemaining)
-                    }
-                    else
-                    {
+                    } else {
                         if (particlePtr->lifeRemaining > particlePtr->shade)
-                            SET_TRANS_PIXEL( workFrameP, horizLoc, vertLoc,
+                            SET_TRANS_PIXEL(workFrameP, horizLoc, vertLoc,
                                 particlePtr->color, particlePtr->shade)
                         else
-                            SET_TRANS_PIXEL( workFrameP, horizLoc, vertLoc,
+                            SET_TRANS_PIXEL(workFrameP, horizLoc, vertLoc,
                                 particlePtr->color, particlePtr->lifeRemaining)
                     }
                 }
             }
         }
     )
+
+    END_32_BIT_MODE
 }
 
-#ifdef MACBUILD
-/* DrawParticlesScrollingOffscreen (mac _DrawParticlesScrollingOffscreen, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _DrawParticlesScrollingOffscreen i386 0x000c5cf9 ppc 0x000d1f34
-void	DrawParticlesScrollingOffscreen( SpriteWorldPtr spriteWorldP )
+SW_FUNC void DrawParticlesScrollingOffscreen(SpriteWorldPtr spriteWorldP)
 {
-	Particle	*particlePtr;
-	FramePtr	workFrameP = spriteWorldP->workFrameP;
-	int			visBoundsLeft, visBoundsRight, visBoundsTop, visBoundsBottom;
-	int			horizLoc, vertLoc;
-	int32_t		index, count = gLastElementInUse;
+    Particle *particlePtr;
+    FramePtr workFrameP = spriteWorldP->workFrameP;
+    int visBoundsLeft, visBoundsRight, visBoundsTop, visBoundsBottom;
+    int horizLoc, vertLoc;
+    int32_t index, count = gLastElementInUse;
 
-	SW_ASSERT(spriteWorldP != NULL, 372);
-	SW_ASSERT(workFrameP != NULL && workFrameP->isFrameLocked, 373);
-	SW_ASSERT(workFrameP->frameDepth >= 8, 374);
-	SW_ASSERT(gParticlesInitialized == true, 375);
+    SW_ASSERT(spriteWorldP != NULL, 372);
+    SW_ASSERT(workFrameP != NULL && workFrameP->isFrameLocked, 373);
+    SW_ASSERT(workFrameP->frameDepth >= 8, 374);
+    SW_ASSERT(gParticlesInitialized == true, 375);
 
-	visBoundsLeft = spriteWorldP->visScrollRect.left;
-	visBoundsRight = spriteWorldP->visScrollRect.right;
-	visBoundsTop = spriteWorldP->visScrollRect.top;
-	visBoundsBottom = spriteWorldP->visScrollRect.bottom;
-	FOREACH_DEPTH_DO
-	(
-		spriteWorldP->pixelDepth,
-		for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++)
-		{
-			if (particlePtr->lifeRemaining>1)
-			{
-				horizLoc = (particlePtr->horizLoc >> 8);
-				vertLoc = (particlePtr->vertLoc >> 8);
+    visBoundsLeft = spriteWorldP->visScrollRect.left;
+    visBoundsRight = spriteWorldP->visScrollRect.right;
+    visBoundsTop = spriteWorldP->visScrollRect.top;
+    visBoundsBottom = spriteWorldP->visScrollRect.bottom;
+    FOREACH_DEPTH_DO
+    (
+        spriteWorldP->pixelDepth,
+        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++) {
+            if (particlePtr->lifeRemaining > 1) {
+                horizLoc = SW_FIX2INT(particlePtr->horizLoc);
+                vertLoc = SW_FIX2INT(particlePtr->vertLoc);
 
-				if ((horizLoc<visBoundsRight)&&(horizLoc>visBoundsLeft)&&
-					(vertLoc<visBoundsBottom)&&(vertLoc>visBoundsTop))
-				{
-					horizLoc -= spriteWorldP->horizScrollRectOffset;
-					vertLoc -= spriteWorldP->vertScrollRectOffset;
+                if ((horizLoc < visBoundsRight) && (horizLoc > visBoundsLeft) &&
+                    (vertLoc < visBoundsBottom) && (vertLoc > visBoundsTop))
+                {
+                    horizLoc -= spriteWorldP->horizScrollRectOffset;
+                    vertLoc -= spriteWorldP->vertScrollRectOffset;
 
-					if (horizLoc >=  workFrameP->frameRect.right)
-						horizLoc -= workFrameP->frameRect.right;
-					else if (horizLoc < workFrameP->frameRect.left)
-						horizLoc += workFrameP->frameRect.right;
+                    if (horizLoc >=  workFrameP->frameRect.right)
+                        horizLoc -= workFrameP->frameRect.right;
+                    else if (horizLoc < workFrameP->frameRect.left)
+                        horizLoc += workFrameP->frameRect.right;
 
-					if (vertLoc >= workFrameP->frameRect.bottom)
-						vertLoc -= workFrameP->frameRect.bottom;
-					else if (vertLoc < workFrameP->frameRect.top)
-						vertLoc += workFrameP->frameRect.bottom;
+                    if (vertLoc >= workFrameP->frameRect.bottom)
+                        vertLoc -= workFrameP->frameRect.bottom;
+                    else if (vertLoc < workFrameP->frameRect.top)
+                        vertLoc += workFrameP->frameRect.bottom;
 
-					SET_DEPTH_PIXEL( workFrameP, horizLoc, vertLoc, particlePtr->color );
-				}
-			}
-		}
-	)
+                    SET_DEPTH_PIXEL(workFrameP, horizLoc, vertLoc, particlePtr->color );
+                }
+            }
+        }
+    )
 }
 #endif
 
-/* UpdateParticlesInWindow (mac _UpdateParticlesInWindow). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047c3a0
 // MAC: _UpdateParticlesInWindow i386 0x000c61fb ppc 0x000d24b4
-#if V111
-void UpdateParticlesInWindow(SpriteWorldPtr spriteWorldP)
+#if NOVA_VER > 10010
+SW_FUNC void UpdateParticlesInWindow(SpriteWorldPtr spriteWorldP)
 {
     Particle *particlePtr;
     FramePtr windowFrameP = spriteWorldP->windowFrameP;
@@ -413,22 +412,17 @@ void UpdateParticlesInWindow(SpriteWorldPtr spriteWorldP)
     int horizLoc, vertLoc;
     int32_t index;
 
-    if (windowFrameP == 0 || !windowFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SWParticles.c", 440, 440);
-    if (windowFrameP->frameDepth < 8)
-        SW_ASSERT_FAIL("SWParticles.c", 441, 441);
-    if (gParticlesInitialized != 1)
-        SW_ASSERT_FAIL("SWParticles.c", 442, 442);
+    SW_ASSERT(windowFrameP != NULL && windowFrameP->isFrameLocked, 440);
+    SW_ASSERT(windowFrameP->frameDepth >= 8, 441);
+    SW_ASSERT(gParticlesInitialized == true, 442);
 
     FOREACH_DEPTH_DO
     (
         spriteWorldP->pixelDepth,
-        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++)
-        {
-            if (particlePtr->lifeRemaining > 0)
-            {
-                horizLoc = (particlePtr->horizLoc >> 8) - scrollOffsetHoriz;
-                vertLoc = (particlePtr->vertLoc >> 8) - scrollOffsetVert;
+        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++) {
+            if (particlePtr->lifeRemaining > 0) {
+                horizLoc = SW_FIX2INT(particlePtr->horizLoc) - scrollOffsetHoriz;
+                vertLoc = SW_FIX2INT(particlePtr->vertLoc) - scrollOffsetVert;
 
                 particlePtr->drawnHorizLoc = horizLoc;
                 particlePtr->drawnVertLoc = vertLoc;
@@ -439,17 +433,14 @@ void UpdateParticlesInWindow(SpriteWorldPtr spriteWorldP)
     MoveParticles();
 }
 
-#ifdef MACBUILD
-/* UpdateParticlesInScrollingWindow (mac _UpdateParticlesInScrollingWindow, mac-only). STATE: see the mac gate. */
 // MAC: _UpdateParticlesInScrollingWindow i386 0x000c63ba ppc 0x000d26b4
-void UpdateParticlesInScrollingWindow(SpriteWorldPtr spriteWorldP)
+SW_FUNC void UpdateParticlesInScrollingWindow(SpriteWorldPtr spriteWorldP)
 {
     SW_ASSERT(gParticlesInitialized == true, 522);
     MoveParticles();
 }
-#endif
 #else
-void UpdateParticlesInWindow(SpriteWorldRec *spriteWorldP)
+SW_FUNC void UpdateParticlesInWindow(SpriteWorldPtr spriteWorldP)
 {
     Particle *particlePtr;
     FramePtr workFrameP = spriteWorldP->workFrameP,
@@ -460,90 +451,81 @@ void UpdateParticlesInWindow(SpriteWorldRec *spriteWorldP)
     int32_t index;
     Boolean noDirectBlit;
 
-    if (spriteWorldP == 0)
-        SW_ASSERT_FAIL("SWParticles.c", 439, 439);
-    if (windowFrameP == 0 || !windowFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("SWParticles.c", 440, 440);
-    if (windowFrameP->frameDepth < 8)
-        SW_ASSERT_FAIL("SWParticles.c", 441, 441);
-    if (gParticlesInitialized != 1)
-        SW_ASSERT_FAIL("SWParticles.c", 442, 442);
+    SW_ASSERT(spriteWorldP != NULL, 439);
+    SW_ASSERT(windowFrameP != NULL && windowFrameP->isFrameLocked, 440);
+    SW_ASSERT(windowFrameP->frameDepth >= 8, 441);
+    SW_ASSERT(gParticlesInitialized == true, 442);
 
-    noDirectBlit = (spriteWorldP->fastBlit == 0);
+    noDirectBlit = !spriteWorldP->fastBlit;
 
     visBoundsLeft = windowFrameP->frameRect.left;
     visBoundsRight = windowFrameP->frameRect.right;
     visBoundsTop = windowFrameP->frameRect.top;
     visBoundsBottom = windowFrameP->frameRect.bottom;
 
+    START_32_BIT_MODE
+
     FOREACH_DEPTH_DO
     (
         spriteWorldP->pixelDepth,
-        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++)
-        {
-            if (particlePtr->lifeRemaining > 0)
-            {
+        for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++) {
+            if (particlePtr->lifeRemaining > 0) {
                 horizLoc = particlePtr->drawnHorizLoc;
                 vertLoc = particlePtr->drawnVertLoc;
 
-                if ((horizLoc<visBoundsRight)&&(horizLoc>visBoundsLeft)&&
-                    (vertLoc<visBoundsBottom)&&(vertLoc>visBoundsTop)&&!noDirectBlit)
+                if ((horizLoc < visBoundsRight) && (horizLoc > visBoundsLeft) &&
+                    (vertLoc < visBoundsBottom) && (vertLoc > visBoundsTop)&&!noDirectBlit)
                 {
-                    SET_DEPTH_PIXEL( windowFrameP, horizLoc, vertLoc ,
-                        GET_DEPTH_PIXEL( workFrameP, horizLoc, vertLoc ) )
+                    SET_DEPTH_PIXEL(windowFrameP, horizLoc, vertLoc,
+                        GET_DEPTH_PIXEL(workFrameP, horizLoc, vertLoc))
                 }
 
-                horizLoc = (particlePtr->horizLoc >> 8) - scrollOffsetHoriz;
-                vertLoc = (particlePtr->vertLoc >> 8) - scrollOffsetVert;
+                horizLoc = SW_FIX2INT(particlePtr->horizLoc) - scrollOffsetHoriz;
+                vertLoc = SW_FIX2INT(particlePtr->vertLoc) - scrollOffsetVert;
 
                 particlePtr->drawnHorizLoc = horizLoc;
                 particlePtr->drawnVertLoc = vertLoc;
 
-                if ((horizLoc<visBoundsRight)&&(horizLoc>visBoundsLeft)&&
-                    (vertLoc<visBoundsBottom)&&(vertLoc>visBoundsTop)&&!noDirectBlit)
+                if ((horizLoc < visBoundsRight) && (horizLoc > visBoundsLeft) &&
+                    (vertLoc < visBoundsBottom) && (vertLoc > visBoundsTop)&&!noDirectBlit)
                 {
-                    SET_DEPTH_PIXEL( windowFrameP, horizLoc, vertLoc ,
-                        GET_DEPTH_PIXEL( workFrameP, horizLoc, vertLoc ) )
+                    SET_DEPTH_PIXEL(windowFrameP, horizLoc, vertLoc,
+                        GET_DEPTH_PIXEL(workFrameP, horizLoc, vertLoc))
                 }
             }
         }
     )
 
+    END_32_BIT_MODE
+
     MoveParticles();
 }
 #endif
 
-/* MoveParticles (mac _MoveParticles). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0047c800
 // MAC: _MoveParticles i386 0x000c60c5 ppc 0x000d2304
-void MoveParticles(void)
+SW_FUNC void MoveParticles(void)
 {
-    Particle *p;
-    int i;
-    int last;
+    Particle *particlePtr;
+    int32_t index, count = gLastElementInUse;
 
-    last = gLastElementInUse;
-
-    if (!gParticlesInitialized)
+    if (gParticlesInitialized == false)
         return;
 
-    i = 0;
-    p = gParticleArray;
-    for (; i <= last; i++, p++) {
-        if (i >= gNumArrayElements)
-            SW_ASSERT_FAIL("SWParticles.c", 0x221, 0x221);
-        if (p->lifeRemaining > 0) {
-            p->lifeRemaining--;
-            if (p->lifeRemaining == 0) {
+    for (index = 0, particlePtr = gParticleArray; index <= count; index++, particlePtr++) {
+        SW_ASSERT(index < gNumArrayElements, 545);
+        if (particlePtr->lifeRemaining > 0) {
+            particlePtr->lifeRemaining--;
+            if (particlePtr->lifeRemaining == 0) {
                 gNumberOfParticlesActive--;
-                if (i < gLowestUnusedElement)
-                    gLowestUnusedElement = i;
+                if (index < gLowestUnusedElement)
+                    gLowestUnusedElement = index;
             } else {
-                p->oldHorizLoc = p->horizLoc;
-                p->oldVertLoc = p->vertLoc;
-                p->horizLoc += p->horizSpeed;
-                p->vertLoc += p->vertSpeed;
-                p->vertSpeed += gGravity;
+                particlePtr->oldHorizLoc = particlePtr->horizLoc;
+                particlePtr->oldVertLoc = particlePtr->vertLoc;
+                particlePtr->horizLoc += particlePtr->horizSpeed;
+                particlePtr->vertLoc += particlePtr->vertSpeed;
+                particlePtr->vertSpeed += gGravity;
             }
         }
     }

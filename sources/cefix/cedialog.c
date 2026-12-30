@@ -1,19 +1,17 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* cedialog.c -- EV Nova CE: the rounding helpers of the shipyard and player-info stat
-   displays, also used by the map borders (CEFIX only). Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* the rounding helpers of the shipyard and player-info stat displays, also used by the map borders */
 #ifdef CEFIX
 
 #include "cefix.h"
 
-/* The value rounded to float precision, then truncated: CE's fstp dword and cvttss2si.
-   The float parameter is the rounding, so a caller passes the product unconverted. */
+/* F29: to the accuracy of a float, then cut to a whole number. The parameter's type does the
+   rounding, so a caller passes the product as it is. */
 int32_t CE_TruncF32(float value)
 {
     return value;
 }
 
-/* FIST's rounding in its default mode, to nearest with ties to even, where a C cast
-   truncates. */
+/* F15, F29: to the nearest whole number, halves to the even one */
 int32_t CE_RoundD(double value)
 {
     int32_t whole;
@@ -28,4 +26,4 @@ int32_t CE_RoundD(double value)
     return whole;
 }
 
-#endif /* CEFIX */
+#endif

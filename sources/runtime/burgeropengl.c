@@ -1,7 +1,7 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-// LINK: after itattr; data EVNOVA 0x00582028
-/* burgeropengl.c -- BurgerLib GrOpenGL: 2D drawing and texture upload through OpenGL; not linked. Notes: Research/notes/burgeropengl.md */
+// COMPILE-WHY: BurgerLib's line
+// LINK: after it_page; data EVNOVA 0x00582028
+/* BurgerLib GrOpenGL */
 
 #include "burgertypes.h"
 #include "burger.h"

@@ -1,9 +1,10 @@
-/* burgergl.h -- the OpenGL entry points and the 2D / texture state BurgerLib's GrOpenGL and SSScreenShape both use. Types and declarations only. */
+/* the OpenGL entry points and the state BurgerLib's two OpenGL files share */
 
 #ifndef BURGERGL_H
 #define BURGERGL_H
 
 #include "burgertypes.h"
+#include "win32.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,9 +51,93 @@ extern void __stdcall glLoadIdentity(void);
 extern void __stdcall glOrtho(double left, double right, double bottom, double top, double zNear,
                               double zFar);
 
+/* Win32's PIXELFORMATDESCRIPTOR */
+typedef struct PIXELFORMATDESCRIPTOR {
+    Word16 nSize;
+    Word16 nVersion;
+    Word32 dwFlags;
+    Word8 iPixelType;
+    Word8 cColorBits;
+    Word8 cRedBits;
+    Word8 cRedShift;
+    Word8 cGreenBits;
+    Word8 cGreenShift;
+    Word8 cBlueBits;
+    Word8 cBlueShift;
+    Word8 cAlphaBits;
+    Word8 cAlphaShift;
+    Word8 cAccumBits;
+    Word8 cAccumRedBits;
+    Word8 cAccumGreenBits;
+    Word8 cAccumBlueBits;
+    Word8 cAccumAlphaBits;
+    Word8 cDepthBits;
+    Word8 cStencilBits;
+    Word8 cAuxBuffers;
+    Word8 iLayerType;
+    Word8 bReserved;
+    Word32 dwLayerMask;
+    Word32 dwVisibleMask;
+    Word32 dwDamageMask;
+} PIXELFORMATDESCRIPTOR;
+
+#define PFD_DOUBLEBUFFER    0x00000001
+#define PFD_DRAW_TO_WINDOW  0x00000004
+#define PFD_SUPPORT_OPENGL  0x00000020
+
+__declspec(dllimport) int __stdcall ChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR *pfd);
+__declspec(dllimport) BOOL __stdcall SetPixelFormat(HDC hdc, int format, const PIXELFORMATDESCRIPTOR *pfd);
+__declspec(dllimport) HGLRC __stdcall wglCreateContext(HDC hdc);
+__declspec(dllimport) BOOL __stdcall wglMakeCurrent(HDC hdc, HGLRC context);
+__declspec(dllimport) BOOL __stdcall wglDeleteContext(HGLRC context);
+
+#define VIDEOAPIOPENGL              1
+#define VIDEOAPIDIRECT3D            2
+#define SCREENSHAPEFLAGMODEMASK     0x0F
+#define SCREENSHAPEFLAGMASK         0x010
+#define SCREENSHAPEFLAGPURGEABLE    0x040
+#define SHADINGMODE_BAD             0x70000000
+
+enum { SCREENSHAPEMODESOFTWARE, SCREENSHAPEMODEOPENGL, SCREENSHAPEMODEDIRECT3D };
+typedef enum { FILTERINGMODE_OFF, FILTERINGMODE_BILINEAR, FILTERINGMODE_BAD = 0x70000000 } FilteringMode_e;
+
+typedef struct LBRect {
+    int left;
+    int top;
+    int right;
+    int bottom;
+} LBRect;
+
+struct ScreenShape_t;
+struct Direct3DTexture_t;
+typedef Word (*ScreenShapeActionProc)(struct ScreenShape_t *);
+typedef Word (*ScreenShapeDrawProc)(struct ScreenShape_t *screen_shape, const LBRect *dest_rect);
+
+typedef struct ScreenShape_t {
+    void *Data1;                                 /* usually a handle */
+    void *Data2;                                 /* usually a texture */
+    void *Data3;
+    ScreenShapeActionProc ActionProc;            /* loads the data */
+    ScreenShapeDrawProc DrawProc;
+    Word Flags;
+    Word Width, Height;
+    int XOffset, YOffset;
+} ScreenShape_t;
+
 extern Word ScreenUsing2DCoords;
+extern Word ScreenShadingMode;
+extern Word ScreenPerspectiveMode;
+extern Word ScreenBlendMode;
 extern Word32 ScreenCurrentTexture;
 extern void ScreenForceTexture(Word32 TexNum);
+extern Word ScreenShapeLoad(ScreenShape_t *Input);
+extern void Direct3DCheckExecBuffer(Word InstCount, Word VertexCount);
+extern void Direct3DTextureDraw2DSubRect(struct Direct3DTexture_t *Input, int x, int y, Word Width,
+                                         Word Height, const float *UVPtr);
+extern void DrawShapeLowLevelScaledClipped(const LBRect *Dest, Word Width, Word Height, Word Skip, void *Src);
+extern void DrawShapeLowLevelScaledClipped16(const LBRect *Dest, Word Width, Word Height, Word Skip, void *Src);
+extern void DrawMShapeLowLevelScaledClipped(const LBRect *Dest, Word Width, Word Height, Word Skip, void *Src);
+extern void DrawMShapeLowLevelScaledClipped16(const LBRect *Dest, Word Width, Word Height, Word Skip, void *Src);
 extern void ScreenForceUse2DCoords(Word use2d);
 
 #ifdef __cplusplus

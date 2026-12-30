@@ -1,49 +1,57 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* swcreaterledata.c -- SWCreateRLEData (win 0x004760c0, SpriteCompiler.c lines 241-242, donor SpriteCompiler.c line 150). Notes: Research/notes/swcreaterledata.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the RLE form of a sprite's frames */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SW_LINEWIN(n) ((n) - 135)
+#endif
+#include <stddef.h>
 #include "macport.h"
 #include "spriteworld.h"
 #include "burger.h"
 
+#ifndef SW_FILE
+#define SW_FILE "SpriteCompiler.c"
+#endif
 
-
-
-/* 0x00472510 -- the donor's seven-argument BlitPixieRLEParsePixels. */
-
-#ifdef MACBUILD
-/* SWCompileSprite (mac _SWCompileSprite, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWCompileSprite i386 0x000aec7b ppc 0x000ba1ec
-short SWCompileSprite(SpritePtr srcSpriteP)
+SW_FUNC OSErr SWCompileSprite(SpritePtr srcSpriteP)
 {
     return noErr;
 }
 
-/* SWCompileFrame (mac _SWCompileFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWCompileFrame i386 0x000aec82 ppc 0x000ba1f4
-short SWCompileFrame(FramePtr srcFrameP)
+SW_FUNC OSErr SWCompileFrame(FramePtr srcFrameP)
 {
     return noErr;
 }
 #endif
 
-/* SWCreateRLEData (mac _SWCreateRLEData). STATE: MATCH 100.0%, exe 242 / obj 242 instrs.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004760c0
 // MAC: _SWCreateRLEData i386 0x000aec89 ppc 0x000ba1fc
-short SWCreateRLEData(SpritePtr srcSpriteP, short requestedDepth)
+SW_FUNC OSErr SWCreateRLEData(SpritePtr srcSpriteP, short requestedDepth)
 {
-    short err = noErr;
+    OSErr err = noErr;
     short frame;
     FramePtr srcFrameP;
     RLEPixelDataHdl spriteData, oldData;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    void *frameData;
+    int i;
+#else
     void **frameData;
+#endif
     unsigned short depth;
     short maxWidth, maxHeight;
     Rect *rectP;
     Boolean lockedState;
     uint32_t srcBaseOffset;
-#ifndef MACBUILD
+#if !TARGET_OS_MAC
     uint32_t spriteDataSize;
+#if NOVA_VER <= 10006
+    int32_t frameDataSize;
+#else
     uint32_t frameDataSize;
+#endif
 #endif
 
     if (requestedDepth > 0) {
@@ -54,12 +62,12 @@ short SWCreateRLEData(SpritePtr srcSpriteP, short requestedDepth)
             err = kWrongDepthErr;
     }
 
-    oldData = (RLEPixelDataHdl)srcSpriteP->frameArray[0]->rleDataH;
+    oldData = srcSpriteP->frameArray[0]->rleDataH;
 
     maxWidth = 0;
     maxHeight = 0;
 
-    for (frame = 0; ((int)err == noErr) && (frame < srcSpriteP->numFrames); frame++) {
+    for (frame = 0; (err == noErr) && (frame < srcSpriteP->numFrames); frame++) {
         srcFrameP = srcSpriteP->frameArray[frame];
 
         rectP = &srcFrameP->frameRect;
@@ -73,17 +81,17 @@ short SWCreateRLEData(SpritePtr srcSpriteP, short requestedDepth)
     }
 
     spriteData = (RLEPixelDataHdl)AllocAHandle2(kRLEResourceHeaderSize, 0);
-    if ((int)err == noErr && spriteData != NULL) {
+    if (err == noErr && spriteData != NULL) {
         (**spriteData).width = maxWidth;
         (**spriteData).height = maxHeight;
         (**spriteData).depth = depth;
         (**spriteData).palette = 0;
         (**spriteData).frames = srcSpriteP->numFrames;
-        (**spriteData).reserved1 = 0;
-        (**spriteData).reserved2 = 0;
-        (**spriteData).reserved3 = 0;
+        (**spriteData).reserved[0] = 0;
+        (**spriteData).reserved[1] = 0;
+        (**spriteData).reserved[2] = 0;
 
-        for (frame = 0; ((int)err == noErr) && (frame < srcSpriteP->numFrames); frame++) {
+        for (frame = 0; (err == noErr) && (frame < srcSpriteP->numFrames); frame++) {
             srcFrameP = srcSpriteP->frameArray[frame];
             rectP = &srcFrameP->frameRect;
 
@@ -100,10 +108,8 @@ short SWCreateRLEData(SpritePtr srcSpriteP, short requestedDepth)
                     SW_ROWBYTES(srcFrameP, rectP->top) +
                     SW_PIXELBYTES(srcFrameP, rectP->left);
 
-            if (srcFrameP->frameBaseAddr == NULL)
-                SW_ASSERT_FAIL("SpriteCompiler.c", 241, 239);
-            if (srcFrameP->maskBaseAddr == NULL)
-                SW_ASSERT_FAIL("SpriteCompiler.c", 242, 240);
+            SW_ASSERT(srcFrameP->frameBaseAddr != NULL, SW_LINES(241, 239));
+            SW_ASSERT(srcFrameP->maskBaseAddr != NULL, SW_LINES(242, 240));
 
             err = BlitPixieRLEParsePixels(
                     (unsigned char *)(srcFrameP->frameBaseAddr + srcBaseOffset),
@@ -112,14 +118,31 @@ short SWCreateRLEData(SpritePtr srcSpriteP, short requestedDepth)
                     SW_PIXELBYTES(srcFrameP, rectP->right - rectP->left),
                     (rectP->bottom - rectP->top),
                     depth,
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                    &frameData, &frameDataSize);
+#else
                     &frameData);
+#endif
 
-            if ((int)err == noErr && frameData != NULL) {
+            if (err == noErr && frameData != NULL) {
                 srcFrameP->rleDataH = spriteData;
-                srcFrameP->rleTokenStart = *spriteData + GetAHandleSize((Handle)spriteData);
+                /* BUG: steps in headers, not bytes; SWLockSprite sets it anew */
+                srcFrameP->rleTokenStart = (unsigned char *)(*spriteData + GetAHandleSize((Handle)spriteData));
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                spriteDataSize = GetAHandleSize((Handle)spriteData);
+                spriteData = (RLEPixelDataHdl)ResizeAHandle((Handle)spriteData, spriteDataSize + frameDataSize);
+                if (spriteData != NULL) {
+                    memcpy((char *)*spriteData + spriteDataSize, frameData, frameDataSize);
+                    for (i = 0; i <= frame; i++)
+                        srcSpriteP->frameArray[i]->rleDataH = spriteData;
+                } else
+                    err = memFullErr;
+
+                DeallocAPointer(frameData);
+#else
                 LockAHandle((Handle)frameData);
-#ifdef MACBUILD
+#if TARGET_OS_MAC
                 err = HandAndHand((Handle)frameData, (Handle)spriteData);
 #else
                 frameDataSize = GetAHandleSize((Handle)frameData);
@@ -130,24 +153,29 @@ short SWCreateRLEData(SpritePtr srcSpriteP, short requestedDepth)
 #endif
 
                 DeallocAHandle(frameData);
+#endif
             }
 
             if (lockedState == false)
                 SWUnlockFrame(srcFrameP);
         }
 
-        if ((int)err != noErr)
+        if (err != noErr)
             DeallocAHandle(spriteData);
         else {
             if (oldData != NULL)
                 DeallocAHandle(oldData);
 
-            srcSpriteP->rleDataH = (char **)spriteData;
+            srcSpriteP->rleDataH = spriteData;
             srcSpriteP->ownsRLEData = true;
         }
     } else {
-        if ((int)err == noErr)
+        if (err == noErr)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            err = memFullErr;
+#else
             err = MemError();
+#endif
     }
 
     SWSetStickyIfError(err);

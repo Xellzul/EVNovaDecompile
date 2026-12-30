@@ -1,28 +1,27 @@
-/* blitpixieutils.c -- BlitPixieUtils.o up to the memory routines: the version and the CPU probe (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
+#if TARGET_OS_MAC /* 1.0.6.x has the version string only, through blitpixiememcopy.c */
 #include "../include/blitpixie.h"
 
 short gBlitPixieProcessorType = kUnknownProcessor;
+#endif
 
-/* BlitPixieVersion (mac _BlitPixieVersion, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieVersion i386 0x000c02d0 ppc 0x000cbf20
 uint32_t BlitPixieVersion( void )
 {
 	return BLITPIXIE_VERSION_NUM;
 }
 
-/* BlitPixieVersionString (mac _BlitPixieVersionString, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieVersionString i386 0x000c02da ppc 0x000cbf2c
 void BlitPixieVersionString( char string[BLITPIXIE_VERSION_STRINGLEN] )
 {
 	char	*p,*version = BLITPIXIE_VERSION_STRING;
 
-	for ( p = version; *p; *string++ = *p++ )
+	for ( p = version; *p; *string++ = *p++ ) /* BUG: the zero is not copied */
 		{}
 }
 
-/* BlitPixieGetProcessorType (mac _BlitPixieGetProcessorType, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _BlitPixieGetProcessorType i386 0x000c02fe ppc 0x000cbf64
 void BlitPixieGetProcessorType(void)
 {
@@ -77,3 +76,4 @@ void BlitPixieGetProcessorType(void)
 
 	gBlitPixieProcessorType = processor;
 }
+#endif

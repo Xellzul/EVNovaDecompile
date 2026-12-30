@@ -4,9 +4,8 @@
  * If you modify libpng you may insert additional notices immediately following
  * this sentence.
  *
- * This copy was altered for the EV Nova decompilation: comments, the #if branches
- * the EV Nova build does not take and the declarations of functions these
- * sources do not define (the write side) were removed.
+ * This copy was altered for the EV Nova decompilation: comments, other builds' #if
+ * branches and the declarations of the write side were removed.
  *
  * libpng versions 1.2.6, August 15, 2004, through 1.2.7, September 12, 2004, are
  * Copyright (c) 2004 Glenn Randers-Pehrson, and are
@@ -994,6 +993,9 @@ extern PNG_EXPORT(void,png_chunk_warning) PNGARG((png_structp png_ptr,
 
 extern PNG_EXPORT(png_uint_32,png_get_valid) PNGARG((png_structp png_ptr,
 png_infop info_ptr, png_uint_32 flag));
+
+extern PNG_EXPORT(png_uint_32,png_get_rowbytes) PNGARG((png_structp png_ptr,
+png_infop info_ptr));
 
 extern PNG_EXPORT(png_bytepp,png_get_rows) PNGARG((png_structp png_ptr,
 png_infop info_ptr));

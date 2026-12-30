@@ -1,4 +1,4 @@
-/* MoreFilesX.c -- MoreFilesX 1.0.1 (Apple sample code), the mac 1.1.1 MoreFilesX.o (mac only). Notes: Research/notes/morefilesx.md */
+/* MoreFilesX 1.0.1 (Apple sample code), the mac 1.1.1 MoreFilesX.o (mac only) */
 #if defined(__MACH__)
 	#include <Carbon/Carbon.h>
 	#include <string.h>
@@ -60,7 +60,6 @@ GenerateUniqueHFSUniStr(
 	const FSRef *dir2,
 	HFSUniStr255 *uniqueName);
 
-/* FSCopyFork (mac _FSCopyFork, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSCopyFork i386 0x000c96e3 ppc 0x000d571c
 OSErr
 FSCopyFork(
@@ -118,7 +117,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSGetVolParms (mac _FSGetVolParms, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetVolParms i386 0x000c9872 ppc 0x000d584c
 OSErr
 FSGetVolParms(
@@ -148,7 +146,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSGetVRefNum (mac _FSGetVRefNum, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetVRefNum i386 0x000c98dc ppc 0x000d58bc
 OSErr
 FSGetVRefNum(
@@ -171,7 +168,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSGetVInfo (mac _FSGetVInfo, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetVInfo i386 0x000c9944 ppc 0x000d5918
 OSErr
 FSGetVInfo(
@@ -202,7 +198,6 @@ FSGetVolumeInfo:
 	return ( result );
 }
 
-/* FSGetVolFileSystemID (mac _FSGetVolFileSystemID, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetVolFileSystemID i386 0x000c99ce ppc 0x000d59bc
 OSErr
 FSGetVolFileSystemID(
@@ -230,7 +225,6 @@ FSGetVolumeInfo:
 	return ( result );
 }
 
-/* FSGetMountedVolumes (mac _FSGetMountedVolumes, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetMountedVolumes i386 0x000c9a47 ppc 0x000d5a2c
 OSErr
 FSGetMountedVolumes(
@@ -286,7 +280,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSRefMakeFSSpec (mac _FSRefMakeFSSpec, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSRefMakeFSSpec i386 0x000c9b41 ppc 0x000d5b24
 OSErr
 FSRefMakeFSSpec(
@@ -306,7 +299,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSMakeFSRef (mac _FSMakeFSRef, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSMakeFSRef i386 0x000c9b85 ppc 0x000d5b6c
 OSErr
 FSMakeFSRef(
@@ -333,7 +325,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSMakePath (mac _FSMakePath, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSMakePath i386 0x000cb6ac ppc 0x000d7564
 OSStatus
 FSMakePath(
@@ -361,7 +352,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSPathMakeFSSpec (mac _FSPathMakeFSSpec, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSPathMakeFSSpec i386 0x000c9bbb ppc 0x000d5bb0
 OSStatus
 FSPathMakeFSSpec(
@@ -387,7 +377,6 @@ BadParameter:
 	return ( result );
 }
 
-/* UnicodeNameGetHFSName (mac _UnicodeNameGetHFSName, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _UnicodeNameGetHFSName i386 0x000c9c25 ppc 0x000d5c14
 OSErr
 UnicodeNameGetHFSName(
@@ -466,7 +455,6 @@ BadParameter:
 	return ( result );
 }
 
-/* HFSNameGetUnicodeName (mac _HFSNameGetUnicodeName, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _HFSNameGetUnicodeName i386 0x000c9dbd ppc 0x000d5d80
 OSErr
 HFSNameGetUnicodeName(
@@ -541,14 +529,12 @@ BadParameter:
 	return ( result );
 }
 
-/* FSRefValid (mac _FSRefValid, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSRefValid i386 0x000c9f4b ppc 0x000d5ee8
 Boolean FSRefValid(const FSRef *ref)
 {
 	return ( noErr == FSGetCatalogInfo(ref, kFSCatInfoNone, NULL, NULL, NULL, NULL) );
 }
 
-/* FSGetParentRef (mac _FSGetParentRef, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetParentRef i386 0x000c9f8f ppc 0x000d5f24
 OSErr
 FSGetParentRef(
@@ -575,7 +561,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSGetFileDirName (mac _FSGetFileDirName, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetFileDirName i386 0x000ca00e ppc 0x000d5f94
 OSErr
 FSGetFileDirName(
@@ -595,7 +580,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSGetNodeID (mac _FSGetNodeID, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetNodeID i386 0x000ca052 ppc 0x000d5fdc
 OSErr
 FSGetNodeID(
@@ -634,7 +618,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSGetUserPrivilegesPermissions (mac _FSGetUserPrivilegesPermissions, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetUserPrivilegesPermissions i386 0x000cb22b ppc 0x000d7160
 OSErr
 FSGetUserPrivilegesPermissions(
@@ -673,7 +656,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSCheckLock (mac _FSCheckLock, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSCheckLock i386 0x000ca0db ppc 0x000d6070
 OSErr
 FSCheckLock(
@@ -712,7 +694,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSGetForkSizes (mac _FSGetForkSizes, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetForkSizes i386 0x000ca195 ppc 0x000d6104
 OSErr
 FSGetForkSizes(
@@ -758,7 +739,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSGetTotalForkSizes (mac _FSGetTotalForkSizes, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetTotalForkSizes i386 0x000ca232 ppc 0x000d61c0
 OSErr
 FSGetTotalForkSizes(
@@ -831,7 +811,6 @@ FSIterateForks:
 	return ( result );
 }
 
-/* FSBumpDate (mac _FSBumpDate, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSBumpDate i386 0x000ca30d ppc 0x000d62f8
 OSErr
 FSBumpDate(
@@ -893,7 +872,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSGetFinderInfo (mac _FSGetFinderInfo, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetFinderInfo i386 0x000cb2c7 ppc 0x000d71fc
 OSErr
 FSGetFinderInfo(
@@ -948,7 +926,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSSetFinderInfo (mac _FSSetFinderInfo, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSSetFinderInfo i386 0x000cb397 ppc 0x000d72c4
 OSErr
 FSSetFinderInfo(
@@ -982,7 +959,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSChangeCreatorType (mac _FSChangeCreatorType, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSChangeCreatorType i386 0x000ca45f ppc 0x000d63f8
 OSErr
 FSChangeCreatorType(
@@ -1021,7 +997,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSChangeFinderFlags (mac _FSChangeFinderFlags, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSChangeFinderFlags i386 0x000ca521 ppc 0x000d6498
 OSErr
 FSChangeFinderFlags(
@@ -1058,7 +1033,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSSetInvisible (mac _FSSetInvisible, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSSetInvisible i386 0x000ca5da ppc 0x000d6530
 OSErr
 FSSetInvisible(
@@ -1067,7 +1041,6 @@ FSSetInvisible(
 	return ( FSChangeFinderFlags(ref, true, kIsInvisible) );
 }
 
-/* FSClearInvisible (mac _FSClearInvisible, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSClearInvisible i386 0x000ca5fe ppc 0x000d6558
 OSErr
 FSClearInvisible(
@@ -1076,7 +1049,6 @@ FSClearInvisible(
 	return ( FSChangeFinderFlags(ref, false, kIsInvisible) );
 }
 
-/* FSSetNameLocked (mac _FSSetNameLocked, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSSetNameLocked i386 0x000ca622 ppc 0x000d6580
 OSErr
 FSSetNameLocked(
@@ -1085,7 +1057,6 @@ FSSetNameLocked(
 	return ( FSChangeFinderFlags(ref, true, kNameLocked) );
 }
 
-/* FSClearNameLocked (mac _FSClearNameLocked, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSClearNameLocked i386 0x000ca646 ppc 0x000d65a8
 OSErr
 FSClearNameLocked(
@@ -1094,7 +1065,6 @@ FSClearNameLocked(
 	return ( FSChangeFinderFlags(ref, false, kNameLocked) );
 }
 
-/* FSSetIsStationery (mac _FSSetIsStationery, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSSetIsStationery i386 0x000ca66a ppc 0x000d65d0
 OSErr
 FSSetIsStationery(
@@ -1103,7 +1073,6 @@ FSSetIsStationery(
 	return ( FSChangeFinderFlags(ref, true, kIsStationery) );
 }
 
-/* FSClearIsStationery (mac _FSClearIsStationery, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSClearIsStationery i386 0x000ca68e ppc 0x000d65f8
 OSErr
 FSClearIsStationery(
@@ -1112,7 +1081,6 @@ FSClearIsStationery(
 	return ( FSChangeFinderFlags(ref, false, kIsStationery) );
 }
 
-/* FSSetHasCustomIcon (mac _FSSetHasCustomIcon, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSSetHasCustomIcon i386 0x000ca6b2 ppc 0x000d6620
 OSErr
 FSSetHasCustomIcon(
@@ -1121,7 +1089,6 @@ FSSetHasCustomIcon(
 	return ( FSChangeFinderFlags(ref, true, kHasCustomIcon) );
 }
 
-/* FSClearHasCustomIcon (mac _FSClearHasCustomIcon, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSClearHasCustomIcon i386 0x000ca6d6 ppc 0x000d6648
 OSErr
 FSClearHasCustomIcon(
@@ -1130,7 +1097,6 @@ FSClearHasCustomIcon(
 	return ( FSChangeFinderFlags(ref, false, kHasCustomIcon) );
 }
 
-/* FSClearHasBeenInited (mac _FSClearHasBeenInited, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSClearHasBeenInited i386 0x000ca6fa ppc 0x000d6670
 OSErr
 FSClearHasBeenInited(
@@ -1139,7 +1105,6 @@ FSClearHasBeenInited(
 	return ( FSChangeFinderFlags(ref, false, kHasBeenInited) );
 }
 
-/* FSCopyFileMgrAttributes (mac _FSCopyFileMgrAttributes, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSCopyFileMgrAttributes i386 0x000ca71e ppc 0x000d6698
 OSErr
 FSCopyFileMgrAttributes(
@@ -1170,7 +1135,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSMoveRenameObjectUnicode (mac _FSMoveRenameObjectUnicode, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSMoveRenameObjectUnicode i386 0x000cb40b ppc 0x000d7338
 OSErr
 FSMoveRenameObjectUnicode(
@@ -1252,7 +1216,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSDeleteContainerLevel (mac _FSDeleteContainerLevel, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSDeleteContainerLevel i386 0x000ca7aa ppc 0x000d6714
 static
 void
@@ -1312,7 +1275,6 @@ FSOpenIterator:
 	return;
 }
 
-/* FSDeleteContainerContents (mac _FSDeleteContainerContents, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSDeleteContainerContents i386 0x000ca8d4 ppc 0x000d6818
 OSErr
 FSDeleteContainerContents(
@@ -1325,7 +1287,6 @@ FSDeleteContainerContents(
 	return ( theGlobals.result );
 }
 
-/* FSDeleteContainer (mac _FSDeleteContainer, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSDeleteContainer i386 0x000cb604 ppc 0x000d74c8
 OSErr
 FSDeleteContainer(
@@ -1358,7 +1319,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSIterateContainerLevel (mac _FSIterateContainerLevel, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSIterateContainerLevel i386 0x000ca8f4 ppc 0x000d6840
 static
 void
@@ -1419,7 +1379,6 @@ FSOpenIterator:
 	return;
 }
 
-/* FSIterateContainer (mac _FSIterateContainer, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSIterateContainer i386 0x000caa61 ppc 0x000d6994
 OSErr
 FSIterateContainer(
@@ -1475,7 +1434,6 @@ NoIterateFilter:
 	return ( result );
 }
 
-/* FSGetDirectoryItems (mac _FSGetDirectoryItems, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetDirectoryItems i386 0x000cab29 ppc 0x000d6a50
 OSErr
 FSGetDirectoryItems(
@@ -1552,7 +1510,6 @@ BadParameter:
 	return ( result );
 }
 
-/* GenerateUniqueHFSUniStr (mac _GenerateUniqueHFSUniStr, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _GenerateUniqueHFSUniStr i386 0x000cacc4 ppc 0x000d6bc0
 static
 OSErr
@@ -1613,7 +1570,6 @@ Dir1PBMakeFSRefUnicodeSyncFailed:
 	return ( result );
 }
 
-/* FSExchangeObjectsCompat (mac _FSExchangeObjectsCompat, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSExchangeObjectsCompat i386 0x000cb87a ppc 0x000d7708
 OSErr
 FSExchangeObjectsCompat(
@@ -1788,7 +1744,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSGetDirAccess (mac _FSGetDirAccess, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetDirAccess i386 0x000cada3 ppc 0x000d6cc8
 OSErr
 FSGetDirAccess(
@@ -1829,7 +1784,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSSetDirAccess (mac _FSSetDirAccess, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSSetDirAccess i386 0x000cae52 ppc 0x000d6d70
 OSErr
 FSSetDirAccess(
@@ -1869,7 +1823,6 @@ FSGetCatalogInfo:
 	return ( result );
 }
 
-/* FSGetVolMountInfoSize (mac _FSGetVolMountInfoSize, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetVolMountInfoSize i386 0x000caee9 ppc 0x000d6df8
 OSErr
 FSGetVolMountInfoSize(
@@ -1893,7 +1846,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSGetVolMountInfo (mac _FSGetVolMountInfo, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSGetVolMountInfo i386 0x000caf1a ppc 0x000d6e3c
 OSErr
 FSGetVolMountInfo(
@@ -1917,7 +1869,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSVolumeMount (mac _FSVolumeMount, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSVolumeMount i386 0x000caf4b ppc 0x000d6e80
 OSErr
 FSVolumeMount(
@@ -1941,7 +1892,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSMapID (mac _FSMapID, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSMapID i386 0x000caf86 ppc 0x000d6ed0
 OSErr
 FSMapID(
@@ -1969,7 +1919,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSMapName (mac _FSMapName, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSMapName i386 0x000cafd2 ppc 0x000d6f1c
 OSErr
 FSMapName(
@@ -1998,7 +1947,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSCopyFile (mac _FSCopyFile, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSCopyFile i386 0x000cbf6d ppc 0x000d7b94
 OSErr
 FSCopyFile(
@@ -2064,7 +2012,6 @@ FSGetCatalogInfo_srcFileRef:
 	return ( result );
 }
 
-/* FSMoveRename (mac _FSMoveRename, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSMoveRename i386 0x000cc145 ppc 0x000d7cf8
 OSErr
 FSMoveRename(
@@ -2132,7 +2079,6 @@ FSGetCatalogInfo_srcFileRef:
 	return ( result );
 }
 
-/* FSResolveFileIDRef (mac _FSResolveFileIDRef, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSResolveFileIDRef i386 0x000cb713 ppc 0x000d75d0
 OSErr
 FSResolveFileIDRef(
@@ -2163,7 +2109,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSCreateFileIDRef (mac _FSCreateFileIDRef, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSCreateFileIDRef i386 0x000cb029 ppc 0x000d6f7c
 OSErr
 FSCreateFileIDRef(
@@ -2195,7 +2140,6 @@ BadParameter:
 	return ( result );
 }
 
-/* GetTemporaryBuffer (mac _GetTemporaryBuffer, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _GetTemporaryBuffer i386 0x000cb0d2 ppc 0x000d7010
 Ptr
 GetTemporaryBuffer(
@@ -2254,7 +2198,6 @@ BadParameter:
 	return ( tempPtr );
 }
 
-/* FileRefNumGetFSRef (mac _FileRefNumGetFSRef, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FileRefNumGetFSRef i386 0x000cb169 ppc 0x000d70bc
 OSErr
 FileRefNumGetFSRef(
@@ -2264,7 +2207,6 @@ FileRefNumGetFSRef(
 	return ( FSGetForkCBInfo(refNum, 0, NULL, NULL, NULL, ref, NULL) );
 }
 
-/* FSSetDefault (mac _FSSetDefault, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSSetDefault i386 0x000cb78e ppc 0x000d7648
 OSErr
 FSSetDefault(
@@ -2305,7 +2247,6 @@ BadParameter:
 	return ( result );
 }
 
-/* FSRestoreDefault (mac _FSRestoreDefault, MoreFilesX 1.0.1). STATE: see the mac gate. */
 // MAC: _FSRestoreDefault i386 0x000cb1ad ppc 0x000d70f4
 OSErr
 FSRestoreDefault(

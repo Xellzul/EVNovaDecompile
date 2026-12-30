@@ -1,6 +1,7 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model (floor0_look's rate/2.f as fmul 0.5); C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; dropping -inline auto or -align 4 loses MATCHes here); Research/notes/burgervorbis.md
-/* floor0.c -- libvorbis 1.0rc3 lib/floor0.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (FastMemSet); altered: comments and the TRAIN_LSP branches (not built) removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/floor0.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (FastMemSet); altered: comments and the TRAIN_LSP branches removed */
 
 #include <stdlib.h>
 #include <string.h>
@@ -33,8 +34,6 @@ typedef struct vorbis_look_floor{
   int32_t frames;
 } vorbis_look_floor0;
 
-/* _f0_fit. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00556260
 static int32_t _f0_fit(codebook *book,
 		    float *orig,
@@ -58,8 +57,6 @@ static int32_t _f0_fit(codebook *book,
   return(best);
 }
 
-/* floor0_copy_info. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00556450
 static vorbis_info_floor *floor0_copy_info (vorbis_info_floor *i){
   vorbis_info_floor0 *info=(vorbis_info_floor0 *)i;
@@ -68,8 +65,6 @@ static vorbis_info_floor *floor0_copy_info (vorbis_info_floor *i){
   return(ret);
 }
 
-/* floor0_free_info. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005564a0
 static void floor0_free_info(vorbis_info_floor *i){
   vorbis_info_floor0 *info=(vorbis_info_floor0 *)i;
@@ -79,8 +74,6 @@ static void floor0_free_info(vorbis_info_floor *i){
   }
 }
 
-/* floor0_free_look. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005564e0
 static void floor0_free_look(vorbis_look_floor *i){
   vorbis_look_floor0 *look=(vorbis_look_floor0 *)i;
@@ -93,8 +86,6 @@ static void floor0_free_look(vorbis_look_floor *i){
   }
 }
 
-/* floor0_pack. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00556560
 static void floor0_pack (vorbis_info_floor *i,oggpack_buffer *opb){
   vorbis_info_floor0 *info=(vorbis_info_floor0 *)i;
@@ -109,8 +100,6 @@ static void floor0_pack (vorbis_info_floor *i,oggpack_buffer *opb){
     oggpack_write(opb,info->books[j],8);
 }
 
-/* floor0_unpack. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00556650
 static vorbis_info_floor *floor0_unpack (vorbis_info *vi,oggpack_buffer *opb){
   codec_setup_info     *ci=(codec_setup_info *)vi->codec_setup;
@@ -140,8 +129,7 @@ static vorbis_info_floor *floor0_unpack (vorbis_info *vi,oggpack_buffer *opb){
   return(NULL);
 }
 
-/* floor0_look. STATE: MATCH 100.0, 209/209 (rc3's rate/2.f under the band's noieeefp).
-   OPEN: none. */
+/* rate/2.f, as release 1.0rc3 has it */
 // FUNCTION: EVNOVA 0x005567b0
 static vorbis_look_floor *floor0_look (vorbis_dsp_state *vd,vorbis_info_mode *mi,
                               vorbis_info_floor *i){
@@ -172,13 +160,11 @@ static vorbis_look_floor *floor0_look (vorbis_dsp_state *vd,vorbis_info_mode *mi
 
   look->lsp_look=(float *)_ogg_malloc(look->ln*sizeof(*look->lsp_look));
   for(j=0;j<look->ln;j++)
-    look->lsp_look[j]=2*cos(M_PI/look->ln*j);
+    look->lsp_look[j]=2*(float)cos(M_PI/look->ln*j);
 
   return look;
 }
 
-/* _curve_to_lpc. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00556a20
 float _curve_to_lpc(float *curve,float *lpc,
 		     vorbis_look_floor0 *l){
@@ -218,8 +204,6 @@ float _curve_to_lpc(float *curve,float *lpc,
   return vorbis_lpc_from_curve(work,lpc,&(l->lpclook));
 }
 
-/* floor0_forward. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00556ec0
 static int floor0_forward(vorbis_block *vb,vorbis_look_floor *in,
 			  float *mdct, const float *logmdct,
@@ -313,8 +297,6 @@ static int floor0_forward(vorbis_block *vb,vorbis_look_floor *in,
   return(val);
 }
 
-/* floor0_inverse1. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00557400
 static void *floor0_inverse1(vorbis_block *vb,vorbis_look_floor *i){
   vorbis_look_floor0 *look=(vorbis_look_floor0 *)i;
@@ -348,8 +330,6 @@ static void *floor0_inverse1(vorbis_block *vb,vorbis_look_floor *i){
   return(NULL);
 }
 
-/* floor0_inverse2. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00557590
 static int floor0_inverse2(vorbis_block *vb,vorbis_look_floor *i,
 			   void *memo,float *out){

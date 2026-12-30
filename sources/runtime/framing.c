@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (the exe's ogg_stream_pagein calls none of the page accessors nor _os_lacing_expand/_os_body_expand; dropping -inline auto loses a MATCH here), built with long (4-byte) struct alignment (vorbis_dsp_state's backend_state at +0x64, bitrate_manager_state's queue_packet_buffers at +0x74); Research/notes/burgervorbis.md
-/* framing.c -- libogg 1.0rc3 src/framing.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in ogg.h. BurgerLib's copy (allocation checks, FastMemSet, unconditional frees); altered: comments and the functions the exe does not link removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libogg 1.0rc3 src/framing.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in
+   ogg.h. BurgerLib's copy (allocation checks, FastMemSet, unconditional frees); altered: comments
+   and unlinked functions removed */
 
 #include <stdlib.h>
 #include <string.h>
@@ -18,8 +20,6 @@ int ogg_page_bos(ogg_page *og){
   return((int)(og->header[5]&0x02));
 }
 
-/* ogg_page_eos. STATE: genuine libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00531050
 int ogg_page_eos(ogg_page *og){
   return((int)(og->header[5]&0x04));
@@ -39,8 +39,6 @@ ogg_int64_t ogg_page_granulepos(ogg_page *og){
   return(((ogg_int64_t)hi<<32)+lo);
 }
 
-/* ogg_page_serialno. STATE: genuine libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x00531060
 int ogg_page_serialno(ogg_page *og){
   unsigned char *page=og->header;
@@ -126,8 +124,7 @@ static const ogg_uint32_t crc_lookup[256]={
   0xafb010b1,0xab710d06,0xa6322bdf,0xa2f33668,
   0xbcb4666d,0xb8757bda,0xb5365d03,0xb1f740b4};
 
-/* ogg_stream_init. STATE: BurgerLib's libogg 1.0rc3: constant sizes, an unwinding goto chain
-   (MATCH, byte-identical). OPEN: none. */
+/* constant sizes, an unwinding goto chain */
 // FUNCTION: EVNOVA 0x00531090
 int ogg_stream_init(ogg_stream_state *os,int serialno){
   if(os){
@@ -152,8 +149,6 @@ int ogg_stream_init(ogg_stream_state *os,int serialno){
   return(-1);
 }
 
-/* ogg_stream_clear. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x00531180
 void ogg_stream_clear(ogg_stream_state *os){
   if(os){
@@ -183,8 +178,7 @@ static void _os_lacing_expand(ogg_stream_state *os,int32_t needed){
   }
 }
 
-/* ogg_page_checksum_set. STATE: BurgerLib's libogg 1.0rc3: header in a local, pointer-walking
-   countdown loops, byte casts (MATCH, byte-identical). OPEN: none. */
+/* header in a local, pointer-walking countdown loops, byte casts */
 // FUNCTION: EVNOVA 0x005311e0
 void ogg_page_checksum_set(ogg_page *og){
   if(og){
@@ -222,8 +216,6 @@ void ogg_page_checksum_set(ogg_page *og){
   }
 }
 
-/* ogg_sync_init. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00531290
 int ogg_sync_init(ogg_sync_state *oy){
   if(oy){
@@ -232,8 +224,6 @@ int ogg_sync_init(ogg_sync_state *oy){
   return(0);
 }
 
-/* ogg_sync_clear. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: -proc pentium4 MATCH (pending the pin). */
 // FUNCTION: EVNOVA 0x005312c0
 int ogg_sync_clear(ogg_sync_state *oy){
   if(oy){
@@ -243,8 +233,6 @@ int ogg_sync_clear(ogg_sync_state *oy){
   return(0);
 }
 
-/* ogg_sync_buffer. STATE: BurgerLib's libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00531300
 char *ogg_sync_buffer(ogg_sync_state *oy, int32_t size){
 
@@ -264,8 +252,6 @@ char *ogg_sync_buffer(ogg_sync_state *oy, int32_t size){
   return((char *)oy->data+oy->fill);
 }
 
-/* ogg_sync_wrote. STATE: genuine libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none (MATCH at the committed line too). */
 // FUNCTION: EVNOVA 0x00531390
 int ogg_sync_wrote(ogg_sync_state *oy, int32_t bytes){
   bytes+=oy->fill;
@@ -274,8 +260,6 @@ int ogg_sync_wrote(ogg_sync_state *oy, int32_t bytes){
   return(0);
 }
 
-/* ogg_sync_pageseek. STATE: BurgerLib's libogg 1.0rc3, MATCH, byte-identical (554 B).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005313b0
 int32_t ogg_sync_pageseek(ogg_sync_state *oy,ogg_page *og){
   unsigned char *page=oy->data+oy->returned;
@@ -341,7 +325,11 @@ int32_t ogg_sync_pageseek(ogg_sync_state *oy,ogg_page *og){
   oy->headerbytes=0;
   oy->bodybytes=0;
 
+#if NOVA_VER <= 10006
+  next=memchr(page+1,'O',bytes-1);
+#else
   next=static_cast<unsigned char *>(memchr(page+1,'O',bytes-1));
+#endif
   if(!next)
     next=oy->data+oy->fill;
 
@@ -349,8 +337,6 @@ int32_t ogg_sync_pageseek(ogg_sync_state *oy,ogg_page *og){
   return(-(next-page));
 }
 
-/* ogg_sync_pageout. STATE: genuine libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x005315e0
 int ogg_sync_pageout(ogg_sync_state *oy, ogg_page *og){
 
@@ -371,9 +357,7 @@ int ogg_sync_pageout(ogg_sync_state *oy, ogg_page *og){
   }
 }
 
-/* ogg_stream_pagein. STATE: BurgerLib's libogg 1.0rc3, MATCH, byte-identical (1207 B): the two
-   inlined expand helpers keep storage in a local, body's needed is a size_t.
-   OPEN: none. */
+/* the two inlined expand helpers keep storage in a local, body's needed is a size_t */
 // FUNCTION: EVNOVA 0x00531640
 int ogg_stream_pagein(ogg_stream_state *os, ogg_page *og){
   unsigned char *header=og->header;
@@ -387,7 +371,7 @@ int ogg_stream_pagein(ogg_stream_state *os, ogg_page *og){
   int eos=ogg_page_eos(og);
   ogg_int64_t granulepos=ogg_page_granulepos(og);
   int serialno=ogg_page_serialno(og);
-  int32_t pageno=ogg_page_pageno(og);
+  int pageno=ogg_page_pageno(og);
   int segments=header[26];
 
   {
@@ -488,8 +472,7 @@ int ogg_stream_pagein(ogg_stream_state *os, ogg_page *og){
   return(0);
 }
 
-/* _packetout. STATE: BurgerLib's libogg 1.0rc3, the packet block under `if(op || adv)' (one
-   return(1)) (MATCH, byte-identical). OPEN: none. */
+/* the packet block under `if(op || adv)' (one return(1)) */
 // FUNCTION: EVNOVA 0x00531b00
 static int _packetout(ogg_stream_state *os,ogg_packet *op,int adv){
 
@@ -534,8 +517,6 @@ static int _packetout(ogg_stream_state *os,ogg_packet *op,int adv){
   return(1);
 }
 
-/* ogg_stream_packetout. STATE: genuine libogg 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00531c60
 int ogg_stream_packetout(ogg_stream_state *os,ogg_packet *op){
   return _packetout(os,op,1);

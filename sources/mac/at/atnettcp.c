@@ -1,4 +1,4 @@
-/* atnettcp.c -- 1.0.10: TCP/IP without Open Transport: TCP streams on the MacTCP driver. Notes: Research/notes/maclibs.md */
+/* MacTCP: TCP streams */
 #include <Devices.h>
 #include <MacTCP.h>
 
@@ -10,55 +10,27 @@
 
 #if !TARGET_API_MAC_CARBON
 
-/* a socket on MacTCP's TCP. The driver's user data is a cookie that keeps pointing at the socket when an accepted connection swaps streams; it is overwritten on dispose so a late completion is seen */
-#define kEventNeedBuffers   14
-#define kFlagSocket         0
-#define kFlagPosted         2
-#define kFlagUdpBusy        6
-#define kFlagHasBuffer      4
-#define kStateClosing       7
-#define kEventSent          10
-#define kEventReceived      12
-#define kOpenFailed2        -7102
-#define kNotOpenStream       -7109
-#define kTcpBytes           0x34c
-#define kTcpBuffer          0x4000
+#define kTcpBuffer          16384
 #define kCookieDead         0xdeadbeef
-#define kStateListening     1
-#define kStateAccepting     2
-#define kStateConnecting    3
-#define kStateConnected     4
-#define kStatePeerClosed    6
-#define kStateDead          8
-#define kEventListening     15
-#define kEventAccepted      16
-#define kEventPeerClosed2   17
-#define kEventRemoteClosed  18
-#define kEventFailed2       19
-#define kSendBusy           -7105
-#define kOpenRefused        -7110
-#define kTimedOut           -7008
-#define kConnectionExists   -23017
-#define kConnectionClosing  -23012
-#define kInProgress         1
 
+/* a socket on MacTCP's TCP; the driver's user data is a cookie, which follows the socket when streams
+   swap and is overwritten on dispose, so a late completion is seen */
 typedef struct TCPMacTCP {
     struct TCPMacTCP *next;
     unsigned short kind;
     unsigned short stack;
     unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
+    LockData lock;
     NetProc proc;
-    void *ref;
+    void *refcon;
     ULong flags;
     MutexList *sentList;
     MutexList *freeList;
     MutexList *recvList;
-    MutexList *recvList2;
+    MutexList *expeditedList;
     NetAddress local;
     NetAddress remote;
-    int32_t unk240;
+    int32_t connectError; /* only cleared */
     StreamPtr stream;
     Ptr buffer;
     TCPiopb sendPb;
@@ -68,7 +40,7 @@ typedef struct TCPMacTCP {
     NetChunk *sending;
     NetChunk *receiving;
     int32_t sendBytes;
-    short pad340;
+    short pad340; /* stand-in: only the size and the place are known */
     unsigned short listenPort;
     ULong listenHost;
     struct TCPMacTCP **cookie;
@@ -78,87 +50,75 @@ static void StreamListenMacTCP(TCPMacTCP *s);
 void StreamPostMacTCP(TCPMacTCP *s);
 void StreamReceiveMacTCP(TCPMacTCP *s);
 void StreamCreateStreamMacTCP(TCPMacTCP *s);
-void StreamCloseAsyncMacTCP(TCPMacTCP *s);
 void StreamAbortAsyncMacTCP(TCPMacTCP *s);
+void StreamCloseAsyncMacTCP(TCPMacTCP *s);
 static void StreamDoneMacTCP(TCPiopb *pb);
 static void StreamSyncDoneMacTCP(TCPiopb *pb);
-static pascal void StreamNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData, unsigned short terminReason, struct ICMPReport *report);
-static RoutineDescriptor sStreamDoneDesc = BUILD_ROUTINE_DESCRIPTOR(kCStackBased | STACK_ROUTINE_PARAMETER(1, kFourByteCode), StreamDoneMacTCP);
+static pascal void StreamNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData,
+                                      unsigned short terminReason, struct ICMPReport *report);
+static RoutineDescriptor sStreamDoneDesc =
+    BUILD_ROUTINE_DESCRIPTOR(uppTCPIOCompletionProcInfo, StreamDoneMacTCP);
 static UniversalProcPtr sStreamDone = &sStreamDoneDesc;
-static RoutineDescriptor sStreamSyncDesc = BUILD_ROUTINE_DESCRIPTOR(kCStackBased | STACK_ROUTINE_PARAMETER(1, kFourByteCode), StreamSyncDoneMacTCP);
+static RoutineDescriptor sStreamSyncDesc =
+    BUILD_ROUTINE_DESCRIPTOR(uppTCPIOCompletionProcInfo, StreamSyncDoneMacTCP);
 static UniversalProcPtr sStreamSync = &sStreamSyncDesc;
-static RoutineDescriptor sStreamNotifyDesc = BUILD_ROUTINE_DESCRIPTOR(kPascalStackBased | STACK_ROUTINE_PARAMETER(1, kFourByteCode) | STACK_ROUTINE_PARAMETER(2, kTwoByteCode) | STACK_ROUTINE_PARAMETER(3, kFourByteCode) | STACK_ROUTINE_PARAMETER(4, kTwoByteCode) | STACK_ROUTINE_PARAMETER(5, kFourByteCode), StreamNotifyMacTCP);
+static RoutineDescriptor sStreamNotifyDesc =
+    BUILD_ROUTINE_DESCRIPTOR(uppTCPNotifyProcInfo, StreamNotifyMacTCP);
 static UniversalProcPtr sStreamNotify = &sStreamNotifyDesc;
 
-NetStream *StreamCreateMacTCP(NetStackID stack, void *ref, NetProc proc, MutexList *sentList, MutexList *freeList, MutexList *recvList, MutexList *recvList2)
+NetStream *_StreamCreateMacTCP(NetStackID stack, void *refcon, NetProc proc, MutexList *sentList,
+                               MutexList *freeList, MutexList *recvList, MutexList *expeditedList)
 {
-    int32_t err, e;
+    int32_t err;
     TCPMacTCP *s;
 
     err = 0;
-    s = MemoryAllocate(kTcpBytes);
-    if (s == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    MemoryClear(s, kTcpBytes);
-    s->kind = 3;
-    s->stack = 0;
-    s->state = 0;
+    s = MemoryAllocate(sizeof(TCPMacTCP));
+    THROW_IF(s == 0, kATErrNoMemory);
+    MemoryClear(s, sizeof(TCPMacTCP));
+    s->kind = kListStream;
+    s->stack = kStackInet;
+    s->state = kStateClosed;
     s->proc = proc;
-    s->ref = ref;
+    s->refcon = refcon;
     s->flags = 0;
     s->freeList = freeList;
     s->sentList = sentList;
     s->recvList = recvList;
-    s->recvList2 = recvList2;
-    s->unk240 = 0;
-    if ((s->cookie = MemoryAllocate(sizeof(*s->cookie))) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
+    s->expeditedList = expeditedList;
+    s->connectError = 0;
+    THROW_IF((s->cookie = MemoryAllocate(sizeof(*s->cookie))) == 0, kATErrNoMemory);
     *s->cookie = s;
-    e = CriticalCreate(s->lock);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    if ((s->buffer = MemoryAllocate(kTcpBuffer)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    _EndpointRegister((NetSocket *)s, 3);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventCreated);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    THROW_ERR(CriticalCreate(s->lock));
+    THROW_IF((s->buffer = MemoryAllocate(kTcpBuffer)) == 0, kATErrNoMemory);
+    _EndpointRegister((NetSocket *)s, kListStream);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventCreated);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 done:
     if (err != 0 && s != 0) {
         s->proc = 0;
-        s->ref = 0;
-        StreamDisposeMacTCP((NetSocket *)s);
+        s->refcon = 0;
+        _StreamDisposeMacTCP((NetSocket *)s);
         s = 0;
     }
     return (NetStream *)s;
 }
 
-void StreamTickleMacTCP(TCPMacTCP *s)
+void _StreamTickleMacTCP(TCPMacTCP *s)
 {
-    int32_t state;
-
-    state = s->state;
-    if (state != 0)
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventConnected);
-    state = s->state;
-    if (state == kStateConnected && !QueueIsEmpty(s->freeList) && AtomicMaskClear(&s->flags, kFlagHasBuffer))
+    if (s->state != kStateClosed)
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventTickle);
+    if (s->state == kStateOpen && !QueueIsEmpty(s->freeList) && AtomicMaskClear(&s->flags, kFlagNoBuffer))
         StreamReceiveMacTCP(s);
 }
 
-void StreamDisposeMacTCP(NetSocket *sock)
+void _StreamDisposeMacTCP(NetSocket *sock)
 {
     TCPMacTCP *s;
 
     s = (TCPMacTCP *)sock;
     StreamClose(sock, 0);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventDisposed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventDisposed);
     if (s->cookie != 0) {
         *(ULong *)s->cookie = kCookieDead;
         MemoryDeallocate(s->cookie);
@@ -169,11 +129,11 @@ void StreamDisposeMacTCP(NetSocket *sock)
         s->buffer = 0;
     }
     CriticalDispose(s->lock);
-    _EndpointUnregister((NetSocket *)s, 3);
+    _EndpointUnregister((NetSocket *)s, kListStream);
     MemoryDeallocate(s);
 }
 
-int32_t StreamAcceptServerMacTCP(void *ref, void *other)
+int32_t _StreamAcceptServerMacTCP(void *ref, void *other)
 {
     TCPMacTCP *s;
     TCPMacTCP *o;
@@ -183,8 +143,8 @@ int32_t StreamAcceptServerMacTCP(void *ref, void *other)
     s = ref;
     o = other;
     if (s == o) {
-        o->state = kStateConnected;
-        NetworkMakeCallback(o->proc, o->ref, (NetSocket *)o, kEventAccepted);
+        o->state = kStateOpen;
+        NetworkMakeCallback(o->proc, o->refcon, (NetSocket *)o, kNetEventEstablished);
         goto done;
     }
     if (o != 0) {
@@ -201,22 +161,22 @@ int32_t StreamAcceptServerMacTCP(void *ref, void *other)
         AddressDuplicate(&o->local, &s->local);
         AddressDuplicate(&o->remote, &s->remote);
         AddressComposeEmpty(&s->remote);
-        s->state = 0;
-        o->state = kStateConnected;
-        AtomicMaskApply(&o->flags, 0);
-        AtomicMaskClear(&o->flags, kFlagHasBuffer);
-        NetworkMakeCallback(o->proc, o->ref, (NetSocket *)o, kEventAccepted);
+        s->state = kStateClosed;
+        o->state = kStateOpen;
+        AtomicMaskApply(&o->flags, kFlagSocket);
+        AtomicMaskClear(&o->flags, kFlagNoBuffer);
+        NetworkMakeCallback(o->proc, o->refcon, (NetSocket *)o, kNetEventEstablished);
         StreamCreateStreamMacTCP(s);
     } else {
         s->state = kStateClosing;
         AddressComposeEmpty(&s->remote);
-        StreamCloseAsyncMacTCP(s);
+        StreamAbortAsyncMacTCP(s);
     }
 done:
     return 0;
 }
 
-int32_t StreamOpenClientMacTCP(TCPMacTCP *s, NetAddress *local, const NetAddress *remote, ULong timeout)
+int32_t _StreamOpenClientMacTCP(TCPMacTCP *s, NetAddress *local, const NetAddress *remote, ULong timeout)
 {
     unsigned short remotePort;
     ULong remoteHost;
@@ -224,22 +184,17 @@ int32_t StreamOpenClientMacTCP(TCPMacTCP *s, NetAddress *local, const NetAddress
     unsigned short localPort;
     ULong localHost;
     int32_t err;
-    int32_t e;
     ULongLong deadline;
 
     remoteHost = 0;
     remotePort = 0;
     localHost = 0;
     localPort = 0;
-    AddressToNetworkStack(remote);
+    ASSERT(AddressToNetworkStack(remote) == kStackInet);
     s->sendBytes = 0;
-    e = QueueCreate(&s->sendQueue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    AtomicMaskClear(&s->flags, kFlagHasBuffer);
-    AtomicMaskClear(&s->flags, kFlagPosted);
+    THROW_ERR(QueueCreate(&s->sendQueue));
+    AtomicMaskClear(&s->flags, kFlagNoBuffer);
+    AtomicMaskClear(&s->flags, kFlagData);
     if (local != 0)
         AddressDecomposeTCPIP(local, &localPort, &localHost);
     AddressDecomposeTCPIP(remote, &remotePort, &remoteHost);
@@ -252,10 +207,7 @@ int32_t StreamOpenClientMacTCP(TCPMacTCP *s, NetAddress *local, const NetAddress
     pb.csParam.create.rcvBuffLen = kTcpBuffer;
     pb.csParam.create.notifyProc = sStreamNotify;
     pb.csParam.create.userDataPtr = (Ptr)s->cookie;
-    if (PBControlSync((ParmBlkPtr)&pb) != 0) {
-        err = kOpenFailed2;
-        goto done;
-    }
+    THROW_ERR_AS(PBControlSync((ParmBlkPtr)&pb), kNetErrOpenFailed);
     s->stream = pb.tcpStream;
     s->state = kStateConnecting;
     s->ctlPb.ioCompletion = sStreamDone;
@@ -266,7 +218,7 @@ int32_t StreamOpenClientMacTCP(TCPMacTCP *s, NetAddress *local, const NetAddress
     s->ctlPb.csParam.open.ulpTimeoutValue = 0;
     s->ctlPb.csParam.open.ulpTimeoutAction = 0;
     s->ctlPb.csParam.open.validityFlags = 0;
-    s->ctlPb.csParam.open.commandTimeoutValue = 0xf;
+    s->ctlPb.csParam.open.commandTimeoutValue = 15;
     s->ctlPb.csParam.open.remoteHost = remoteHost;
     s->ctlPb.csParam.open.remotePort = remotePort;
     s->ctlPb.csParam.open.localHost = localHost;
@@ -279,62 +231,84 @@ int32_t StreamOpenClientMacTCP(TCPMacTCP *s, NetAddress *local, const NetAddress
     s->ctlPb.csParam.open.optionCnt = 0;
     s->ctlPb.csParam.open.userDataPtr = (Ptr)s->cookie;
     err = PBControlAsync((ParmBlkPtr)&s->ctlPb);
-    {
-        short result;
-
-        result = pb.ioResult;
-        if (result == kConnectionExists && result != 0) {
-            err = kSendBusy;
-            goto done;
-        }
-        if (result == kConnectionClosing && result != 0) {
-            err = kOpenRefused;
-            goto done;
-        }
-        if (result != 0 && result != kInProgress) {
-            err = kSendBusy;
-            goto done;
-        }
-    }
-    if (err != 0) {
-        err = kSendBusy;
-        goto done;
-    }
+    if (pb.ioResult == duplicateSocket) /* BUG: s->ctlPb is meant, here and below */
+        THROW_ERR_AS(pb.ioResult, kNetErrConnectFailed);
+    if (pb.ioResult == connectionTerminated)
+        THROW_ERR_AS(pb.ioResult, kNetErrRefused);
+    THROW_IF(pb.ioResult != 0 && pb.ioResult != inProgress, kNetErrConnectFailed);
+    THROW_ERR_AS(err, kNetErrConnectFailed);
     if (timeout != 0) {
         deadline = TimerGetMilliseconds() + timeout;
-        while ((int32_t)s->state == kStateConnecting && (long long)(deadline - TimerGetMilliseconds()) > 0)
+        while (s->state == kStateConnecting && (long long)(deadline - TimerGetMilliseconds()) > 0)
             SystemIdle();
-        if ((int32_t)s->state == kStateConnecting) {
-            StreamCloseMacTCP((NetSocket *)s, 0);
-            err = kTimedOut;
+        if (s->state == kStateConnecting) {
+            _StreamCloseMacTCP((NetSocket *)s, 0);
+            THROW(kATErrTimedOut);
         }
     }
 done:
     if (err != 0)
-        s->state = 0;
+        s->state = kStateClosed;
     return err;
 }
 
-int32_t StreamSendMacTCP(void *ref, NetChunk *chunk)
+int32_t _StreamSendMacTCP(void *ref, NetChunk *chunk)
 {
     TCPMacTCP *s;
     int32_t err;
-    int32_t state;
 
     s = ref;
     err = 0;
-    state = s->state;
-    if (state == 0 || state == kStateDead) {
-        err = kNotOpenStream;
-    } else {
-        AtomicIncrement(&s->sendBytes, chunk->length);
-        QueueInsert(&s->sendQueue, &chunk->link);
-        StreamPostMacTCP(s);
-    }
+    THROW_IF(s->state == kStateClosed || s->state == kStateDead, kNetErrNotOpen);
+    AtomicIncrement(&s->sendBytes, chunk->length);
+    QueueInsert(&s->sendQueue, &chunk->link);
+    StreamPostMacTCP(s);
+done:
     return err;
 }
 
-void StreamCloseMacTCP(NetSocket *sock, unsigned char graceful)
+int32_t _StreamFlushMacTCP(NetSocket *sock)
+{
+    TCPMacTCP *s;
+    int32_t err;
+    LockData token;
+    TCPiopb pb;
+    unsigned char finished;
+
+    s = (TCPMacTCP *)sock;
+    err = 0;
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
+    THROW_IF(s->state == kStateClosed || s->state == kStatePeerClosed || s->state == kStateDead, kNetErrNotOpen);
+    AtomicEnterCritical(token);
+    s->state = kStateSendDown;
+    AtomicLeaveCritical(token);
+    while (s->sending != 0 && s->state == kStateSendDown)
+        SystemIdle();
+    if (s->state == kStateSendDown) {
+        /* BUG: finished is never cleared before the wait */
+        pb.ioCompletion = sStreamSync;
+        pb.ioResult = 0;
+        pb.ioCRefNum = gMacTCPRefNum;
+        pb.csCode = TCPClose;
+        pb.tcpStream = s->stream;
+        pb.csParam.close.ulpTimeoutValue = 15;
+        pb.csParam.close.ulpTimeoutAction = 0;
+        pb.csParam.close.validityFlags = timeoutValue | timeoutAction;
+        pb.csParam.close.filler = 0;
+        pb.csParam.close.userDataPtr = (Ptr)&finished;
+        TRACE_ERR(PBControlAsync((ParmBlkPtr)&pb));
+        while (err == 0 && !finished)
+            SystemIdle();
+        THROW_ERR_AS(pb.ioResult, kNetErrUnexpected);
+    } else {
+        THROW_IF(s->state == kStateClosed ||
+                 s->state == kStatePeerClosed || s->state == kStateDead, kNetErrNotOpen);
+    }
+done:
+    return err;
+}
+
+void _StreamCloseMacTCP(NetSocket *sock, unsigned char graceful)
 {
     unsigned char wait;
     unsigned char close;
@@ -343,9 +317,7 @@ void StreamCloseMacTCP(NetSocket *sock, unsigned char graceful)
     int32_t err;
     unsigned char waitEnd;
     TCPiopb pb;
-    volatile unsigned char finished;
-    int32_t e;
-    int32_t state;
+    unsigned char finished;
 
     s = (TCPMacTCP *)sock;
     err = 0;
@@ -354,55 +326,54 @@ void StreamCloseMacTCP(NetSocket *sock, unsigned char graceful)
     close = 0;
     abort = 0;
     finished = 0;
-    SystemCheckCallback();
-    state = s->state;
-    switch (state) {
-    case 0:
-    case 1:
-    case 2:
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
+    switch (s->state) {
+    case kStateClosed:
+    case kStateListening:
+    case kStateAccepting:
         wait = 0;
         abort = 0;
         close = 0;
         waitEnd = 0;
         break;
-    case 3:
+    case kStateConnecting:
         wait = 0;
         abort = 1;
         close = 0;
         waitEnd = 0;
         break;
-    case 4:
+    case kStateOpen:
         abort = graceful == 0;
         wait = 1;
         close = 1;
         waitEnd = 1;
         break;
-    case 5:
+    case kStateSendDown:
         abort = graceful == 0;
         wait = 1;
         close = 1;
         waitEnd = 1;
         break;
-    case 6:
+    case kStatePeerClosed:
         abort = graceful == 0;
         wait = 1;
         close = 1;
         waitEnd = 0;
         break;
-    case 7:
+    case kStateClosing:
         abort = graceful == 0;
         wait = 1;
         close = 1;
         waitEnd = 0;
         break;
-    case 8:
+    case kStateDead:
         wait = 1;
         abort = 0;
         close = 0;
         waitEnd = 0;
         break;
     }
-    if (state != 0)
+    if (s->state != kStateClosed)
         s->state = kStateClosing;
     if (s->stream != 0 && wait) {
         s->state = kStateClosing;
@@ -417,9 +388,7 @@ void StreamCloseMacTCP(NetSocket *sock, unsigned char graceful)
         pb.csCode = TCPAbort;
         pb.tcpStream = s->stream;
         pb.csParam.abort.userDataPtr = (Ptr)&finished;
-        e = PBControlAsync((ParmBlkPtr)&pb);
-        if (e != 0)
-            err = e;
+        TRACE_ERR(PBControlAsync((ParmBlkPtr)&pb));
         while (err == 0 && !finished)
             SystemIdle();
     } else if (s->stream != 0 && close) {
@@ -429,18 +398,17 @@ void StreamCloseMacTCP(NetSocket *sock, unsigned char graceful)
         pb.ioCRefNum = gMacTCPRefNum;
         pb.csCode = TCPClose;
         pb.tcpStream = s->stream;
-        pb.csParam.close.ulpTimeoutValue = 0xf;
+        pb.csParam.close.ulpTimeoutValue = 15;
         pb.csParam.close.ulpTimeoutAction = 1;
-        pb.csParam.close.validityFlags = 0xc0;
+        pb.csParam.close.validityFlags = timeoutValue | timeoutAction;
         pb.csParam.close.filler = 0;
         pb.csParam.close.userDataPtr = (Ptr)&finished;
-        e = PBControlAsync((ParmBlkPtr)&pb);
-        if (e != 0)
-            err = e;
+        TRACE_ERR(PBControlAsync((ParmBlkPtr)&pb));
         while (err == 0 && !finished)
             SystemIdle();
     }
-    while (s->stream != 0 && waitEnd && (int32_t)s->state != 0 && (int32_t)s->state != kStatePeerClosed && (int32_t)s->state != kStateDead)
+    while (s->stream != 0 && waitEnd && s->state != kStateClosed && s->state != kStatePeerClosed
+           && s->state != kStateDead)
         SystemIdle();
     if (s->stream != 0) {
         pb.ioCompletion = 0;
@@ -455,24 +423,21 @@ void StreamCloseMacTCP(NetSocket *sock, unsigned char graceful)
         PBControlSync((ParmBlkPtr)&pb);
         s->stream = 0;
     }
-    s->state = 0;
+    s->state = kStateClosed;
     AtomicMaskClear(&s->flags, kFlagSocket);
-    AtomicMaskClear(&s->flags, kFlagHasBuffer);
-    AtomicMaskClear(&s->flags, kFlagPosted);
+    AtomicMaskClear(&s->flags, kFlagNoBuffer);
+    AtomicMaskClear(&s->flags, kFlagData);
     QueueDispose(&s->sendQueue);
     s->sendBytes = 0;
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 }
 
-int32_t StreamGetAddressMacTCP(TCPMacTCP *s, NetAddress *local, NetAddress *remote)
+int32_t _StreamGetAddressMacTCP(TCPMacTCP *s, NetAddress *local, NetAddress *remote)
 {
     int32_t err;
-    int32_t state;
 
     err = 0;
-    state = s->state;
-    if (state == 0 || state == kStateDead)
-        err = kNotOpenStream;
+    TRACE_IF(s->state == kStateClosed || s->state == kStateDead, kNetErrNotOpen);
     if (err != 0) {
         AddressComposeEmpty(local);
         AddressComposeEmpty(remote);
@@ -500,11 +465,10 @@ void StreamCreateStreamMacTCP(TCPMacTCP *s)
 static void StreamListenMacTCP(TCPMacTCP *s)
 {
     int32_t err;
-    int32_t e;
 
     err = 0;
     s->state = kStateListening;
-    AtomicMaskApply(&s->flags, 0);
+    AtomicMaskApply(&s->flags, kFlagSocket);
     s->ctlPb.ioCompletion = sStreamDone;
     s->ctlPb.ioResult = 0;
     s->ctlPb.ioCRefNum = gMacTCPRefNum;
@@ -525,24 +489,22 @@ static void StreamListenMacTCP(TCPMacTCP *s)
     s->ctlPb.csParam.open.security = 0;
     s->ctlPb.csParam.open.optionCnt = 0;
     s->ctlPb.csParam.open.userDataPtr = (Ptr)s->cookie;
-    e = PBControlAsync((ParmBlkPtr)&s->ctlPb);
-    if (e != 0)
-        err = e;
+    TRACE_ERR(PBControlAsync((ParmBlkPtr)&s->ctlPb));
     if (err != 0)
-        AtomicMaskClear(&s->flags, 0);
+        AtomicMaskClear(&s->flags, kFlagSocket);
     if (err != 0)
-        s->state = 0;
+        s->state = kStateClosed;
 }
 
 void StreamPostMacTCP(TCPMacTCP *s)
 {
-    char token[16];
+    LockData token;
     unsigned char post;
     int32_t e;
 
     post = 0;
     AtomicEnterCritical(token);
-    if (s->sending == 0 && (s->sending = (NetChunk *)NetworkQueuePoll(&s->sendQueue)) != 0)
+    if (s->sending == 0 && (s->sending = NetworkQueuePoll(&s->sendQueue)) != 0)
         post = 1;
     AtomicLeaveCritical(token);
     if (post) {
@@ -565,9 +527,9 @@ void StreamPostMacTCP(TCPMacTCP *s)
         s->sendPb.csParam.send.sendLength = 0;
         s->sendPb.csParam.send.userDataPtr = (Ptr)s->cookie;
         e = PBControlAsync((ParmBlkPtr)&s->sendPb);
-        if (e != 0 && e == kConnectionClosing) {
-            s->state = 0;
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventFailed2);
+        if (e != 0 && e == connectionTerminated) {
+            s->state = kStateClosed;
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventAborted);
         }
     }
 }
@@ -578,15 +540,15 @@ void StreamReceiveMacTCP(TCPMacTCP *s)
     NetChunk *chunk;
 
     err = 0;
-    if (AtomicMaskTest(&s->flags, kFlagPosted) && !AtomicMaskApply(&s->flags, kFlagUdpBusy)) {
-        chunk = (NetChunk *)NetworkQueuePoll(s->freeList);
-        if (chunk == 0 && !AtomicMaskApply(&s->flags, kFlagHasBuffer)) {
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventNeedBuffers);
-            chunk = (NetChunk *)NetworkQueuePoll(s->freeList);
+    if (AtomicMaskTest(&s->flags, kFlagData) && !AtomicMaskApply(&s->flags, kFlagBusy)) {
+        chunk = NetworkQueuePoll(s->freeList);
+        if (chunk == 0 && !AtomicMaskApply(&s->flags, kFlagNoBuffer)) {
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventNeedBuffers);
+            chunk = NetworkQueuePoll(s->freeList);
         }
         s->receiving = chunk;
         if (chunk != 0) {
-            AtomicMaskClear(&s->flags, kFlagPosted);
+            AtomicMaskClear(&s->flags, kFlagData);
             s->receiving->length = 0;
             s->ctlPb.ioCompletion = sStreamDone;
             s->ctlPb.ioResult = 0;
@@ -603,19 +565,19 @@ void StreamReceiveMacTCP(TCPMacTCP *s)
             s->ctlPb.csParam.receive.secondTimeStamp = 0;
             s->ctlPb.csParam.receive.userDataPtr = (Ptr)s->cookie;
             err = PBControlAsync((ParmBlkPtr)&s->ctlPb);
-            if (err != 0 && err == kConnectionClosing) {
-                s->state = 0;
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventFailed2);
+            if (err != 0 && err == connectionTerminated) {
+                s->state = kStateClosed;
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventAborted);
             }
         }
         if (chunk == 0 || err != 0) {
-            AtomicMaskClear(&s->flags, kFlagUdpBusy);
-            StreamReceiveMacTCP(s);
+            AtomicMaskClear(&s->flags, kFlagBusy);
+            StreamReceiveMacTCP(s); /* BUG: no end while there is no buffer */
         }
     }
 }
 
-void StreamCloseAsyncMacTCP(TCPMacTCP *s)
+void StreamAbortAsyncMacTCP(TCPMacTCP *s)
 {
     s->ctlPb.ioCompletion = sStreamDone;
     s->ctlPb.ioResult = 0;
@@ -626,20 +588,20 @@ void StreamCloseAsyncMacTCP(TCPMacTCP *s)
     PBControlAsync((ParmBlkPtr)&s->ctlPb);
 }
 
-void StreamAbortAsyncMacTCP(TCPMacTCP *s)
+void StreamCloseAsyncMacTCP(TCPMacTCP *s)
 {
     s->ctlPb.ioCompletion = sStreamDone;
     s->ctlPb.ioResult = 0;
     s->ctlPb.ioCRefNum = gMacTCPRefNum;
     s->ctlPb.csCode = TCPClose;
-    s->ctlPb.tcpStream = 0;
+    s->ctlPb.tcpStream = 0; /* BUG: s->stream is meant */
     s->ctlPb.csParam.close.ulpTimeoutValue = 0;
     s->ctlPb.csParam.close.ulpTimeoutAction = 0;
     s->ctlPb.csParam.close.validityFlags = 0;
     s->ctlPb.csParam.close.filler = 0;
     s->ctlPb.csParam.close.userDataPtr = (Ptr)s->cookie;
     PBControlAsync((ParmBlkPtr)&s->ctlPb);
-    s->state = 0;
+    s->state = kStateClosed;
 }
 
 static void StreamDoneMacTCP(TCPiopb *pb)
@@ -661,9 +623,10 @@ static void StreamDoneMacTCP(TCPiopb *pb)
         if (pb->ioResult == 0) {
             SystemEnterCallback(1);
             AddressComposeTCPIP(&s->local, s->ctlPb.csParam.open.localPort, s->ctlPb.csParam.open.localHost);
-            AddressComposeTCPIP(&s->remote, s->ctlPb.csParam.open.remotePort, s->ctlPb.csParam.open.remoteHost);
+            AddressComposeTCPIP(&s->remote, s->ctlPb.csParam.open.remotePort,
+                                s->ctlPb.csParam.open.remoteHost);
             s->state = kStateAccepting;
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventListening);
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventIncoming);
             SystemLeaveCallback(1);
         }
         break;
@@ -671,11 +634,12 @@ static void StreamDoneMacTCP(TCPiopb *pb)
         s = *(TCPMacTCP **)pb->csParam.open.userDataPtr;
         if (pb->ioResult == 0) {
             SystemEnterCallback(1);
-            AtomicMaskApply(&s->flags, 0);
+            AtomicMaskApply(&s->flags, kFlagSocket);
             AddressComposeTCPIP(&s->local, s->ctlPb.csParam.open.localPort, s->ctlPb.csParam.open.localHost);
-            AddressComposeTCPIP(&s->remote, s->ctlPb.csParam.open.remotePort, s->ctlPb.csParam.open.remoteHost);
-            s->state = kStateConnected;
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventAccepted);
+            AddressComposeTCPIP(&s->remote, s->ctlPb.csParam.open.remotePort,
+                                s->ctlPb.csParam.open.remoteHost);
+            s->state = kStateOpen;
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventEstablished);
             SystemLeaveCallback(1);
         }
         break;
@@ -687,7 +651,7 @@ static void StreamDoneMacTCP(TCPiopb *pb)
             QueueInsert(s->sentList, &s->sending->link);
             s->sending = 0;
             StreamPostMacTCP(s);
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventSent);
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventSent);
             SystemLeaveCallback(1);
         }
         break;
@@ -698,8 +662,8 @@ static void StreamDoneMacTCP(TCPiopb *pb)
             s->receiving->length = s->ctlPb.csParam.receive.rcvBuffLen;
             QueueInsert(s->recvList, &s->receiving->link);
             s->receiving = 0;
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventReceived);
-            AtomicMaskClear(&s->flags, kFlagUdpBusy);
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventReceived);
+            AtomicMaskClear(&s->flags, kFlagBusy);
             StreamReceiveMacTCP(s);
             SystemLeaveCallback(1);
         }
@@ -708,7 +672,7 @@ static void StreamDoneMacTCP(TCPiopb *pb)
         s = *(TCPMacTCP **)pb->csParam.abort.userDataPtr;
         if (pb->ioResult == 0) {
             SystemEnterCallback(1);
-            StreamAbortAsyncMacTCP(s);
+            StreamCloseAsyncMacTCP(s);
             SystemLeaveCallback(1);
         }
         break;
@@ -735,62 +699,60 @@ static void StreamSyncDoneMacTCP(TCPiopb *pb)
     }
 }
 
-static pascal void StreamNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData, unsigned short terminReason, struct ICMPReport *report)
+static pascal void StreamNotifyMacTCP(StreamPtr stream, unsigned short event, Ptr userData,
+                                      unsigned short terminReason, struct ICMPReport *report)
 {
     TCPMacTCP *s;
     unsigned char quiet;
-    int32_t state;
 
     quiet = 0;
     s = *(TCPMacTCP **)userData;
     SystemEnterCallback(1);
     switch (event) {
     case TCPDataArrival:
-        AtomicMaskApply(&s->flags, kFlagPosted);
+        AtomicMaskApply(&s->flags, kFlagData);
         StreamReceiveMacTCP(s);
         break;
     case TCPClosing:
-        state = s->state;
-        if (state == kStateConnected) {
+        if (s->state == kStateOpen) {
             s->state = kStatePeerClosed;
-            NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventPeerClosed2);
-        } else if (state == kStateClosing) {
-            s->state = 0;
+            NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventPeerClosed);
+        } else if (s->state == kStateClosing) {
+            s->state = kStateClosed;
         }
         break;
     case TCPTerminate:
-        state = s->state;
-        if (state == kStateConnecting || state == 0)
+        if (s->state == kStateConnecting || s->state == kStateClosed)
             quiet = 1;
         switch (terminReason) {
-        case 2:
+        case TCPRemoteAbort:
             if (!quiet) {
                 s->state = kStateDead;
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventRemoteClosed);
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventFailed);
             }
             break;
-        case 3:
+        case TCPNetworkFailure:
             if (!quiet) {
                 s->state = kStateDead;
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventRemoteClosed);
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventFailed);
             }
             break;
-        case 5:
+        case TCPULPTimeoutTerminate:
             if (!quiet)
-                s->state = 0;
+                s->state = kStateClosed;
             break;
-        case 6:
+        case TCPULPAbort:
             if (!quiet)
-                s->state = 0;
+                s->state = kStateClosed;
             break;
-        case 7:
+        case TCPULPClose:
             if (!quiet)
-                s->state = 0;
+                s->state = kStateClosed;
             break;
         default:
             if (!quiet) {
-                s->state = 0;
-                NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventFailed2);
+                s->state = kStateClosed;
+                NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventAborted);
             }
             break;
         }

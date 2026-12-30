@@ -1,25 +1,18 @@
-/* itatsuportmac.c -- 1.0.10: ATSUI attributes by tag, a style from a QuickDraw port, text drawn or measured on a CGContext; the `bl` to ATSU_FontFromFamily, backward with a `nop`, is an object seam. Notes: Research/notes/maclibs.md */
+/* ATSUI attributes by tag, a style from a QuickDraw port, text drawn or measured on a CGContext */
 #pragma optimization_level 2
 #include "burgertypes.h"
 #include "burgerplat.h"
 #if TARGET_API_MAC_CARBON
-#include <ATSUnicode.h>
-#include <Fonts.h>
+#include "itatsui.h"
 #include <Script.h>
 #include <FixMath.h>
+#include "atplatmac.h"
 
-extern OSStatus ATSU_FontFromFamily(FMFontFamily family, FMFontStyle style, ATSUFontID *font, FMFontStyle *fontStyle);
-extern void *_PlatformFindBundleSymbol(CFStringRef bundleName, CFStringRef symbolName);
-
-#define kATSUNotSet     -8801
-#define kRenderingOptionsTag    0x115
-#define kDirectionTag   3
-#define kCGContextTag   0x7fff
-#define kOneFixed       65536.0f
-#define kNoPosition     -1.0f
-#define kMinWidth       0x8000
-#define kWidthTooWide   32767.0f
-#define kWidthTooNarrow 32768.0f
+#define kCGContextTag        0x7fff
+#define kOneFixed            65536.0f
+#define kMinWidth            0x8000
+#define kWidthTooWide        32767.0f
+#define kWidthTooNarrow      32768.0f
 
 typedef struct CGPoint {
     float x;
@@ -32,7 +25,7 @@ static void (*sCGContextSaveGState)(void *context) = NULL;
 static void (*sCGContextRestoreGState)(void *context) = NULL;
 static OSStatus (*sSyncCGContextOriginWithPort)(void *context, GrafPtr port) = NULL;
 
-OSStatus ATSU_StyleSetByte(ATSUStyle style, unsigned char value, ATSUAttributeTag tag)
+OSStatus atsuSetBooleanAttribute(ATSUStyle style, unsigned char value, ATSUAttributeTag tag)
 {
     ByteCount size = sizeof(value);
     ATSUAttributeValuePtr pointer = &value;
@@ -40,7 +33,7 @@ OSStatus ATSU_StyleSetByte(ATSUStyle style, unsigned char value, ATSUAttributeTa
     return ATSUSetAttributes(style, 1, &tag, &size, &pointer);
 }
 
-OSStatus ATSU_StyleSetFixed(ATSUStyle style, Fixed value, ATSUAttributeTag tag)
+OSStatus atsuSetFixedAttribute(ATSUStyle style, Fixed value, ATSUAttributeTag tag)
 {
     ByteCount size = sizeof(value);
     ATSUAttributeValuePtr pointer = &value;
@@ -48,7 +41,7 @@ OSStatus ATSU_StyleSetFixed(ATSUStyle style, Fixed value, ATSUAttributeTag tag)
     return ATSUSetAttributes(style, 1, &tag, &size, &pointer);
 }
 
-OSStatus ATSU_StyleSetFont(ATSUStyle style, ATSUFontID value, ATSUAttributeTag tag)
+OSStatus atsuSetIntAttribute(ATSUStyle style, UInt32 value, ATSUAttributeTag tag)
 {
     ByteCount size = sizeof(value);
     ATSUAttributeValuePtr pointer = &value;
@@ -56,10 +49,12 @@ OSStatus ATSU_StyleSetFont(ATSUStyle style, ATSUFontID value, ATSUAttributeTag t
     return ATSUSetAttributes(style, 1, &tag, &size, &pointer);
 }
 
-OSStatus ATSU_StyleSetFace(ATSUStyle style, short face)
+OSStatus atsuSetQDStyleBits(ATSUStyle style, short face)
 {
-    ATSUAttributeTag tags[5] = { kATSUQDBoldfaceTag, kATSUQDItalicTag, kATSUQDUnderlineTag, kATSUQDCondensedTag, kATSUQDExtendedTag };
-    ByteCount sizes[5] = { sizeof(Boolean), sizeof(Boolean), sizeof(Boolean), sizeof(Boolean), sizeof(Boolean) };
+    ATSUAttributeTag tags[5] = { kATSUQDBoldfaceTag, kATSUQDItalicTag, kATSUQDUnderlineTag,
+        kATSUQDCondensedTag, kATSUQDExtendedTag };
+    ByteCount sizes[5] = { sizeof(Boolean), sizeof(Boolean), sizeof(Boolean), sizeof(Boolean),
+        sizeof(Boolean) };
     ATSUAttributeValuePtr values[5];
     Boolean isBold = (face & bold) != 0;
     Boolean isItalic = (face & italic) != 0;
@@ -75,7 +70,7 @@ OSStatus ATSU_StyleSetFace(ATSUStyle style, short face)
     return ATSUSetAttributes(style, 5, tags, sizes, values);
 }
 
-OSStatus ATSU_StyleSetColor(ATSUStyle style, RGBColor color)
+OSStatus atsuSetColor(ATSUStyle style, RGBColor color)
 {
     ATSUAttributeTag tag = kATSUColorTag;
     ByteCount size = sizeof(color);
@@ -84,7 +79,7 @@ OSStatus ATSU_StyleSetColor(ATSUStyle style, RGBColor color)
     return ATSUSetAttributes(style, 1, &tag, &size, &pointer);
 }
 
-OSStatus ATSU_LayoutSetFixed(ATSUTextLayout layout, Fixed value, ATSUAttributeTag tag)
+OSStatus atsuSetFixedLayoutControl(ATSUTextLayout layout, Fixed value, ATSUAttributeTag tag)
 {
     ByteCount size = sizeof(value);
     ATSUAttributeValuePtr pointer = &value;
@@ -92,7 +87,7 @@ OSStatus ATSU_LayoutSetFixed(ATSUTextLayout layout, Fixed value, ATSUAttributeTa
     return ATSUSetLayoutControls(layout, 1, &tag, &size, &pointer);
 }
 
-OSStatus ATSU_LayoutSetOptions(ATSUTextLayout layout, ATSLineLayoutOptions value)
+OSStatus atsuSetLayoutOptions(ATSUTextLayout layout, ATSLineLayoutOptions value)
 {
     ATSUAttributeTag tag = kATSULineLayoutOptionsTag;
     ByteCount size = sizeof(value);
@@ -101,19 +96,20 @@ OSStatus ATSU_LayoutSetOptions(ATSUTextLayout layout, ATSLineLayoutOptions value
     return ATSUSetLayoutControls(layout, 1, &tag, &size, &pointer);
 }
 
-OSStatus ATSU_LayoutGetControl(ATSUTextLayout layout, ATSUAttributeTag tag, ByteCount size, ATSUAttributeValuePtr value)
+OSStatus atsuGetOneLayoutControl(ATSUTextLayout layout, ATSUAttributeTag tag, ByteCount size,
+                                 ATSUAttributeValuePtr value)
 {
     OSStatus err = ATSUGetLayoutControl(layout, tag, size, value, 0);
 
-    return err == kATSUNotSet ? 0 : err;
+    return err == kATSUNotSetErr ? 0 : err;
 }
 
-OSStatus ATSU_StyleFromPort(ATSUStyle style, GrafPtr port, Boolean clear)
+OSStatus atsuSetStyleFromGrafPtr(ATSUStyle style, GrafPtr port, Boolean clear)
 {
-    ATSUAttributeTag tags[8] = { kATSUFontTag, kATSUSizeTag, kATSUQDBoldfaceTag, kATSUQDItalicTag, kATSUQDUnderlineTag,
-                                 kATSUQDCondensedTag, kATSUQDExtendedTag, kATSUColorTag };
-    ByteCount sizes[8] = { sizeof(ATSUFontID), sizeof(Fixed), sizeof(Boolean), sizeof(Boolean), sizeof(Boolean),
-                           sizeof(Boolean), sizeof(Boolean), sizeof(RGBColor) };
+    ATSUAttributeTag tags[8] = { kATSUFontTag, kATSUSizeTag, kATSUQDBoldfaceTag, kATSUQDItalicTag,
+        kATSUQDUnderlineTag, kATSUQDCondensedTag, kATSUQDExtendedTag, kATSUColorTag };
+    ByteCount sizes[8] = { sizeof(ATSUFontID), sizeof(Fixed), sizeof(Boolean), sizeof(Boolean),
+        sizeof(Boolean), sizeof(Boolean), sizeof(Boolean), sizeof(RGBColor) };
     ATSUAttributeValuePtr values[8];
     RGBColor color;
     GrafPtr saved;
@@ -124,11 +120,11 @@ OSStatus ATSU_StyleFromPort(ATSUStyle style, GrafPtr port, Boolean clear)
     ATSUFontID id;
     Fixed fixedSize;
     short fontStyle;
-    Boolean bold;
-    Boolean italic;
-    Boolean underlined;
-    Boolean condensed;
-    Boolean extended;
+    Boolean isBold;
+    Boolean isItalic;
+    Boolean isUnderlined;
+    Boolean isCondensed;
+    Boolean isExtended;
 
     GetPort(&saved);
     if (port == 0)
@@ -138,14 +134,14 @@ OSStatus ATSU_StyleFromPort(ATSUStyle style, GrafPtr port, Boolean clear)
     font = GetPortTextFont(port);
     size = GetPortTextSize(port);
     face = GetPortTextFace(port);
-    err = ATSU_FontFromFamily(font, face, &id, &fontStyle);
+    err = atsuFONDtoFontID(font, face, &id, &fontStyle);
     if (err == 0) {
         face &= ~fontStyle;
-        bold = face & 1;
-        italic = (face >> 1) & 1;
-        underlined = (face >> 2) & 1;
-        condensed = (face >> 5) & 1;
-        extended = (face >> 6) & 1;
+        isBold = face & 1;
+        isItalic = (face >> 1) & 1;
+        isUnderlined = (face >> 2) & 1;
+        isCondensed = (face >> 5) & 1;
+        isExtended = (face >> 6) & 1;
         if (size == 0)
             size = (unsigned short)GetScriptVariable(FontToScript(font), smScriptPrefFondSize);
         fixedSize = Long2Fix(size);
@@ -155,11 +151,11 @@ OSStatus ATSU_StyleFromPort(ATSUStyle style, GrafPtr port, Boolean clear)
         if (err == 0) {
             values[0] = &id;
             values[1] = &fixedSize;
-            values[2] = &bold;
-            values[3] = &italic;
-            values[4] = &underlined;
-            values[5] = &condensed;
-            values[6] = &extended;
+            values[2] = &isBold;
+            values[3] = &isItalic;
+            values[4] = &isUnderlined;
+            values[5] = &isCondensed;
+            values[6] = &isExtended;
             values[7] = &color;
             err = ATSUSetAttributes(style, 8, tags, sizes, values);
         }
@@ -171,7 +167,7 @@ OSStatus ATSU_StyleFromPort(ATSUStyle style, GrafPtr port, Boolean clear)
 #define kApplicationServices "ApplicationServices.framework"
 #define LOAD_CG_SYMBOL(var, bundle, name) \
     if (var == 0) \
-        *(void **)&var = _PlatformFindBundleSymbol(CFSTR(bundle), CFSTR(name))
+        *(void **)&var = _MacOSLoadMachOSymbol(CFSTR(bundle), CFSTR(name))
 #define LOAD_CG_SYMBOLS() \
     LOAD_CG_SYMBOL(sCGContextGetTextPosition, kApplicationServices, "CGContextGetTextPosition"); \
     LOAD_CG_SYMBOL(sCGContextSetTextPosition, kApplicationServices, "CGContextSetTextPosition"); \
@@ -182,14 +178,15 @@ OSStatus ATSU_StyleFromPort(ATSUStyle style, GrafPtr port, Boolean clear)
         || sCGContextRestoreGState == 0 || sSyncCGContextOriginWithPort == 0) \
         return -1
 
-OSStatus ATSU_DrawTextAtPen(const UniChar *text, UniCharArrayOffset start, UniCharCount length, void *context);
+OSStatus atsuDrawText_CGContext(const UniChar *text, UniCharArrayOffset start, UniCharCount length,
+                                void *context);
 
-OSStatus ATSU_DrawText(const UniChar *text, UniCharArrayOffset start, UniCharCount length)
+OSStatus atsuDrawText(const UniChar *text, UniCharArrayOffset start, UniCharCount length)
 {
-    return ATSU_DrawTextAtPen(text, start, length, 0);
+    return atsuDrawText_CGContext(text, start, length, 0);
 }
 
-OSStatus ATSU_DrawTextAtPen(const UniChar *text, UniCharArrayOffset start, UniCharCount length, void *context)
+OSStatus atsuDrawText_CGContext(const UniChar *text, UniCharArrayOffset start, UniCharCount length, void *context)
 {
     OSStatus err;
     unsigned char saved;
@@ -203,7 +200,6 @@ OSStatus ATSU_DrawTextAtPen(const UniChar *text, UniCharArrayOffset start, UniCh
     Boolean leftToRight;
     CGPoint position;
     ATSUCaret caret;
-    ATSUCaret caret2;
 
     saved = 0;
     style = 0;
@@ -214,10 +210,10 @@ OSStatus ATSU_DrawTextAtPen(const UniChar *text, UniCharArrayOffset start, UniCh
     err = ATSUCreateStyle(&style);
     if (err != 0)
         goto done;
-    err = ATSU_StyleFromPort(style, 0, 0);
+    err = atsuSetStyleFromGrafPtr(style, 0, 0);
     if (err != 0)
         goto done;
-    err = ATSU_StyleSetByte(style, 1, kRenderingOptionsTag);
+    err = atsuSetBooleanAttribute(style, 1, kATSUNoCaretAngleTag);
     if (err != 0)
         goto done;
     err = ATSUCreateTextLayoutWithTextPtr(text, start, length, start + length, 1, &length, &style, &layout);
@@ -242,18 +238,21 @@ OSStatus ATSU_DrawTextAtPen(const UniChar *text, UniCharArrayOffset start, UniCh
     if (err != 0)
         goto done;
     GetPen(&pen);
-    err = ATSU_LayoutGetControl(layout, kDirectionTag, sizeof(leftToRight), &leftToRight);
+    err = atsuGetOneLayoutControl(layout, kATSULineDirectionTag, sizeof(leftToRight), &leftToRight);
     if (err != 0)
         goto done;
     err = ATSUOffsetToPosition(layout, leftToRight ? start : start + length, false, &caret, 0, 0);
     if (err != 0)
         goto done;
-    err = ATSUDrawText(layout, kATSUFromTextBeginning, kATSUToTextEnd, context != 0 ? position.x : kNoPosition, context != 0 ? position.y : kNoPosition);
+    err = ATSUDrawText(layout, kATSUFromTextBeginning, kATSUToTextEnd,
+                       context != 0 ? position.x : kATSUUseGrafPortPenLoc,
+                       context != 0 ? position.y : kATSUUseGrafPortPenLoc);
     if (err != 0)
         goto done;
     MoveTo(pen.h + Fix2Long(caret.fX), pen.v + Fix2Long(caret.fY));
     if (context != 0)
-        sCGContextSetTextPosition(context, position.x + caret.fX / kOneFixed, position.y + caret.fY / kOneFixed);
+        sCGContextSetTextPosition(context, position.x + caret.fX / kOneFixed,
+                                  position.y + caret.fY / kOneFixed);
 done:
     if (layout != 0)
         ATSUDisposeTextLayout(layout);
@@ -264,14 +263,16 @@ done:
     return err;
 }
 
-OSStatus ATSU_MeasureText(const UniChar *text, UniCharArrayOffset start, UniCharCount length, void *context, float *width);
+OSStatus atsuTextWidth_CGContext(const UniChar *text, UniCharArrayOffset start, UniCharCount length, void *context,
+                                 float *width);
 
-OSStatus ATSU_Measure(const UniChar *text, UniCharArrayOffset start, UniCharCount length, float *width)
+OSStatus atsuTextWidth(const UniChar *text, UniCharArrayOffset start, UniCharCount length, float *width)
 {
-    return ATSU_MeasureText(text, start, length, 0, width);
+    return atsuTextWidth_CGContext(text, start, length, 0, width);
 }
 
-OSStatus ATSU_MeasureText(const UniChar *text, UniCharArrayOffset start, UniCharCount length, void *context, float *width)
+OSStatus atsuTextWidth_CGContext(const UniChar *text, UniCharArrayOffset start, UniCharCount length, void *context,
+                                 float *width)
 {
     OSStatus err;
     unsigned char saved;
@@ -284,7 +285,6 @@ OSStatus ATSU_MeasureText(const UniChar *text, UniCharArrayOffset start, UniChar
     Point pen;
     Boolean leftToRight;
     ATSUCaret caret;
-    ATSUCaret caret2;
     int32_t n;
 
     saved = 0;
@@ -297,10 +297,10 @@ OSStatus ATSU_MeasureText(const UniChar *text, UniCharArrayOffset start, UniChar
     err = ATSUCreateStyle(&style);
     if (err != 0)
         goto done;
-    err = ATSU_StyleFromPort(style, 0, 0);
+    err = atsuSetStyleFromGrafPtr(style, 0, 0);
     if (err != 0)
         goto done;
-    err = ATSU_StyleSetByte(style, 1, kRenderingOptionsTag);
+    err = atsuSetBooleanAttribute(style, 1, kATSUNoCaretAngleTag);
     if (err != 0)
         goto done;
     err = ATSUCreateTextLayoutWithTextPtr(text, start, length, start + length, 1, &length, &style, &layout);
@@ -324,7 +324,7 @@ OSStatus ATSU_MeasureText(const UniChar *text, UniCharArrayOffset start, UniChar
     if (err != 0)
         goto done;
     GetPen(&pen);
-    err = ATSU_LayoutGetControl(layout, kDirectionTag, sizeof(leftToRight), &leftToRight);
+    err = atsuGetOneLayoutControl(layout, kATSULineDirectionTag, sizeof(leftToRight), &leftToRight);
     if (err != 0)
         goto done;
     err = ATSUOffsetToPosition(layout, leftToRight ? start : start + length, false, &caret, 0, 0);
@@ -333,7 +333,7 @@ OSStatus ATSU_MeasureText(const UniChar *text, UniCharArrayOffset start, UniChar
     n = Fix2Long(caret.fX);
     if (n > 0x7fff)
         *width = kWidthTooWide;
-    else if (n < kMinWidth)    /* BUG: 0x8000, not -0x8000, so every width that fits lands here */
+    else if (n < kMinWidth) /* BUG: 0x8000, not -0x8000, so every width that fits lands here */
         *width = kWidthTooNarrow;
     else
         *width = caret.fX / kOneFixed;

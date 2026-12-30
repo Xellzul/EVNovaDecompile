@@ -1,11 +1,14 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: BurgerLib's P band line (burgermace.c's COMPILE-WHY); naked asm, object-identical under it but for the C++ -defaultlib .drectve the band's other objects carry
-/* burgerpow2.c -- BurgerLib's PowerOf2 and FastStrLen (the game's strlen), hand assembly in the library itself (the 2007 archive's ClMicrosoftVC5.obj is the same streams, register-passed). Notes: Research/notes/burgerpow2.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib's PowerOf2 and FastStrLen, hand assembly there too */
 
 #include "burgertypes.h"
 #include "burger.h"
+#if NOVA_VER <= 10006
+#include "endianswap.h"
+#endif
 
-/* PowerOf2 (BurgerLib): the smallest power of two >= Input, 0x80000000 past 2^30. STATE: MATCH, byte-identical. OPEN: none */
+/* the smallest power of two >= Input, 0x80000000 past 2^30 */
 // FUNCTION: EVNOVA 0x004eed80
 NAKED Word32 PowerOf2(Word32 Input)
 {
@@ -28,7 +31,39 @@ NAKED Word32 PowerOf2(Word32 Input)
     }
 }
 
-/* FastStrLen (BurgerLib; Burger.h maps strlen onto it): word-at-a-time length. STATE: MATCH, exe 45 / obj 45, byte-identical yes (149 bytes). OPEN: none */
+#if NOVA_VER <= 10006 /* the names of these three are ours */
+// WIN106: 0x004e3d10
+NAKED Word32 SwapULong(Word32 val)
+{
+    __asm {
+        mov     eax, dword ptr [esp + 4]
+        bswap   eax
+        ret
+    }
+}
+
+// WIN106: 0x004e3d20
+NAKED short SwapShort(short val)
+{
+    __asm {
+        mov     al, byte ptr [esp + 5]
+        mov     ah, byte ptr [esp + 4]
+        ret
+    }
+}
+
+// WIN106: 0x004e3d30
+NAKED Word16 SwapUShort(Word16 val)
+{
+    __asm {
+        mov     al, byte ptr [esp + 5]
+        mov     ah, byte ptr [esp + 4]
+        ret
+    }
+}
+#endif
+
+/* burger.h maps strlen onto it */
 // FUNCTION: EVNOVA 0x004eedb0
 NAKED Word FastStrLen(const char *Input)
 {
@@ -51,7 +86,9 @@ NAKED Word FastStrLen(const char *Input)
         and     ecx, 0x80808080
         test    ecx, edx
         jne     found
+#if NOVA_VER > 10006
         align   16
+#endif
     scan:
         mov     edx, dword ptr [ebx + eax]
         mov     ecx, dword ptr [ebx + eax]
@@ -72,16 +109,23 @@ NAKED Word FastStrLen(const char *Input)
         dec     eax
         pop     ebx
         ret
+#if NOVA_VER > 10006
         align   16
+#endif
     len2:
         sub     eax, 2
         pop     ebx
         ret
+#if NOVA_VER <= 10006
+        align   16
+#endif
     len3:
         sub     eax, 3
         pop     ebx
         ret
+#if NOVA_VER > 10006
         align   16
+#endif
     len4:
         sub     eax, 4
         pop     ebx

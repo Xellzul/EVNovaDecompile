@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* globaldefs.c -- the data globals whose type and extent the bucket run has SETTLED, defined here so the tree carries them instead of a generated placeholder. Notes: Research/notes/globaldefs.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* data globals that no other file defines */
 #include "macport.h"
 #include "gametypes.h"
 #include "shipobj.h"
@@ -27,6 +27,11 @@ uint32_t ScreenHeight;
 uint32_t VideoWidth;
 SpriteRec *gSWCurrentSpriteBeingDrawn;
 char gNeedUpdateFlag;
+
+#if NOVA_VER <= 10006 /* no portcolors.c there: InitColors sets the two */
+RGBColor rgbRed;
+RGBColor rgbCyan;
+#endif
 Word8 ResourceJustLoaded;
 
 /* COMMON data of BurgerLib members the exe links: no live code reads it, the link keeps it. */
@@ -52,7 +57,7 @@ Word VideoAPIInUse;
 Word VideoPixelDoubleMode;
 void *Direct3DPtr;
 void *Direct3DDevicePtr;
-void *Direct3DExecBufPtr;
+IDirect3DExecuteBuffer *Direct3DExecBufPtr;
 Word8 *Direct3DExecDataBuf;
 Word8 *Direct3DExecInstBuf;
 Word8 *Direct3DExecDataPtr;
@@ -69,9 +74,13 @@ void *MyDirectSoundBuffer;
 Word DebugTraceFlag;
 Word32 MasterRezHeader[9];
 
-/* COMMON cells the exe's tail holds that no code reads; names and their evidence: Research/notes/globaldefs.md */
+/* COMMON cells of the exe that no code reads */
+#if NOVA_VER > 10006
 void *gNT_LookupCache;
-void *gIT_EventProc;
 void *BurgerSndGameApp;
-int32_t gLegacyVar;
-char gUnusedFlag;
+#endif
+
+#if NOVA_VER <= 10006
+unsigned char spareByte20; /* V106 stand-in: only the size and the place are known */
+int32_t unused30; /* V106 stand-in: only the size and the place are known */
+#endif

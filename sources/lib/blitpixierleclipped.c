@@ -1,32 +1,29 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixierleclipped.c -- BlitPixieRLEClipped and the RLE byte-swapper FixupRLEPixelData (win 0x00471e90-0x00472190). Notes: Research/notes/blitpixierleclipped.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* RLE frames, cut at a rectangle or drawn in one colour */
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
+#include "endianswap.h"
+
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SPAN_END(x, count) ((x) + (count))
+#else
+#define SPAN_END(x, count) SPAN_LAST(x, count)
+#endif
 
 EXTERN_C_BEGIN
 
-#ifdef MACBUILD
-#define kTokenShift 24
-#define kCountMask 0x00ffffff
-#define kEndShapeToken 0
-#define kLineStartToken 1
-#define kDrawPixelsToken 2
-#define kSkipPixelsToken 3
-#define kSingleColorToken 4
-typedef uint32_t TokenDataType;
-#define ALIGN_PTR(p) (-((int32_t)p) & 3)
-#endif
-
-/* BlitPixieRLEClipped (mac _BlitPixieRLEClipped). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00471e90
 // MAC: _BlitPixieRLEClipped i386 0x000bde9c ppc 0x000c9938
-#ifdef MACBUILD
 void BlitPixieRLEClipped(
     unsigned char *srcTokens,
     unsigned char *dstPixel,
     int32_t dstOffset,
-    Rect *dstClipRect)
+    RLERect *dstClipRect
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    , int pixelBytes
+#endif
+    )
 {
     uint32_t token,op;
     int32_t count,extra,spanend;
@@ -46,7 +43,7 @@ void BlitPixieRLEClipped(
         switch (op) {
             case kDrawPixelsToken:
 
-                spanend = x + count - 1;
+                spanend = SPAN_END(x, count);
 
                 if (x < dstClipRect->right && spanend > dstClipRect->left) {
                     if (x < dstClipRect->left) {
@@ -66,11 +63,28 @@ void BlitPixieRLEClipped(
                         count -= extra;
                     }
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                    if (count != 0) {
+                        int32_t i;
+
+                        for (i = count >> 2; i != 0; i--)
+                            *((uint32_t *)dstPixel)++ = *((uint32_t *)srcTokens)++;
+                        if (count & 2)
+                            *((unsigned short *)dstPixel)++ = *((unsigned short *)srcTokens)++;
+                        if (count & 1)
+                            *dstPixel++ = *srcTokens++;
+                    }
+
+                    x += extra;
+                    dstPixel += extra - count;
+                    PtrAddBytes(srcTokens, extra - count);
+#else
                     BlitPixieMemCopy(dstPixel, srcTokens, count);
 
                     x += extra;
                     dstPixel += extra;
                     PtrAddBytes(srcTokens, extra);
+#endif
                 }
 
                 x += count;
@@ -87,7 +101,7 @@ void BlitPixieRLEClipped(
 
             case kSingleColorToken:
 
-                spanend = x + count -1;
+                spanend = SPAN_END(x, count);
 
                 if (x < dstClipRect->right && spanend > dstClipRect->left) {
                     if (x < dstClipRect->left) {
@@ -138,115 +152,8 @@ void BlitPixieRLEClipped(
     } while (op != kEndShapeToken);
 }
 
-#else
-void BlitPixieRLEClipped(unsigned char *rleTokens, unsigned char *dstPixel,
-        int32_t dstRowBytes, Rect *srcBlitRect)
-{
-    unsigned char *rowStart;
-    uint32_t token;
-    uint32_t opcode;
-    int32_t count;
-    int32_t x;
-    int32_t rowIndex;
-    int32_t lastCol;
-    int32_t trim;
 
-    rowIndex = 0;
-    rowStart = dstPixel;
-
-    do {
-        token = *(uint32_t *)rleTokens;
-        opcode = token >> 24;
-        rleTokens += 4;
-        count = token & 0xffffff;
-
-        switch (opcode) {
-        case 2:
-            lastCol = x + count - 1;
-            if (x < srcBlitRect->right && lastCol > srcBlitRect->left) {
-                if (x < srcBlitRect->left) {
-                    trim = srcBlitRect->left - x;
-                    count -= trim;
-                    x += trim;
-                    dstPixel += trim;
-                    rleTokens += trim;
-                }
-
-                trim = 0;
-                if (lastCol > srcBlitRect->right) {
-                    trim = lastCol - srcBlitRect->right;
-                    count -= trim;
-                }
-
-                BlitPixieMemCopy(dstPixel, rleTokens, count);
-
-                x += trim;
-                dstPixel += trim;
-                rleTokens += trim;
-            }
-            rleTokens += count;
-            x += count;
-            dstPixel += count;
-            rleTokens += (-(int32_t)rleTokens) & 3;
-            break;
-
-        case 3:
-            x += count;
-            dstPixel += count;
-            break;
-
-        case 4:
-            lastCol = x + count - 1;
-            if (x < srcBlitRect->right && lastCol > srcBlitRect->left) {
-                if (x < srcBlitRect->left) {
-                    trim = srcBlitRect->left - x;
-                    count -= trim;
-                    x += trim;
-                    dstPixel += trim;
-                }
-
-                trim = 0;
-                if (lastCol > srcBlitRect->right) {
-                    trim = lastCol - srcBlitRect->right;
-                    count -= trim;
-                }
-
-                BlitPixieMemSet(dstPixel, *(uint32_t *)rleTokens, count);
-
-                x += trim;
-                dstPixel += trim;
-            }
-            x += count;
-            dstPixel += count;
-            rleTokens += 4;
-            break;
-
-        case 1:
-            if (rowIndex < srcBlitRect->top)
-                rleTokens += count;
-            else if (rowIndex >= srcBlitRect->bottom) {
-                opcode = 0;
-                break;
-            }
-
-            dstPixel = rowStart;
-            x = 0;
-            rowIndex++;
-            rowStart += dstRowBytes;
-            break;
-
-        case 0:
-            break;
-
-        default:
-            return;
-        }
-    } while (opcode != 0);
-}
-#endif
-
-#ifdef MACBUILD
-/* BlitPixieRLEColor (mac _BlitPixieRLEColor, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _BlitPixieRLEColor i386 0x000be0b8 ppc 0x000c9b74
 void BlitPixieRLEColor(
     unsigned char *srcTokens,
@@ -293,7 +200,6 @@ void BlitPixieRLEColor(
     } while (op != kEndShapeToken);
 }
 
-/* BlitPixieRLEColorClipped (mac _BlitPixieRLEColorClipped, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieRLEColorClipped i386 0x000be19c ppc 0x000c9c84
 void BlitPixieRLEColorClipped(
     unsigned char *srcTokens,
@@ -314,13 +220,13 @@ void BlitPixieRLEColorClipped(
         token = *((TokenDataType *) srcTokens);
         srcTokens += sizeof(TokenDataType);
 
-        op = token >> kTokenShift;
+        op = token >> kTokenShift; /* BUG: token has 16 bits, so op is always 0: draws nothing */
         count = token & kCountMask;
 
         switch (op) {
             case kDrawPixelsToken:
 
-                spanend = x + count - 1;
+                spanend = SPAN_END(x, count);
 
                 if (x < dstClipRect->right && spanend > dstClipRect->left) {
                     if (x < dstClipRect->left) {
@@ -361,7 +267,7 @@ void BlitPixieRLEColorClipped(
 
             case kSingleColorToken:
 
-                spanend = x + count -1;
+                spanend = SPAN_END(x, count);
 
                 if (x < dstClipRect->right && spanend > dstClipRect->left) {
                     if (x < dstClipRect->left) {
@@ -413,16 +319,20 @@ void BlitPixieRLEColorClipped(
 }
 #endif
 
-/* The 'RLE#' resource header; the layout of record is
-   sources/lib/swcreaterledata.c. */
+#if NOVA_VER <= 10006
+#define SWAP_LONG(p, temp) (*(uint32_t *)(p) = SwapULong(*(uint32_t *)(p)))
+#else
+#define SWAP_LONG(p, temp) \
+    (temp = *(uint32_t *)(p), \
+     *(uint32_t *)(p) = ((temp >> 24) & 0xff) | ((temp >> 8) & 0xff00) | \
+             ((temp & 0xff00) << 8) | ((temp & 0xff) << 24))
+#endif
 
-/* FixupRLEPixelData. STATE: MATCH 138/138, compiled after BlitPixieRLEClipped, its predecessor
-   in the original object. OPEN: none */
 // FUNCTION: EVNOVA 0x00472000
-#ifndef MACBUILD
+#if !TARGET_OS_MAC
 void FixupRLEPixelData(unsigned char *tokens, RLEPixelData *header)
 {
-    uint32_t token, opcode, count;
+    uint32_t token, op, count;
     uint32_t depth;
     uint32_t frames;
     unsigned short pixel;
@@ -434,17 +344,15 @@ void FixupRLEPixelData(unsigned char *tokens, RLEPixelData *header)
         return;
 
     do {
-        token = *(uint32_t *)tokens;
-        *(uint32_t *)tokens = ((token >> 24) & 0xff) | ((token >> 8) & 0xff00) |
-                ((token & 0xff00) << 8) | ((token & 0xff) << 24);
+        SWAP_LONG(tokens, token);
 
         token = *(uint32_t *)tokens;
-        opcode = token >> 24;
-        tokens += 4;
-        count = token & 0xffffff;
+        op = token >> kTokenShift;
+        tokens += sizeof(TokenDataType);
+        count = token & kCountMask;
 
-        switch (opcode) {
-        case 2:
+        switch (op) {
+        case kDrawPixelsToken:
             switch (depth) {
             case 8:
                 tokens += count;
@@ -453,14 +361,18 @@ void FixupRLEPixelData(unsigned char *tokens, RLEPixelData *header)
             case 16:
                 count >>= 1;
                 do {
+#if NOVA_VER <= 10006
+                    pixel = SwapShort(*(short *)tokens);
+#else
                     token = *(unsigned short *)tokens;
                     token = (((int32_t)token >> 8) & 0xff) | ((token & 0xff) << 8);
                     pixel = token;
+#endif
 
                     *(unsigned short *)tokens =
-                            (gGammaRamp[(pixel >> 10) & 0x1f] << 10) +
-                            (gGammaRamp[(pixel >> 5) & 0x1f] << 5) +
-                            gGammaRamp[pixel & 0x1f];
+                            (gammaLUT[(pixel >> 10) & 0x1f] << 10) +
+                            (gammaLUT[(pixel >> 5) & 0x1f] << 5) +
+                            gammaLUT[pixel & 0x1f];
 
                     tokens += 2;
                 } while (--count);
@@ -469,37 +381,31 @@ void FixupRLEPixelData(unsigned char *tokens, RLEPixelData *header)
             case 32:
                 count >>= 2;
                 do {
-                    token = *(uint32_t *)tokens;
-                    *(uint32_t *)tokens = ((token >> 24) & 0xff) |
-                            ((token >> 8) & 0xff00) | ((token & 0xff00) << 8) |
-                            ((token & 0xff) << 24);
+                    SWAP_LONG(tokens, token);
 
                     tokens += 4;
                 } while (--count);
                 break;
             }
 
-            tokens += (-(int32_t)tokens) & 3;
+            tokens += ALIGN_PTR(tokens);
             break;
 
-        case 4:
-            token = *(uint32_t *)tokens;
-            *(uint32_t *)tokens = ((token >> 24) & 0xff) |
-                    ((token >> 8) & 0xff00) | ((token & 0xff00) << 8) |
-                    ((token & 0xff) << 24);
+        case kSingleColorToken:
+            SWAP_LONG(tokens, token);
 
             tokens += 4;
             break;
 
-        case 0:
-        case 1:
-        case 3:
+        case kEndShapeToken:
+        case kLineStartToken:
+        case kSkipPixelsToken:
             break;
 
         default:
             return;
         }
-    } while (opcode != 0 || --frames != 0);
+    } while (op != kEndShapeToken || --frames != 0);
 }
 #endif
 

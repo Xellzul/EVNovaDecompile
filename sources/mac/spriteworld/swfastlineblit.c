@@ -1,13 +1,8 @@
-/* swfastlineblit.c -- SWFastLine.o, the diagonal and straight line blitters: BlitLine to BPCopyStraightWrappingLine (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/swutils.h"
 #include "../include/swfastline.h"
 
-#define SIGN(x) ((x) < 0 ? -1 : ((x) > 0 ? 1 : 0))
-#define ABS(x) ((x) < 0 ? -(x) : (x))
-
-/* BlitLine (mac _BlitLine, mac-only). STATE: see the mac gate. */
 // MAC: _BlitLine i386 0x000c6a60 ppc 0x000d2d88
 void BlitLine(
 	FramePtr dstFrameP,
@@ -70,7 +65,6 @@ void BlitLine(
 	}
 }
 
-/* BPCopyLine (mac _BPCopyLine, mac-only). STATE: see the mac gate. */
 // MAC: _BPCopyLine i386 0x000c6ef6 ppc 0x000d31d8
 void BPCopyLine(
 	FramePtr srcFrameP,
@@ -144,7 +138,6 @@ void BPCopyLine(
 	}
 }
 
-/* BlitWrappingLine (mac _BlitWrappingLine, mac-only). STATE: see the mac gate. */
 // MAC: _BlitWrappingLine i386 0x000c79be ppc 0x000d3bd8
 void BlitWrappingLine(
 	FramePtr dstFrameP,
@@ -296,7 +289,6 @@ void BlitWrappingLine(
 	}
 }
 
-/* BPCopyWrappingLine (mac _BPCopyWrappingLine, mac-only). STATE: see the mac gate. */
 // MAC: _BPCopyWrappingLine i386 0x000c84fd ppc 0x000d4618
 void BPCopyWrappingLine(
 	FramePtr srcFrameP,
@@ -468,7 +460,6 @@ void BPCopyWrappingLine(
 	}
 }
 
-/* BlitStraightLine (mac _BlitStraightLine, mac-only). STATE: see the mac gate. */
 // MAC: _BlitStraightLine i386 0x000c63f0 ppc 0x000d2700
 void BlitStraightLine(
 	FramePtr dstFrameP,
@@ -567,14 +558,13 @@ void BlitStraightLine(
 			if (dx & 0x1)
 			{
 				*((unsigned char *) longBaseAddr) = color;
-				longBaseAddr = ((longBaseAddr) + 1);
+				longBaseAddr = (uint32_t *)(((unsigned char *)longBaseAddr) + 1);
 			}
 #endif
 		}
 	}
 }
 
-/* BPCopyStraightLine (mac _BPCopyStraightLine, mac-only). STATE: see the mac gate. */
 // MAC: _BPCopyStraightLine i386 0x000c6cf6 ppc 0x000d2fe4
 void BPCopyStraightLine(
 	FramePtr srcFrameP,
@@ -688,7 +678,6 @@ void BPCopyStraightLine(
 	}
 }
 
-/* BlitStraightWrappingLine (mac _BlitStraightWrappingLine, mac-only). STATE: see the mac gate. */
 // MAC: _BlitStraightWrappingLine i386 0x000c761b ppc 0x000d3854
 void BlitStraightWrappingLine(
 	FramePtr dstFrameP,
@@ -898,7 +887,6 @@ void BlitStraightWrappingLine(
 	}
 }
 
-/* BPCopyStraightWrappingLine (mac _BPCopyStraightWrappingLine, mac-only). STATE: see the mac gate. */
 // MAC: _BPCopyStraightWrappingLine i386 0x000c80ec ppc 0x000d4224
 void BPCopyStraightWrappingLine(
 	FramePtr srcFrameP,
@@ -1073,7 +1061,7 @@ void BPCopyStraightWrappingLine(
 			if (dx & 0x1)
 			{
 				*((unsigned char *) dstBaseAddr) = *((unsigned char *) srcBaseAddr);
-				dstBaseAddr = (uint32_t *)((dstBaseAddr) + 1);
+				dstBaseAddr = (uint32_t *)(((unsigned char *)dstBaseAddr) + 1);
 				srcBaseAddr = (uint32_t *)(((unsigned char *)srcBaseAddr) + 1);
 			}
 #endif

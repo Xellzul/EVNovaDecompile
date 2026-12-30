@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: zlib 1.2.1 on libjpeg's line and compiler (-align 8 is object-inert on all ten zlib TUs, Research/flag-census.md); build 335 has no -proc switch, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* zinftrees.c -- zlib 1.2.1 inftrees.c, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h; altered: comments removed. Notes: Research/notes/zdeflate.md */
+// COMPILE-WHY: zlib's line
+/* zlib 1.2.1 inftrees.c, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h; altered: comments
+   removed */
 
 #include "zutil.h"
 #include "inftrees.h"
@@ -11,7 +12,6 @@
 const char inflate_copyright[] =
    " inflate 1.2.1 Copyright 1995-2003 Mark Adler ";
 
-/* inflate_table. STATE: MATCH 100%, exe 337 / obj 337, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x005433b7
 int inflate_table(type, lens, codes, table, bits, work)
 codetype type;
@@ -76,7 +76,8 @@ unsigned short FAR *work;
         left -= count[len];
         if (left < 0) return -1;
     }
-    /* BUG: accepts an incomplete set whose one code is longer than 1 bit; a crafted stream then overruns codes[] (CVE-2005-2096) */
+    /* BUG: accepts an incomplete set whose one code is longer than 1 bit; a crafted stream then overruns
+       codes[] (CVE-2005-2096) */
     if (left > 0 && (type == CODES || (codes - count[0] != 1)))
         return -1;
 

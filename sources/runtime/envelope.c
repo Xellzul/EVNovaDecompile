@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; no veto here, so the library's one line); Research/notes/burgervorbis.md
-/* envelope.c -- libvorbis 1.0rc3 lib/envelope.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (iir.c its own TU instead of #included here, IIRState*, FastMemSet); altered: comments and _ve_envelope_mark / _ve_envelope_shift removed. Only _ve_envelope_clear links. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/envelope.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   BurgerLib's copy (iir.c a file of its own, IIRState*, FastMemSet); altered: comments
+   removed. Only _ve_envelope_clear links */
 
 #include <stdlib.h>
 #include <string.h>
@@ -87,8 +89,6 @@ void _ve_envelope_init(envelope_lookup *e,vorbis_info *vi){
 
 }
 
-/* _ve_envelope_clear. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0054c4a0
 void _ve_envelope_clear(envelope_lookup *e){
   int i;
@@ -217,4 +217,37 @@ int32_t _ve_envelope_search(vorbis_dsp_state *v){
   }
 
   return(-1);
+}
+
+int _ve_envelope_mark(vorbis_dsp_state *v){
+  envelope_lookup *ve=((backend_lookup_state *)(v->backend_state))->ve;
+  vorbis_info *vi=v->vi;
+  codec_setup_info *ci=(codec_setup_info *)vi->codec_setup;
+  int32_t centerW=v->centerW;
+  int32_t beginW=centerW-ci->blocksizes[v->W]/4;
+  int32_t endW=centerW+ci->blocksizes[v->W]/4;
+  if(v->W){
+    beginW-=ci->blocksizes[v->lW]/4;
+    endW+=ci->blocksizes[v->nW]/4;
+  }else{
+    beginW-=ci->blocksizes[0]/4;
+    endW+=ci->blocksizes[0]/4;
+  }
+
+  if(ve->prevmark>=beginW && ve->prevmark<endW)return(1);
+  if(ve->mark>=beginW && ve->mark<endW)return(1);
+  return(0);
+}
+
+void _ve_envelope_shift(envelope_lookup *e,int32_t shift){
+  int i;
+  for(i=0;i<e->ch*4;i++)
+    memmove(e->filtered[i],e->filtered[i]+shift,(e->current-shift)*
+	    sizeof(*e->filtered[i]));
+  e->current-=shift;
+  if(e->prevmark>=0)
+    e->prevmark-=shift;
+  if(e->mark>=0)
+    e->mark-=shift;
+  e->cursor-=shift;
 }

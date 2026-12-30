@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-r"""mwppcemu.py -- run a stock Mac "MW C/C++ PPC" IDE compiler plugin (PEF, PowerPC) from the command line, under Unicorn.
+"""mwppcemu.py -- run a stock Mac "MW C/C++ PPC" IDE compiler plugin (PEF, PowerPC) from the command line, under Unicorn.
 
-    python tools/mac/mwppcemu.py --plugin DIR -nolink [-i dir]... [flags] -o obj.o src.c
-    python tools/mac/mwppcemu.py --plugin DIR -precompile out.pch [-i dir]... prefix-src    # recorded, replayed as text by -prefix
+    python3 mwppcemu.py --plugin DIR [-i dir]... [-prefix file [-isys dir]...] [flags] -o obj.o src.c
 
-DIR holds `MW C++ PPC` and `MW C++ PPC.rsrc`, the plugin's two forks, unmodified, and that install's `license.dat`. This file is a stand-in for the IDE: a PEF
-loader, the plugin API (PluginLib4) and the few CarbonLib calls it imports. Flags take MWCPPC.exe's spelling; only what the
-IDE's panels hold is accepted, an unknown option is an error. Panel layouts, the handle model and the object wrapper follow
-EvOverrideDecompile/tools/mwcppc22; Mac structs from the SDK on the Pro 6 image (mac68k alignment, big-endian, 70-byte FSSpec).
-Check: the 2.4 b0131 plugin here against stock MWCPPC.exe b0131 by `pefshare.py --corpus` and tools/mac/corpuscmp.py. Research/tooling-reference.md.
+DIR holds `MW C++ PPC` and `MW C++ PPC.rsrc`, the plugin's two forks, unmodified, and that install's `license.dat`. This file is a stand-in
+for the IDE: a PEF loader, the plugin API (PluginLib4) and the few CarbonLib calls it imports. Flags take MWCPPC.exe's spelling; only what
+the kit's lines use is known, any other is an error.
 """
-import json
 import os
 import struct
 import sys
-import time
 
 from unicorn import Uc, UcError, UC_ARCH_PPC, UC_MODE_32, UC_MODE_BIG_ENDIAN, UC_HOOK_CODE, UC_HOOK_MEM_INVALID
 from unicorn.ppc_const import (UC_PPC_REG_0, UC_PPC_REG_LR, UC_PPC_REG_PC, UC_PPC_REG_MSR, UC_PPC_REG_FPR0)
@@ -25,7 +20,6 @@ BASE = 0x10000000
 RAM = 0x30000000        # 768 MB, lazily committed by the host OS
 RET = STUB + STUB_SIZE - 4
 FSSPEC = 70
-PFX_MAGIC = b"MWPPCEMU-PREFIX\n"
 
 
 class CompileFailed(Exception):
@@ -238,9 +232,8 @@ class Opts:
         self.cg[1] = 5
         self.cg[CG["ALIGN"]] = 2
         self.cg[CG["TOC"]] = self.cg[CG["FPC"]] = self.cg[CG["PEEP"]] = self.cg[CG["SCHED"]] = 1
-        self.user, self.source, self.output, self.precompile, self.nosys = [], None, None, None, False
+        self.user, self.source, self.output = [], None, None
         self.prefix_lines, self.sys_dirs = [], []
-        self.verbose = self.preprocess = False
         self.sym = False
         self.nowarn = False
         self.parse(argv)
@@ -253,26 +246,16 @@ class Opts:
     def opt(self, list_):
         for t in list_.split(","):
             t = t.lower()
-            if t in ("off", "none"):
-                self.go[2] = self.cg[CG["PEEP"]] = self.cg[CG["SCHED"]] = 0
-            elif t == "on":
-                self.go[2], self.cg[CG["PEEP"]] = 2, 1
-            elif t in ("all", "full"):
-                self.go[2], self.go[3], self.cg[CG["PEEP"]], self.cg[CG["SCHED"]] = 4, 0, 1, 1
-            elif t.startswith("level=") or t.startswith("l=") or (t[:1] == "l" and t[1:].isdigit()):
-                self.go[2] = int(t.split("=")[-1].lstrip("l"))
-            elif t in ("peephole", "peep"):
+            if t.startswith("level="):
+                self.go[2] = int(t[6:])
+            elif t == "peephole":
                 self.cg[CG["PEEP"]] = 1
-            elif t in ("nopeephole", "nopeep"):
+            elif t == "nopeephole":
                 self.cg[CG["PEEP"]] = 0
             elif t == "schedule":
                 self.cg[CG["SCHED"]] = 1
             elif t == "noschedule":
                 self.cg[CG["SCHED"]] = 0
-            elif t in ("space", "size", "nospeed"):
-                self.go[3] = 1
-            elif t in ("speed", "nospace", "nosize"):
-                self.go[3] = 0
             else:
                 raise SystemExit("unsupported -opt keyword " + t)
 
@@ -293,107 +276,48 @@ class Opts:
                 i += 1
                 continue
             a = a[1:]
-            if a in ("nolink", "nodefaults", "nostdinc", "stderr"):
-                pass
-            elif a == "nosyspath":
-                self.nosys = True
-            elif a in ("i", "I"):
+            if a == "i":
                 self.user.append(os.path.abspath(nxt()))
             elif a == "o":
                 self.output = os.path.abspath(nxt())
-            elif a == "precompile":
-                self.precompile = os.path.abspath(nxt())
             elif a == "prefix":
-                with open(nxt(), "rb") as f:
-                    d = f.read()
-                if not d.startswith(PFX_MAGIC):
-                    raise SystemExit("-prefix: not a file from this tool's -precompile")
-                st = json.loads(d[len(PFX_MAGIC):].decode("latin1"))
-                self.sys_dirs = st["dirs"]
-                self.prefix_lines.insert(0, st["text"])
+                with open(nxt(), encoding="latin1") as f:
+                    self.prefix_lines.insert(0, f.read())
+            elif a == "isys":                # searched first for an #include <x>, so that Apple's own headers find Apple's
+                self.sys_dirs.append(os.path.abspath(nxt()))
             elif a == "opt":
                 self.opt(nxt())
             elif a == "enum":
                 fe[FE["ENUMINT"]] = int(nxt().lower() == "int")
-            elif a == "char":
-                fe[FE["UCHAR"]] = int(nxt().lower() == "unsigned")
-            elif a == "align":
-                cg[CG["ALIGN"]] = {"power": 2, "powerpc": 2, "mac68k": 0, "mac68k4byte": 1}[nxt().lower()]
             elif a == "proc":
                 cg[CG["PROC"]] = PROCS.index(nxt().lower())
             elif a == "tb":
                 cg[CG["TB"]] = {"off": 0, "on": 1, "outofline": 2}[nxt().lower()]
-            elif a in ("fp_contract", "maf"):
-                cg[CG["FPC"]] = self.onoff(nxt())
-            elif a == "toc_data":
-                cg[CG["TOC"]] = self.onoff(nxt())
-            elif a in ("strings", "str"):
-                for t in nxt().lower().split(","):
-                    if t == "reuse":
-                        fe[FE["NOREUSE"]] = 0
-                    elif t in ("dontreuse", "noreuse"):
-                        fe[FE["NOREUSE"]] = 1
-                    elif t == "pool":
-                        fe[FE["POOL"]] = 1
-                    elif t == "nopool":
-                        fe[FE["POOL"]] = 0
-                    elif t in ("readonly", "ro"):
-                        cg[CG["ROSTR"]] = 1
-                    elif t in ("noreadonly", "noro"):
-                        cg[CG["ROSTR"]] = 0
-                    else:
-                        raise SystemExit("unsupported -strings " + t)
             elif a == "inline":
                 for t in nxt().lower().split(","):
-                    if t in ("on", "all", "smart"):
-                        fe[FE["NOINLINE"]] = 0
-                    elif t in ("off", "none"):
-                        fe[FE["NOINLINE"]] = 1
-                    elif t == "auto":
+                    if t == "auto":
                         fe[FE["AUTOINLINE"]] = 1
-                    elif t == "noauto":
-                        fe[FE["AUTOINLINE"]] = 0
                     elif t == "deferred":
                         fe[FE["DEFER"]] = 1
-                    elif t.startswith("level="):
-                        struct.pack_into(">H", fe, FE["INLINELEVEL"], int(t[6:]))
                     else:
                         raise SystemExit("unsupported -inline " + t)
-            elif a == "bool":
-                fe[FE["BOOL"]] = self.onoff(nxt())
             elif a == "Cpp_exceptions":
                 fe[FE["EXC"]] = self.onoff(nxt())
             elif a == "RTTI":
                 fe[FE["RTTI"]] = self.onoff(nxt())
-            elif a == "relax_pointers":
-                fe[FE["MPWPTR"]] = 1
-            elif a == "mapcr":
-                fe[FE["MAPCR"]] = 1
             elif a == "nomapcr":
                 fe[FE["MAPCR"]] = 0
-            elif a == "ansi":
-                v = nxt().lower()
-                fe[FE["ONLYSTD"]], fe[FE["ENUMINT"]], fe[FE["ANSISTRICT"]] = {"off": (0, 0, 0), "on": (1, 0, 1), "relaxed": (1, 0, 1), "strict": (1, 1, 1)}[v]
-            elif a in ("dialect", "lang"):
-                fe[FE["CPLUSPLUS"]] = int(nxt().lower() in ("c++", "cplus", "cplusplus"))
-            elif a in ("msgstyle", "maxerrors", "maxwarnings"):
-                nxt()
-            elif a == "D" or (a[0] == "D" and len(a) > 1):
-                v = a[1:] if len(a) > 1 else nxt()
-                k, eq, val = v.partition("=")
+            elif a == "dialect":
+                fe[FE["CPLUSPLUS"]] = int(nxt() != "c")
+            elif a[0] == "D":
+                k, eq, val = a[1:].partition("=")
                 self.prefix_lines.append("#define %s %s\r" % (k, val if eq else "1"))
-            elif a == "U" or (a[0] == "U" and len(a) > 1):
-                self.prefix_lines.append("#undef %s\r" % (a[1:] if len(a) > 1 else nxt()))
             elif a == "pragma":      # NAME=VALUE: a #pragma line in the prefix text, what MWCPPC.exe's -pragma does; the optimizer's opt_ switches have no panel field
                 self.prefix_lines.append("#pragma %s\r" % nxt().replace("=", " "))
             elif a == "w":
-                self.nowarn = nxt().lower() in ("off", "nocmdline")
+                self.nowarn = nxt() == "off"
             elif a == "sym":     # the IDE's debug column, MWCPPC.exe's -sym: the host's answer to CWIsGeneratingDebugInfo
                 self.sym = nxt().lower() != "off"
-            elif a == "emuverbose":
-                self.verbose = True
-            elif a == "E":
-                self.preprocess = True
             else:
                 raise SystemExit("unsupported option -" + a)
             i += 1
@@ -402,11 +326,13 @@ class Opts:
 # ---------------------------------------------------------------- the emulated machine
 
 class Host:
+    PLUGIN, MACHINE = "MW C++ PPC", b"ppc mac "
+
     def __init__(self, plugdir, o):
         self.o = o
-        with open(os.path.join(plugdir, "MW C++ PPC"), "rb") as f:
+        with open(os.path.join(plugdir, self.PLUGIN), "rb") as f:
             self.pef = Pef(f.read())
-        with open(os.path.join(plugdir, "MW C++ PPC.rsrc"), "rb") as f:
+        with open(os.path.join(plugdir, self.PLUGIN + ".rsrc"), "rb") as f:
             self.rsrc = f.read()
         self.licensed = []
         lic = os.path.join(plugdir, "license.dat")
@@ -558,8 +484,6 @@ class Host:
             if fn is None:
                 raise CompileFailed("import %s not implemented, args %s, lr 0x%08x" % (name, [hex(a) for a in args[:4]], uc.reg_read(UC_PPC_REG_LR)))
             r = fn(*args)
-            if self.o.verbose:
-                print("[emu] %s(%s) = %s, lr 0x%x" % (name, ", ".join(hex(a) for a in args[:4]), r, uc.reg_read(UC_PPC_REG_LR) - BASE), file=sys.stderr)
             if r is not None:
                 uc.reg_write(REG(3), r & 0xffffffff)
         except Exception as e:     # an exception must not cross Unicorn's C frames
@@ -633,10 +557,6 @@ class Host:
     def f_NewPtr(self, n, *a):
         return self.malloc(n)
 
-    def f_DisposePtr(self, p, *a):
-        self.mfree(p)
-        return 0
-
     def f_TickCount(self, *a):
         self.ticks += 1
         return self.ticks
@@ -644,14 +564,6 @@ class Host:
     def f_GetDateTime(self, p, *a):
         self.w32(p, 0xb6000000)
         return 0
-
-    def f_ReadLocation(self, p, *a):
-        self.uc.mem_write(p, bytes(12))
-        return 0
-
-    def f_Gestalt(self, sel, resp, *a):
-        self.w32(resp, 0)
-        return -5551
 
     def f_feclearexcept(self, *a):
         return 0
@@ -722,9 +634,6 @@ class Host:
         self.ticks += 1
         return self.ticks
 
-    def f_COS_IsMultiByte(self, *a):
-        return 0
-
     def f_COS_GetString(self, buf, sid, idx, *a):
         sid, idx = _s16(sid), _s16(idx)
         self.w8(buf, 0)
@@ -739,74 +648,6 @@ class Host:
             r += 1
         self.refs[r] = f
         return r
-
-    def f_COS_FileNew(self, spec, pref, *a):
-        try:
-            f = open(self.path_from_spec(spec), "w+b")
-        except OSError:
-            return -43
-        self.w16(pref, self.newref(f))
-        return 0
-
-    def f_COS_FileOpen(self, spec, pref, *a):
-        try:
-            f = open(self.path_from_spec(spec), "rb")
-        except OSError:
-            return -43
-        self.w16(pref, self.newref(f))
-        return 0
-
-    def f_COS_FileGetType(self, spec, ptype, *a):
-        if not os.path.isfile(self.path_from_spec(spec)):
-            return -43
-        self.w32(ptype, 0x54455854)
-        return 0
-
-    def f_COS_FileGetSize(self, ref, p, *a):
-        f = self.refs.get(_s16(ref))
-        if not f:
-            return -51
-        at = f.tell()
-        f.seek(0, 2)
-        self.w32(p, f.tell())
-        f.seek(at)
-        return 0
-
-    def f_COS_FileRead(self, ref, buf, n, *a):
-        f = self.refs.get(_s16(ref))
-        if not f:
-            return -51
-        d = f.read(n)
-        self.uc.mem_write(buf, d)
-        return 0 if len(d) == n else -39
-
-    def f_COS_FileWrite(self, ref, buf, n, *a):
-        f = self.refs.get(_s16(ref))
-        if not f:
-            return -51
-        f.write(bytes(self.uc.mem_read(buf, n)))
-        return 0
-
-    def f_COS_FileGetPos(self, ref, p, *a):
-        f = self.refs.get(_s16(ref))
-        if not f:
-            return -51
-        self.w32(p, f.tell())
-        return 0
-
-    def f_COS_FileSetPos(self, ref, pos, *a):
-        f = self.refs.get(_s16(ref))
-        if not f:
-            return -51
-        f.seek(pos)
-        return 0
-
-    def f_COS_FileClose(self, ref, *a):
-        f = self.refs.pop(_s16(ref), None)
-        if not f:
-            return -51
-        f.close()
-        return 0
 
     def f_COS_FileSetFSSpec(self, spec, ppath, *a):
         n = bytes(self.uc.mem_read(ppath, 1))[0]
@@ -850,8 +691,6 @@ class Host:
         feature = self.cstr(pfeature)
         granted = feature in self.licensed
         self.w32(pcookie, 1 + self.licensed.index(feature) if granted else 0)
-        if self.o.verbose:
-            print("[emu] licence", feature, "granted" if granted else "refused", file=sys.stderr)
         return 0 if granted else 2      # cwErrRequestFailed
 
     def f_CWCheckinLicense(self, *a):
@@ -888,22 +727,14 @@ class Host:
         return 0
 
     def f_CWIsPrecompiling(self, ctx, p, *a):
-        self.w8(p, 1 if self.o.precompile else 0)
-        return 0
-
-    def f_CWIsAutoPrecompiling(self, ctx, p, *a):
         self.w8(p, 0)
         return 0
 
-    def f_CWIsPreprocessing(self, ctx, p, *a):
-        self.w8(p, 1 if self.o.preprocess else 0)
-        return 0
+    f_CWIsAutoPrecompiling = f_CWIsPreprocessing = f_CWIsCachingPrecompiledHeaders = f_CWIsPrecompiling
 
     def f_CWIsGeneratingDebugInfo(self, ctx, p, *a):
         self.w8(p, 1 if self.o.sym else 0)
         return 0
-
-    f_CWIsCachingPrecompiledHeaders = f_CWIsAutoPrecompiling
 
     def f_CWGetBrowseOptions(self, ctx, p, *a):
         self.uc.mem_write(p, bytes(16))
@@ -912,7 +743,7 @@ class Host:
     def f_CWGetTargetInfo(self, ctx, p, *a):
         self.uc.mem_write(p, bytes(240))
         self.w16(p, 1)
-        self.uc.mem_write(p + 216, b"ppc mac ")
+        self.uc.mem_write(p + 216, self.MACHINE)
         return 0
 
     def f_CWGetTargetName(self, ctx, buf, n, *a):
@@ -926,8 +757,6 @@ class Host:
     def f_CWSecretGetNamedPreferences(self, ctx, pname, pout, *a):
         name = self.cstr(pname)
         d = self.panel(name)
-        if self.o.verbose:
-            print("[emu] prefs", name, "(unknown)" if d is None else "", file=sys.stderr)
         if d is None:
             return 2
         h = self.hnew(len(d))
@@ -939,30 +768,11 @@ class Host:
         self.w32(pout, h)
         return 0
 
-    def f_CWAllocMemHandle(self, ctx, n, temp, pout, *a):
-        self.w32(pout, self.hnew(n))
-        return 0
-
-    def f_CWFreeMemHandle(self, ctx, h, *a):
-        self.hfree(h)
-        return 0
-
-    def f_CWLockMemHandle(self, ctx, h, hi, pp, *a):
-        if not h:
-            return 3
-        self.w32(pp, self.r32(h))
-        return 0
-
-    def f_CWUnlockMemHandle(self, *a):
-        return 0
-
     def find_include(self, name, full):
         o = self.o
         nm = name.replace("/", os.sep).replace(":", os.sep) if not (len(name) > 1 and name[1] == ":") else name
         if os.path.isabs(nm):
             return nm if os.path.isfile(nm) else None
-        # -nosyspath: the -i list serves both forms. <x> tries the prefix's directories first, so Apple's Dialogs.h, reached
-        # from Apple's own headers in the prefix, is not taken for the tree's dialogs.h on a case-blind path.
         for d in (o.sys_dirs if not full else []) + o.user:
             p = os.path.join(d, nm)
             if os.path.isfile(p):
@@ -973,8 +783,6 @@ class Host:
         name = self.cstr(pname)
         raw = bytes(self.uc.mem_read(fi, 8))
         full, suppress = raw[0], raw[6]
-        if self.o.verbose:
-            print("[emu] find", name, "full", full, "dep", struct.unpack_from(">i", raw, 2)[0], "deptype", raw[1], file=sys.stderr)
         if name == "emu prefix":
             t = "".join(self.o.prefix_lines).encode("latin1")
             p, n = self.text_for(t)
@@ -987,8 +795,6 @@ class Host:
             self.w8(fi + 91, 0)
             return 0
         path = self.find_include(name, full)
-        if self.o.verbose:
-            print("[emu] include", name, "->", path, file=sys.stderr)
         if not path:
             return 8
         self.spec_from_path(fi + 20, path)
@@ -1005,16 +811,6 @@ class Host:
         self.w16(fi + 16, 1)
         self.w16(fi + 18, len(self.included) + 1)
         self.w8(fi + 91, 0)
-        return 0
-
-    def f_CWGetFileText(self, ctx, spec, ptext, plen, ptype, *a):
-        try:
-            t, n = self.load_text(self.path_from_spec(spec))
-        except OSError:
-            return 8
-        self.w32(ptext, t)
-        self.w32(plen, n)
-        self.w16(ptype, 1)
         return 0
 
     def f_CWReleaseFileText(self, *a):
@@ -1044,32 +840,32 @@ class Host:
 
     f_CWUserBreak = f_CWDisplayLines = f_CWSetModDate = f_CWShowStatus
 
-    def f_CWGetPrecompiledHeaderSpec(self, ctx, spec, target, *a):
-        self.spec_from_path(spec, self.o.precompile or "emu.pch")
-        return 0
-
-    def f_CWCachePrecompiledHeader(self, *a):
-        return 0
-
-    def f_CWCreateNewTextDocument(self, ctx, doc, *a):
-        h = self.r32(doc + 4)
-        d = bytes(self.uc.mem_read(self.r32(h), self.hsize(h))) if h else b""
-        d = d.replace(b"\r", b"\n")
-        if self.o.output:
-            with open(self.o.output, "wb") as f:
-                f.write(d)
-        else:
-            sys.stdout.buffer.write(d)
-        self.stored = True
-        return 0
-
     def f_CWStoreObjectData(self, ctx, which, od, *a):
         h = self.r32(od)
         if h:
             obj = bytes(self.uc.mem_read(self.r32(h), self.hsize(h)))
-            write_mwob(self.o.output, self.o.source, obj)
+            self.write(obj)
         self.stored = True
         return 0
+
+
+    def write(self, obj):
+        """A one-member MWOB library round the plugin's POWR record, as MWCPPC.exe writes it"""
+        code = udata = 0
+        if len(obj) >= 40:
+            code, ud, id_ = struct.unpack_from(">III", obj, 28)
+            udata = ud + id_
+        self.write_mwob(b"PPC ", 1, code, udata, obj)
+
+    def write_mwob(self, machine, kind, code, udata, obj):
+        source = self.o.source
+        base = os.path.basename(source).encode("mac_roman") + b"\0"
+        full = source.encode("mac_roman", "replace") + b"\0"
+        doff = (0x30 + len(base) + len(full) + 3) & ~3
+        mdate = int(os.path.getmtime(source)) + 2082758400   # as MWCPPC.exe computes Mac seconds
+        with open(self.o.output, "wb") as f:
+            f.write(b"MWOB" + machine + struct.pack(">IIIIIIIIII", 0, kind, code, udata, 1, mdate & 0xffffffff, 0x30, 0x30 + len(base), doff, len(obj)))
+            f.write(base + full + bytes(doff - 0x30 - len(base) - len(full)) + obj)
 
 
 def _s16(v):
@@ -1100,57 +896,27 @@ def str_resource(fork, sid, index):
     return None
 
 
-def write_mwob(path, source, obj):
-    """A one-member MWOB library round the plugin's POWR record, as MWCPPC.exe writes it (mwcppc22 host.c)."""
-    base = os.path.basename(source).encode("mac_roman") + b"\0"
-    full = source.encode("mac_roman", "replace") + b"\0"
-    doff = (0x30 + len(base) + len(full) + 3) & ~3
-    code = udata = 0
-    if len(obj) >= 40:
-        code, ud, id_ = struct.unpack_from(">III", obj, 28)
-        udata = ud + id_
-    mdate = int(os.path.getmtime(source)) + 2082758400   # as MWCPPC.exe computes Mac seconds
-    hdr = b"MWOBPPC " + struct.pack(">IIIIIIIIII", 0, 1, code, udata, 1, mdate & 0xffffffff, 0x30, 0x30 + len(base), doff, len(obj))
-    with open(path, "wb") as f:
-        f.write(hdr + base + full + bytes(doff - 0x30 - len(base) - len(full)) + obj)
-
-
-def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if "--plugin" not in argv:
+def main(options=Opts, host=Host):
+    if sys.argv[1:2] != ["--plugin"]:
         raise SystemExit("--plugin DIR is required")
-    i = argv.index("--plugin")
-    plugdir = argv[i + 1]
-    del argv[i:i + 2]
-    o = Opts(argv)
-    if not o.source:
-        raise SystemExit("no source file")
-    if not o.output and not o.preprocess and not o.precompile:
-        o.output = os.path.splitext(os.path.basename(o.source))[0] + ".o"
-    if o.prefix_lines and not o.precompile:
+    o = options(sys.argv[3:])
+    if not o.source or not o.output:
+        raise SystemExit("one source and -o FILE are required")
+    if o.prefix_lines:
         b = b"emu prefix"
         o.fe[FE["PREFIX"]] = len(b)
         o.fe[FE["PREFIX"] + 1:FE["PREFIX"] + 1 + len(b)] = b
-    if o.precompile:    # recorded and replayed as text per compile: the plugin's real PCH read back wrong (tooling-reference)
-        with open(o.source, "rb") as f:
-            text = f.read().decode("latin1").replace("\r\n", "\r").replace("\n", "\r")
-        with open(o.precompile, "wb") as f:
-            f.write(PFX_MAGIC + json.dumps(dict(text=text, dirs=o.user)).encode("latin1"))
-        return 0
-    t0 = time.time()
-    h = Host(plugdir, o)
+    h = host(sys.argv[2], o)
     try:
         r = h.run()
     except CompileFailed as e:
         print("mwppcemu:", e, file=sys.stderr)
         return 2
-    if o.verbose:
-        print("[emu] result %d, %d errors, %d warnings, %.1f s" % (r, h.errors, h.warnings, time.time() - t0), file=sys.stderr)
     if r or h.errors:
-        if o.output and os.path.exists(o.output) and not o.preprocess:
+        if os.path.exists(o.output):
             os.remove(o.output)
         return 1
-    if not h.stored and not o.precompile:
+    if not h.stored:
         print("mwppcemu: plugin stored no object", file=sys.stderr)
         return 1
     return 0

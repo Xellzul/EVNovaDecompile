@@ -1,106 +1,95 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixietranslucentcopy.c -- BlitPixieTranslucentCopy (win 0x004736c0). Notes: Research/notes/blitpixietranslucentcopy.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* a row laid over what is there: 16 and 32 bits */
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
 
-#define SW_RED(c, k)    ((((c) & 0x7c007c00) >> 5) * (k) & 0x7c007c00)
-#define SW_GREEN(c, k)  (((c) & 0x3e003e0) * (k) >> 5 & 0x3e003e0)
-#define SW_BLUE(c, k)   (((c) & 0x1f001f) * (k) >> 5 & 0x1f001f)
-
-/* BlitPixieTranslucentCopy (mac _BlitPixieTranslucentCopy). STATE: MATCH, byte-identical.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x004736c0
 // MAC: _BlitPixieTranslucentCopy i386 0x000c1110 ppc 0x000ccfe0
-void BlitPixieTranslucentCopy(unsigned char *dstPixels, unsigned char *srcPixels,
-        int32_t byteWidth)
+void BlitPixieTranslucentCopy(unsigned char *dst, unsigned char *src,
+        int bytes)
 {
-    int32_t numLongs;
-    int32_t i;
+    int i;
     uint32_t pixel;
-    uint32_t src;
-    uint32_t dst;
-    unsigned char *s;
-    uint32_t *sp;
-    unsigned char *d;
-    uint32_t *dp;
+    uint32_t srcPixel;
+    uint32_t dstPixel;
+    uint32_t *srcTemp;
+    uint32_t *dstTemp;
 
-    d = dstPixels;
-    s = srcPixels;
-
-    dp = (uint32_t *)d;
-    sp = (uint32_t *)s;
-    for (i = 0, numLongs = byteWidth >> 2; i < numLongs; i++) {
+    srcTemp = (uint32_t *)src;
+    dstTemp = (uint32_t *)dst;
+    for (i = 0; i < (bytes >> 2); i++) {
         if (overBias < 32) {
-            src = SW_RED(*sp, overBias);
-            src |= SW_GREEN(*sp, overBias);
-            src |= SW_BLUE(*sp, overBias);
-            src |= SW_RED(biasColor, 32 - overBias);
-            src |= SW_GREEN(biasColor, 32 - overBias);
-            src |= SW_BLUE(biasColor, 32 - overBias);
+            srcPixel = SW_RED(*srcTemp, overBias);
+            srcPixel |= SW_GREEN(*srcTemp, overBias);
+            srcPixel |= SW_BLUE(*srcTemp, overBias);
+            srcPixel |= SW_RED(biasColor, 32 - overBias);
+            srcPixel |= SW_GREEN(biasColor, 32 - overBias);
+            srcPixel |= SW_BLUE(biasColor, 32 - overBias);
         } else
-            src = *sp;
+            srcPixel = *srcTemp;
 
-        dst = *dp;
-        pixel = SW_RED(src, alphaR) | overR;
-        pixel |= SW_GREEN(src, alphaG) | overG;
-        pixel |= SW_BLUE(src, alphaB) | overB;
-        pixel |= SW_RED(dst, alpha);
-        pixel |= SW_GREEN(dst, alpha);
-        pixel |= SW_BLUE(dst, alpha);
-        *dp = pixel;
-
-        dp++;
-        sp++;
+        dstPixel = *dstTemp;
+        pixel = SW_RED(srcPixel, alphaR) | overR;
+        pixel |= SW_GREEN(srcPixel, alphaG) | overG;
+        pixel |= SW_BLUE(srcPixel, alphaB) | overB;
+        pixel |= SW_RED(dstPixel, alpha);
+        pixel |= SW_GREEN(dstPixel, alpha);
+        pixel |= SW_BLUE(dstPixel, alpha);
+        *dstTemp++ = pixel;
+        srcTemp++;
     }
 
-    s = (unsigned char *)sp;
-    d = (unsigned char *)dp;
-    if (byteWidth & 2) {
-        unsigned short *wordSrc = (unsigned short *)s,
-                       *wordDst = (unsigned short *)d;
+    src = (unsigned char *)srcTemp;
+    dst = (unsigned char *)dstTemp;
+    if (bytes & 2) {
+        unsigned short *wordSrc = (unsigned short *)src,
+                       *wordDst = (unsigned short *)dst;
 
         if (overBias < 32) {
-            src = SW_RED(*wordSrc, overBias);
-            src |= SW_GREEN(*wordSrc, overBias);
-            src |= SW_BLUE(*wordSrc, overBias);
-            src |= SW_RED(biasColor, 32 - overBias);
-            src |= SW_GREEN(biasColor, 32 - overBias);
-            src |= SW_BLUE(biasColor, 32 - overBias);
+            srcPixel = SW_RED(*wordSrc, overBias);
+            srcPixel |= SW_GREEN(*wordSrc, overBias);
+            srcPixel |= SW_BLUE(*wordSrc, overBias);
+            srcPixel |= SW_RED(biasColor, 32 - overBias);
+            srcPixel |= SW_GREEN(biasColor, 32 - overBias);
+            srcPixel |= SW_BLUE(biasColor, 32 - overBias);
         } else
-            src = *wordSrc;
+            srcPixel = *wordSrc;
 
-        pixel = SW_RED(src, alphaR) | overR;
-        pixel |= SW_GREEN(src, alphaG) | overG;
-        pixel |= SW_BLUE(src, alphaB) | overB;
+        pixel = SW_RED(srcPixel, alphaR) | overR;
+        pixel |= SW_GREEN(srcPixel, alphaG) | overG;
+        pixel |= SW_BLUE(srcPixel, alphaB) | overB;
         pixel |= SW_RED(*wordDst, alpha);
         pixel |= SW_GREEN(*wordDst, alpha);
         pixel |= SW_BLUE(*wordDst, alpha);
         *wordDst++ = pixel;
         wordSrc++;
 
-        s = (unsigned char *)wordSrc;
-        d = (unsigned char *)wordDst;
+        src = (unsigned char *)wordSrc;
+        dst = (unsigned char *)wordDst;
     }
 
     /* BUG: blends a single byte with the 16-bit channel masks, so the result is meaningless */
-    if (byteWidth & 1) {
-        if (overBias < 32) {
-            src = SW_RED(*s, overBias);
-            src |= SW_GREEN(*s, overBias);
-            src |= SW_BLUE(*s, overBias);
-            src |= SW_RED(biasColor, 32 - overBias);
-            src |= SW_GREEN(biasColor, 32 - overBias);
-            src |= SW_BLUE(biasColor, 32 - overBias);
-        } else
-            src = *s;
+    if (bytes & 1) {
+        unsigned char *byteSrc = (unsigned char *)src,
+                      *byteDst = (unsigned char *)dst;
 
-        pixel = SW_RED(src, alphaR) | overR;
-        pixel |= SW_GREEN(src, alphaG) | overG;
-        pixel |= SW_BLUE(src, alphaB) | overB;
-        pixel |= SW_RED(*d, alpha);
-        pixel |= SW_GREEN(*d, alpha);
-        pixel |= SW_BLUE(*d, alpha);
-        *d = pixel;
+        if (overBias < 32) {
+            srcPixel = SW_RED(*byteSrc, overBias);
+            srcPixel |= SW_GREEN(*byteSrc, overBias);
+            srcPixel |= SW_BLUE(*byteSrc, overBias);
+            srcPixel |= SW_RED(biasColor, 32 - overBias);
+            srcPixel |= SW_GREEN(biasColor, 32 - overBias);
+            srcPixel |= SW_BLUE(biasColor, 32 - overBias);
+        } else
+            srcPixel = *byteSrc;
+
+        pixel = SW_RED(srcPixel, alphaR) | overR;
+        pixel |= SW_GREEN(srcPixel, alphaG) | overG;
+        pixel |= SW_BLUE(srcPixel, alphaB) | overB;
+        pixel |= SW_RED(*byteDst, alpha);
+        pixel |= SW_GREEN(*byteDst, alpha);
+        pixel |= SW_BLUE(*byteDst, alpha);
+        *byteDst++ = pixel;
     }
 }

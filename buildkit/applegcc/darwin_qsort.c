@@ -31,15 +31,10 @@
  * SUCH DAMAGE.
  */
 
-/* darwin_qsort.c -- the qsort of Apple Libc-391 (Mac OS X 10.4), stdlib/FreeBSD/qsort.c
-   ($FreeBSD: src/lib/libc/stdlib/qsort.c,v 1.12 2002/09/10 02:04:49 wollman Exp $), the
-   Bentley-McIlroy sort with the swap_cnt insertion-sort fallback. Apple's 10.5 and 10.6 Libc
-   carry the same FreeBSD file for qsort. Built by tools/mac/build_darwin_qsort.sh into a shared
-   object that tools/mac/macprobe.sh and regate_all.py preload into the Linux-hosted cc1: gcc's
-   qsort comparators leave ties to the libc (coalesce pairs, allocno orders), and glibc's merge
-   sort resolves them differently from the Darwin host the shipped compiler ran on.
-   Changes from the Apple file: the qsort_r (I_AM_QSORT_R) branches, __FBSDID and __unused are
-   dropped; the K&R swapfunc definition is prototyped. The arithmetic (int d, r) is unchanged. */
+/* the qsort of Apple's Libc-391 (Mac OS X 10.4), stdlib/FreeBSD/qsort.c
+   ($FreeBSD: src/lib/libc/stdlib/qsort.c,v 1.12 2002/09/10 02:04:49 wollman Exp $). Apple's 10.5 and 10.6 have the same.
+   The build preloads it into the compiler: gcc's comparisons leave ties to the C library, and glibc's sort resolves them
+   differently from the Mac's, on which the original was compiled. */
 #include <stdlib.h>
 
 typedef int cmp_t(const void *, const void *);

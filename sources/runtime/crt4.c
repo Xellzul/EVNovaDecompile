@@ -1,8 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: the private runtime's line, the one jpegcrt.c is built with; only the data is kept, so no instruction decides it; Research/notes/crt4.md
-// LINK: after itattr; data EVNOVA 0x00581c10
-/* crt4.c -- a fourth copy of the private C runtime pngcrt.c, zlibcrt.c and jpegcrt.c carry (heap, byte copies, strings, class table, strtod, abs); not linked. Notes: Research/notes/crt4.md */
+// COMPILE-WHY: the private runtime's line
+// LINK: after it_page; data EVNOVA 0x00581c10
+/* a fourth copy of the private C runtime of pngcrt.c, zlibcrt.c and jpegcrt.c; dropped by the linker */
 
 #include <stddef.h>
 #include "win32.h"

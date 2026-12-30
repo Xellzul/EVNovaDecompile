@@ -1,85 +1,160 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgersndwin2.c -- burgersndwin, exe run 2. Notes: Research/notes/burgersndwin.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib SnWinCode: DirectSound's start, stop and voice polling */
 
 #include "burgertypes.h"
 #include "burger.h"
 #include "gameutil.h"
 #include "win32.h"
 #include "burgerdsound.h"
+#if NOVA_VER <= 10006
+#include <string.h>
+#include "player.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-static void *DirectSoundInstance;                /* 0x0086cb18 dsound.dll */
+static HINSTANCE DirectSoundInstance;            /* 0x0086cb18 */
 static void *DirectSoundProcPtr;                 /* 0x0086cb1c */
 
-#define DSBSTATUS_PLAYING   0x00000001
-#define DSBSTATUS_LOOPING   0x00000004
-
-/* IsIt (BurgerLib SnWinCode, static there). STATE: MATCH, exe 27 / obj 27, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c950
-static int32_t IsIt(PrivSound *sound, void *data)
+static int32_t IsIt(PrivSound_t *sound, void *data)
 {
     ULong status;
 
-    if (sound->SoundPtr != 0 &&
-        sound->SampleHandle->GetStatus(&status) == 0 &&
+    if (sound->SoundPtr &&
+        IDirectSoundBuffer_GetStatus(sound->SampleHandle, &status) == 0 &&
         (status & (DSBSTATUS_PLAYING | DSBSTATUS_LOOPING)) != 0)
         return 1;
     return 0;
 }
 
-/* StopIt (BurgerLib SnWinCode, static there). STATE: MATCH, exe 46 / obj 46, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0052c9b0
-static int32_t StopIt(PrivSound *sound, void *data)
+static int32_t StopIt(PrivSound_t *sound, void *data)
 {
-    if (sound->SoundPtr != 0) {
-        sound->SampleHandle->Stop();
-        sound->SampleHandle->Release();
+    int32_t resource;
+
+    if (sound->SoundPtr) {
+        IDirectSoundBuffer_Stop(sound->SampleHandle);
+        IDirectSoundBuffer_Release(sound->SampleHandle);
         if (sound->Proc != 0)
             sound->Proc(sound->Data);
         sound->SoundPtr = 0;
-        if (sound->SampleResource != -1)
-            ResourceRelease(sound->SampleRezHeader, sound->SampleResource);
+        resource = sound->SampleResource;
+        if (resource != -1)
+            ResourceRelease(sound->SampleRezHeader, resource);
         if (sound->CookiePtr != 0)
             *sound->CookiePtr = -1;
     }
     return 0;
 }
 
-/* StopASound (BurgerLib SnWinCode). STATE: MATCH, exe 9 / obj 9. OPEN: none */
 // FUNCTION: EVNOVA 0x0052ca40
-void StopASound(ULong cookie)
+void StopASound(ULong SoundCookie)
 {
-    SoundIterator(StopIt, 0, cookie, 0);
+    SoundIterator(StopIt, 0, SoundCookie, 0);
 }
 
-/* DigitalSoundCheckOff (BurgerLib SnWinCode). STATE: MATCH, exe 40 / obj 40. OPEN: none */
 // FUNCTION: EVNOVA 0x0052ca70
 void DigitalSoundCheckOff(void *data)
 {
     ULong i;
     ULong count;
-    PrivSound *sound;
+    PrivSound_t *sound;
 
     count = BurgerVoiceCount;
     if (count != 0) {
         sound = BurgerSamples;
         i = 0;
         do {
-            if (sound->SoundPtr != 0 &&
-                SoundIterator(IsIt, 0, i | kCookieIsVoice, 1) == 0)
-                SoundIterator(StopIt, 0, i | kCookieIsVoice, 0);
+            if (sound->SoundPtr &&
+                SoundIterator(IsIt, 0, i | SOUND_COOKIE, 1) == 0)
+                SoundIterator(StopIt, 0, i | SOUND_COOKIE, 0);
             sound++;
         } while (++i < count);
     }
 }
 
-/* KillDigitalDriver (BurgerLib SnWinCode). STATE: MATCH, exe 30 / obj 30. OPEN: none */
+#if NOVA_VER <= 10006
+/* DirectSoundCreate, looked up by name */
+static int32_t CallDirectSoundCreate(void *guid, IDirectSound **out, void *outer)
+{
+    if (DirectSoundProcPtr == 0) {
+        if (DirectSoundInstance == 0)
+            DirectSoundInstance = LoadLibraryA("DSOUND.DLL");
+        if (DirectSoundInstance == 0)
+            return CO_E_NOTINITIALIZED;
+        DirectSoundProcPtr = GetProcAddress(DirectSoundInstance, "DirectSoundCreate");
+        if (DirectSoundProcPtr == 0)
+            return CO_E_NOTINITIALIZED;
+    }
+    return ((DirectSoundCreateProc)DirectSoundProcPtr)(guid, out, outer);
+}
+
+static Word CreatePrimaryBuffer(ULong flags)
+{
+    DSBUFFERDESC desc;
+
+    FastMemSet(&desc, 0, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = flags;
+    return IDirectSound_CreateSoundBuffer(MyDirectSoundDevice, &desc, &MyDirectSoundBuffer, 0) == 0;
+}
+
+/* 22 kHz, 16 bits, stereo */
+Word InitDigitalDriver(void)
+{
+    WAVEFORMATEX format;
+    ULong written;
+    HWND window;
+    const char *error;
+    char message[256];
+
+    if ((BurgerSndExitIn & (kDriverUserMusic | kDriverUserSounds)) != 0)
+        return 1;
+    if (CallDirectSoundCreate(0, &MyDirectSoundDevice, 0) == 0) {
+        window = (HWND)Win95MainWindow;
+        if (window == 0)
+            window = GetActiveWindow();
+        if (IDirectSound_SetCooperativeLevel(MyDirectSoundDevice, window, DSSCL_PRIORITY) == 0 ||
+            IDirectSound_SetCooperativeLevel(MyDirectSoundDevice, window, DSSCL_NORMAL) == 0) {
+            if (CreatePrimaryBuffer(DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRLVOLUME) ||
+                CreatePrimaryBuffer(DSBCAPS_PRIMARYBUFFER)) {
+                FastMemSet(&format, 0, sizeof(format));
+                if (IDirectSoundBuffer_GetFormat(MyDirectSoundBuffer, &format, sizeof(format),
+                                                 &written) == 0) {
+                    format.wFormatTag = WAVE_FORMAT_PCM;
+                    format.nChannels = 2;
+                    format.nSamplesPerSec = 22050;
+                    format.nBlockAlign = 4;
+                    format.wBitsPerSample = 16;
+                    format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
+                    IDirectSoundBuffer_SetFormat(MyDirectSoundBuffer, &format);
+                    KeyboardAddRoutine(DigitalSoundCheckOff, 0);
+                    return 1;
+                }
+                error = "Could not GetFormat for the sound buffer";
+            } else {
+                error = "Could not create a primary sound buffer";
+            }
+        } else {
+            error = "Direct sound could not set the priority";
+        }
+        IDirectSound_Release(MyDirectSoundDevice);
+        MyDirectSoundDevice = 0;
+    } else {
+        error = "Direct sound could not be started";
+    }
+    strcpy(message, error);
+    strcat(message, ", sound is disabled");
+    OkAlertMessage("Direct sound error", message);
+    strcpy(ErrorMsg, error);
+    return 0;
+}
+#endif
+
 // FUNCTION: EVNOVA 0x0052cb10
 void KillDigitalDriver(void)
 {
@@ -87,7 +162,7 @@ void KillDigitalDriver(void)
         return;
     KeyboardRemoveRoutine(DigitalSoundCheckOff, 0);
     if (MyDirectSoundDevice != 0) {
-        MyDirectSoundDevice->Release();
+        IDirectSound_Release(MyDirectSoundDevice);
         MyDirectSoundDevice = 0;
     }
     if (DirectSoundInstance != 0) {

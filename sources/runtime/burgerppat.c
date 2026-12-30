@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgerppat.c -- BurgerLib ImImageParsePPat: a Mac 'ppat' resource into an 8-bit Image_t. Notes: Research/notes/burgerppat.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib ImImageParsePPat: a Mac 'ppat' resource into an 8-bit Image_t */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -11,33 +11,52 @@ extern "C" {
 #endif
 
 #define kFullColorPattern   1
-#define kMinPatMap          0x20
-#define kMinPatData         0x54
 #define kPatFlagMask        0xe000
 #define kPatRowBytesMask    0x1fff
 
-static __inline Word16 SwapShort(Word16 v)
-{
-    register Word16 t;
+/* BUG: without 1.0.6's packing a ppat is read at the wrong offsets */
+#if NOVA_VER <= 10006
+#pragma options align=mac68k
+#endif
+typedef struct PPatHeader_t {
+    short Version;
+    Word32 PixMapOffset;
+    Word32 PixelDataOffset;
+    Word32 ExpandedPixelOffset;
+    short PatternValid;
+    Word32 Reserved;
+    Word8 OneBitPattern[8];
+} PPatHeader_t;
 
-    t = v;
-    asm { ror t, 8 }
-    return t;
-}
+typedef struct PixMapHeader_t {
+    Word32 BaseAddr;
+    short RowBytes;
+    short Top;
+    short Left;
+    short Bottom;
+    short Right;
+    short Version;
+    short PackType;
+    Word32 PackSize;
+    Word32 HRes;
+    Word32 VRes;
+    short PixelType;
+    short PixelSize;
+    short CmpCount;
+    short CmpSize;
+    Word32 PlaneBytes;
+    Word32 ColorTableOffset;
+    Word32 Reserved;
+} PixMapHeader_t;
+#if NOVA_VER <= 10006
+#pragma options align=reset
+#endif
 
-static __inline Word32 SwapLong(Word32 v)
-{
-    register Word32 t;
+#include "endianswap.h"
 
-    t = v;
-    asm { bswap t }
-    return t;
-}
-
-/* ImageParsePPat (BurgerLib ImImageParsePPat): 0 on success, 1 (image freed) on failure.
-   STATE: MATCH 100.0%, exe 191 / obj 191. OPEN: none */
+/* 0 on success; 1 on failure, the image freed */
 // FUNCTION: EVNOVA 0x004fdf40
-Word ImageParsePPat(Image_t *ImagePtr, const Word8 *InputPtr)
+Word ImageParsePPat(Image_t *Output, const Word8 *InputPtr)
 {
     Word32 PixelDataOffset;
     Word32 ColorTableOffset;
@@ -45,53 +64,53 @@ Word ImageParsePPat(Image_t *ImagePtr, const Word8 *InputPtr)
     Word32 PixMapOffset;
     Word8 *DestPtr;
 
-    FastMemSet(ImagePtr, 0, sizeof(Image_t));
+    FastMemSet(Output, 0, sizeof(Image_t));
     {
         Word16 Version;
-        const Word32 *HeaderPtr;
+        const PPatHeader_t *HeaderPtr;
 
-        HeaderPtr = (const Word32 *)InputPtr;
-        Version = SwapShort((HeaderPtr)[0]);
-        PixMapOffset = SwapLong(HeaderPtr[1]);
-        PixelDataOffset = SwapLong(HeaderPtr[2]);
-        if (Version != kFullColorPattern || PixMapOffset < kMinPatMap ||
-            PixelDataOffset < kMinPatData) {
+        HeaderPtr = (const PPatHeader_t *)InputPtr;
+        Version = SwapShort(HeaderPtr->Version);
+        PixMapOffset = SwapULong(HeaderPtr->PixMapOffset);
+        PixelDataOffset = SwapULong(HeaderPtr->PixelDataOffset);
+        if (Version != kFullColorPattern || PixMapOffset < sizeof(PPatHeader_t) ||
+            PixelDataOffset < sizeof(PPatHeader_t) + sizeof(PixMapHeader_t)) {
             NonFatal("Invalid ppat header\n");
             goto Abort;
         }
     }
     {
-        const Word16 *PixMapHeaderPtr;
+        const PixMapHeader_t *PixMapHeaderPtr;
 
-        PixMapHeaderPtr = (const Word16 *)(InputPtr + PixMapOffset);
-        ImagePtr->Width = (short)SwapShort(PixMapHeaderPtr[6]) - (short)SwapShort(PixMapHeaderPtr[4]);
-        ImagePtr->Height = (short)SwapShort(PixMapHeaderPtr[5]) - (short)SwapShort(PixMapHeaderPtr[3]);
-        ColorTableOffset = SwapLong(*(const Word32 *)(PixMapHeaderPtr + 0x16));
-        RowBytes = SwapShort(PixMapHeaderPtr[2]);
-        if (PixMapHeaderPtr[7] != 0 || PixMapHeaderPtr[8] != 0 ||
+        PixMapHeaderPtr = (const PixMapHeader_t *)(InputPtr + PixMapOffset);
+        Output->Width = (short)SwapShort(PixMapHeaderPtr->Right) - (short)SwapShort(PixMapHeaderPtr->Left);
+        Output->Height = (short)SwapShort(PixMapHeaderPtr->Bottom) - (short)SwapShort(PixMapHeaderPtr->Top);
+        ColorTableOffset = SwapULong(PixMapHeaderPtr->ColorTableOffset);
+        RowBytes = SwapShort(PixMapHeaderPtr->RowBytes);
+        if (PixMapHeaderPtr->Version != 0 || PixMapHeaderPtr->PackType != 0 ||
             (RowBytes & kPatFlagMask) != kPixMapFlag) {
             NonFatal("Invalid / unsupported pixmapheader header\n");
             goto Abort;
         }
-        if (SwapShort(PixMapHeaderPtr[0x11]) != 8) {
+        if (SwapShort(PixMapHeaderPtr->PixelSize) != 8) {
             NonFatal("ppats must be 8 bits per pixel!\n");
             goto Abort;
         }
     }
-    ImagePtr->DataType = 8;
-    ImagePtr->RowBytes = ImagePtr->Width;
-    if (ImagePtr->Width == 0) {
+    Output->DataType = IMAGE8_PAL;
+    Output->RowBytes = Output->Width;
+    if (Output->Width == 0) {
         NonFatal("Width can't be zero.");
         goto Abort;
     }
-    if (ImagePtr->Height == 0) {
+    if (Output->Height == 0) {
         NonFatal("Height can't be zero.");
         goto Abort;
     }
-    DestPtr = (Word8 *)AllocAPointer(ImagePtr->Width * ImagePtr->Height);
+    DestPtr = (Word8 *)AllocAPointer(Output->Width * Output->Height);
     if (DestPtr == 0)
         goto Abort;
-    ImagePtr->ImagePtr = DestPtr;
+    Output->ImagePtr = DestPtr;
     if (ColorTableOffset == 0) {
         NonFatal("No global palette in ppat file\n");
         goto Abort;
@@ -101,25 +120,25 @@ Word ImageParsePPat(Image_t *ImagePtr, const Word8 *InputPtr)
         const Word8 *SrcPtr;
 
         SrcPtr = InputPtr + PixelDataOffset;
-        TempHeight = ImagePtr->Height;
+        TempHeight = Output->Height;
         RowBytes &= kPatRowBytesMask;
         do {
-            memcpy(DestPtr, SrcPtr, ImagePtr->Width);
-            DestPtr += ImagePtr->Width;
+            memcpy(DestPtr, SrcPtr, Output->Width);
+            DestPtr += Output->Width;
             SrcPtr += RowBytes;
         } while (--TempHeight);
     }
     {
-        const Word16 *ColorTableHeaderPtr;
+        const short *ColorTableHeaderPtr;
+        const short *ColorEntryPtr;
         Word Count;
-        const Word16 *ColorEntryPtr;
 
-        ColorTableHeaderPtr = (const Word16 *)(InputPtr + ColorTableOffset);
+        ColorTableHeaderPtr = (const short *)(InputPtr + ColorTableOffset);
         Count = (short)SwapShort(ColorTableHeaderPtr[3]) + 1;
         DestPtr = (Word8 *)AllocAPointerClear(kPaletteBytes);
         if (DestPtr == 0)
             goto Abort;
-        ImagePtr->PalettePtr = DestPtr;
+        Output->PalettePtr = DestPtr;
         ColorEntryPtr = ColorTableHeaderPtr + 4;
         do {
             Word Index;
@@ -129,16 +148,16 @@ Word ImageParsePPat(Image_t *ImagePtr, const Word8 *InputPtr)
                 Word8 *FooPtr;
 
                 FooPtr = DestPtr + Index * 3;
-                FooPtr[0] = SwapShort(ColorEntryPtr[1]) >> 8;
-                FooPtr[1] = SwapShort(ColorEntryPtr[2]) >> 8;
-                FooPtr[2] = SwapShort(ColorEntryPtr[3]) >> 8;
+                FooPtr[0] = SwapUShort(ColorEntryPtr[1]) >> 8;
+                FooPtr[1] = SwapUShort(ColorEntryPtr[2]) >> 8;
+                FooPtr[2] = SwapUShort(ColorEntryPtr[3]) >> 8;
             }
             ColorEntryPtr += 4;
         } while (--Count);
     }
     return 0;
 Abort:
-    ImageDestroy(ImagePtr);
+    ImageDestroy(Output);
     return 1;
 }
 

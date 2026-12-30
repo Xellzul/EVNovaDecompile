@@ -1,4 +1,6 @@
-/* codec_internal.h -- libvorbis 1.0rc3 lib/codec_internal.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (the void look and info placeholders are struct types, as its C++ mangled names show); altered: comments removed. Notes: Research/notes/burgervorbis.md */
+/* libvorbis 1.0rc3 lib/codec_internal.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in
+   codec.h. BurgerLib's copy (the void look and info placeholders are struct types, as its C++ mangled
+   names show); altered: comments removed */
 #ifndef _V_CODECI_H_
 #define _V_CODECI_H_
 

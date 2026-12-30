@@ -1,16 +1,28 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixieinterface.c -- SpriteWorld's BlitPixieInterface.c, tu-map object O12: the sprite draw and collision procs. Notes: Research/notes/blitpixieinterface.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* SpriteWorld's BlitPixieInterface.c: the drawing functions a sprite can have */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SW_LINEWIN(n) \
+    ((n) < 500 ? (n) - 67 : (n) < 600 ? (n) - 342 : (n) < 800 ? (n) - 339 : \
+    (n) < 1000 ? (n) - 333 : (n) - 1375)
+#endif
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 #include "render.h"
 #endif
 
-#ifdef MACBUILD
-/* SWCopyBitsDrawProc (mac _SWCopyBitsDrawProc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC || NOVA_VER > 10006
+Boolean gSWmmuMode;
+#endif
+
+#ifndef SW_FILE
+#define SW_FILE "BlitPixieInterface.c"
+#endif
+
+#if TARGET_OS_MAC
 // MAC: _SWCopyBitsDrawProc i386 0x000b9e10 ppc 0x000c5de0
-void SWCopyBitsDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect *srcRect, Rect *dstRect)
+SW_FUNC void SWCopyBitsDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect *srcRect, Rect *dstRect)
 {
     RectPtr frameRectP = &dstFrameP->frameRect;
     Rect srcBlitRect = {0, 0, 0, 0};
@@ -27,9 +39,8 @@ void SWCopyBitsDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect *srcRect, R
              &srcBlitRect, &dstBlitRect, srcCopy, NULL);
 }
 
-/* BlitPixieClearDrawProc (mac _BlitPixieClearDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieClearDrawProc i386 0x000b9fb2 ppc 0x000c5fa4
-void BlitPixieClearDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
+SW_FUNC void BlitPixieClearDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
 {
     RectPtr frameRectP = &dstFrameP->frameRect;
     Rect srcBlitRect = {0,0,0,0};
@@ -75,10 +86,9 @@ void BlitPixieClearDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRec
 }
 #endif
 
-/* BlitPixieRectDrawProc (mac _BlitPixieRectDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004703e0
 // MAC: _BlitPixieRectDrawProc i386 0x000ba16f ppc 0x000c6154
-void BlitPixieRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
+SW_FUNC void BlitPixieRectDrawProc(FramePtr srcFrameP, FramePtr dstFrameP,
                            Rect *srcRect, Rect *dstRect)
 {
     Rect *frameRectP = &dstFrameP->frameRect;
@@ -88,27 +98,19 @@ void BlitPixieRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     int32_t dstRowBytes = dstFrameP->frameRowBytes;
     int numPixelsPerRow, numRowsToCopy;
 
-    if (srcFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 155, 157);
-    if (dstFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 156, 158);
-    if (!(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 157, 159);
-    if (!(dstFrameP->frameDepth >= 8))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 158, 160);
-    if (!(srcFrameP->frameDepth == dstFrameP->frameDepth))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 159, 161);
+    SW_ASSERT(srcFrameP->framePort != NULL, SW_LINES(155, 157));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(156, 158));
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(157, 159));
+    SW_ASSERT(dstFrameP->frameDepth >= 8, SW_LINES(158, 160));
+    SW_ASSERT(srcFrameP->frameDepth == dstFrameP->frameDepth, SW_LINES(159, 161));
 
     BP_CLIP_RECT(frameRectP, srcBlitRect, dstBlitRect);
 
     numPixelsPerRow = dstBlitRect.right - dstBlitRect.left;
     numRowsToCopy = dstBlitRect.bottom - dstBlitRect.top;
 
-    if (dstFrameP->interlacingIsOn)
-    {
-        if (((dstBlitRect.top - frameRectP->top) & 1) ==
-                (unsigned char)dstFrameP->skipOddLines)
-        {
+    if (dstFrameP->interlacingIsOn) {
+        if (((dstBlitRect.top - frameRectP->top) & 1) == dstFrameP->skipOddLines) {
             srcBlitRect.top++;
             dstBlitRect.top++;
             numRowsToCopy--;
@@ -125,6 +127,8 @@ void BlitPixieRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     if (numRowsToCopy <= 0)
         return;
 
+    START_32_BIT_MODE
+
     BlitPixieRect(
         (unsigned char *)SW_PIXELPTR(srcFrameP, srcBlitRect.left, srcBlitRect.top),
         (unsigned char *)SW_PIXELPTR(dstFrameP, dstBlitRect.left, dstBlitRect.top),
@@ -132,16 +136,13 @@ void BlitPixieRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
         dstRowBytes,
         SW_PIXELBYTES(dstFrameP, numPixelsPerRow),
         numRowsToCopy);
+
+    END_32_BIT_MODE
 }
 
-/* The seventh argument differs between the two arms: the 8-bit blitter is handed the
-   sprite world's backgroundValue, a palette INDEX to blend toward, and the direct-colour
-   blitter `32 - level', an alpha weight out of 32. Each arm ignores the other's. */
-
-/* BlitPixieFloatingRectDrawProc (mac _BlitPixieFloatingRectDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00470680
 // MAC: _BlitPixieFloatingRectDrawProc i386 0x000ba405 ppc 0x000c63a4
-void BlitPixieFloatingRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
+SW_FUNC void BlitPixieFloatingRectDrawProc(FramePtr srcFrameP, FramePtr dstFrameP,
                                    Rect *srcRect, Rect *dstRect, short level,
                                    int32_t backgroundValue)
 {
@@ -152,16 +153,11 @@ void BlitPixieFloatingRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     int32_t dstRowBytes = dstFrameP->frameRowBytes;
     int numPixelsPerRow, numRowsToCopy;
 
-    if (srcFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 222, 224);
-    if (dstFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 223, 225);
-    if (!(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 224, 226);
-    if (!(dstFrameP->frameDepth >= 8))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 225, 227);
-    if (!(srcFrameP->frameDepth == dstFrameP->frameDepth))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 226, 228);
+    SW_ASSERT(srcFrameP->framePort != NULL, SW_LINES(222, 224));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(223, 225));
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(224, 226));
+    SW_ASSERT(dstFrameP->frameDepth >= 8, SW_LINES(225, 227));
+    SW_ASSERT(srcFrameP->frameDepth == dstFrameP->frameDepth, SW_LINES(226, 228));
 
     BP_CLIP_RECT(frameRectP, srcBlitRect, dstBlitRect);
 
@@ -173,8 +169,9 @@ void BlitPixieFloatingRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     if (numRowsToCopy <= 0)
         return;
 
-    if (dstFrameP->frameDepth == 8)
-    {
+    START_32_BIT_MODE
+
+    if (dstFrameP->frameDepth == 8) {
         BlitPixieFloatingRect8(
             (unsigned char *)SW_PIXELPTR(srcFrameP, srcBlitRect.left, srcBlitRect.top),
             (unsigned char *)SW_PIXELPTR(dstFrameP, dstBlitRect.left, dstBlitRect.top),
@@ -183,9 +180,7 @@ void BlitPixieFloatingRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
             SW_PIXELBYTES(dstFrameP, numPixelsPerRow),
             numRowsToCopy,
             backgroundValue);
-    }
-    else
-    {
+    } else {
         BlitPixieFloatingRect(
             (unsigned char *)SW_PIXELPTR(srcFrameP, srcBlitRect.left, srcBlitRect.top),
             (unsigned char *)SW_PIXELPTR(dstFrameP, dstBlitRect.left, dstBlitRect.top),
@@ -195,12 +190,13 @@ void BlitPixieFloatingRectDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
             numRowsToCopy,
             32 - level);
     }
+
+    END_32_BIT_MODE
 }
 
-/* BlitPixieMaskDrawProc (mac _BlitPixieMaskDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00470960
 // MAC: _BlitPixieMaskDrawProc i386 0x000ba6c5 ppc 0x000c6644
-void BlitPixieMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
+SW_FUNC void BlitPixieMaskDrawProc(FramePtr srcFrameP, FramePtr dstFrameP,
                            Rect *srcRect, Rect *dstRect)
 {
     Rect *frameRectP = &dstFrameP->frameRect;
@@ -211,29 +207,20 @@ void BlitPixieMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     int32_t srcBaseOffset;
     int numPixelsPerRow, numRowsToCopy;
 
-    if (srcFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 283, 285);
-    if (srcFrameP->maskPort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 284, 286);
-    if (dstFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 285, 287);
-    if (!(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 286, 288);
-    if (!(dstFrameP->frameDepth >= 8))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 287, 289);
-    if (!(srcFrameP->frameDepth == dstFrameP->frameDepth))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 288, 290);
+    SW_ASSERT(srcFrameP->framePort != NULL, SW_LINES(283, 285));
+    SW_ASSERT(srcFrameP->maskPort != NULL, SW_LINES(284, 286));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(285, 287));
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(286, 288));
+    SW_ASSERT(dstFrameP->frameDepth >= 8, SW_LINES(287, 289));
+    SW_ASSERT(srcFrameP->frameDepth == dstFrameP->frameDepth, SW_LINES(288, 290));
 
     BP_CLIP_RECT(frameRectP, srcBlitRect, dstBlitRect);
 
     numPixelsPerRow = dstBlitRect.right - dstBlitRect.left;
     numRowsToCopy = dstBlitRect.bottom - dstBlitRect.top;
 
-    if (dstFrameP->interlacingIsOn)
-    {
-        if (((dstBlitRect.top - frameRectP->top) & 1) ==
-                (unsigned char)dstFrameP->skipOddLines)
-        {
+    if (dstFrameP->interlacingIsOn) {
+        if (((dstBlitRect.top - frameRectP->top) & 1) == dstFrameP->skipOddLines) {
             srcBlitRect.top++;
             dstBlitRect.top++;
             numRowsToCopy--;
@@ -249,6 +236,8 @@ void BlitPixieMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
         return;
     if (numRowsToCopy <= 0)
         return;
+
+    START_32_BIT_MODE
 
     srcBaseOffset = SW_ROWBYTES(srcFrameP, srcBlitRect.top) +
                     SW_PIXELBYTES(srcFrameP, srcBlitRect.left);
@@ -261,12 +250,13 @@ void BlitPixieMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
         dstRowBytes,
         SW_PIXELBYTES(dstFrameP, numPixelsPerRow),
         numRowsToCopy);
+
+    END_32_BIT_MODE
 }
 
-/* BlitPixiePartialMaskDrawProc (mac _BlitPixiePartialMaskDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00470c20
 // MAC: _BlitPixiePartialMaskDrawProc i386 0x000ba98b ppc 0x000c68c4
-void BlitPixiePartialMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
+SW_FUNC void BlitPixiePartialMaskDrawProc(FramePtr srcFrameP, FramePtr dstFrameP,
                                   Rect *srcRect, Rect *dstRect)
 {
     Rect *frameRectP = &dstFrameP->frameRect;
@@ -277,29 +267,20 @@ void BlitPixiePartialMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     int32_t srcBaseOffset;
     int numPixelsPerRow, numRowsToCopy;
 
-    if (srcFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 355, 357);
-    if (srcFrameP->maskPort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 356, 358);
-    if (dstFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 357, 359);
-    if (!(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 358, 360);
-    if (!(dstFrameP->frameDepth >= 8))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 359, 361);
-    if (!(srcFrameP->frameDepth == dstFrameP->frameDepth))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 360, 362);
+    SW_ASSERT(srcFrameP->framePort != NULL, SW_LINES(355, 357));
+    SW_ASSERT(srcFrameP->maskPort != NULL, SW_LINES(356, 358));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(357, 359));
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(358, 360));
+    SW_ASSERT(dstFrameP->frameDepth >= 8, SW_LINES(359, 361));
+    SW_ASSERT(srcFrameP->frameDepth == dstFrameP->frameDepth, SW_LINES(360, 362));
 
     BP_CLIP_RECT(frameRectP, srcBlitRect, dstBlitRect);
 
     numPixelsPerRow = dstBlitRect.right - dstBlitRect.left;
     numRowsToCopy = dstBlitRect.bottom - dstBlitRect.top;
 
-    if (dstFrameP->interlacingIsOn)
-    {
-        if (((dstBlitRect.top - frameRectP->top) & 1) ==
-                (unsigned char)dstFrameP->skipOddLines)
-        {
+    if (dstFrameP->interlacingIsOn) {
+        if (((dstBlitRect.top - frameRectP->top) & 1) == dstFrameP->skipOddLines) {
             srcBlitRect.top++;
             dstBlitRect.top++;
             numRowsToCopy--;
@@ -316,6 +297,8 @@ void BlitPixiePartialMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     if (numRowsToCopy <= 0)
         return;
 
+    START_32_BIT_MODE
+
     srcBaseOffset = SW_ROWBYTES(srcFrameP, srcBlitRect.top) +
                     SW_PIXELBYTES(srcFrameP, srcBlitRect.left);
 
@@ -327,12 +310,13 @@ void BlitPixiePartialMaskDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
         dstRowBytes,
         SW_PIXELBYTES(dstFrameP, numPixelsPerRow),
         numRowsToCopy);
+
+    END_32_BIT_MODE
 }
 
-#ifdef MACBUILD
-/* BlitPixieMaskCollisionProc (mac _BlitPixieMaskCollisionProc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _BlitPixieMaskCollisionProc i386 0x000bac4b ppc 0x000c6b44
-Boolean BlitPixieMaskCollisionProc(
+SW_FUNC Boolean BlitPixieMaskCollisionProc(
     SpritePtr srcSpriteP,
     SpritePtr dstSpriteP,
     Rect* srcRect,
@@ -378,9 +362,8 @@ Boolean BlitPixieMaskCollisionProc(
     return collision;
 }
 
-/* BlitPixieMaskColorDrawProc (mac _BlitPixieMaskColorDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieMaskColorDrawProc i386 0x000bae39 ppc 0x000c6d30
-void BlitPixieMaskColorDrawProc(
+SW_FUNC void BlitPixieMaskColorDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect* srcRect,
@@ -444,30 +427,39 @@ void BlitPixieMaskColorDrawProc(
 }
 #endif
 
-/* The clipped variant gets srcBlitRect converted from pixels to BYTES first, and the
-   conversion uses the DESTINATION frame's pixelShift on the SOURCE rect -- that is the
-   donor's own text, not a transcription slip. */
+/* win 1.0.6's clipped blitters take the size of a pixel too */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SW_CLIP_ARGS(clipRect, frame) clipRect, SW_PIXELBYTES(frame, 1)
+#else
+#define SW_CLIP_ARGS(clipRect, frame) clipRect
+#endif
 
-/* BlitPixieRLEDrawProc (mac _BlitPixieRLEDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00470ee0
 // MAC: _BlitPixieRLEDrawProc i386 0x000bb12d ppc 0x000c6fc4
-void BlitPixieRLEDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
+SW_FUNC void BlitPixieRLEDrawProc(FramePtr srcFrameP, FramePtr dstFrameP,
                           Rect *srcRect, Rect *dstRect)
 {
     Rect *frameRectP = &dstFrameP->frameRect;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    RLERect srcBlitRect;
+#else
     Rect srcBlitRect = *srcRect;
+#endif
     Rect dstBlitRect = *dstRect;
     unsigned char *dstPixel;
     uint32_t dstRowBytes;
 
-    if (srcFrameP->rleTokenStart == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 565, 567);
-    if (dstFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 566, 568);
-    if (!(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 567, 569);
-    if (!(srcFrameP->frameDepth >= 8))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 568, 570);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    srcBlitRect.top = srcRect->top;
+    srcBlitRect.right = srcRect->right;
+    srcBlitRect.bottom = srcRect->bottom;
+    srcBlitRect.left = srcRect->left;
+#endif
+
+    SW_ASSERT(srcFrameP->rleTokenStart != NULL, SW_LINES(565, 567));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(566, 568));
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(567, 569));
+    SW_ASSERT(srcFrameP->frameDepth >= 8, SW_LINES(568, 570));
 
     if (dstBlitRect.left > frameRectP->right ||
         dstBlitRect.right < frameRectP->left ||
@@ -486,14 +478,15 @@ void BlitPixieRLEDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
     if (dstBlitRect.top >= dstBlitRect.bottom)
         return;
 
+    START_32_BIT_MODE
+
     dstPixel = (unsigned char *)SW_PIXELPTR(dstFrameP, dstBlitRect.left, dstBlitRect.top);
     dstRowBytes = dstFrameP->frameRowBytes;
 
     if (srcBlitRect.right - srcBlitRect.left !=
                 srcFrameP->frameRect.right - srcFrameP->frameRect.left ||
         srcBlitRect.bottom - srcBlitRect.top !=
-                srcFrameP->frameRect.bottom - srcFrameP->frameRect.top)
-    {
+                srcFrameP->frameRect.bottom - srcFrameP->frameRect.top) {
         dstPixel -= (srcBlitRect.top * dstRowBytes);
         dstPixel -= SW_PIXELBYTES(dstFrameP, srcBlitRect.left);
 
@@ -501,45 +494,60 @@ void BlitPixieRLEDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
         srcBlitRect.right = SW_PIXELBYTES(dstFrameP, srcBlitRect.right);
 
         BlitPixieRLEClipped(
-            (unsigned char *)srcFrameP->rleTokenStart,
+            srcFrameP->rleTokenStart,
             dstPixel,
             dstRowBytes,
-            &srcBlitRect);
-    }
-    else
-    {
+            SW_CLIP_ARGS(&srcBlitRect, dstFrameP));
+    } else {
         BlitPixieRLE(
-            (unsigned char *)srcFrameP->rleTokenStart,
+            srcFrameP->rleTokenStart,
             dstPixel,
             dstRowBytes);
     }
+
+    END_32_BIT_MODE
 }
 
-/* Sprite fields, described not recovered: +0xa2 is a translucency out of 64 (compared
-   against 0, 32 and 64), +0xa4/+0xa6/+0xa8 three 5-bit tint scales compared against 32,
-   +0xaa only tested against 0. An 8-bit sprite with translucency >= 32 and a
-   non-neutral tint draws NOTHING; that is what the exe does. */
+/* an 8-bit sprite of translucency 32 and more is drawn only at 32, untinted, and then added over */
 
-/* BlitPixieRLETranslucentDrawProc (mac _BlitPixieRLETranslucentDrawProc). STATE: MATCH, byte-identical. OPEN: none */
+#define kFullTint 32
+
+#define SW_HAS_BLEND(spriteP) \
+    ((spriteP)->translucency > 0 || (spriteP)->tintMode > 0 || \
+     (spriteP)->tintRed != kFullTint || (spriteP)->tintGreen != kFullTint || \
+     (spriteP)->tintBlue != kFullTint)
+/* fully translucent and untinted: the sprite is added to what is behind it */
+#define SW_DRAWS_ADD_OVER(spriteP) \
+    ((spriteP)->tintRed == kFullTint && (spriteP)->tintGreen == kFullTint && \
+     (spriteP)->tintBlue == kFullTint && (spriteP)->translucency == 32 && \
+     (spriteP)->tintMode == 0)
+
 // FUNCTION: EVNOVA 0x004711e0
 // MAC: _BlitPixieRLETranslucentDrawProc i386 0x000bb3fc ppc 0x000c7234
-void BlitPixieRLETranslucentDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrameP,
+SW_FUNC void BlitPixieRLETranslucentDrawProc(FramePtr srcFrameP, FramePtr dstFrameP,
                                      Rect *srcRect, Rect *dstRect)
 {
     Rect *frameRectP = &dstFrameP->frameRect;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    RLERect srcBlitRect;
+#else
     Rect srcBlitRect = *srcRect;
+#endif
     Rect dstBlitRect = *dstRect;
     unsigned char *dstPixel;
     uint32_t dstRowBytes;
 
-    if (srcFrameP->rleTokenStart == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 640, 642);
-    if (dstFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 641, 643);
-    if (!(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 642, 644);
-    if (!(srcFrameP->frameDepth >= 8))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 643, 645);
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    srcBlitRect.top = srcRect->top;
+    srcBlitRect.left = srcRect->left;
+    srcBlitRect.bottom = srcRect->bottom;
+    srcBlitRect.right = srcRect->right;
+#endif
+
+    SW_ASSERT(srcFrameP->rleTokenStart != NULL, SW_LINES(640, 642));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(641, 643));
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(642, 644));
+    SW_ASSERT(srcFrameP->frameDepth >= 8, SW_LINES(643, 645));
 
     if (dstBlitRect.left > frameRectP->right ||
         dstBlitRect.right < frameRectP->left ||
@@ -558,133 +566,89 @@ void BlitPixieRLETranslucentDrawProc(SWFrameRec *srcFrameP, SWFrameRec *dstFrame
     if (dstBlitRect.top >= dstBlitRect.bottom)
         return;
 
+    START_32_BIT_MODE
+
     dstPixel = (unsigned char *)SW_PIXELPTR(dstFrameP, dstBlitRect.left, dstBlitRect.top);
     dstRowBytes = dstFrameP->frameRowBytes;
 
     if (srcBlitRect.right - srcBlitRect.left !=
                 srcFrameP->frameRect.right - srcFrameP->frameRect.left ||
         srcBlitRect.bottom - srcBlitRect.top !=
-                srcFrameP->frameRect.bottom - srcFrameP->frameRect.top)
-    {
+                srcFrameP->frameRect.bottom - srcFrameP->frameRect.top) {
         dstPixel -= (srcBlitRect.top * dstRowBytes);
         dstPixel -= SW_PIXELBYTES(dstFrameP, srcBlitRect.left);
 
         srcBlitRect.left = SW_PIXELBYTES(dstFrameP, srcBlitRect.left);
         srcBlitRect.right = SW_PIXELBYTES(dstFrameP, srcBlitRect.right);
 
-        if (srcFrameP->frameDepth == 8)
-        {
+        if (srcFrameP->frameDepth == 8) {
             if (gSWCurrentSpriteBeingDrawn->translucency <= 0 &&
-                gSWCurrentSpriteBeingDrawn->tintMode <= 0)
-            {
-                BlitPixieRLEClipped((unsigned char *)srcFrameP->rleTokenStart,
-                        dstPixel, dstRowBytes, &srcBlitRect);
-            }
-            else if (gSWCurrentSpriteBeingDrawn->translucency < 32)
-                BlitPixieRLETranslucentClipped8((unsigned char *)srcFrameP->rleTokenStart,
-                        dstPixel, dstRowBytes, &srcBlitRect);
-            else if (gSWCurrentSpriteBeingDrawn->tintRed == 32 &&
-                     gSWCurrentSpriteBeingDrawn->tintGreen == 32 &&
-                     gSWCurrentSpriteBeingDrawn->tintBlue == 32 &&
-                     gSWCurrentSpriteBeingDrawn->translucency == 32 &&
-                     gSWCurrentSpriteBeingDrawn->tintMode == 0)
-                BlitPixieRLEAddOverClipped8((unsigned char *)srcFrameP->rleTokenStart,
-                        dstPixel, dstRowBytes, &srcBlitRect);
-        }
-        else
-        {
-            if (gSWCurrentSpriteBeingDrawn->translucency > 0 ||
-                gSWCurrentSpriteBeingDrawn->tintMode > 0 ||
-                gSWCurrentSpriteBeingDrawn->tintRed != 32 ||
-                gSWCurrentSpriteBeingDrawn->tintGreen != 32 ||
-                gSWCurrentSpriteBeingDrawn->tintBlue != 32)
-            {
-                if (gSWCurrentSpriteBeingDrawn->tintRed == 32 &&
-                    gSWCurrentSpriteBeingDrawn->tintGreen == 32 &&
-                    gSWCurrentSpriteBeingDrawn->tintBlue == 32 &&
-                    gSWCurrentSpriteBeingDrawn->translucency == 32 &&
-                    gSWCurrentSpriteBeingDrawn->tintMode == 0)
-                    BlitPixieRLEAddOverClipped((unsigned char *)srcFrameP->rleTokenStart,
-                            dstPixel, dstRowBytes, &srcBlitRect);
+                gSWCurrentSpriteBeingDrawn->tintMode <= 0) {
+                BlitPixieRLEClipped(srcFrameP->rleTokenStart,
+                        dstPixel, dstRowBytes, SW_CLIP_ARGS(&srcBlitRect, dstFrameP));
+            } else if (gSWCurrentSpriteBeingDrawn->translucency < 32)
+                BlitPixieRLETranslucentClipped8(srcFrameP->rleTokenStart,
+                        dstPixel, dstRowBytes, SW_CLIP_ARGS(&srcBlitRect, dstFrameP));
+            else if (SW_DRAWS_ADD_OVER(gSWCurrentSpriteBeingDrawn))
+                BlitPixieRLEAddOverClipped8(srcFrameP->rleTokenStart,
+                        dstPixel, dstRowBytes, SW_CLIP_ARGS(&srcBlitRect, dstFrameP));
+        } else {
+            if (SW_HAS_BLEND(gSWCurrentSpriteBeingDrawn)) {
+                if (SW_DRAWS_ADD_OVER(gSWCurrentSpriteBeingDrawn))
+                    BlitPixieRLEAddOverClipped(srcFrameP->rleTokenStart,
+                            dstPixel, dstRowBytes, SW_CLIP_ARGS(&srcBlitRect, dstFrameP));
                 else if (gSWCurrentSpriteBeingDrawn->translucency < 64)
-                    BlitPixieRLETranslucentClipped((unsigned char *)srcFrameP->rleTokenStart,
-                            dstPixel, dstRowBytes, &srcBlitRect);
-            }
-            else
-            {
-                BlitPixieRLEClipped((unsigned char *)srcFrameP->rleTokenStart,
-                        dstPixel, dstRowBytes, &srcBlitRect);
+                    BlitPixieRLETranslucentClipped(srcFrameP->rleTokenStart,
+                            dstPixel, dstRowBytes, SW_CLIP_ARGS(&srcBlitRect, dstFrameP));
+            } else {
+                BlitPixieRLEClipped(srcFrameP->rleTokenStart,
+                        dstPixel, dstRowBytes, SW_CLIP_ARGS(&srcBlitRect, dstFrameP));
             }
         }
-    }
-    else
-    {
-        if (srcFrameP->frameDepth == 8)
-        {
+    } else {
+        if (srcFrameP->frameDepth == 8) {
             if (gSWCurrentSpriteBeingDrawn->translucency <= 0 &&
-                gSWCurrentSpriteBeingDrawn->tintMode <= 0)
-            {
-                BlitPixieRLE((unsigned char *)srcFrameP->rleTokenStart,
+                gSWCurrentSpriteBeingDrawn->tintMode <= 0) {
+                BlitPixieRLE(srcFrameP->rleTokenStart,
                         dstPixel, dstRowBytes);
-            }
-            else if (gSWCurrentSpriteBeingDrawn->translucency < 32)
-                BlitPixieRLETranslucent8((unsigned char *)srcFrameP->rleTokenStart,
+            } else if (gSWCurrentSpriteBeingDrawn->translucency < 32)
+                BlitPixieRLETranslucent8(srcFrameP->rleTokenStart,
                         dstPixel, dstRowBytes);
-            else if (gSWCurrentSpriteBeingDrawn->tintRed == 32 &&
-                     gSWCurrentSpriteBeingDrawn->tintGreen == 32 &&
-                     gSWCurrentSpriteBeingDrawn->tintBlue == 32 &&
-                     gSWCurrentSpriteBeingDrawn->translucency == 32 &&
-                     gSWCurrentSpriteBeingDrawn->tintMode == 0)
-                BlitPixieRLEAddOver8((unsigned char *)srcFrameP->rleTokenStart,
+            else if (SW_DRAWS_ADD_OVER(gSWCurrentSpriteBeingDrawn))
+                BlitPixieRLEAddOver8(srcFrameP->rleTokenStart,
                         dstPixel, dstRowBytes);
-        }
-        else
-        {
-            if (gSWCurrentSpriteBeingDrawn->translucency > 0 ||
-                gSWCurrentSpriteBeingDrawn->tintMode > 0 ||
-                gSWCurrentSpriteBeingDrawn->tintRed != 32 ||
-                gSWCurrentSpriteBeingDrawn->tintGreen != 32 ||
-                gSWCurrentSpriteBeingDrawn->tintBlue != 32)
-            {
-                if (gSWCurrentSpriteBeingDrawn->tintRed == 32 &&
-                    gSWCurrentSpriteBeingDrawn->tintGreen == 32 &&
-                    gSWCurrentSpriteBeingDrawn->tintBlue == 32 &&
-                    gSWCurrentSpriteBeingDrawn->translucency == 32 &&
-                    gSWCurrentSpriteBeingDrawn->tintMode == 0)
-                    BlitPixieRLEAddOver((unsigned char *)srcFrameP->rleTokenStart,
+        } else {
+            if (SW_HAS_BLEND(gSWCurrentSpriteBeingDrawn)) {
+                if (SW_DRAWS_ADD_OVER(gSWCurrentSpriteBeingDrawn))
+                    BlitPixieRLEAddOver(srcFrameP->rleTokenStart,
                             dstPixel, dstRowBytes);
                 else if (gSWCurrentSpriteBeingDrawn->translucency < 64)
-                    BlitPixieRLETranslucent((unsigned char *)srcFrameP->rleTokenStart,
+                    BlitPixieRLETranslucent(srcFrameP->rleTokenStart,
                             dstPixel, dstRowBytes);
-            }
-            else
-            {
-                BlitPixieRLE((unsigned char *)srcFrameP->rleTokenStart,
+            } else {
+                BlitPixieRLE(srcFrameP->rleTokenStart,
                         dstPixel, dstRowBytes);
             }
         }
     }
+
+    END_32_BIT_MODE
 }
 
-/* BlitPixieRLECollisionProc (mac _BlitPixieRLECollisionProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00471800
 // MAC: _BlitPixieRLECollisionProc i386 0x000bba11 ppc 0x000c7744
-Boolean BlitPixieRLECollisionProc(SpritePtr srcSpriteP, SpritePtr dstSpriteP,
-                               Rect *srcRect, Rect *dstRect)
+SW_FUNC Boolean BlitPixieRLECollisionProc(SpritePtr srcSpriteP, SpritePtr dstSpriteP,
+                               RLERect *srcRect, RLERect *dstRect)
 {
     Boolean collision;
-    SWFrameRec *srcFrameP = srcSpriteP->curFrameP;
-    SWFrameRec *dstFrameP = dstSpriteP->curFrameP;
+    FramePtr srcFrameP = srcSpriteP->curFrameP;
+    FramePtr dstFrameP = dstSpriteP->curFrameP;
 
-    if (!(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 0x333, 821);
-    if (!(srcFrameP->rleTokenStart != 0 && dstFrameP->rleTokenStart != 0))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 0x334, 822);
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(819, 821));
+    SW_ASSERT(srcFrameP->rleTokenStart != NULL && dstFrameP->rleTokenStart != NULL, SW_LINES(820, 822));
 
-    if (!(srcRect->right - srcRect->left == dstRect->right - dstRect->left))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 0x336, 824);
-    if (!(srcRect->bottom - srcRect->top == dstRect->bottom - dstRect->top))
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 0x337, 825);
+    SW_ASSERT(srcRect->right - srcRect->left == dstRect->right - dstRect->left, SW_LINES(822, 824));
+    SW_ASSERT(srcRect->bottom - srcRect->top == dstRect->bottom - dstRect->top, SW_LINES(823, 825));
 
     srcRect->left = SW_PIXELBYTES(srcFrameP, srcRect->left);
     srcRect->right = SW_PIXELBYTES(srcFrameP, srcRect->right);
@@ -692,41 +656,43 @@ Boolean BlitPixieRLECollisionProc(SpritePtr srcSpriteP, SpritePtr dstSpriteP,
     dstRect->right = SW_PIXELBYTES(dstFrameP, dstRect->right);
 
     collision = BlitPixieRLECollision(
-                    (unsigned char *)srcFrameP->rleTokenStart,
-                    (unsigned char *)dstFrameP->rleTokenStart,
+                    srcFrameP->rleTokenStart,
+                    dstFrameP->rleTokenStart,
                     srcRect,
                     dstRect);
 
     return collision;
 }
 
-/* BlitPixieRLEPointCollisionProc (mac _BlitPixieRLEPointCollisionProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00471920
 // MAC: _BlitPixieRLEPointCollisionProc i386 0x000bbb59 ppc 0x000c7888
-Boolean BlitPixieRLEPointCollisionProc(SpritePtr sprite, Point *pt, Rect *rect)
+SW_FUNC Boolean BlitPixieRLEPointCollisionProc(SpritePtr srcSpriteP, RLEPoint *testPoint,
+                                       Rect *destRect)
 {
-    Rect r;
-    Point p;
-    SWFrameRec *fr;
+    RLERect pixelRect;
+    RLEPoint pixelPoint;
+    FramePtr srcFrameP;
+    Boolean collision;
 
-    fr = sprite->curFrameP;
-    if (!fr->isFrameLocked)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 0x356, 856);
-    if (fr->rleTokenStart == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 0x357, 857);
-    r.left = rect->left << fr->pixelShift;
-    r.right = rect->right << fr->pixelShift;
-    r.top = rect->top;
-    r.bottom = rect->bottom;
-    p.h = pt->h << fr->pixelShift;
-    p.v = pt->v;
-    return BlitPixieRLECollisionWithPoint((unsigned char *)fr->rleTokenStart, &p, &r);
+    srcFrameP = srcSpriteP->curFrameP;
+    SW_ASSERT(srcFrameP->isFrameLocked, SW_LINES(854, 856));
+    SW_ASSERT(srcFrameP->rleTokenStart != NULL, SW_LINES(855, 857));
+
+    pixelRect.left = SW_PIXELBYTES(srcFrameP, destRect->left);
+    pixelRect.right = SW_PIXELBYTES(srcFrameP, destRect->right);
+    pixelRect.top = destRect->top;
+    pixelRect.bottom = destRect->bottom;
+    pixelPoint.h = SW_PIXELBYTES(srcFrameP, testPoint->h);
+    pixelPoint.v = testPoint->v;
+
+    collision = BlitPixieRLECollisionWithPoint(srcFrameP->rleTokenStart, &pixelPoint, &pixelRect);
+
+    return collision;
 }
 
-#ifdef MACBUILD
-/* BlitPixieRLEColorDrawProc (mac _BlitPixieRLEColorDrawProc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _BlitPixieRLEColorDrawProc i386 0x000bbc29 ppc 0x000c795c
-void BlitPixieRLEColorDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
+SW_FUNC void BlitPixieRLEColorDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
 {
     RectPtr frameRectP = &dstFrameP->frameRect;
     Rect srcBlitRect = *srcRect;
@@ -780,9 +746,8 @@ void BlitPixieRLEColorDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* src
     }
 }
 
-/* BlitPixieDoubleRectDrawProc (mac _BlitPixieDoubleRectDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieDoubleRectDrawProc i386 0x000bbf00 ppc 0x000c7be4
-void BlitPixieDoubleRectDrawProc(
+SW_FUNC void BlitPixieDoubleRectDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect* srcRectA,
@@ -862,9 +827,8 @@ void BlitPixieDoubleRectDrawProc(
         &info);
 }
 
-/* BlitPixieFlipRectDrawProc (mac _BlitPixieFlipRectDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipRectDrawProc i386 0x000bc424 ppc 0x000c7f24
-void BlitPixieFlipRectDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
+SW_FUNC void BlitPixieFlipRectDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
 {
     RectPtr frameRectP = &dstFrameP->frameRect;
     Rect srcBlitRect = *srcRect;
@@ -948,9 +912,8 @@ void BlitPixieFlipRectDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* src
     }
 }
 
-/* BlitPixieFlipMaskDrawProc (mac _BlitPixieFlipMaskDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMaskDrawProc i386 0x000bc8aa ppc 0x000c8374
-void BlitPixieFlipMaskDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
+SW_FUNC void BlitPixieFlipMaskDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
 {
     RectPtr frameRectP = &dstFrameP->frameRect;
     Rect srcBlitRect = *srcRect;
@@ -1042,14 +1005,13 @@ void BlitPixieFlipMaskDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* src
             (UInt8 *) (srcFrameP->maskBaseAddr + srcBaseOffset),
             srcRowBytes,
             dstRowBytes,
-            numPixelsPerRow,
+            numPixelsPerRow, /* BUG: a width in bytes is meant */
             numRowsToCopy);
     }
 }
 
-/* BlitPixieFlipMaskCollisionProc (mac _BlitPixieFlipMaskCollisionProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMaskCollisionProc i386 0x000bcd33 ppc 0x000c87a4
-Boolean BlitPixieFlipMaskCollisionProc(
+SW_FUNC Boolean BlitPixieFlipMaskCollisionProc(
     SpritePtr srcSpriteP,
     SpritePtr dstSpriteP,
     Rect* srcRect,
@@ -1124,9 +1086,8 @@ Boolean BlitPixieFlipMaskCollisionProc(
     return collision;
 }
 
-/* BlitPixieFlipMaskColorDrawProc (mac _BlitPixieFlipMaskColorDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieFlipMaskColorDrawProc i386 0x000bd03b ppc 0x000c8a50
-void BlitPixieFlipMaskColorDrawProc(
+SW_FUNC void BlitPixieFlipMaskColorDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect* srcRect,
@@ -1213,81 +1174,384 @@ void BlitPixieFlipMaskColorDrawProc(
     }
 }
 
-/* BlitPixieCompiledSpriteDrawProc (mac _BlitPixieCompiledSpriteDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieCompiledSpriteDrawProc i386 0x000bd444 ppc 0x000c8dd4
-void BlitPixieCompiledSpriteDrawProc(
+SW_FUNC void BlitPixieCompiledSpriteDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect *srcRect,
     Rect *dstRect)
 {
+#if SW_68K
+    RectPtr frameRectP = &dstFrameP->frameRect;
+    Rect srcBlitRect = *srcRect;
+    Rect dstBlitRect = *dstRect;
+
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, 1511);
+    SW_ASSERT(dstFrameP->frameDepth >= 8, 1512);
+    SW_ASSERT(srcFrameP->frameDepth == dstFrameP->frameDepth, 1513);
+
+    BP_CLIP_RECT(frameRectP, srcBlitRect, dstBlitRect);
+
+    if (dstBlitRect.bottom <= dstBlitRect.top)
+        return;
+    if (dstBlitRect.right <= dstBlitRect.left)
+        return;
+
+    START_32_BIT_MODE
+
+    if (BP_EQUAL_RECT(srcBlitRect, srcFrameP->frameRect)) {
+        BlitFuncPtr blitter = (BlitFuncPtr) srcFrameP->frameBlitterP;
+
+        SW_ASSERT(blitter != NULL, 1536);
+
+        (*blitter)(
+            srcFrameP->frameRowBytes,
+            dstFrameP->frameRowBytes,
+            SW_PIXELPTR(srcFrameP, srcBlitRect.left, srcBlitRect.top),
+            SW_PIXELPTR(dstFrameP, dstBlitRect.left, dstBlitRect.top));
+    } else {
+        int32_t srcBaseOffset;
+        int numPixelsPerRow, numRowsToCopy;
+
+        srcBaseOffset = SW_ROWBYTES(srcFrameP, srcBlitRect.top) +
+                        SW_PIXELBYTES(srcFrameP, srcBlitRect.left);
+
+        numPixelsPerRow = dstBlitRect.right - dstBlitRect.left;
+        numRowsToCopy = dstBlitRect.bottom - dstBlitRect.top;
+
+        SW_ASSERT(srcFrameP->maskBaseAddr != NULL, 1555);
+
+        BlitPixieMask(
+            (UInt8 *) (srcFrameP->frameBaseAddr + srcBaseOffset),
+            (UInt8 *) SW_PIXELPTR(dstFrameP, dstBlitRect.left, dstBlitRect.top),
+            (UInt8 *) (srcFrameP->maskBaseAddr + srcBaseOffset),
+            srcFrameP->frameRowBytes,
+            dstFrameP->frameRowBytes,
+            SW_PIXELBYTES(dstFrameP, numPixelsPerRow),
+            numRowsToCopy);
+    }
+
+    END_32_BIT_MODE
+#else
     SW_ASSERT(SW_68K, 1505);
+#endif
 }
 
-/* BlitPixieAllBitRectDrawProc (mac _BlitPixieAllBitRectDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieAllBitRectDrawProc i386 0x000bd45b ppc 0x000c8de4
-void BlitPixieAllBitRectDrawProc(
+SW_FUNC void BlitPixieAllBitRectDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect* srcRect,
     Rect* dstRect)
 {
+#if SW_68K
+    Rect srcBlitRect = *srcRect;
+    Rect dstBlitRect = *dstRect;
+    RectPtr frameRect = &dstFrameP->frameRect;
+    Boolean interlaced = dstFrameP->interlacingIsOn;
+    uint32_t numBytesPerRow;
+    uint32_t numRowsToCopy;
+    uint32_t srcOffset;
+    uint32_t dstOffset;
+    short b1, b2;
+    short pixelSize;
+    short srcBitOffset, dstBitOffset, remainBits;
+
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, 1601);
+    SW_ASSERT(srcFrameP->frameDepth == dstFrameP->frameDepth, 1602);
+
+    BP_CLIP_RECT(frameRect, srcBlitRect, dstBlitRect);
+
+    if (dstBlitRect.bottom <= dstBlitRect.top)
+        return;
+    if (dstBlitRect.right <= dstBlitRect.left)
+        return;
+
+    pixelSize = dstFrameP->frameDepth;
+    switch (pixelSize) {
+        case 1: b1 = 5; break;
+        case 2: b1 = 4; break;
+        case 4: b1 = 3; break;
+        case 8: b1 = 2; break;
+        case 16: b1 = 1; break;
+        case 32: b1 = 0; break;
+
+        default: return;
+    }
+
+    b2 = 5 - b1;
+
+    /* calculate any odd (non-byte) number of bits */
+    srcBitOffset = ((srcFrameP->worldRectOffset + srcBlitRect.left) << b2) & 31;
+    dstBitOffset = ((dstFrameP->worldRectOffset + dstBlitRect.left) << b2) & 31;
+    remainBits = ((dstBlitRect.right - dstBlitRect.left) << b2) & 31;
+
+    numBytesPerRow = ((dstBlitRect.right - dstBlitRect.left) >> b1) * sizeof(int32_t);
+
+    numRowsToCopy = dstBlitRect.bottom - dstBlitRect.top;
+
+    srcOffset = srcFrameP->frameRowBytes;
+    dstOffset = dstFrameP->frameRowBytes;
+
+    if (interlaced) {
+        /* skip first row if it's wrong kind (even/odd) */
+        if (((dstBlitRect.top - frameRect->top) & 1) == dstFrameP->skipOddLines) {
+            srcBlitRect.top++;
+            dstBlitRect.top++;
+            numRowsToCopy--;
+        }
+
+        numRowsToCopy = (numRowsToCopy >> 1) + (numRowsToCopy & 1);
+        if (numRowsToCopy < 1)
+            return;
+
+        /* double the row offsets since we're skipping every other line */
+        srcOffset += srcOffset;
+        dstOffset += dstOffset;
+    }
+
+    /* the offsets lead from the end of one row to the beginning of the next */
+    srcOffset -= numBytesPerRow;
+    dstOffset -= numBytesPerRow;
+
+    START_32_BIT_MODE
+
+    BlitPixieAllBitRect(
+        (UInt8 *) (srcFrameP->frameBaseAddr + SW_ROWBYTES(srcFrameP, srcBlitRect.top) + ((srcBlitRect.left >> b1) * sizeof(int32_t))),
+        (UInt8 *) (dstFrameP->frameBaseAddr + SW_ROWBYTES(dstFrameP, dstBlitRect.top) + ((dstBlitRect.left >> b1) * sizeof(int32_t))),
+        srcOffset,
+        dstOffset,
+        numBytesPerRow,
+        numRowsToCopy,
+        srcBitOffset,
+        dstBitOffset,
+        remainBits);
+
+    END_32_BIT_MODE
+#else
     SW_ASSERT(SW_68K, 1587);
+#endif
 }
 
-/* BlitPixieAllBitMaskDrawProc (mac _BlitPixieAllBitMaskDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieAllBitMaskDrawProc i386 0x000bd472 ppc 0x000c8df4
-void BlitPixieAllBitMaskDrawProc(
+SW_FUNC void BlitPixieAllBitMaskDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect* srcRect,
     Rect* dstRect)
 {
+#if SW_68K
+    Rect srcBlitRect = *srcRect;
+    Rect dstBlitRect = *dstRect;
+    RectPtr frameRect = &dstFrameP->frameRect;
+    Boolean interlaced = dstFrameP->interlacingIsOn;
+    uint32_t srcBaseOffset;
+    uint32_t numBytesPerRow;
+    uint32_t numRowsToCopy;
+    uint32_t srcOffset;
+    uint32_t dstOffset;
+    short pixelSize, b1, b2;
+    short srcBitOffset, dstBitOffset, remainBits;
+
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, 1712);
+    SW_ASSERT(srcFrameP->maskPort != NULL, 1713);
+
+    BP_CLIP_RECT(frameRect, srcBlitRect, dstBlitRect);
+
+    if (dstBlitRect.bottom <= dstBlitRect.top)
+        return;
+    if (dstBlitRect.right <= dstBlitRect.left)
+        return;
+
+    pixelSize = dstFrameP->frameDepth;
+    switch (pixelSize) {
+        case 1: b1 = 5; break;
+        case 2: b1 = 4; break;
+        case 4: b1 = 3; break;
+        case 8: b1 = 2; break;
+        case 16: b1 = 1; break;
+        case 32: b1 = 0; break;
+
+        default: return;
+    }
+    b2 = 5 - b1;
+
+    /* calculate any odd (non-byte) number of bits */
+    srcBitOffset = ((srcFrameP->worldRectOffset + srcBlitRect.left) << b2) & 31;
+    dstBitOffset = ((dstFrameP->worldRectOffset + dstBlitRect.left) << b2) & 31;
+    remainBits = ((dstBlitRect.right - dstBlitRect.left) << b2) & 31;
+
+    numBytesPerRow = ((dstBlitRect.right - dstBlitRect.left) >> b1) * sizeof(int32_t);
+
+    numRowsToCopy = dstBlitRect.bottom - dstBlitRect.top;
+
+    srcOffset = srcFrameP->frameRowBytes;
+    dstOffset = dstFrameP->frameRowBytes;
+
+    if (interlaced) {
+        /* skip first row if it's wrong kind (even/odd) */
+        if (((dstBlitRect.top - frameRect->top) & 1) == dstFrameP->skipOddLines) {
+            srcBlitRect.top++;
+            dstBlitRect.top++;
+            numRowsToCopy--;
+        }
+
+        numRowsToCopy = (numRowsToCopy >> 1) + (numRowsToCopy & 1);
+        if (numRowsToCopy < 1)
+            return;
+
+        /* double the row offsets since we're skipping every other line */
+        srcOffset += srcOffset;
+        dstOffset += dstOffset;
+    }
+
+    /* the offsets lead from the end of one row to the beginning of the next */
+    srcOffset -= numBytesPerRow;
+    dstOffset -= numBytesPerRow;
+
+    START_32_BIT_MODE
+
+    srcBaseOffset = SW_ROWBYTES(srcFrameP, srcBlitRect.top) + ((srcBlitRect.left >> b1) * sizeof(int32_t));
+
+    BlitPixieAllBitMask(
+        (UInt8 *) (srcFrameP->frameBaseAddr + srcBaseOffset),
+        (UInt8 *) (dstFrameP->frameBaseAddr + SW_ROWBYTES(dstFrameP, dstBlitRect.top) + ((dstBlitRect.left >> b1) * sizeof(int32_t))),
+        (UInt8 *) (srcFrameP->maskBaseAddr + srcBaseOffset),
+        srcOffset,
+        dstOffset,
+        numBytesPerRow,
+        numRowsToCopy,
+        srcBitOffset,
+        dstBitOffset,
+        remainBits);
+
+    END_32_BIT_MODE
+#else
     SW_ASSERT(SW_68K, 1698);
+#endif
 }
 
-/* BlitPixieAllBitPartialMaskDrawProc (mac _BlitPixieAllBitPartialMaskDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieAllBitPartialMaskDrawProc i386 0x000bd489 ppc 0x000c8e04
-void BlitPixieAllBitPartialMaskDrawProc(
+SW_FUNC void BlitPixieAllBitPartialMaskDrawProc(
     FramePtr srcFrameP,
     FramePtr dstFrameP,
     Rect* srcRect,
     Rect* dstRect)
 {
+#if SW_68K
+    Rect srcBlitRect = *srcRect;
+    Rect dstBlitRect = *dstRect;
+    RectPtr frameRect = &dstFrameP->frameRect;
+    Boolean interlaced = dstFrameP->interlacingIsOn;
+    uint32_t srcBaseOffset;
+    uint32_t numBytesPerRow;
+    uint32_t numRowsToCopy;
+    uint32_t srcOffset;
+    uint32_t dstOffset;
+    short pixelSize, b1, b2;
+    short srcBitOffset, dstBitOffset, remainBits;
+
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, 1825);
+    SW_ASSERT(srcFrameP->maskPort != NULL, 1826);
+
+    BP_CLIP_RECT(frameRect, srcBlitRect, dstBlitRect);
+
+    if (dstBlitRect.bottom <= dstBlitRect.top)
+        return;
+    if (dstBlitRect.right <= dstBlitRect.left)
+        return;
+
+    pixelSize = dstFrameP->frameDepth;
+    switch (pixelSize) {
+        case 1: b1 = 5; break;
+        case 2: b1 = 4; break;
+        case 4: b1 = 3; break;
+        case 8: b1 = 2; break;
+        case 16: b1 = 1; break;
+        case 32: b1 = 0; break;
+
+        default: return;
+    }
+    b2 = 5 - b1;
+
+    /* calculate any odd (non-byte) number of bits */
+    srcBitOffset = ((srcFrameP->worldRectOffset + srcBlitRect.left) << b2) & 31;
+    dstBitOffset = ((dstFrameP->worldRectOffset + dstBlitRect.left) << b2) & 31;
+    remainBits = ((dstBlitRect.right - dstBlitRect.left) << b2) & 31;
+
+    remainBits = ((dstBlitRect.right - dstBlitRect.left) << b2) & 31;
+
+    numBytesPerRow = ((dstBlitRect.right - dstBlitRect.left) >> b1) * sizeof(int32_t);
+
+    numRowsToCopy = dstBlitRect.bottom - dstBlitRect.top;
+
+    srcOffset = srcFrameP->frameRowBytes;
+    dstOffset = dstFrameP->frameRowBytes;
+
+    if (interlaced) {
+        /* skip first row if it's wrong kind (even/odd) */
+        if (((dstBlitRect.top - frameRect->top) & 1) == dstFrameP->skipOddLines) {
+            srcBlitRect.top++;
+            dstBlitRect.top++;
+            numRowsToCopy--;
+        }
+
+        numRowsToCopy = (numRowsToCopy >> 1) + (numRowsToCopy & 1);
+        if (numRowsToCopy < 1)
+            return;
+
+        /* double the row offsets since we're interlaced */
+        srcOffset += srcOffset;
+        dstOffset += dstOffset;
+    }
+
+    /* the offsets lead from the end of one row to the beginning of the next */
+    srcOffset -= numBytesPerRow;
+    dstOffset -= numBytesPerRow;
+
+    START_32_BIT_MODE
+
+    srcBaseOffset = SW_ROWBYTES(srcFrameP, srcBlitRect.top) + ((srcBlitRect.left >> b1) * sizeof(int32_t));
+
+    BlitPixieAllBitPartialMask(
+        (UInt8 *) (srcFrameP->frameBaseAddr + srcBaseOffset),
+        (UInt8 *) (dstFrameP->frameBaseAddr + SW_ROWBYTES(dstFrameP, dstBlitRect.top) + ((dstBlitRect.left >> b1) * sizeof(int32_t))),
+        (UInt8 *) (srcFrameP->maskBaseAddr + srcBaseOffset),
+        srcOffset,
+        dstOffset,
+        numBytesPerRow,
+        numRowsToCopy,
+        srcBitOffset,
+        dstBitOffset,
+        remainBits);
+
+    END_32_BIT_MODE
+#else
     SW_ASSERT(SW_68K, 1811);
+#endif
 }
 #endif
 
-/* SWGetValueFromColor (mac _SWGetValueFromColor). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004719d0
 // MAC: _SWGetValueFromColor i386 0x000bd4a0 ppc 0x000c8e14
-uint32_t SWGetValueFromColor(FramePtr dstFrameP, RGBColor *color)
+SW_FUNC uint32_t SWGetValueFromColor(FramePtr dstFrameP, RGBColor *color)
 {
-#ifdef MACBUILD
-    GWorldPtr saveGWorld;
-    GDHandle saveGDevice;
-    UInt32 pixelValue;
-#else
     CGrafPtr saveGWorld;
-    void *saveGDevice;
+    GDHandle saveGDevice;
     uint32_t pixelValue;
-#endif
 
-    if (dstFrameP == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 1929, 1927);
-    if (dstFrameP->framePort == 0)
-        SW_ASSERT_FAIL("BlitPixieInterface.c", 1930, 1928);
+    SW_ASSERT(dstFrameP != NULL, SW_LINES(1929, 1927));
+    SW_ASSERT(dstFrameP->framePort != NULL, SW_LINES(1930, 1928));
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     GetGWorld(&saveGWorld, &saveGDevice);
-    if (useLegacyRenderingPipeline)
-        SetGWorld(dstFrameP->framePort, dstFrameP->frameDevice);
-    else
-        SetGWorld(dstFrameP->framePort, NULL);
+    SW_SET_GWORLD(dstFrameP->framePort, dstFrameP->frameDevice);
 #else
+#if NOVA_VER > 10006
     GetPort(&saveGWorld);
     saveGDevice = GetGWorldDevice(saveGWorld);
     SetPort(dstFrameP->framePort);
+#endif
 #endif
 
     pixelValue = Color2Index(color);
@@ -1297,21 +1561,17 @@ uint32_t SWGetValueFromColor(FramePtr dstFrameP, RGBColor *color)
     if (dstFrameP->frameDepth < 32)
         pixelValue |= pixelValue << 16;
 
-#ifdef MACBUILD
-    if (useLegacyRenderingPipeline)
-        SetGWorld(saveGWorld, saveGDevice);
-    else
-        SetGWorld(saveGWorld, NULL);
-#else
+#if TARGET_OS_MAC
+    SW_SET_GWORLD(saveGWorld, saveGDevice);
+#elif NOVA_VER > 10006
     SetPort(saveGWorld);
 #endif
     return pixelValue;
 }
 
-#ifdef MACBUILD
-/* SWGetColorFromValue (mac _SWGetColorFromValue, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWGetColorFromValue i386 0x000bd5ce ppc 0x000c8f14
-void SWGetColorFromValue(FramePtr dstFrameP, RGBColor *color, uint32_t pixelValue)
+SW_FUNC void SWGetColorFromValue(FramePtr dstFrameP, RGBColor *color, uint32_t pixelValue)
 {
     GWorldPtr saveGWorld;
     GDHandle saveGDevice;
@@ -1320,25 +1580,18 @@ void SWGetColorFromValue(FramePtr dstFrameP, RGBColor *color, uint32_t pixelValu
     SW_ASSERT(dstFrameP->framePort != NULL, 1966);
 
     GetGWorld(&saveGWorld, &saveGDevice);
-    if (useLegacyRenderingPipeline)
-        SetGWorld(dstFrameP->framePort, dstFrameP->frameDevice);
-    else
-        SetGWorld(dstFrameP->framePort, NULL);
+    SW_SET_GWORLD(dstFrameP->framePort, dstFrameP->frameDevice);
 
     if (dstFrameP->frameDepth < 32)
         pixelValue &= (1L << dstFrameP->frameDepth) - 1L;
 
     Index2Color(pixelValue, color);
 
-    if (useLegacyRenderingPipeline)
-        SetGWorld(saveGWorld, saveGDevice);
-    else
-        SetGWorld(saveGWorld, NULL);
+    SW_SET_GWORLD(saveGWorld, saveGDevice);
 }
 
-/* SWSetPixel (mac _SWSetPixel, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetPixel i386 0x000bd6cc ppc 0x000c9010
-void SWSetPixel(FramePtr dstFrameP, short x, short y, uint32_t color)
+SW_FUNC void SWSetPixel(FramePtr dstFrameP, short x, short y, uint32_t color)
 {
     SW_ASSERT(dstFrameP->isFrameLocked , 1998);
     SW_ASSERT(x >= dstFrameP->frameRect.left && x < dstFrameP->frameRect.right , 1999);
@@ -1369,24 +1622,17 @@ void SWSetPixel(FramePtr dstFrameP, short x, short y, uint32_t color)
                 GDHandle saveGDevice;
 
                 GetGWorld(&saveGWorld, &saveGDevice);
-                if (useLegacyRenderingPipeline)
-                    SetGWorld(dstFrameP->framePort, dstFrameP->frameDevice);
-                else
-                    SetGWorld(dstFrameP->framePort, NULL);
+                SW_SET_GWORLD(dstFrameP->framePort, dstFrameP->frameDevice);
                 Index2Color(color, &rgb);
                 SetCPixel(x, y, &rgb);
-                if (useLegacyRenderingPipeline)
-                    SetGWorld(saveGWorld, saveGDevice);
-                else
-                    SetGWorld(saveGWorld, NULL);
+                SW_SET_GWORLD(saveGWorld, saveGDevice);
             }
             break;
     }
 }
 
-/* SWGetPixel (mac _SWGetPixel, mac-only). STATE: see the mac gate. */
 // MAC: _SWGetPixel i386 0x000bd94e ppc 0x000c9340
-uint32_t SWGetPixel(FramePtr srcFrameP, short x, short y)
+SW_FUNC uint32_t SWGetPixel(FramePtr srcFrameP, short x, short y)
 {
     uint32_t val;
 
@@ -1396,6 +1642,7 @@ uint32_t SWGetPixel(FramePtr srcFrameP, short x, short y)
 
     switch (srcFrameP->frameDepth) {
         case 1 :
+            /* BUG: no case has its break: every depth ends in the default */
             val = SW_BITTST(srcFrameP->frameBaseAddr + SW_ROWBYTES(srcFrameP, y), x);
         case 4 :
             val = SW_NIBBLEGET(srcFrameP->frameBaseAddr + SW_ROWBYTES(srcFrameP, y), x);
@@ -1411,25 +1658,18 @@ uint32_t SWGetPixel(FramePtr srcFrameP, short x, short y)
                 GDHandle saveGDevice;
 
                 GetGWorld(&saveGWorld, &saveGDevice);
-                if (useLegacyRenderingPipeline)
-                    SetGWorld(srcFrameP->framePort, srcFrameP->frameDevice);
-                else
-                    SetGWorld(srcFrameP->framePort, NULL);
+                SW_SET_GWORLD(srcFrameP->framePort, srcFrameP->frameDevice);
                 GetCPixel(x, y, &rgb);
                 val = Color2Index(&rgb);
-                if (useLegacyRenderingPipeline)
-                    SetGWorld(saveGWorld, saveGDevice);
-                else
-                    SetGWorld(saveGWorld, NULL);
+                SW_SET_GWORLD(saveGWorld, saveGDevice);
             }
     }
 
     return val;
 }
 
-/* SWAnimateStarField (mac _SWAnimateStarField, mac-only). STATE: see the mac gate. */
 // MAC: _SWAnimateStarField i386 0x000bdac9 ppc 0x000c9474
-void SWAnimateStarField(
+SW_FUNC void SWAnimateStarField(
     SpriteWorldPtr spriteWorldP,
     StarArray *starArray,
     short numStars,

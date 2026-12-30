@@ -1,4 +1,5 @@
-/* jmorecfg.h -- IJG libjpeg 6b jmorecfg.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+/* IJG libjpeg 6b jmorecfg.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 #define BITS_IN_JSAMPLE  8
 
 #define MAX_COMPONENTS  10

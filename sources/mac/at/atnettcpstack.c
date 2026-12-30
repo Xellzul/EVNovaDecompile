@@ -1,4 +1,4 @@
-/* atnettcpstack.c -- 1.0.10: the MacTCP stack: the driver, its availability and addresses; an object of its own by its TC run. Notes: Research/notes/maclibs.md */
+/* MacTCP: the driver and its addresses */
 #include <Devices.h>
 #include <MacTCP.h>
 
@@ -10,43 +10,39 @@
 
 #if !TARGET_API_MAC_CARBON
 
-#define kNetErrStartup      -7101
-#define kDriverNameOffset   0x12
-#define kLoopback           0x7f000001
 #define kMacTCPVersion      'mtcp'
 
 short gMacTCPRefNum;
 
 static short UnitCount(void)
 {
-    return *(short *)0x1d2;
+    return *(short *)kUnitNtryCnt;
 }
 
-int32_t StackOpenMacTCP(void)
+int32_t _NetworkStackLoadMacTCP(void)
 {
     int32_t response;
     int32_t err;
 
     err = 0;
     response = 0;
-    if (Gestalt(kMacTCPVersion, &response) != 0)
-        err = kNetErrStartup;
-    else if (OpenDriver("\p.ipp", &gMacTCPRefNum) != 0)
-        err = kNetErrStartup;
+    THROW_ERR_AS(Gestalt(kMacTCPVersion, &response), kNetErrNoStack);
+    THROW_ERR_AS(OpenDriver("\p.ipp", &gMacTCPRefNum), kNetErrNoStack);
+done:
     return err;
 }
 
-void StackCloseMacTCP(void)
+void _NetworkStackUnloadMacTCP(void)
 {
     _EndpointDisposeAll();
 }
 
-void StackTickleMacTCP(void)
+void _NetworkStackTickleMacTCP(void)
 {
     _EndpointTickleAll();
 }
 
-unsigned char StackGetAvailMacTCP(unsigned short mode)
+unsigned char _NetworkStackGetAvailMacTCP(unsigned short mode)
 {
     unsigned char available;
     int32_t response;
@@ -76,7 +72,7 @@ unsigned char StackGetAvailMacTCP(unsigned short mode)
     return available;
 }
 
-ULong StackGetAddressListMacTCP(unsigned short kind, NetAddress *out, ULong max)
+ULong _NetworkStackGetAddressListMacTCP(unsigned short kind, NetAddress *out, ULong max)
 {
     GetAddrParamBlock pb;
     NetAddress *p;

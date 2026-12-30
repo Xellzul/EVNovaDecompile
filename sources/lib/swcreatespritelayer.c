@@ -1,36 +1,31 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* swcreatespritelayer.c -- SWCreateSpriteLayer (win 0x004770d0, donor SpriteLayer.c line 39) and SWDisposeSpriteLayer (win 0x00477120, donor line 73). Notes: Research/notes/swcreatespritelayer.md */
-/* The fork's SpriteLayerRec is 0x1c bytes, not the donor's 0x18: a 4-byte member at
-   +0x10 (written only by SWSetLayerCallBack) pushes tileLayer to +0x18, isPaused to
-   +0x1a, layerIsNonScrolling to +0x1b and userData to +0x14. */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
 #include "macport.h"
 #include "shipobj.h"
 #include "burger.h"
 #include "spriteworld.h"
 
-/* SWCreateSpriteLayer (mac _SWCreateSpriteLayer). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004770d0
 // MAC: _SWCreateSpriteLayer i386 0x000ac560 ppc 0x000b7640
-short SWCreateSpriteLayer(SpriteLayerRec **spriteLayerP)
+SW_FUNC OSErr SWCreateSpriteLayer(SpriteLayerPtr *spriteLayerP)
 {
-    short err;
-    SpriteLayerRec *tempSpriteLayerP;
+    OSErr err;
+    SpriteLayerPtr tempSpriteLayerP;
 
-    err = 0;
-    *spriteLayerP = 0;
+    err = noErr;
+    *spriteLayerP = NULL;
 
-    tempSpriteLayerP = (SpriteLayerRec *)AllocAPointerClear(sizeof(SpriteLayerRec));
+    tempSpriteLayerP = (SpriteLayerPtr)AllocAPointerClear(sizeof(SpriteLayerRec));
 
-    if (tempSpriteLayerP != 0) {
+    if (tempSpriteLayerP != NULL) {
         tempSpriteLayerP->tileLayer = 10;
-        tempSpriteLayerP->isPaused = 0;
-        tempSpriteLayerP->layerIsNonScrolling = 0;
-        tempSpriteLayerP->headSpriteP = 0;
+        tempSpriteLayerP->isPaused = false;
+        tempSpriteLayerP->layerIsNonScrolling = false;
+        tempSpriteLayerP->headSpriteP = NULL;
         tempSpriteLayerP->layerCallBack = 0;
 
         *spriteLayerP = tempSpriteLayerP;
     } else {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         err = MemError();
 #else
         err = memFullErr;
@@ -41,15 +36,14 @@ short SWCreateSpriteLayer(SpriteLayerRec **spriteLayerP)
     return err;
 }
 
-/* SWDisposeSpriteLayer (mac _SWDisposeSpriteLayer). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00477120
 // MAC: _SWDisposeSpriteLayer i386 0x000ac5ba ppc 0x000b76c0
-void SWDisposeSpriteLayer(SpriteLayerRec **spriteLayerPP)
+SW_FUNC void SWDisposeSpriteLayer(SpriteLayerPtr *spriteLayerPP)
 {
-    SpriteLayerRec *spriteLayerP = *spriteLayerPP;
+    SpriteLayerPtr spriteLayerP = *spriteLayerPP;
 
-    if (spriteLayerP != 0) {
+    if (spriteLayerP != NULL) {
         DeallocAPointer(spriteLayerP);
-        *spriteLayerPP = 0;
+        *spriteLayerPP = NULL;
     }
 }

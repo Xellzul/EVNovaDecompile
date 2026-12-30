@@ -1,51 +1,60 @@
 // COMPILE: -opt level=2,intrinsics,space -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: its platform, network, file and interface parts inline memset (rep stos in the exe), so ,intrinsics; -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atcharset.c -- the platform layer's character-set registry, the last thing `Platform_Open' initialises, and the UTF-16 helpers that read its tables. Notes: Research/notes/atcharset.md */
+// COMPILE-WHY: AmbrosiaTools' line
+/* the character sets: their names, their tables and entities, and the UTF-16 calls that read them */
+
+#include <stdarg.h>
 
 #include "burgerplat.h"
 #include "burgertypes.h"
 #include "burger.h"
 #include "ambrosia.h"
+#include "atcharset.h"
+#include "athashtbl.h"
 #include "atfold.h"
-
-struct HashTable;
+#include "utf16.h"
+#include "ustring.h"
 
 typedef struct CharsetInfo {
-    char name[256];                              /* +0x000 */
-    ULong tag;                                   /* +0x100 */
-    ULong reserved;                              /* +0x104 */
-    void *table;                                 /* +0x108 */
+    char name[256];
+    ULong tag;
+    ULong kind;
+    void *table;
 } CharsetInfo;
 
-#define kNameTableFlags     0x00000005           /* fold, unique */
-#define kEntityTableFlags   0x02000006           /* binary, large, unique */
+#define kNameTableFlags     (kKeyFold | kUnique)
+#define kEntityTableFlags   (kKindBinary | kLargeTable | kUnique)
+#define kLiteralTableFlags  (kKindBinary | kLargeTable | kUnique)
+
 #define kTagMac             'MAC '
 #define kTagWin             'WIN '
 #define kTagIso             'ISO '
 #define kTagUtf8            'UTF8'
 #define kTagUtf16           'UT16'
 #define kTagUtf32           'UT32'
+#define kTagUnknown         -1
+
 #define kBomUtf8            0xefbbbfff
 #define kBomUtf16Big        0xfeffffff
-#ifdef MAC1010
-#define kBomUtf16Little     0xfeffffff
-#else
 #define kBomUtf16Little     0xfffeffff
+#if TARGET_OS_MAC
+#define kBomUtf16Native     kBomUtf16Big
+#else
+#define kBomUtf16Native     kBomUtf16Little
 #endif
-#define kBomUtf16Fffe       0xfffeffff
 #define kBomUtf32Big        0x0000feff
 #define kBomUtf32Little     0xfffe0000
 #define kBomUtf32Odd        0x0000fffe
 #define kBomUtf32Even       0xfeff0000
+
 #define kKindUnknown        -1
 #define kKindAscii          0
 #define kKindMacText        1
 #define kKindText           2
 #define kKindUnicode        3
-#define kWrongCharset       -7009
+
 #define kSubstitute         0x1a
-#define kCharRows           0x99
+
 #define kHasMac             0x01
 #define kHasWin             0x02
 #define kHasIso             0x04
@@ -53,282 +62,231 @@ typedef struct CharsetInfo {
 #define kNonAscii           0xff80
 #define kHighStart          0xa0
 
-
-static CharEntry gTextMappingsMac[256];              /* 0x0086aab4 MacRoman */
-static CharEntry gTextMappingsWin[256];              /* 0x00869eb4 Windows-1252 */
-static CharEntry gTextMappingsIso[256];              /* 0x008692b4 ISO-8859-1 */
-static unsigned char gTextMappingsFlags[256];          /* 0x008691b4 per-code flags */
-static WinEntry gUnicodeMappings[256];               /* 0x00868db4 */
-/* Placement only: no reader in the exe. */
-static unsigned char sCharsetPad[0x1008];       /* 0x00867dac */
-static ULong DAT_00867da8;                       /* 0x00867da8 */
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-static CFStringEncoding sIndirectEncoding;
+static struct HashTable *gTextMappingsHashRef = 0;       /* 0x00867d98 entities */
+static struct HashTable *gTextEncodingsHashRef = 0;      /* 0x00867d9c names */
+static unsigned char gTextMappingsValid = false;         /* 0x00867da0 tables built */
+static ULong gUnicodeMappingCount = 0;                   /* 0x00867da4 */
+#if TARGET_API_MAC_CARBON
+static CFStringEncoding sIndirectEncoding = 0;
 #endif
-static ULong gUnicodeMappingCount;                       /* 0x00867da4 win count */
-static unsigned char gTextMappingsValid;               /* 0x00867da0 tables built */
-static struct HashTable *gTextEncodingsHashRef;           /* 0x00867d9c names */
-static struct HashTable *gTextMappingsHashRef;           /* 0x00867d98 entities */
+static CharEntry gTextMappingsMac[256];                  /* 0x0086aab4 MacRoman */
+static CharEntry gTextMappingsWin[256];                  /* 0x00869eb4 Windows-1252 */
+static CharEntry gTextMappingsIso[256];                  /* 0x008692b4 ISO-8859-1 */
+static unsigned char gTextMappingsFlags[256];            /* 0x008691b4 per-code flags */
+static UnicodeEntry gUnicodeMappings[256];               /* 0x00868db4 */
 
-/* 0x00578c4c */
-static const struct { CharEntry rows[kCharRows]; int32_t unused; } kCharEntries = { {   /* 1.0.10 pad: `unused`, the zero word after the rows (every held build) */
-    { 0x0000, 0x00, 0x00, 0x00, "" },
-    { 0x0026, 0x26, 0x26, 0x26, "amp" },
-    { 0x003c, 0x3c, 0x3c, 0x3c, "lt" },
-    { 0x003e, 0x3e, 0x3e, 0x3e, "gt" },
-    { 0x0022, 0x22, 0x22, 0x22, "quot" },
-    { 0x20ac, 0x00, 0x80, 0xdb, "euro" },
-    { 0x201a, 0x00, 0x82, 0xe2, "sbquo" },
-    { 0x0192, 0x00, 0x83, 0xc4, "fnof" },
-    { 0x201e, 0x00, 0x84, 0xe3, "bdquo" },
-    { 0x2026, 0x00, 0x85, 0xc9, "hellip" },
-    { 0x2020, 0x00, 0x86, 0xa0, "dagger" },
-    { 0x2021, 0x00, 0x87, 0xe0, "Dagger" },
-    { 0x02c6, 0x00, 0x88, 0xf6, "circ" },
-    { 0x2030, 0x00, 0x89, 0xe4, "permil" },
-    { 0x0160, 0x00, 0x8a, 0x00, "Scaron" },
-    { 0x2039, 0x00, 0x8b, 0xdc, "lsaquo" },
-    { 0x0152, 0x00, 0x8c, 0xce, "OElig" },
-    { 0x017d, 0x00, 0x8e, 0x00, "Zcaron" },
-    { 0x2018, 0x00, 0x91, 0xd4, "lsquo" },
-    { 0x2019, 0x00, 0x92, 0xd5, "rsquo" },
-    { 0x201c, 0x00, 0x93, 0xd2, "ldquo" },
-    { 0x201d, 0x00, 0x94, 0xd3, "rdquo" },
-    { 0x2022, 0x00, 0x95, 0xa5, "bull" },
-    { 0x2013, 0x00, 0x96, 0xd0, "ndash" },
-    { 0x2014, 0x00, 0x97, 0xd1, "mdash" },
-    { 0x02dc, 0x00, 0x98, 0xf7, "tilde" },
-    { 0x2122, 0x00, 0x99, 0xaa, "trade" },
-    { 0x0161, 0x00, 0x9a, 0x00, "scaron" },
-    { 0x203a, 0x00, 0x9b, 0xdd, "rsaquo" },
-    { 0x0153, 0x00, 0x9c, 0xcf, "oelig" },
-    { 0x017e, 0x00, 0x00, 0x00, "zcaron" },
-    { 0x0178, 0x00, 0x9f, 0xd9, "Yuml" },
-    { 0x00a0, 0xa0, 0xa0, 0xca, "nbsp" },
-    { 0x00a1, 0xa1, 0xa1, 0xc1, "iexcl" },
-    { 0x00a2, 0xa2, 0xa2, 0xa2, "cent" },
-    { 0x00a3, 0xa3, 0xa3, 0xa3, "pound" },
-    { 0x00a4, 0xa4, 0xa4, 0x00, "curren" },
-    { 0x00a5, 0xa5, 0xa5, 0xb4, "yen" },
-    { 0x00a6, 0xa6, 0xa6, 0x00, "brvbar" },
-    { 0x00a7, 0xa7, 0xa7, 0xa4, "sect" },
-    { 0x00a8, 0xa8, 0xa8, 0xac, "uml" },
-    { 0x00a9, 0xa9, 0xa9, 0xa9, "copy" },
-    { 0x00aa, 0xaa, 0xaa, 0xbb, "ordf" },
-    { 0x00ab, 0xab, 0xab, 0xc7, "laquo" },
-    { 0x00ac, 0xac, 0xac, 0xc2, "not" },
-    { 0x00ad, 0xad, 0xad, 0x00, "shy" },
-    { 0x00ae, 0xae, 0xae, 0xa8, "reg" },
-    { 0x00af, 0xaf, 0xaf, 0xf8, "macr" },
-    { 0x00b0, 0xb0, 0xb0, 0xa1, "deg" },
-    { 0x00b1, 0xb1, 0xb1, 0xb1, "plusmn" },
-    { 0x00b2, 0xb2, 0xb2, 0x00, "sup2" },
-    { 0x00b3, 0xb3, 0xb3, 0x00, "sup3" },
-    { 0x00b4, 0xb4, 0xb4, 0xab, "acute" },
-    { 0x00b5, 0xb5, 0xb5, 0xb5, "micro" },
-    { 0x00b6, 0xb6, 0xb6, 0xa6, "para" },
-    { 0x00b7, 0xb7, 0xb7, 0xe1, "middot" },
-    { 0x00b8, 0xb8, 0xb8, 0xfc, "cedil" },
-    { 0x00b9, 0xb9, 0xb9, 0x00, "sup1" },
-    { 0x00ba, 0xba, 0xba, 0xbc, "ordm" },
-    { 0x00bb, 0xbb, 0xbb, 0xc8, "raquo" },
-    { 0x00bc, 0xbc, 0xbc, 0x00, "frac14" },
-    { 0x00bd, 0xbd, 0xbd, 0x00, "frac12" },
-    { 0x00be, 0xbe, 0xbe, 0x00, "frac34" },
-    { 0x00bf, 0xbf, 0xbf, 0xc0, "iquest" },
-    { 0x00c0, 0xc0, 0xc0, 0x00, "Agrave" },
-    { 0x00c1, 0xc1, 0xc1, 0xe7, "Aacute" },
-    { 0x00c2, 0xc2, 0xc2, 0xe5, "Acirc" },
-    { 0x00c3, 0xc3, 0xc3, 0xcc, "Atilde" },
-    { 0x00c4, 0xc4, 0xc4, 0x80, "Auml" },
-    { 0x00c5, 0xc5, 0xc5, 0x81, "Aring" },
-    { 0x00c6, 0xc6, 0xc6, 0xae, "AElig" },
-    { 0x00c7, 0xc7, 0xc7, 0x82, "Ccedil" },
-    { 0x00c8, 0xc8, 0xc8, 0xe9, "Egrave" },
-    { 0x00c9, 0xc9, 0xc9, 0x83, "Eacute" },
-    { 0x00ca, 0xca, 0xca, 0xe6, "Ecirc" },
-    { 0x00cb, 0xcb, 0xcb, 0xe8, "Euml" },
-    { 0x00cc, 0xcc, 0xcc, 0xed, "Igrave" },
-    { 0x00cd, 0xcd, 0xcd, 0xea, "Iacute" },
-    { 0x00ce, 0xce, 0xce, 0xeb, "Icirc" },
-    { 0x00cf, 0xcf, 0xcf, 0xec, "Iuml" },
-    { 0x00d0, 0xd0, 0xd0, 0x00, "ETH" },
-    { 0x00d1, 0xd1, 0xd1, 0x84, "Ntilde" },
-    { 0x00d2, 0xd2, 0xd2, 0xf1, "Ograve" },
-    { 0x00d3, 0xd3, 0xd3, 0xee, "Oacute" },
-    { 0x00d4, 0xd4, 0xd4, 0xef, "Ocirc" },
-    { 0x00d5, 0xd5, 0xd5, 0xcd, "Otilde" },
-    { 0x00d6, 0xd6, 0xd6, 0x85, "Ouml" },
-    { 0x00d7, 0xd7, 0xd7, 0x00, "times" },
-    { 0x00d8, 0xd8, 0xd8, 0xaf, "Oslash" },
-    { 0x00d9, 0xd9, 0xd9, 0xf4, "Ugrave" },
-    { 0x00da, 0xda, 0xda, 0xf2, "Uacute" },
-    { 0x00db, 0xdb, 0xdb, 0xf3, "Ucirc" },
-    { 0x00dc, 0xdc, 0xdc, 0x86, "Uuml" },
-    { 0x00dd, 0xdd, 0xdd, 0x00, "Yacute" },
-    { 0x00de, 0xde, 0xde, 0x00, "THORN" },
-    { 0x00df, 0xdf, 0xdf, 0xa7, "szlig" },
-    { 0x00e0, 0xe0, 0xe0, 0x88, "agrave" },
-    { 0x00e1, 0xe1, 0xe1, 0x87, "aacute" },
-    { 0x00e2, 0xe2, 0xe2, 0x89, "acirc" },
-    { 0x00e3, 0xe3, 0xe3, 0x8b, "atilde" },
-    { 0x00e4, 0xe4, 0xe4, 0x8a, "auml" },
-    { 0x00e5, 0xe5, 0xe5, 0x8c, "aring" },
-    { 0x00e6, 0xe6, 0xe6, 0xbe, "aelig" },
-    { 0x00e7, 0xe7, 0xe7, 0x8d, "ccedil" },
-    { 0x00e8, 0xe8, 0xe8, 0x8f, "egrave" },
-    { 0x00e9, 0xe9, 0xe9, 0x8e, "eacute" },
-    { 0x00ea, 0xea, 0xea, 0x90, "ecirc" },
-    { 0x00eb, 0xeb, 0xeb, 0x91, "euml" },
-    { 0x00ec, 0xec, 0xec, 0x93, "igrave" },
-    { 0x00ed, 0xed, 0xed, 0x92, "iacute" },
-    { 0x00ee, 0xee, 0xee, 0x94, "icirc" },
-    { 0x00ef, 0xef, 0xef, 0x95, "iuml" },
-    { 0x00f0, 0xf0, 0xf0, 0x00, "eth" },
-    { 0x00f1, 0xf1, 0xf1, 0x96, "ntilde" },
-    { 0x00f2, 0xf2, 0xf2, 0x98, "ograve" },
-    { 0x00f3, 0xf3, 0xf3, 0x97, "oacute" },
-    { 0x00f4, 0xf4, 0xf4, 0x99, "ocirc" },
-    { 0x00f5, 0xf5, 0xf5, 0x9b, "otilde" },
-    { 0x00f6, 0xf6, 0xf6, 0x9a, "ouml" },
-    { 0x00f7, 0xf7, 0xf7, 0xd6, "divide" },
-    { 0x00f8, 0xf8, 0xf8, 0xbf, "oslash" },
-    { 0x00f9, 0xf9, 0xf9, 0x9d, "ugrave" },
-    { 0x00fa, 0xfa, 0xfa, 0x9c, "uacute" },
-    { 0x00fb, 0xfb, 0xfb, 0x9e, "ucirc" },
-    { 0x00fc, 0xfc, 0xfc, 0x9f, "uuml" },
-    { 0x00fd, 0xfd, 0xfd, 0x00, "yacute" },
-    { 0x00fe, 0xfe, 0xfe, 0x00, "thorn" },
-    { 0x00ff, 0xff, 0xff, 0xd8, "yuml" },
-    { 0x2260, 0x00, 0x00, 0xad, "ne" },
-    { 0x221e, 0x00, 0x00, 0xb0, "infin" },
-    { 0x2264, 0x00, 0x00, 0xb2, "le" },
-    { 0x2265, 0x00, 0x00, 0xb3, "ge" },
-    { 0x2202, 0x00, 0x00, 0xb6, "part" },
-    { 0x2211, 0x00, 0x00, 0xb7, "sum" },
-    { 0x220f, 0x00, 0x00, 0xb8, "prod" },
-    { 0x03c0, 0x00, 0x00, 0xb9, "pi" },
-    { 0x222b, 0x00, 0x00, 0xba, "int" },
-    { 0x03a9, 0x00, 0x00, 0xbd, "Omega" },
-    { 0x221a, 0x00, 0x00, 0xc3, "radic" },
-    { 0x2248, 0x00, 0x00, 0xc5, "asymp" },
-    { 0x2206, 0x00, 0x00, 0xc6, "" },
-    { 0x25ca, 0x00, 0x00, 0xd7, "loz" },
-    { 0x2044, 0x00, 0x00, 0xda, "frasl" },
-    { 0x2044, 0x00, 0x00, 0xde, "" },
-    { 0x2044, 0x00, 0x00, 0xdf, "" },
-    { 0xf8ff, 0x00, 0x00, 0xf0, "" },
-    { 0x0131, 0x00, 0x00, 0xf5, "" },
-    { 0x02d8, 0x00, 0x00, 0xf9, "" },
-    { 0x02d9, 0x00, 0x00, 0xfa, "" },
-    { 0x02da, 0x00, 0x00, 0xfb, "" },
-    { 0x02dd, 0x00, 0x00, 0xfd, "" },
-    { 0x02db, 0x00, 0x00, 0xfe, "" },
-    { 0x02c7, 0x00, 0x00, 0xff, "" },
-} };
+/* a character in the machine's byte order */
+#if TARGET_RT_BIG_ENDIAN
+#define UNICODE_BYTES(high, low) high low
+#else
+#define UNICODE_BYTES(high, low) low high
+#endif
+/* 0x00578c4c rows of CharEntry in one string, whose NUL stands behind the last */
+static const char gTextMappings[] =
+    UNICODE_BYTES("\x00", "\x00") "\x00\x00\x00" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x00", "\x26") "\x26\x26\x26" "amp\0\0\0\0"
+    UNICODE_BYTES("\x00", "\x3c") "\x3c\x3c\x3c" "lt\0\0\0\0\0"
+    UNICODE_BYTES("\x00", "\x3e") "\x3e\x3e\x3e" "gt\0\0\0\0\0"
+    UNICODE_BYTES("\x00", "\x22") "\x22\x22\x22" "quot\0\0\0"
+    UNICODE_BYTES("\x20", "\xac") "\x00\x80\xdb" "euro\0\0\0"
+    UNICODE_BYTES("\x20", "\x1a") "\x00\x82\xe2" "sbquo\0\0"
+    UNICODE_BYTES("\x01", "\x92") "\x00\x83\xc4" "fnof\0\0\0"
+    UNICODE_BYTES("\x20", "\x1e") "\x00\x84\xe3" "bdquo\0\0"
+    UNICODE_BYTES("\x20", "\x26") "\x00\x85\xc9" "hellip\0"
+    UNICODE_BYTES("\x20", "\x20") "\x00\x86\xa0" "dagger\0"
+    UNICODE_BYTES("\x20", "\x21") "\x00\x87\xe0" "Dagger\0"
+    UNICODE_BYTES("\x02", "\xc6") "\x00\x88\xf6" "circ\0\0\0"
+    UNICODE_BYTES("\x20", "\x30") "\x00\x89\xe4" "permil\0"
+    UNICODE_BYTES("\x01", "\x60") "\x00\x8a\x00" "Scaron\0"
+    UNICODE_BYTES("\x20", "\x39") "\x00\x8b\xdc" "lsaquo\0"
+    UNICODE_BYTES("\x01", "\x52") "\x00\x8c\xce" "OElig\0\0"
+    UNICODE_BYTES("\x01", "\x7d") "\x00\x8e\x00" "Zcaron\0"
+    UNICODE_BYTES("\x20", "\x18") "\x00\x91\xd4" "lsquo\0\0"
+    UNICODE_BYTES("\x20", "\x19") "\x00\x92\xd5" "rsquo\0\0"
+    UNICODE_BYTES("\x20", "\x1c") "\x00\x93\xd2" "ldquo\0\0"
+    UNICODE_BYTES("\x20", "\x1d") "\x00\x94\xd3" "rdquo\0\0"
+    UNICODE_BYTES("\x20", "\x22") "\x00\x95\xa5" "bull\0\0\0"
+    UNICODE_BYTES("\x20", "\x13") "\x00\x96\xd0" "ndash\0\0"
+    UNICODE_BYTES("\x20", "\x14") "\x00\x97\xd1" "mdash\0\0"
+    UNICODE_BYTES("\x02", "\xdc") "\x00\x98\xf7" "tilde\0\0"
+    UNICODE_BYTES("\x21", "\x22") "\x00\x99\xaa" "trade\0\0"
+    UNICODE_BYTES("\x01", "\x61") "\x00\x9a\x00" "scaron\0"
+    UNICODE_BYTES("\x20", "\x3a") "\x00\x9b\xdd" "rsaquo\0"
+    UNICODE_BYTES("\x01", "\x53") "\x00\x9c\xcf" "oelig\0\0"
+    UNICODE_BYTES("\x01", "\x7e") "\x00\x00\x00" "zcaron\0"
+    UNICODE_BYTES("\x01", "\x78") "\x00\x9f\xd9" "Yuml\0\0\0"
+    UNICODE_BYTES("\x00", "\xa0") "\xa0\xa0\xca" "nbsp\0\0\0"
+    UNICODE_BYTES("\x00", "\xa1") "\xa1\xa1\xc1" "iexcl\0\0"
+    UNICODE_BYTES("\x00", "\xa2") "\xa2\xa2\xa2" "cent\0\0\0"
+    UNICODE_BYTES("\x00", "\xa3") "\xa3\xa3\xa3" "pound\0\0"
+    UNICODE_BYTES("\x00", "\xa4") "\xa4\xa4\x00" "curren\0"
+    UNICODE_BYTES("\x00", "\xa5") "\xa5\xa5\xb4" "yen\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xa6") "\xa6\xa6\x00" "brvbar\0"
+    UNICODE_BYTES("\x00", "\xa7") "\xa7\xa7\xa4" "sect\0\0\0"
+    UNICODE_BYTES("\x00", "\xa8") "\xa8\xa8\xac" "uml\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xa9") "\xa9\xa9\xa9" "copy\0\0\0"
+    UNICODE_BYTES("\x00", "\xaa") "\xaa\xaa\xbb" "ordf\0\0\0"
+    UNICODE_BYTES("\x00", "\xab") "\xab\xab\xc7" "laquo\0\0"
+    UNICODE_BYTES("\x00", "\xac") "\xac\xac\xc2" "not\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xad") "\xad\xad\x00" "shy\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xae") "\xae\xae\xa8" "reg\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xaf") "\xaf\xaf\xf8" "macr\0\0\0"
+    UNICODE_BYTES("\x00", "\xb0") "\xb0\xb0\xa1" "deg\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xb1") "\xb1\xb1\xb1" "plusmn\0"
+    UNICODE_BYTES("\x00", "\xb2") "\xb2\xb2\x00" "sup2\0\0\0"
+    UNICODE_BYTES("\x00", "\xb3") "\xb3\xb3\x00" "sup3\0\0\0"
+    UNICODE_BYTES("\x00", "\xb4") "\xb4\xb4\xab" "acute\0\0"
+    UNICODE_BYTES("\x00", "\xb5") "\xb5\xb5\xb5" "micro\0\0"
+    UNICODE_BYTES("\x00", "\xb6") "\xb6\xb6\xa6" "para\0\0\0"
+    UNICODE_BYTES("\x00", "\xb7") "\xb7\xb7\xe1" "middot\0"
+    UNICODE_BYTES("\x00", "\xb8") "\xb8\xb8\xfc" "cedil\0\0"
+    UNICODE_BYTES("\x00", "\xb9") "\xb9\xb9\x00" "sup1\0\0\0"
+    UNICODE_BYTES("\x00", "\xba") "\xba\xba\xbc" "ordm\0\0\0"
+    UNICODE_BYTES("\x00", "\xbb") "\xbb\xbb\xc8" "raquo\0\0"
+    UNICODE_BYTES("\x00", "\xbc") "\xbc\xbc\x00" "frac14\0"
+    UNICODE_BYTES("\x00", "\xbd") "\xbd\xbd\x00" "frac12\0"
+    UNICODE_BYTES("\x00", "\xbe") "\xbe\xbe\x00" "frac34\0"
+    UNICODE_BYTES("\x00", "\xbf") "\xbf\xbf\xc0" "iquest\0"
+    UNICODE_BYTES("\x00", "\xc0") "\xc0\xc0\x00" "Agrave\0"
+    UNICODE_BYTES("\x00", "\xc1") "\xc1\xc1\xe7" "Aacute\0"
+    UNICODE_BYTES("\x00", "\xc2") "\xc2\xc2\xe5" "Acirc\0\0"
+    UNICODE_BYTES("\x00", "\xc3") "\xc3\xc3\xcc" "Atilde\0"
+    UNICODE_BYTES("\x00", "\xc4") "\xc4\xc4\x80" "Auml\0\0\0"
+    UNICODE_BYTES("\x00", "\xc5") "\xc5\xc5\x81" "Aring\0\0"
+    UNICODE_BYTES("\x00", "\xc6") "\xc6\xc6\xae" "AElig\0\0"
+    UNICODE_BYTES("\x00", "\xc7") "\xc7\xc7\x82" "Ccedil\0"
+    UNICODE_BYTES("\x00", "\xc8") "\xc8\xc8\xe9" "Egrave\0"
+    UNICODE_BYTES("\x00", "\xc9") "\xc9\xc9\x83" "Eacute\0"
+    UNICODE_BYTES("\x00", "\xca") "\xca\xca\xe6" "Ecirc\0\0"
+    UNICODE_BYTES("\x00", "\xcb") "\xcb\xcb\xe8" "Euml\0\0\0"
+    UNICODE_BYTES("\x00", "\xcc") "\xcc\xcc\xed" "Igrave\0"
+    UNICODE_BYTES("\x00", "\xcd") "\xcd\xcd\xea" "Iacute\0"
+    UNICODE_BYTES("\x00", "\xce") "\xce\xce\xeb" "Icirc\0\0"
+    UNICODE_BYTES("\x00", "\xcf") "\xcf\xcf\xec" "Iuml\0\0\0"
+    UNICODE_BYTES("\x00", "\xd0") "\xd0\xd0\x00" "ETH\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xd1") "\xd1\xd1\x84" "Ntilde\0"
+    UNICODE_BYTES("\x00", "\xd2") "\xd2\xd2\xf1" "Ograve\0"
+    UNICODE_BYTES("\x00", "\xd3") "\xd3\xd3\xee" "Oacute\0"
+    UNICODE_BYTES("\x00", "\xd4") "\xd4\xd4\xef" "Ocirc\0\0"
+    UNICODE_BYTES("\x00", "\xd5") "\xd5\xd5\xcd" "Otilde\0"
+    UNICODE_BYTES("\x00", "\xd6") "\xd6\xd6\x85" "Ouml\0\0\0"
+    UNICODE_BYTES("\x00", "\xd7") "\xd7\xd7\x00" "times\0\0"
+    UNICODE_BYTES("\x00", "\xd8") "\xd8\xd8\xaf" "Oslash\0"
+    UNICODE_BYTES("\x00", "\xd9") "\xd9\xd9\xf4" "Ugrave\0"
+    UNICODE_BYTES("\x00", "\xda") "\xda\xda\xf2" "Uacute\0"
+    UNICODE_BYTES("\x00", "\xdb") "\xdb\xdb\xf3" "Ucirc\0\0"
+    UNICODE_BYTES("\x00", "\xdc") "\xdc\xdc\x86" "Uuml\0\0\0"
+    UNICODE_BYTES("\x00", "\xdd") "\xdd\xdd\x00" "Yacute\0"
+    UNICODE_BYTES("\x00", "\xde") "\xde\xde\x00" "THORN\0\0"
+    UNICODE_BYTES("\x00", "\xdf") "\xdf\xdf\xa7" "szlig\0\0"
+    UNICODE_BYTES("\x00", "\xe0") "\xe0\xe0\x88" "agrave\0"
+    UNICODE_BYTES("\x00", "\xe1") "\xe1\xe1\x87" "aacute\0"
+    UNICODE_BYTES("\x00", "\xe2") "\xe2\xe2\x89" "acirc\0\0"
+    UNICODE_BYTES("\x00", "\xe3") "\xe3\xe3\x8b" "atilde\0"
+    UNICODE_BYTES("\x00", "\xe4") "\xe4\xe4\x8a" "auml\0\0\0"
+    UNICODE_BYTES("\x00", "\xe5") "\xe5\xe5\x8c" "aring\0\0"
+    UNICODE_BYTES("\x00", "\xe6") "\xe6\xe6\xbe" "aelig\0\0"
+    UNICODE_BYTES("\x00", "\xe7") "\xe7\xe7\x8d" "ccedil\0"
+    UNICODE_BYTES("\x00", "\xe8") "\xe8\xe8\x8f" "egrave\0"
+    UNICODE_BYTES("\x00", "\xe9") "\xe9\xe9\x8e" "eacute\0"
+    UNICODE_BYTES("\x00", "\xea") "\xea\xea\x90" "ecirc\0\0"
+    UNICODE_BYTES("\x00", "\xeb") "\xeb\xeb\x91" "euml\0\0\0"
+    UNICODE_BYTES("\x00", "\xec") "\xec\xec\x93" "igrave\0"
+    UNICODE_BYTES("\x00", "\xed") "\xed\xed\x92" "iacute\0"
+    UNICODE_BYTES("\x00", "\xee") "\xee\xee\x94" "icirc\0\0"
+    UNICODE_BYTES("\x00", "\xef") "\xef\xef\x95" "iuml\0\0\0"
+    UNICODE_BYTES("\x00", "\xf0") "\xf0\xf0\x00" "eth\0\0\0\0"
+    UNICODE_BYTES("\x00", "\xf1") "\xf1\xf1\x96" "ntilde\0"
+    UNICODE_BYTES("\x00", "\xf2") "\xf2\xf2\x98" "ograve\0"
+    UNICODE_BYTES("\x00", "\xf3") "\xf3\xf3\x97" "oacute\0"
+    UNICODE_BYTES("\x00", "\xf4") "\xf4\xf4\x99" "ocirc\0\0"
+    UNICODE_BYTES("\x00", "\xf5") "\xf5\xf5\x9b" "otilde\0"
+    UNICODE_BYTES("\x00", "\xf6") "\xf6\xf6\x9a" "ouml\0\0\0"
+    UNICODE_BYTES("\x00", "\xf7") "\xf7\xf7\xd6" "divide\0"
+    UNICODE_BYTES("\x00", "\xf8") "\xf8\xf8\xbf" "oslash\0"
+    UNICODE_BYTES("\x00", "\xf9") "\xf9\xf9\x9d" "ugrave\0"
+    UNICODE_BYTES("\x00", "\xfa") "\xfa\xfa\x9c" "uacute\0"
+    UNICODE_BYTES("\x00", "\xfb") "\xfb\xfb\x9e" "ucirc\0\0"
+    UNICODE_BYTES("\x00", "\xfc") "\xfc\xfc\x9f" "uuml\0\0\0"
+    UNICODE_BYTES("\x00", "\xfd") "\xfd\xfd\x00" "yacute\0"
+    UNICODE_BYTES("\x00", "\xfe") "\xfe\xfe\x00" "thorn\0\0"
+    UNICODE_BYTES("\x00", "\xff") "\xff\xff\xd8" "yuml\0\0\0"
+    UNICODE_BYTES("\x22", "\x60") "\x00\x00\xad" "ne\0\0\0\0\0"
+    UNICODE_BYTES("\x22", "\x1e") "\x00\x00\xb0" "infin\0\0"
+    UNICODE_BYTES("\x22", "\x64") "\x00\x00\xb2" "le\0\0\0\0\0"
+    UNICODE_BYTES("\x22", "\x65") "\x00\x00\xb3" "ge\0\0\0\0\0"
+    UNICODE_BYTES("\x22", "\x02") "\x00\x00\xb6" "part\0\0\0"
+    UNICODE_BYTES("\x22", "\x11") "\x00\x00\xb7" "sum\0\0\0\0"
+    UNICODE_BYTES("\x22", "\x0f") "\x00\x00\xb8" "prod\0\0\0"
+    UNICODE_BYTES("\x03", "\xc0") "\x00\x00\xb9" "pi\0\0\0\0\0"
+    UNICODE_BYTES("\x22", "\x2b") "\x00\x00\xba" "int\0\0\0\0"
+    UNICODE_BYTES("\x03", "\xa9") "\x00\x00\xbd" "Omega\0\0"
+    UNICODE_BYTES("\x22", "\x1a") "\x00\x00\xc3" "radic\0\0"
+    UNICODE_BYTES("\x22", "\x48") "\x00\x00\xc5" "asymp\0\0"
+    UNICODE_BYTES("\x22", "\x06") "\x00\x00\xc6" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x25", "\xca") "\x00\x00\xd7" "loz\0\0\0\0"
+    UNICODE_BYTES("\x20", "\x44") "\x00\x00\xda" "frasl\0\0"
+    UNICODE_BYTES("\x20", "\x44") "\x00\x00\xde" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x20", "\x44") "\x00\x00\xdf" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\xf8", "\xff") "\x00\x00\xf0" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x01", "\x31") "\x00\x00\xf5" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x02", "\xd8") "\x00\x00\xf9" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x02", "\xd9") "\x00\x00\xfa" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x02", "\xda") "\x00\x00\xfb" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x02", "\xdd") "\x00\x00\xfd" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x02", "\xdb") "\x00\x00\xfe" "\0\0\0\0\0\0\0"
+    UNICODE_BYTES("\x02", "\xc7") "\x00\x00\xff" "\0\0\0\0\0\0\0";
+#define kCharRows (sizeof(gTextMappings) / sizeof(CharEntry))
 
-AT_STATIC char gTextMappingSubstitute = kSubstitute;                 /* 0x0057937c */
+static char gTextMappingSubstitute = kSubstitute; /* 0x0057937c */
 
-AT_STATIC void _EncodingPostflight(void);
-AT_STATIC int32_t _EncodingPreflightMappings(struct HashTable *table);
+static void _EncodingPostflight(void);
+static int32_t _EncodingPreflightMappings(void *table);
 
-/* _EncodingPreflight. STATE: MATCH 100%, exe 194 / obj 194, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x005047d3
 int32_t _EncodingPreflight(void)
 {
     CharsetInfo info;
     int32_t err;
-    int32_t e;
 
     err = 0;
     if (gTextEncodingsHashRef == 0) {
-        gTextEncodingsHashRef = HashCreate(kNameTableFlags);
-        if (gTextEncodingsHashRef == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((gTextEncodingsHashRef = HashCreate(kNameTableFlags)) == 0, kATErrNoMemory);
         info.table = gTextMappingsIso;
         info.tag = 0;
-        StringCopy(info.name, "Unknown");
-        e = HashInsertData(gTextEncodingsHashRef, "US_ASCII", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = HashInsertData(gTextEncodingsHashRef, "ASCII", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        StringCopy(info.name, "Unknown"); /* BUG: info.kind is unset here and below */
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "US_ASCII", &info, sizeof(info)));
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "ASCII", &info, sizeof(info)));
 
         info.table = gTextMappingsMac;
         info.tag = kTagMac;
         StringCopy(info.name, "MacRoman");
-        e = HashInsertData(gTextEncodingsHashRef, "MacRoman", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "MacRoman", &info, sizeof(info)));
 
         info.table = gTextMappingsWin;
         info.tag = kTagWin;
         StringCopy(info.name, "Windows-1252");
-        e = HashInsertData(gTextEncodingsHashRef, "Windows_1252", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = HashInsertData(gTextEncodingsHashRef, "MS_ANSI", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = HashInsertData(gTextEncodingsHashRef, "CP1252", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "Windows_1252", &info, sizeof(info)));
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "MS_ANSI", &info, sizeof(info)));
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "CP1252", &info, sizeof(info)));
 
         info.table = gTextMappingsIso;
         info.tag = kTagIso;
         StringCopy(info.name, "ISO-8859-1");
-        e = HashInsertData(gTextEncodingsHashRef, "ISO_8859_1", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = HashInsertData(gTextEncodingsHashRef, "Latin_1", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = HashInsertData(gTextEncodingsHashRef, "Latin1", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = HashInsertData(gTextEncodingsHashRef, "CP819", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "ISO_8859_1", &info, sizeof(info)));
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "Latin_1", &info, sizeof(info)));
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "Latin1", &info, sizeof(info)));
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "CP819", &info, sizeof(info)));
 
         info.table = 0;
         info.tag = kTagUtf8;
         StringCopy(info.name, "UTF-8");
-        e = HashInsertData(gTextEncodingsHashRef, "UTF_8", &info, sizeof(info));
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(HashInsertData(gTextEncodingsHashRef, "UTF_8", &info, sizeof(info)));
     }
     if (gTextMappingsHashRef == 0) {
-        gTextMappingsHashRef = HashCreate(kEntityTableFlags);
-        if (gTextMappingsHashRef == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((gTextMappingsHashRef = HashCreate(kEntityTableFlags)) == 0, kATErrNoMemory);
         _EncodingPreflightMappings(gTextMappingsHashRef);
+        ASSERT_STATE(gTextMappingsValid);
     }
     SystemSetQuitProc(_EncodingPostflight);
 done:
@@ -344,9 +302,8 @@ done:
     return err;
 }
 
-/* _EncodingPostflight. STATE: MATCH 100%, exe 18 / obj 18, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00504ad9
-AT_STATIC void _EncodingPostflight(void)
+static void _EncodingPostflight(void)
 {
     if (gTextEncodingsHashRef != 0) {
         HashDispose(gTextEncodingsHashRef);
@@ -360,17 +317,16 @@ AT_STATIC void _EncodingPostflight(void)
     gTextMappingsValid = 0;
 }
 
-/* _EncodingPreflightMappings. STATE: MATCH 100%, exe 231 / obj 231, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00504b20
-AT_STATIC int32_t _EncodingPreflightMappings(struct HashTable *table)
+static int32_t _EncodingPreflightMappings(void *table)
 {
-    int32_t err, e;
+    int32_t err;
     CharEntry entry;
     char name[256];
     unsigned char index;
     const CharEntry *row;
     ULong i;
-    ULong nWin;
+    ULong count;
     ULong rows;
 
     err = 0;
@@ -387,7 +343,7 @@ AT_STATIC int32_t _EncodingPreflightMappings(struct HashTable *table)
     gTextMappingsWin[0] = entry;
     gTextMappingsMac[0] = entry;
     gTextMappingsFlags[0] = 0;
-    for (i = 1; i < 0x80; i = i + 1) {
+    for (i = 1; i < 128; i++) {
         entry.unicode = i;
         entry.iso = i;
         entry.win = i;
@@ -398,7 +354,7 @@ AT_STATIC int32_t _EncodingPreflightMappings(struct HashTable *table)
         gTextMappingsMac[i] = entry;
         gTextMappingsFlags[i] = 0xff;
     }
-    for (i = 0x80; i < 0x100; i = i + 1) {
+    for (i = 128; i < 256; i++) {
         entry.unicode = gTextMappingSubstitute;
         entry.iso = gTextMappingSubstitute;
         entry.win = gTextMappingSubstitute;
@@ -411,8 +367,8 @@ AT_STATIC int32_t _EncodingPreflightMappings(struct HashTable *table)
     }
 
     rows = kCharRows;
-    for (i = nWin = 0; i < rows; i = i + 1) {
-        row = &kCharEntries.rows[i];
+    for (i = count = 0; i < rows; i++) {
+        row = (const CharEntry *)gTextMappings + i;
         entry = *row;
         if (entry.unicode == 0)
             entry.unicode = gTextMappingSubstitute;
@@ -424,42 +380,38 @@ AT_STATIC int32_t _EncodingPreflightMappings(struct HashTable *table)
             entry.mac = gTextMappingSubstitute;
         if (row->iso != 0) {
             gTextMappingsIso[row->iso] = entry;
-            gTextMappingsFlags[row->mac] |= kHasIso;
+            gTextMappingsFlags[row->mac] |= kHasIso; /* BUG: row->iso is meant */
         }
         if (row->win != 0) {
             gTextMappingsWin[row->win] = entry;
-            gTextMappingsFlags[row->mac] |= kHasWin;
+            gTextMappingsFlags[row->mac] |= kHasWin; /* BUG: row->win is meant */
         }
         if (row->mac != 0) {
             gTextMappingsMac[row->mac] = entry;
             gTextMappingsFlags[row->mac] |= kHasMac;
         }
-        if ((row->unicode & kNonAscii) != 0 && nWin < 0x100) {
-#ifdef MAC1010
+        if ((row->unicode & kNonAscii) != 0 && count < 256) {
+#if TARGET_OS_MAC
             index = row->mac;
 #else
             index = row->win;
 #endif
             if (index != 0) {
-                gUnicodeMappings[nWin].unicode = row->unicode;
-                gUnicodeMappings[nWin].win = index;
-                gUnicodeMappingCount = gUnicodeMappingCount + 1;
-                nWin = nWin + 1;
+                gUnicodeMappings[count].unicode = row->unicode;
+                gUnicodeMappings[count].native = index;
+                gUnicodeMappingCount++;
+                count++;
             }
         }
         if (table != 0 && row->entity[0] != 0) {
             index = i;
             StringFormatSafe(name, sizeof(name), "&%s;", row->entity);
-            e = HashInsertData(table, name, &index, 1);
-            if (e != 0) {
-                err = e;
-                goto done;
-            }
+            THROW_ERR(HashInsertData(table, name, &index, 1));
         }
     }
-#ifndef MAC1010
-    for (i = kHighStart; i < 0x100; i = i + 1) {
-        if (gTextMappingsWin[i].mac != 0)
+#if !TARGET_OS_MAC
+    for (i = kHighStart; i < 256; i++) {
+        if (gTextMappingsWin[i].mac != 0) /* BUG: never 0: the substitute stands there */
             gTextMappingsFlags[i] |= kWinHasMac;
     }
 #endif
@@ -468,37 +420,40 @@ done:
     return err;
 }
 
-/* _EncodingLookupByName (a character set by name, '-' read as '_'). STATE: MATCH 100%, exe 29 / obj 29, byte-identical yes.
-   OPEN: none */
+/* a character set by name, '-' read as '_' */
 // FUNCTION: EVNOVA 0x00504e34
 CharsetInfo *_EncodingLookupByName(const char *name)
 {
     char key[256];
     char *p;
+    CharsetInfo *info;
     int32_t err;
 
     err = 0;
-    p = 0;
+    info = 0;
+    ASSERT(name != 0 && *name != 0);
+    ASSERT_STATE(gTextEncodingsHashRef != 0);
     String2UpperCopySafe(key, name, sizeof(key));
     while ((p = StringFindDelimiter(key, "-")) != 0)
         *p = '_';
-    return (CharsetInfo *)HashLookup(gTextEncodingsHashRef, key, 0);
+    info = (CharsetInfo *)HashLookup(gTextEncodingsHashRef, key, 0);
+    return info;
 }
 
-/* _EncodingLookupTable (the per-code table of a tag). STATE: MATCH 100%, exe 18 / obj 18, byte-identical yes.
-   OPEN: none */
+/* 0 for the platform's own set */
 // FUNCTION: EVNOVA 0x00504e91
-CharEntry *_EncodingLookupTable(ULong tag)
+CharEntry *_EncodingLookupByType(ULong tag)
 {
     CharEntry *table;
     int32_t err;
 
     err = 0;
     table = 0;
+    ASSERT_STATE(gTextEncodingsHashRef != 0);
     switch (tag) {
     case 0:
         break;
-#ifdef MAC1010
+#if TARGET_OS_MAC
     case kTagMac:
         break;
     case kTagWin:
@@ -521,15 +476,13 @@ CharEntry *_EncodingLookupTable(ULong tag)
     return table;
 }
 
-/* EncodingLookupTag (an entity name as its Windows-1252 byte, 0 when unknown). STATE:
-   MATCH 100%, exe 64 / obj 64, byte-identical yes. OPEN: none */
+/* an entity as its character in the platform's own set, 0 when unknown */
 // FUNCTION: EVNOVA 0x00504ec8
 char EncodingLookupTag(const char *entity)
 {
     char key[256];
     unsigned char *index;
     char c;
-    ULong code;
     int32_t err;
     const CharEntry *row;
 
@@ -537,6 +490,7 @@ char EncodingLookupTag(const char *entity)
     index = 0;
     row = 0;
     c = 0;
+    ASSERT(entity != 0 && *entity != 0);
     StringCopySafe(key, entity, sizeof(key));
     index = (unsigned char *)HashLookup(gTextMappingsHashRef, key, 0);
     if (index == 0 && key[1] >= 'A' && key[1] <= 'Z')
@@ -544,96 +498,84 @@ char EncodingLookupTag(const char *entity)
     if (index == 0)
         index = (unsigned char *)HashLookup(gTextMappingsHashRef, String2Lower(key), 0);
     if (index != 0) {
-        row = &kCharEntries.rows[*index];
-#ifdef MAC1010
-        if (row->mac != 0)
-            code = row->mac;
+        ASSERT_STATE(*index < kCharRows);
+        row = (const CharEntry *)gTextMappings + *index;
+#if TARGET_OS_MAC
+        c = row->mac ? row->mac : gTextMappingSubstitute;
 #else
-        if (row->win != 0)
-            code = row->win;
+        c = row->win ? row->win : gTextMappingSubstitute;
 #endif
-        else
-            code = gTextMappingSubstitute;
-        c = code;
     }
     return c;
 }
 
-/* _IndirectGetUnicodeEncoding (the Unicode form a byte-order mark or a leading '<' shows; 0 when none).
-   STATE: MATCH 100%, exe 173 / obj 173, byte-identical yes. OPEN: none */
+/* the Unicode form a byte-order mark or a leading '<' shows; 0 when none */
 // FUNCTION: EVNOVA 0x00504f8d
 const char *_IndirectGetUnicodeEncoding(void **handle, ULong *tag, ULong *bom)
 {
-    int32_t err;
-    const char *name;
-    ULong t;
-    ULong mark;
+    int32_t err = 0;
+    const char *name = 0;
+    ULong t = kTagUnknown;
+    ULong mark = 0;
+    unsigned char head[4] = { 0 };
     ULong n;
-    union {
-        ULong word;
-        unsigned char bytes[4];
-    } head;
 
-    err = 0;
-    name = 0;
-    t = kNoLength;
-    mark = 0;
-    head.word = DAT_00867da8;
+    ASSERT(handle != 0);
     if (tag != 0)
-        *tag = kNoLength;
+        *tag = kTagUnknown;
     if (bom != 0)
         *bom = 0;
     n = IndirectGetSize(handle);
-    MemoryCopy(head.bytes, *handle, n < sizeof(head) ? n : sizeof(head));
-    if (head.bytes[0] == 0xef && head.bytes[1] == 0xbb && head.bytes[2] == 0xbf) {
+    MemoryCopy(head, *handle, n < sizeof(head) ? n : sizeof(head));
+    if (head[0] == 0xef && head[1] == 0xbb && head[2] == 0xbf) {
         name = "UTF-8";
         t = kTagUtf8;
         mark = kBomUtf8;
-    } else if (head.bytes[0] == 0xfe && head.bytes[1] == 0xff) {
+    } else if (head[0] == 0xfe && head[1] == 0xff) { /* BUG: takes the last UTF-32 mark below too */
         name = "UTF-16";
         t = kTagUtf16;
         mark = kBomUtf16Big;
-    } else if (head.bytes[0] == 0xff && head.bytes[1] == 0xfe) {
+    } else if (head[0] == 0xff && head[1] == 0xfe) { /* BUG: takes UTF-32's mark ff fe 00 00 too */
         name = "UTF-16";
         t = kTagUtf16;
-        mark = kBomUtf16Fffe;
-    } else if (head.bytes[0] == 0 && head.bytes[1] == 0 && head.bytes[2] == 0xfe && head.bytes[3] == 0xff) {
+        mark = kBomUtf16Little;
+    } else if (head[0] == 0 && head[1] == 0 && head[2] == 0xfe && head[3] == 0xff) {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Big;
-    } else if (head.bytes[0] == 0xff && head.bytes[1] == 0xfe && head.bytes[2] == 0 && head.bytes[3] == 0) {
+    } else if (head[0] == 0xff && head[1] == 0xfe && head[2] == 0 && head[3] == 0) {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Little;
-    } else if (head.bytes[0] == 0 && head.bytes[1] == 0 && head.bytes[2] == 0xff && head.bytes[3] == 0xfe) {
+    } else if (head[0] == 0 && head[1] == 0 && head[2] == 0xff && head[3] == 0xfe) {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Odd;
-    } else if (head.bytes[0] == 0xfe && head.bytes[1] == 0xff && head.bytes[2] == 0 && head.bytes[3] == 0) {
+    } else if (head[0] == 0xfe && head[1] == 0xff && head[2] == 0 && head[3] == 0) {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Even;
-    } else if (head.bytes[0] == 0 && head.bytes[1] == '<' && (head.bytes[2] != 0 || head.bytes[3] != 0)) {
+    } else if (head[0] == 0 && head[1] == '<' && (head[2] != 0 || head[3] != 0)) {
         name = "UTF-16";
         t = kTagUtf16;
         mark = kBomUtf16Big;
-    } else if (head.bytes[0] == '<' && head.bytes[1] == 0 && (head.bytes[2] != 0 || head.bytes[3] != 0)) {
+    } else if (head[0] == '<' && head[1] == 0 && (head[2] != 0 || head[3] != 0)) {
         name = "UTF-16";
         t = kTagUtf16;
-        mark = kBomUtf16Fffe;
-    } else if (head.bytes[0] == 0 && head.bytes[1] == 0 && head.bytes[2] == 0 && head.bytes[3] == '<') {
+        mark = kBomUtf16Little;
+    } else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == '<') {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Big;
-    } else if (head.bytes[0] == '<' && head.bytes[1] == 0 && head.bytes[2] == 0 && head.bytes[3] == 0) {
+    } else if (head[0] == '<' && head[1] == 0 && head[2] == 0 && head[3] == 0) {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Little;
-    } else if (head.bytes[0] == 0 && head.bytes[1] == 0 && head.bytes[2] == '<' && head.bytes[3] == 0) {
+    } else if (head[0] == 0 && head[1] == 0 && head[2] == '<' && head[3] == 0) {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Odd;
-    } else if (head.bytes[0] == 0 && head.bytes[1] == '<' && head.bytes[2] == 0 && head.bytes[3] == 0) {
+    } else if (head[0] == 0 && head[1] == '<' && head[2] == 0 && head[3] == 0) {
         name = "UTF-32";
         t = kTagUtf32;
         mark = kBomUtf32Even;
@@ -645,10 +587,7 @@ const char *_IndirectGetUnicodeEncoding(void **handle, ULong *tag, ULong *bom)
     return name;
 }
 
-/* _IndirectGetEncoding (the character set of a text handle: a byte-order mark, an `encoding='
-   declaration on the first line, else a guess from the high bytes). STATE: MATCH 100%, exe 337
-   / obj 337, byte-identical yes. OPEN: none (`src' is assigned inside the copy's arguments,
-   evaluated right to left: notes) */
+/* by a byte-order mark, an `encoding=' on the first line, else a guess from the high bytes */
 // FUNCTION: EVNOVA 0x005051f9
 ULong _IndirectGetEncoding(void **handle, char *nameOut, ULong *kindOut, ULong *bomOut)
 {
@@ -656,31 +595,26 @@ ULong _IndirectGetEncoding(void **handle, char *nameOut, ULong *kindOut, ULong *
     const char *name;
     ULong tag;
     const unsigned char *s;
+    ULong bom;
+    char label[256];
+    char key[256];
     const char *guess;
     ULong kind;
-    ULong bom;
     ULong size;
     ULong i;
     char *line;
     ULong start;
-    char *src;
-    ULong t;
-    char c;
     ULong n;
     char *found;
-    char ch;
     unsigned char flags;
-    unsigned char set;
-    ULong bits;
     unsigned char b;
-    char label[256];
-    char key[256];
 
     err = 0;
     name = 0;
-    tag = kNoLength;
+    tag = kTagUnknown;
     kind = kKindUnknown;
     bom = 0;
+    ASSERT(handle != 0);
     if (nameOut != 0)
         *nameOut = 0;
     if (kindOut != 0)
@@ -693,44 +627,33 @@ ULong _IndirectGetEncoding(void **handle, char *nameOut, ULong *kindOut, ULong *
         tag = 0;
         kind = kKindAscii;
     }
-    if (tag == kNoLength) {
-        name = _IndirectGetUnicodeEncoding(handle, &tag, &bom);
-        if (name != 0)
+    if (tag == kTagUnknown) {
+        if ((name = _IndirectGetUnicodeEncoding(handle, &tag, &bom)) != 0)
             kind = kKindUnicode;
     }
-    if (tag == kNoLength && size >= 4) {
+    if (tag == kTagUnknown && size >= 4) {
         line = 0;
-        for (i = 0; i < size; i = i + 1) {
-            ch = ((char *)*handle)[i];
-            if (ch == '\r' || ch == '\n')
+        for (i = 0; i < size; i++) {
+            if (((char *)*handle)[i] == '\r' || ((char *)*handle)[i] == '\n')
                 break;
         }
-        line = MemoryAllocateClear(i + 1);
-        if (line == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((line = MemoryAllocateClear(i + 1)) == 0, kATErrNoMemory);
         MemoryCopy(line, *handle, i);
-        found = StringFindString(String2Upper(line), "ENCODING");
-        if (found != 0) {
-            start = found - line + StringGetLength((const unsigned char *)"ENCODING");
+        if ((found = StringFindString(String2Upper(line), "ENCODING")) != 0) {
+            start = found - line + StringGetLength("ENCODING");
             while (line[start] == ' ' || line[start] == '\t')
-                start = start + 1;
+                start++;
         }
         if (found != 0 && line[start++] == '=') {
             while (line[start] == ' ' || line[start] == '\t')
-                start = start + 1;
+                start++;
             if (line[start] == '\'' || line[start] == '"')
-                start = start + 1;
+                start++;
             /* BUG: == where >= was meant, so only '-' of the punctuation run is accepted */
-            for (n = start; ((c = line[n]) >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                              || (c >= '0' && c <= '9') || (c == '-' && c <= '_'); n = n + 1)
+            for (n = start; (line[n] >= 'a' && line[n] <= 'z') || (line[n] >= 'A' && line[n] <= 'Z')
+                 || (line[n] >= '0' && line[n] <= '9') || (line[n] == '-' && line[n] <= '_'); n++)
                 ;
-            if (n - start < sizeof(label))
-                t = n - start + 1;
-            else
-                t = sizeof(label);
-            StringCopySafe(label, src = (char *)*handle + start, t);
+            StringCopySafe(label, (char *)*handle + start, n - start < sizeof(label) ? n - start + 1 : sizeof(label));
             String2UpperCopySafe(key, label, sizeof(key));
             while ((found = StringFindDelimiter(key, "-")) != 0)
                 *found = '_';
@@ -738,7 +661,7 @@ ULong _IndirectGetEncoding(void **handle, char *nameOut, ULong *kindOut, ULong *
         }
         MemoryDeallocate(line);
         if (name != 0) {
-            if (StringCompare(name, "US-ASCII") == 0) {
+            if (StringCompare(name, "US-ASCII") == 0) { /* BUG: never true, the table says "Unknown" */
                 tag = 0;
                 kind = kKindAscii;
             } else if (StringCompare(name, "UTF-8") == 0) {
@@ -760,40 +683,32 @@ ULong _IndirectGetEncoding(void **handle, char *nameOut, ULong *kindOut, ULong *
         guess = 0;
         flags = 0xff;
         for (i = 0, s = *handle; i < size && flags != 0;
-             i = i + 1, s = s + 1) {
-            b = *s;
-            if (b == 0)
+             i++, s++) {
+            if ((b = *s) == 0)
                 flags = 0;
             else if ((b & 0x80) != 0)
                 flags &= gTextMappingsFlags[b];
         }
-        bits = flags;
-        if ((bits & 0x80) != 0) {
+        if ((flags & 0x80) != 0) {
             guess = "US-ASCII";
             tag = 0;
             kind = kKindAscii;
         } else {
-            if ((bits & kWinHasMac) != 0)
-                kind = kKindMacText;
-            else
-                kind = kKindText;
-            if (tag == kNoLength) {
-                if ((set = flags, set &= ~kWinHasMac) == (kHasWin | kHasIso)) {
+            kind = (flags & kWinHasMac) != 0 ? kKindMacText : kKindText;
+            flags &= ~kWinHasMac;
+            if (tag == kTagUnknown) {
+                if (flags == (kHasWin | kHasIso)) {
                     guess = "ISO-8859-1";
                     tag = kTagIso;
-                } else if ((set = flags, set &= ~kWinHasMac) == kHasWin) {
+                } else if (flags == kHasWin) {
                     guess = "Windows-1252";
                     tag = kTagWin;
-#ifdef MAC1010 /* 1.0.10 spelling */
-                } else if (set == kHasMac) {
-#else
-                } else if ((flags &= ~kWinHasMac) == kHasMac) {
-#endif
+                } else if (flags == kHasMac) {
                     guess = "MacRoman";
                     tag = kTagMac;
                 } else {
                     guess = "Unknown";
-                    tag = kNoLength;
+                    tag = kTagUnknown;
                 }
             }
         }
@@ -812,8 +727,7 @@ done:
     return tag;
 }
 
-/* IndirectIsNormalizedEncoding (is the handle's text readable as Windows-1252). STATE: MATCH 100%, exe 53 /
-   obj 53, byte-identical yes. OPEN: none */
+/* ASCII, the platform's own set, or UTF-16 in its byte order */
 // FUNCTION: EVNOVA 0x00505622
 unsigned char IndirectIsNormalizedEncoding(void **handle)
 {
@@ -830,14 +744,14 @@ unsigned char IndirectIsNormalizedEncoding(void **handle)
         break;
     case kKindMacText:
     case kKindText:
-#ifdef MAC1010
-        ok = (tag == kTagMac) ? true : false;
+#if TARGET_OS_MAC
+        ok = AsByte(tag == kTagMac);
 #else
-        ok = (tag == kTagWin || tag == kTagIso) ? true : false;
+        ok = AsByte(tag == kTagWin || tag == kTagIso);
 #endif
         break;
     case kKindUnicode:
-        ok = (kind == kKindUnicode && bom == kBomUtf16Little) ? true : false;
+        ok = AsByte(kind == kKindUnicode && bom == kBomUtf16Native);
         break;
     case kKindUnknown:
         break;
@@ -845,8 +759,7 @@ unsigned char IndirectIsNormalizedEncoding(void **handle)
     return ok;
 }
 
-/* IndirectNormalizeEncoding (a handle's 8-bit text re-coded to Windows-1252 in place, from `charset' or
-   the detected set). STATE: MATCH 100%, exe 89 / obj 89, byte-identical yes. OPEN: none */
+/* 8-bit text recoded to the platform's own set, from `charset' or the detected one */
 // FUNCTION: EVNOVA 0x005056a4
 int32_t IndirectNormalizeEncoding(void **handle, const char *charset)
 {
@@ -861,39 +774,28 @@ int32_t IndirectNormalizeEncoding(void **handle, const char *charset)
 
     err = 0;
     table = 0;
+    ASSERT(handle != 0);
     if (charset == 0 || *charset == 0) {
         tag = _IndirectGetEncoding(handle, 0, 0, 0);
-        if (tag == kTagUtf8 || tag == kTagUtf16 || tag == kTagUtf32) {
-            err = kWrongCharset;
-            goto done;
-        }
-        if (tag == kNoLength) {
-            err = kWrongCharset;
-            goto done;
-        }
-        table = _EncodingLookupTable(tag);
+        THROW_IF(tag == kTagUtf8 || tag == kTagUtf16 || tag == kTagUtf32, kATErrBadEncoding);
+        THROW_IF(tag == kTagUnknown, kATErrBadEncoding);
+        table = _EncodingLookupByType(tag);
     } else {
-        info = _EncodingLookupByName(charset);
-        if (info != 0) {
+        if ((info = _EncodingLookupByName(charset)) != 0) {
             tag = info->tag;
-            if (tag == kTagUtf8 || tag == kTagUtf16 || tag == kTagUtf32) {
-                err = kWrongCharset;
-                goto done;
-            }
-            if (tag == kNoLength) {
-                err = kWrongCharset;
-                goto done;
-            }
+            THROW_IF(tag == kTagUtf8 || tag == kTagUtf16 || tag == kTagUtf32, kATErrBadEncoding);
+            THROW_IF(tag == kTagUnknown, kATErrBadEncoding);
             if (tag != 0)
                 table = info->table;
         } else {
-            err = kWrongCharset;
-            goto done;
+            THROW(kATErrBadEncoding);
         }
     }
-    if (table != 0 && gTextMappingsValid == 0)
+    if (table != 0 && gTextMappingsValid == 0) {
         _EncodingPreflightMappings(0);
-#ifdef MAC1010
+        ASSERT_STATE(gTextMappingsValid);
+    }
+#if TARGET_OS_MAC
     if (table != 0) {
         char *p = *handle;
 
@@ -917,8 +819,6 @@ done:
     return err;
 }
 
-/* IndirectIsUnicode (the Unicode form's name, "" when none; true when there is one). STATE:
-   MATCH 100%, exe 27 / obj 27, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00505786
 unsigned char IndirectIsUnicode(void **handle, char *nameOut)
 {
@@ -927,11 +827,10 @@ unsigned char IndirectIsUnicode(void **handle, char *nameOut)
     name = _IndirectGetUnicodeEncoding(handle, 0, 0);
     if (nameOut != 0)
         StringCopySafe(nameOut, name != 0 ? name : "", 256);
-    return name != 0 ? true : false;
+    return AsByte(name != 0);
 }
 
-/* IndirectIsNormalizedUnicode (does the handle start with a little-endian UTF-16 mark). STATE: MATCH 100%,
-   exe 18 / obj 18, byte-identical yes. OPEN: none */
+/* UTF-16 in the platform's byte order */
 // FUNCTION: EVNOVA 0x005057c7
 unsigned char IndirectIsNormalizedUnicode(void **handle)
 {
@@ -940,23 +839,12 @@ unsigned char IndirectIsNormalizedUnicode(void **handle)
 
     bom = 0;
     name = _IndirectGetUnicodeEncoding(handle, 0, &bom);
-    return name != 0 && bom == kBomUtf16Little;
+    return name && bom == kBomUtf16Native;
 }
 
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-ULong count_UTF32_to_UTF16(const ULong *s, ULong limit);
-unsigned short *convert_UTF32_to_UTF16(unsigned short *dst, const ULong *src, ULong dstBytes,
-                             int32_t budget, int32_t terminate);
-
-#define ATSwap16(v)     ((long long)((((v) >> 8) & 0xff) | (((v) & 0xff) << 8)))
-
-/* IndirectNormalizeUnicode (mac 1.1.1 framework _IndirectNormalizeUnicode; Carbon 0x101337e0). STATE: DIFF,
-   eq 116 / blind 501, exe 508 / obj 511. OPEN: b199 keeps an offset IV in the three swap loops (b0167 gives the
-   exe's pointer form); the switch's `lis; addi 0` constants are on no held build. */
 int32_t IndirectNormalizeUnicode(void **handle, const char *charset)
 {
     int32_t err;
-    int32_t e;
     ULong tag;
     ULong kind;
     ULong bom;
@@ -976,38 +864,27 @@ int32_t IndirectNormalizeUnicode(void **handle, const char *charset)
     err = 0;
     out = 0;
     count = 0;
-    if (IndirectGetLock(handle)) {
-        err = kBadArgument;
-        goto done;
-    }
+    THROW_IF(IndirectGetLock(handle), kATErrBadState);
     if (charset == 0 || *charset == 0) {
-        tag = _IndirectGetEncoding(handle, 0, &kind, &bom);
-        if (tag == kNoLength) {
-            err = kWrongCharset;
-            goto done;
-        }
+        THROW_IF((tag = _IndirectGetEncoding(handle, 0, &kind, &bom)) == kTagUnknown, kATErrBadEncoding);
     } else {
         info = _EncodingLookupByName(charset);
         if (info != 0) {
             tag = info->tag;
-            kind = info->reserved;
-            if (tag == kNoLength) {
-                err = kWrongCharset;
-                goto done;
-            }
+            kind = info->kind;
+            THROW_IF(tag == kTagUnknown, kATErrBadEncoding);
             if (kind == kKindUnicode)
                 _IndirectGetUnicodeEncoding(handle, 0, &bom);
         } else {
-            err = kWrongCharset;
-            goto done;
+            THROW(kATErrBadEncoding);
         }
     }
     if (gTextMappingsValid == 0)
         _EncodingPreflightMappings(0);
     size = IndirectGetSize(handle);
     if (kind != kKindUnicode) {
-        table = _EncodingLookupTable(tag);
-        if (table != 0 && tag == kKindMacText) {     /* BUG: a tag tested against a kind, never true */
+        table = _EncodingLookupByType(tag);
+        if (table != 0 && tag == kKindMacText) { /* BUG: a tag tested against a kind, never true */
             char *p = *handle;
 
             for (i = 0; i < size; i++, p++) {
@@ -1016,31 +893,24 @@ int32_t IndirectNormalizeUnicode(void **handle, const char *charset)
             }
         } else if (table != 0 && kind == kKindText) {
             count = (size + 1) * 2;
-            e = IndirectSetSize(handle, count);
-            if (e != 0) {
-                err = e;
-                goto done;
-            }
+            THROW_ERR(IndirectSetSize(handle, count));
             src = (unsigned char *)*handle + size;
             dst = (unsigned short *)((char *)*handle + count);
             for (i = 0; i < size; i++)
                 *--dst = table[*--src].unicode;
-            dst[-1] = 0xfeff;
+            dst[-1] = kByteOrderMark;
         }
         goto done;
     }
     switch (bom) {
     case kBomUtf8:
         bytes = count_UTF8_to_UTF16(*handle, IndirectGetSize(handle)) + 2;
-        if ((out = IndirectAllocate(bytes)) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((out = IndirectAllocate(bytes)) == 0, kATErrNoMemory);
         convert_UTF8_to_UTF16(*out, *handle, bytes, -1, 1);
         break;
     case kBomUtf16Big:
-    case kBomUtf16Fffe:
-        if (bom != kBomUtf16Little) {
+    case kBomUtf16Little:
+        if (bom != kBomUtf16Native) {
             half = *handle;
             count = IndirectGetSize(handle) >> 1;
             for (i = 0; i < count; i++)
@@ -1065,25 +935,15 @@ int32_t IndirectNormalizeUnicode(void **handle, const char *charset)
                 word[i] = ATSwap32(word[i]);
         }
         bytes = count_UTF32_to_UTF16(*handle, IndirectGetSize(handle)) + 2;
-        if ((out = IndirectAllocate(bytes)) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((out = IndirectAllocate(bytes)) == 0, kATErrNoMemory);
         convert_UTF32_to_UTF16(*out, *handle, bytes, -1, 1);
         break;
     default:
-        err = kWrongCharset;
-        goto done;
+        THROW(kATErrBadEncoding);
     }
     if (out != 0) {
-        e = IndirectSetSize(out, bytes - 2);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = IndirectReplace(handle, out);
-        if (e != 0)
-            err = e;
+        THROW_ERR(IndirectSetSize(out, bytes - 2));
+        THROW_ERR(IndirectReplace(handle, out));
     }
 done:
     if (out != 0)
@@ -1091,89 +951,84 @@ done:
     return err;
 }
 
-int32_t IndirectAddUnicodeTag(void **handle)
+int32_t IndirectInsertUnicodeTag(void **handle)
 {
     int32_t err;
-    int32_t e;
     unsigned short tag;
 
     err = 0;
-    IndirectGetLock(handle);
-    IndirectGetSize(handle);
+    ASSERT_STATE(!IndirectGetLock(handle));
+    ASSERT_STATE(IndirectGetSize(handle) % 2 == 0);
     if (IndirectGetSize(handle) >= 2) {
         MemoryCopy(&tag, *handle, 2);
-        if (tag == 0xfeff) {
-            err = kBadArgument;
-            goto done;
-        }
+        THROW_IF(tag == kByteOrderMark, kATErrBadState);
     }
-    tag = 0xfeff;
-    e = IndirectInsertData(handle, &tag, 2);
-    if (e != 0)
-        err = e;
+    tag = kByteOrderMark;
+    THROW_ERR(IndirectInsertData(handle, &tag, 2));
 done:
     return err;
 }
-#endif
 
-/* IndirectRemoveUnicodeTag (drop a UTF-16 byte-order mark from the handle). STATE: MATCH 100%, exe 53 /
-   obj 53, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x005057fa
 int32_t IndirectRemoveUnicodeTag(void **handle)
 {
     const char *name;
     ULong size;
-    int32_t err, e;
+    int32_t err;
 
     err = 0;
-    IndirectGetLock(handle);
-    IndirectGetSize(handle);
+    ASSERT_STATE(!IndirectGetLock(handle));
+    ASSERT_STATE(IndirectGetSize(handle) >= 2);
     name = _IndirectGetUnicodeEncoding(handle, 0, 0);
-    if (name == 0) {
-        err = kWrongCharset;
-        goto done;
-    }
-    if (StringCompare(name, "UTF-16") != 0) {
-        err = kWrongCharset;
-        goto done;
-    }
+    THROW_IF(name == 0, kATErrBadEncoding);
+    THROW_IF(StringCompare(name, "UTF-16") != 0, kATErrBadEncoding);
     size = IndirectGetSize(handle);
     MemoryMove(*handle, (char *)*handle + 2, size - 2);
     size -= 2;
-    e = IndirectSetSize(handle, size);
-    if (e != 0)
-        err = e;
+    THROW_ERR(IndirectSetSize(handle, size));
 done:
     return err;
 }
 
-/* A Unicode code point as its Windows-1252 byte, or the substitute. */
-/* UnicodePoint2Char8. STATE: MATCH 100%, exe 25 / obj 25, byte-identical yes. OPEN: none */
+/* a MacRoman character's code point */
+ULong Char8_2UnicodePoint(char c)
+{
+    int32_t err;
+    ULong result;
+
+    err = 0;
+    result = 0;
+    result = gTextMappingsMac[(unsigned char)c].unicode;
+    return result;
+}
+
+/* the platform's own character for a code point, or the substitute */
+#if TARGET_OS_MAC || NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x0050586e
 char UnicodePoint2Char8(ULong code)
 {
     char c;
     ULong i;
     int32_t err;
-    ULong nWin;
+    ULong count;
 
     err = 0;
     c = gTextMappingSubstitute;
     if (code <= kAsciiMax) {
         c = code;
     } else {
-        nWin = gUnicodeMappingCount;
+        count = gUnicodeMappingCount;
         i = 0;
-        while (i < nWin && code != gUnicodeMappings[i].unicode)
+        while (i < count && gUnicodeMappings[i].unicode != code)
             i++;
-        if (i < nWin)
-            c = gUnicodeMappings[i].win;
+        if (i < count)
+            c = gUnicodeMappings[i].native;
     }
     return c;
 }
+#endif
 
-/* UnicodeLookupTag (an entity name as its Unicode code point, 0 when unknown). STATE:
-   MATCH 100%, exe 64 / obj 64, byte-identical yes. OPEN: none */
+/* an entity as its code point, 0 when unknown */
 // FUNCTION: EVNOVA 0x005058af
 ULong UnicodeLookupTag(const char *entity)
 {
@@ -1194,40 +1049,21 @@ ULong UnicodeLookupTag(const char *entity)
     if (index == 0)
         index = (unsigned char *)HashLookup(gTextMappingsHashRef, String2Lower(key), 0);
     if (index != 0) {
-        row = &kCharEntries.rows[*index];
-        code = row->unicode != 0 ? row->unicode : gTextMappingSubstitute;
+        row = (const CharEntry *)gTextMappings + *index;
+        code = row->unicode ? row->unicode : gTextMappingSubstitute;
     }
     return code;
 }
 
-#define kHighUnitBias       0xd7c0
-#define kLowUnitMask        0x3ff
+unsigned short *UnicodeFormatVarg(unsigned short *out, ULong size, ULong count, const unsigned short *format,
+                                  va_list args);
+static void _UnicodeFormatNumber(unsigned short *buf, ULongLong value, ULong base, ULong flags, ULong width,
+                                 ULong precision);
+static unsigned short *_UnicodeFormatString(unsigned short *out, const unsigned short *src, ULong *size,
+                                            ULong *count, ULong flags, ULong width, ULong precision);
+static unsigned short *_UnicodeFormatCString(unsigned short *out, const unsigned char *src, ULong *size,
+                                             ULong *count, ULong flags, ULong width, ULong precision);
 
-/* 0x00579450: the literals of the UTF-16 formatter, whose code is not linked */
-static const char kNoSign[] = "";
-static const char kMinus[] = "-";
-static const char kPlus[] = "+";
-static const unsigned short kHexPrefix[] = { '0', 'x', 0 };
-static const unsigned short kNullText[] = { '<', 'N', 'U', 'L', 'L', '>', 0 };
-static const unsigned char kNullPascal[] = "\p<NULL>";
-static const char kNullC[] = "<NULL>";
-/* Placement only: no reader in the exe. */
-static const unsigned char kPadWord[4] = { 0 };  /* 0x00579484 */
-
-ULong unicode_bytecount(const unsigned short *s);
-ULong unicode_charcount(const unsigned short *s);
-int32_t unicode_strncmp(const unsigned short *a, ULong lenA,
-                  const unsigned short *b, ULong lenB);
-ULong unicode_bytecount_limit(const unsigned short *s, ULong index);
-ULong unicode_charcount_limit(const unsigned short *s, ULong bytes);
-unsigned short *unicode_strcpy(unsigned short *dst, const unsigned short *src);
-int32_t _unicode_findmatch(const unsigned short *s, const unsigned short *set, int32_t inSet);
-unsigned short *unicode_strpbrk(const unsigned short *s, const unsigned short *set);
-unsigned short *convert_UTF32_to_UTF16(unsigned short *dst, const ULong *src, ULong dstBytes,
-                             int32_t budget, int32_t terminate);
-
-/* UnicodeGetByteCount. STATE: MATCH 100%, exe 8 / obj 8, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00505975
 ULong UnicodeGetByteCount(const unsigned short *s)
 {
@@ -1240,8 +1076,6 @@ ULong UnicodeGetByteCount(const unsigned short *s)
     return result;
 }
 
-/* UnicodeGetCharCount. STATE: MATCH 100%, exe 8 / obj 8, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00505988
 ULong UnicodeGetCharCount(const unsigned short *s)
 {
@@ -1254,8 +1088,6 @@ ULong UnicodeGetCharCount(const unsigned short *s)
     return result;
 }
 
-/* UnicodeGetByteCountFromChars (the byte offset of a character index). STATE: MATCH 100%, exe 10 / obj 10, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x0050599b
 ULong UnicodeGetByteCountFromChars(const unsigned short *s, ULong index)
 {
@@ -1268,8 +1100,6 @@ ULong UnicodeGetByteCountFromChars(const unsigned short *s, ULong index)
     return result;
 }
 
-/* UnicodeGetCharCountFromBytes (characters in a byte count of UTF-16). STATE: MATCH 100%, exe 10 / obj 10, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x005059b3
 ULong UnicodeGetCharCountFromBytes(const unsigned short *s, ULong bytes)
 {
@@ -1282,25 +1112,19 @@ ULong UnicodeGetCharCountFromBytes(const unsigned short *s, ULong bytes)
     return result;
 }
 
-/* UnicodeGetCharByIndex (the code point at a character index). STATE: MATCH 100%, exe 23 / obj 23,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x005059cb
 ULong UnicodeGetCharByIndex(const unsigned short *s, ULong index)
 {
-    ULong n;
     ULong c;
+    ULong n;
     int32_t err;
 
     err = 0;
     n = unicode_bytecount_limit(s, index) >> 1;
-    c = s[n++];
-    if ((c & kSurrogateMask) == kSurrogateHigh)
-        c = (c << 10) + s[n] + kSurrogateBias;
+    U16_NEXT_UNSAFE(s, n, c);
     return c;
 }
 
-/* UnicodeDuplicate (a copy of a UTF-16 string in a new block). STATE: MATCH 100%, exe 31 /
-   obj 31, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00505a0a
 unsigned short *UnicodeDuplicate(const unsigned short *s)
 {
@@ -1311,15 +1135,12 @@ unsigned short *UnicodeDuplicate(const unsigned short *s)
     err = 0;
     copy = 0;
     bytes = UnicodeGetByteCount(s) + sizeof(unsigned short);
-    copy = MemoryAllocate(bytes);
-    if (copy == 0)
-        err = kOutOfMemory;
-    else
-        MemoryCopy(copy, s, bytes);
+    THROW_IF((copy = MemoryAllocate(bytes)) == 0, kATErrNoMemory);
+    MemoryCopy(copy, s, bytes);
+done:
     return copy;
 }
 
-/* UnicodeCopy (strcpy). STATE: MATCH 100%, exe 12 / obj 12, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00505a4a
 unsigned short *UnicodeCopy(unsigned short *dst, const unsigned short *src)
 {
@@ -1330,8 +1151,7 @@ unsigned short *UnicodeCopy(unsigned short *dst, const unsigned short *src)
     return dst;
 }
 
-/* UnicodeCopySafe (a bounded copy that never splits a surrogate pair). STATE: MATCH 100%, exe 93
-   / obj 93, byte-identical yes. OPEN: none */
+/* keeps surrogate pairs whole */
 // FUNCTION: EVNOVA 0x00505a63
 unsigned short *UnicodeCopySafe(unsigned short *dst, const unsigned short *src,
                              ULong dstBytes, ULong maxChars)
@@ -1354,18 +1174,11 @@ unsigned short *UnicodeCopySafe(unsigned short *dst, const unsigned short *src,
             maxChars = n;
         i = o = 0;
         while (dstBytes != 0 && maxChars != 0) {
-            c = src[i++];
-            if ((c & kSurrogateMask) == kSurrogateHigh)
-                c = (c << 10) + src[i++] + kSurrogateBias;
-            if ((c <= kBmpMax ? 1 : 2) * sizeof(unsigned short) > dstBytes)
+            U16_NEXT_UNSAFE(src, i, c);
+            if (U16_LENGTH(c) * sizeof(unsigned short) > dstBytes)
                 break;
-            if (c <= kBmpMax) {
-                dst[o++] = c;
-            } else {
-                dst[o++] = (c >> 10) + kHighUnitBias;
-                dst[o++] = (c & kLowUnitMask) | kSurrogateLow;
-            }
-            dstBytes -= (c <= kBmpMax ? 1 : 2) * sizeof(unsigned short);
+            U16_APPEND_UNSAFE(dst, o, c);
+            dstBytes -= U16_LENGTH(c) * sizeof(unsigned short);
             maxChars--;
         }
         dst[o] = 0;
@@ -1373,7 +1186,6 @@ unsigned short *UnicodeCopySafe(unsigned short *dst, const unsigned short *src,
     return dst;
 }
 
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
 unsigned short *UnicodeAppendSafe(unsigned short *dst, const unsigned short *src, ULong size, ULong count)
 {
     ULong bytes;
@@ -1389,26 +1201,25 @@ unsigned short *UnicodeAppendSafe(unsigned short *dst, const unsigned short *src
     }
     return dst;
 }
-#endif
 
-/* UnicodeCompare. STATE: MATCH 100%, exe 9 / obj 9, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00505b6f
 int32_t UnicodeCompare(const unsigned short *a, const unsigned short *b)
 {
+    int32_t result;
     int32_t err;
 
     err = 0;
-    return unicode_strncmp(a, kNoLength, b, kNoLength);
+    result = unicode_strncmp(a, -1, b, -1);
+    return result;
 }
 
-/* UnicodeCompareSafe (strncmp in characters). STATE: MATCH 100%, exe 33 / obj 33, byte-identical yes.
-   OPEN: none */
+/* strncmp in characters */
 // FUNCTION: EVNOVA 0x00505b88
 int32_t UnicodeCompareSafe(const unsigned short *a, const unsigned short *b, ULong max)
 {
     ULong lenA;
     ULong lenB;
+    int32_t result;
     int32_t err;
 
     err = 0;
@@ -1418,21 +1229,44 @@ int32_t UnicodeCompareSafe(const unsigned short *a, const unsigned short *b, ULo
         lenA = max;
     if (lenB > max)
         lenB = max;
-    return unicode_strncmp(a, lenA, b, lenB);
+    result = unicode_strncmp(a, lenA, b, lenB);
+    return result;
 }
 
-/* UnicodeFindDelimiter (strpbrk). STATE: MATCH 100%, exe 8 / obj 8, byte-identical yes. OPEN: none */
+/* strtok on one delimiter, its state in *next */
+unsigned short *UnicodeTokenize(unsigned short *s, ULong delim, unsigned short **next)
+{
+    static unsigned short blank[] = { 0 };
+    unsigned short set[256];
+    unsigned short *rest;
+    ULong n;
+
+    if (*next != 0)
+        s = *next;
+    *next = blank;
+    if (*s == 0)
+        return 0;
+    n = 0;
+    U16_APPEND_UNSAFE(set, n, delim);
+    set[n] = 0;
+    rest = s;
+    if (unicode_strtok_r(s, set, &rest) != 0)
+        *next = rest;
+    return s;
+}
+
+/* strpbrk */
 // FUNCTION: EVNOVA 0x00505bc9
 unsigned short *UnicodeFindDelimiter(const unsigned short *s, const unsigned short *set)
 {
+    unsigned short *found;
     int32_t err;
 
     err = 0;
-    return unicode_strpbrk(s, set);
+    found = unicode_strpbrk(s, set);
+    return found;
 }
 
-/* One code point off a UTF-16 string; answers the unit after it. */
-/* UnicodeAdvance. STATE: MATCH 100%, exe 26 / obj 26, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00505bdd
 const unsigned short *UnicodeAdvance(const unsigned short *s, ULong *code)
 {
@@ -1442,16 +1276,13 @@ const unsigned short *UnicodeAdvance(const unsigned short *s, ULong *code)
 
     err = 0;
     n = 0;
-    c = s[n++];
-    if ((c & kSurrogateMask) == kSurrogateHigh)
-        c = (c << 10) + s[n++] + kSurrogateBias;
+    U16_NEXT_UNSAFE(s, n, c);
     if (code != 0)
         *code = c;
     return s + n;
 }
 
-/* UnicodeAdvancePtr (one code point off a UTF-16 cursor; false at the NUL). STATE: MATCH 100%,
-   exe 34 / obj 34, byte-identical yes. OPEN: none */
+/* false at the NUL */
 // FUNCTION: EVNOVA 0x00505c1e
 unsigned char UnicodeAdvancePtr(const unsigned short **cursor, ULong *code)
 {
@@ -1463,17 +1294,13 @@ unsigned char UnicodeAdvancePtr(const unsigned short **cursor, ULong *code)
     err = 0;
     n = 0;
     s = *cursor;
-    c = s[n++];
-    if ((c & kSurrogateMask) == kSurrogateHigh)
-        c = (c << 10) + s[n++] + kSurrogateBias;
+    U16_NEXT_UNSAFE(s, n, c);
     *cursor += n;
     if (code != 0)
         *code = c;
-    return c != 0 ? true : false;
+    return AsByte(c != 0);
 }
 
-/* UnicodeAdvanceCount (the unit after a count of characters, stopping at the NUL). STATE: MATCH
-   100%, exe 43 / obj 43, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00505c6d
 const unsigned short *UnicodeAdvanceCount(const unsigned short *s, ULong count)
 {
@@ -1484,23 +1311,454 @@ const unsigned short *UnicodeAdvanceCount(const unsigned short *s, ULong count)
     err = 0;
     i = 0;
     while (count != 0) {
-        c = s[i];
-        if ((c & kSurrogateHalfMask) == kSurrogateHigh) {
-            if ((c & kSurrogateLowBit) == 0)
-                c = (c << 10) + s[i + 1] + kSurrogateBias;
-            else
-                c = (s[i - 1] << 10) + c + kSurrogateBias;
-        }
+        U16_GET_UNSAFE(s, i, c);
         if (c == 0)
             break;
-        i += c <= kBmpMax ? 1 : 2;
-        count = count - 1;
+        i += U16_LENGTH(c);
+        count--;
     }
     return s + i;
 }
 
-/* UTF32_2UStringCopySafe (UTF-32 to UTF-16, terminated). STATE: MATCH 100%, exe 18 / obj 18,
-   byte-identical yes. OPEN: none */
+unsigned short *UnicodeFormat(unsigned short *out, const unsigned short *format, ...)
+{
+    va_list args;
+
+    va_start(args, format);
+    return UnicodeFormatVarg(out, -1, -1, format, args);
+}
+
+unsigned short *UnicodeFormatSafe(unsigned short *out, ULong size, ULong count, const unsigned short *format,
+                                  ...)
+{
+    unsigned short *result;
+    va_list args;
+
+    va_start(args, format);
+    result = UnicodeFormatVarg(out, size, count, format, args);
+    va_end(args);
+    return result;
+}
+
+/* StringFormatVarg on UTF-16 text: size in bytes, count in characters */
+unsigned short *UnicodeFormatVarg(unsigned short *out, ULong size, ULong count, const unsigned short *format,
+                                  va_list args)
+{
+    unsigned short buf[256];
+    unsigned char text[256];
+    const unsigned short *fmt;
+    ULong f;
+    ULong o;
+    ULong c;
+    ULong i;
+    ULong k;
+    ULong flags;
+    ULong lengthMod;
+    ULong width;
+    ULong precision;
+    long long sval;
+    ULongLong uval;
+    const unsigned short *w;
+    const unsigned char *p;
+    const unsigned char *s;
+    ULong code;
+
+    fmt = format;
+    f = 0;
+    o = 0;
+    size -= size & 1;
+    size -= 2;
+    while (size != 0 && count != 0) {
+        U16_GET_UNSAFE(fmt, f, c);
+        if (c == 0)
+            break;
+        if (c != '%') {
+            if (size <= U16_LENGTH(c) * sizeof(unsigned short))
+                break;
+            U16_APPEND_UNSAFE(out, o, c);
+            f += U16_LENGTH(c);
+            size -= U16_LENGTH(c) * sizeof(unsigned short);
+            count--;
+            continue;
+        }
+        i = 1;
+        U16_GET_UNSAFE(fmt, f + i, c);
+        if (c == '%') {
+            if (size <= U16_LENGTH(c) * sizeof(unsigned short))
+                break;
+            U16_APPEND_UNSAFE(out, o, c);
+            f += 2;
+            size -= U16_LENGTH(c) * sizeof(unsigned short);
+            count--;
+            continue;
+        }
+
+        MemoryClear(buf, sizeof(buf));
+        flags = lengthMod = 0;
+        width = precision = -1;
+        do {
+            k = i;
+            U16_GET_UNSAFE(fmt, f + i, c);
+            switch (c) {
+            case '0':
+                flags |= kFlagZero;
+                i += U16_LENGTH(c);
+                break;
+            case '-':
+                flags |= kFlagLeft;
+                i += U16_LENGTH(c);
+                break;
+            case '+':
+                flags |= kFlagPlus;
+                i += U16_LENGTH(c);
+                break;
+            case ' ':
+                flags |= kFlagSpace;
+                i += U16_LENGTH(c);
+                break;
+            case '#':
+                flags |= kFlagPascal;
+                i += U16_LENGTH(c);
+                break;
+            }
+        } while (k != i);
+
+        U16_GET_UNSAFE(fmt, f + i, c);
+        if (c == '*') {
+            width = va_arg(args, ULong);
+            i++;
+        } else if (unicode_isdigit(c)) {
+            width = 0;
+            do {
+                width = width * 10 + unicode_char2digit(c);
+                i += U16_LENGTH(c);
+                U16_GET_UNSAFE(fmt, f + i, c);
+            } while (unicode_isdigit(c));
+        }
+        U16_GET_UNSAFE(fmt, f + i, c);
+        if (c == '.') {
+            i++;
+            U16_GET_UNSAFE(fmt, f + i, c);
+            if (c == '*') {
+                precision = va_arg(args, ULong);
+                i++;
+            } else if (unicode_isdigit(c)) {
+                precision = 0;
+                do {
+                    precision = precision * 10 + unicode_char2digit(c);
+                    i += U16_LENGTH(c);
+                    U16_GET_UNSAFE(fmt, f + i, c);
+                } while (unicode_isdigit(c));
+            }
+        }
+
+        U16_GET_UNSAFE(fmt, f + i, c);
+        switch (c) {
+        case 'h':
+            lengthMod = 'h';
+            i++;
+            break;
+        case 'q':
+            lengthMod = 'q';
+            i++;
+            break;
+        case 'L':
+            lengthMod = 'q';
+            i++;
+            break;
+        case 'l':
+            lengthMod = 'l';
+            k = i + 1;
+            U16_GET_UNSAFE(fmt, f + k, c);
+            if (c == 'l') {
+                i++;
+                lengthMod = 'q';
+            }
+            i += U16_LENGTH(c);
+            break;
+        }
+
+        U16_GET_UNSAFE(fmt, f + i, c);
+        switch (c) {
+        case 'c': /* BUG: size and count stay as they were */
+            code = va_arg(args, ULong);
+            if (lengthMod == 'l') {
+                U16_APPEND_UNSAFE(out, o, code);
+            } else {
+                U16_APPEND_UNSAFE(out, o, Char8_2UnicodePoint(code));
+            }
+            f += i + U16_LENGTH(c);
+            continue;
+
+        case 'd':
+        case 'i':
+            if (lengthMod == 'h')
+                sval = va_arg(args, int);
+            else if (lengthMod == 'l')
+                sval = va_arg(args, int);
+            else if (lengthMod == 'q')
+                sval = va_arg(args, long long);
+            else
+                sval = va_arg(args, int);
+            if (sval < 0 ? 1 : 0) {
+                UnicodeCopy(buf, L"-");
+                sval = -sval;
+            } else if ((sval ? 1 : 0) && (flags & kFlagPlus) != 0) {
+                UnicodeCopy(buf, L"+");
+            }
+            uval = sval;
+            _UnicodeFormatNumber(buf, uval, 10, flags, width, precision == -1 ? 1 : precision);
+            o = _UnicodeFormatString(out + o, buf, &size, &count, flags, -1, -1) - out;
+            f += i + U16_LENGTH(c);
+            continue;
+
+        case 'p':
+            o = _UnicodeFormatString(out + o, L"0x", &size, &count, kFlagLeft, 2, -1) - out;
+            uval = (ULong)va_arg(args, void *);
+            precision = width = 8;
+            _UnicodeFormatNumber(buf, uval, 16, flags, width, precision == -1 ? 1 : precision);
+            o = _UnicodeFormatString(out + o, buf, &size, &count, flags, -1, -1) - out;
+            f += i + U16_LENGTH(c);
+            continue;
+
+        case 'u':
+        case 'o':
+        case 'x':
+        case 'X':
+            if (lengthMod == 'h')
+                uval = va_arg(args, ULong);
+            else if (lengthMod == 'l')
+                uval = va_arg(args, ULong);
+            else if (lengthMod == 'q')
+                uval = va_arg(args, ULongLong);
+            else
+                uval = va_arg(args, ULong);
+            if (c == 'u') {
+                if ((uval ? 1 : 0) && (flags & kFlagPlus) != 0)
+                    UnicodeCopy(buf, L"+");
+                _UnicodeFormatNumber(buf, uval, 10, flags, width, precision == -1 ? 1 : precision);
+            } else if (c == 'o') {
+                _UnicodeFormatNumber(buf, uval, 8, flags, width, precision == -1 ? 1 : precision);
+            } else {
+                _UnicodeFormatNumber(buf, uval, 16, flags, width, precision == -1 ? 1 : precision);
+            }
+            o = _UnicodeFormatString(out + o, buf, &size, &count, flags, -1, -1) - out;
+            f += i + U16_LENGTH(c);
+            continue;
+
+        case 's':
+            if (lengthMod == 'l') {
+                w = va_arg(args, const unsigned short *);
+                if (w == 0)
+                    w = L"<NULL>";
+                o = _UnicodeFormatString(out + o, w, &size, &count, flags, width, precision) - out;
+            } else if ((flags & kFlagPascal) != 0) {
+                p = va_arg(args, const unsigned char *);
+                if (p == 0)
+                    p = (const unsigned char *)"\006<NULL>";
+                P2CStringCopy((char *)text, p);
+                o = _UnicodeFormatCString(out + o, text, &size, &count, flags, width, precision) - out;
+            } else {
+                s = va_arg(args, const unsigned char *);
+                if (s == 0)
+                    s = (const unsigned char *)"<NULL>";
+                o = _UnicodeFormatCString(out + o, s, &size, &count, flags, width, precision) - out;
+            }
+            f += i + U16_LENGTH(c);
+            continue;
+
+        case 'n':
+            *va_arg(args, int32_t *) = o;
+            f += i + U16_LENGTH(c);
+            continue;
+
+        default:
+            do {
+                U16_NEXT_UNSAFE(fmt, f, c);
+                U16_APPEND_UNSAFE(out, o, c);
+                i -= U16_LENGTH(c);
+                size -= U16_LENGTH(c) * sizeof(unsigned short);
+                count--;
+            } while (i != 0 && size != 0 && count != 0);
+            continue;
+        }
+    }
+    out[o] = 0;
+    return out;
+}
+
+static void _UnicodeFormatNumber(unsigned short *buf, ULongLong value, ULong base, ULong flags, ULong width,
+                                 ULong precision)
+{
+    ULong o;
+    ULong n;
+    ULong i;
+    ULong c;
+    ULongLong v;
+    ULongLong digits;
+
+    o = 0;
+    while (1) {
+        U16_GET_UNSAFE(buf, o, c);
+        if (c == 0)
+            break;
+        U16_FWD_1_UNSAFE(buf, o);
+    }
+    n = 1;
+    v = value;
+    while ((long long)(v - base) >= 0) {
+        n++;
+        v /= base;
+    }
+    if (n < precision)
+        n = precision;
+    if (width == -1)
+        width = n;
+    else if (n > width)
+        width = n;
+    if (precision == 0 && !(value ? 1 : 0) && (flags & kFlagSpace) != 0) {
+        buf[o++] = ' ';
+        buf[o] = 0;
+        return;
+    }
+    digits = 0;
+    for (i = 0; i < n; i++, width--) {
+        v = value % base;
+        value /= base;
+        digits = digits * base + v;
+    }
+    while (width != 0) {
+        c = unicode_digit2char(value, 10);
+        U16_APPEND_UNSAFE(buf, o, c);
+        width--;
+    }
+    for (i = 0; i < n; i++) {
+        v = digits % base;
+        digits /= base;
+        c = unicode_digit2char(v, base);
+        U16_APPEND_UNSAFE(buf, o, c);
+    }
+    buf[o] = 0;
+}
+
+static unsigned short *_UnicodeFormatString(unsigned short *out, const unsigned short *src, ULong *size,
+                                            ULong *count, ULong flags, ULong width, ULong precision)
+{
+    ULong limit;
+    ULong o;
+    ULong i;
+    ULong j;
+    ULong c;
+
+    o = 0;
+    i = 0;
+    j = 0;
+    if (width == -1)
+        width = UnicodeGetCharCount(src);
+    if (width > *count)
+        width = *count;
+    if (precision > width)
+        precision = width;
+    if ((flags & kFlagLeft) != 0) {
+        U16_GET_UNSAFE(src, i, c);
+        while (precision != 0 && c != 0 && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_FWD_1_UNSAFE(src, i);
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+            precision--;
+            width -= width ? 1 : 0;
+            U16_GET_UNSAFE(src, i, c);
+        }
+        width = precision > width ? precision : width;
+        c = ' ';
+        while (width-- && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+        }
+    } else {
+        limit = precision;
+        for (precision = 0; precision < limit; precision++) {
+            U16_NEXT_UNSAFE(src, j, c);
+            if (c == 0)
+                break;
+        }
+        c = ' ';
+        while (width-- > precision && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+        }
+        U16_GET_UNSAFE(src, i, c);
+        while (precision-- && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_FWD_1_UNSAFE(src, i);
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+            U16_GET_UNSAFE(src, i, c);
+        }
+    }
+    return out + o;
+}
+
+static unsigned short *_UnicodeFormatCString(unsigned short *out, const unsigned char *src, ULong *size,
+                                             ULong *count, ULong flags, ULong width, ULong precision)
+{
+    ULong limit;
+    ULong o;
+    ULong c;
+
+    o = 0;
+    if (width == -1)
+        width = StringGetLength((const char *)src);
+    if (width > *count)
+        width = *count;
+    if (precision > width)
+        precision = width;
+    if ((flags & kFlagLeft) != 0) {
+        /* BUG: src stays, the first character comes twice and the last is lost */
+        c = Char8_2UnicodePoint(*src);
+        while (precision != 0 && c != 0 && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+            precision--;
+            width -= width ? 1 : 0;
+            c = Char8_2UnicodePoint(*src);
+            src++;
+        }
+        width = precision > width ? precision : width;
+        c = ' ';
+        while (width-- && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+        }
+    } else {
+        limit = precision;
+        precision = 0;
+        while (precision < limit && src[precision])
+            precision++;
+        c = ' ';
+        while (width-- > precision && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+        }
+        c = Char8_2UnicodePoint(*src);
+        src++;
+        while (precision-- && *size >= U16_LENGTH(c) * sizeof(unsigned short)) {
+            U16_APPEND_UNSAFE(out, o, c);
+            *size -= U16_LENGTH(c) * sizeof(unsigned short);
+            (*count)--;
+            c = Char8_2UnicodePoint(*src);
+            src++;
+        }
+    }
+    return out + o;
+}
+
 // FUNCTION: EVNOVA 0x00505ce5
 unsigned short *UTF32_2UStringCopySafe(unsigned short *dst, const ULong *src, ULong dstBytes,
                              int32_t maxChars)
@@ -1513,65 +1771,54 @@ unsigned short *UTF32_2UStringCopySafe(unsigned short *dst, const ULong *src, UL
     return dst;
 }
 
-/* U2CStringCopySafe (UTF-16 narrowed to Windows-1252 through the registry's table). STATE:
-   MATCH 100%, exe 60 / obj 60, byte-identical yes. OPEN: none */
+/* UTF-16 to the platform's own set */
 // FUNCTION: EVNOVA 0x00505d11
-unsigned char *U2CStringCopySafe(unsigned char *dst, const unsigned short *src, ULong dstBytes,
-                            ULong maxChars)
+char *U2CStringCopySafe(char *dst, const unsigned short *src, ULong dstBytes, ULong maxChars)
 {
     int32_t err;
     char substitute;
-    unsigned char *p;
+    char *p;
     ULong c;
     ULong j;
-    ULong nWin;
+    ULong count;
     ULong i;
     char b;
 
     err = 0;
     substitute = gTextMappingSubstitute;
     p = dst;
-    dstBytes = dstBytes - 1;
+    dstBytes--;
     i = 0;
-    nWin = gUnicodeMappingCount;
-    while (dstBytes != 0 && maxChars != 0) {
+    count = gUnicodeMappingCount;
+    while (dstBytes != 0 && maxChars != 0) { /* BUG: src has no end test: maxChars must be right */
         b = substitute;
-        c = src[i];
-        i = i + 1;
-        if ((c & kSurrogateMask) == kSurrogateHigh) {
-            c = (c << 10) + src[i] + kSurrogateBias;
-            i = i + 1;
-        }
+        U16_NEXT_UNSAFE(src, i, c);
         if (c <= kAsciiMax) {
             b = c;
         } else {
             j = 0;
-            while (j < nWin && c != gUnicodeMappings[j].unicode)
+            while (j < count && gUnicodeMappings[j].unicode != c)
                 j++;
-            if (j < nWin)
-                b = gUnicodeMappings[j].win;
+            if (j < count)
+                b = gUnicodeMappings[j].native;
         }
         *p = b;
-        dstBytes = dstBytes - 1;
-        maxChars = maxChars - 1;
-        p = p + 1;
+        dstBytes--;
+        maxChars--;
+        p++;
     }
     *p = 0;
     return dst;
 }
 
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-ULong C2UGetByteCount(const char *s)
+ULong C2UStringByteCount(const char *s)
 {
-    return StringGetLength((const unsigned char *)s) << 1;
+    return StringGetLength(s) << 1;
 }
-#endif
 
-/* A Windows-1252 string widened to UTF-16 through the registry's table. */
-/* C2UStringCopySafe. STATE: MATCH 100%, exe 41 / obj 41, byte-identical yes. OPEN: none */
+/* the platform's own set to UTF-16 */
 // FUNCTION: EVNOVA 0x00505dba
-unsigned short *C2UStringCopySafe(unsigned short *dst, const unsigned char *src,
-                             ULong dstBytes, ULong maxChars)
+unsigned short *C2UStringCopySafe(unsigned short *dst, const char *src, ULong dstBytes, ULong maxChars)
 {
     int32_t err;
     CharEntry *table;
@@ -1582,13 +1829,13 @@ unsigned short *C2UStringCopySafe(unsigned short *dst, const unsigned char *src,
     table = 0;
     p = dst;
     dstBytes -= dstBytes & 1;
-#ifdef MAC1010
+#if TARGET_OS_MAC
     table = gTextMappingsMac;
 #else
     table = gTextMappingsWin;
 #endif
     dstBytes -= 2;
-    while (dstBytes != 0 && maxChars != 0 && (c = *src) != 0) {
+    while (dstBytes != 0 && maxChars != 0 && (c = *(const unsigned char *)src) != 0) {
         *p = table[c].unicode;
         dstBytes -= 2;
         maxChars--;
@@ -1599,7 +1846,6 @@ unsigned short *C2UStringCopySafe(unsigned short *dst, const unsigned char *src,
     return dst;
 }
 
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
 unsigned short *C2UStringAppendSafe(unsigned short *dst, const char *src, ULong size, ULong count)
 {
     ULong bytes;
@@ -1611,9 +1857,52 @@ unsigned short *C2UStringAppendSafe(unsigned short *dst, const char *src, ULong 
     if (bytes < size && chars < count) {
         count -= chars;
         size -= bytes;
-        C2UStringCopySafe((unsigned short *)((char *)dst + bytes), (const unsigned char *)src, size, count);
+        C2UStringCopySafe((unsigned short *)((char *)dst + bytes), src, size, count);
     }
     return dst;
+}
+
+/* a C string as UTF-16 text that stays valid: from a table of all such literals or, when that takes no
+   more, in one of eight buffers in turn */
+const unsigned short *C2UStringLiteral(const char *s)
+{
+    static struct HashTable *gImplicitHashRef = 0;
+    static unsigned short gImplicitEmpty[1] = { 0 };
+    static unsigned short gImplicitBuffer[8][256];
+    static ULong gImplicitIndex = 0;
+    int32_t err;
+    unsigned short *result;
+    ULong length;
+    unsigned short text[256];
+
+    err = 0;
+    result = 0;
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
+    for (length = 0; s[length] != 0; length++)
+        ;
+    if (length == 0)
+        result = gImplicitEmpty;
+    else {
+        if (gImplicitHashRef == 0)
+            TRACE_IF((gImplicitHashRef = HashCreate(kLiteralTableFlags)) == 0, kATErrNoMemory);
+        else
+            result = HashLookupBinary(gImplicitHashRef, s, length + 1, 0, 0);
+        if (result == 0) {
+            for (length = 0; length < 256 && (text[length] = s[length]) != 0; length++)
+                ;
+            if (gImplicitHashRef != 0) {
+                TRACE_ERR(HashInsertBinary(gImplicitHashRef, s, length + 1, text, (length + 1) * 2));
+                if (err == 0)
+                    result = HashLookupBinary(gImplicitHashRef, s, length + 1, 0, 0);
+            }
+            if (result == 0) {
+                result = UnicodeCopy(gImplicitBuffer[gImplicitIndex], text);
+                if (++gImplicitIndex == 8)
+                    gImplicitIndex = 0;
+            }
+        }
+    }
+    return result;
 }
 
 void **IndirectAllocateU2C(void **handle)
@@ -1642,13 +1931,11 @@ void **IndirectAllocateC2U(void **handle, unsigned char tag)
     if ((out = IndirectAllocate(size)) != 0) {
         C2UStringCopySafe(*out, *handle, size, count);
         if (IndirectSetSize(out, size - 2) == 0 && tag)
-            IndirectAddUnicodeTag(out);
+            IndirectInsertUnicodeTag(out);
     }
     return out;
 }
-#endif
 
-/* Unicode2UpperCopySafe. STATE: MATCH 100%, exe 81 / obj 81, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00505e16
 unsigned short *Unicode2UpperCopySafe(unsigned short *dst, const unsigned short *src,
                              ULong dstBytes, ULong maxChars)
@@ -1667,27 +1954,20 @@ unsigned short *Unicode2UpperCopySafe(unsigned short *dst, const unsigned short 
         maxChars = n;
     i = o = 0;
     while (dstBytes != 0 && maxChars != 0) {
-        c = src[i++];
-        if ((c & kSurrogateMask) == kSurrogateHigh)
-            c = (c << 10) + src[i++] + kSurrogateBias;
+        U16_NEXT_UNSAFE(src, i, c);
         c = unicode_toupper(c);
-        if ((c <= kBmpMax ? 1 : 2) * sizeof(unsigned short) > dstBytes)
+        if (U16_LENGTH(c) * sizeof(unsigned short) > dstBytes)
             break;
-        if (c <= kBmpMax) {
-            dst[o++] = c;
-        } else {
-            dst[o++] = ((c >> 10) + kHighUnitBias);
-            dst[o++] = ((c & kLowUnitMask) | kSurrogateLow);
-        }
-        dstBytes -= (c <= kBmpMax ? 1 : 2) * sizeof(unsigned short);
+        U16_APPEND_UNSAFE(dst, o, c);
+        dstBytes -= U16_LENGTH(c) * sizeof(unsigned short);
         maxChars--;
     }
     dst[o] = 0;
     return dst;
 }
 
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-CFStringRef UnicodeCreateCFString(const unsigned short *s, ULong count)
+#if TARGET_API_MAC_CARBON
+CFStringRef CFStringCreateFromUnicode(const unsigned short *s, ULong count)
 {
     ULong chars;
 
@@ -1697,18 +1977,21 @@ CFStringRef UnicodeCreateCFString(const unsigned short *s, ULong count)
     return CFStringCreateWithCharacters(0, s, count);
 }
 
-CFStringRef IndirectCopyCFString(void **handle)
+CFStringRef CFStringCreateFromIndirect(void **handle)
 {
     unsigned char locked;
     const char *encoding;
     CFStringRef string;
+    int32_t err;
 
+    err = 0;
     locked = IndirectSetLock(handle, 1);
     encoding = _IndirectGetUnicodeEncoding(handle, 0, 0);
     if (encoding != 0) {
-        StringCompare(encoding, "UTF-16");
-        IndirectGetSize(handle);
-        string = CFStringCreateWithBytes(0, (UInt8 *)*handle + 2, IndirectGetSize(handle) - 2, kCFStringEncodingUnicode, 1);
+        ASSERT_STATE(StringCompare(encoding, "UTF-16") == 0);
+        ASSERT_STATE(IndirectGetSize(handle) >= 2);
+        string = CFStringCreateWithBytes(0, (UInt8 *)*handle + 2, IndirectGetSize(handle) - 2,
+                                         kCFStringEncodingUnicode, 1);
     } else {
         string = CFStringCreateWithBytes(0, *handle, IndirectGetSize(handle), sIndirectEncoding, 0);
     }

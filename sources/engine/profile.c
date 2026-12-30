@@ -1,55 +1,55 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* profile.c -- the engine's own 64-slot sampling profiler (win TU region 0x0046fbf0..0x0046ff00). Notes: Research/notes/profile.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* a small profiler: time and passes for each of 64 named slots */
 #include <stdio.h>
 #include <string.h>
+
 #include "game.h"
 #include "burger.h"
 
 #define kProfileSlots 64
 
-#ifdef MACBUILD
-UnsignedWide lastMicroseconds[kProfileSlots];
+#if TARGET_OS_MAC
+NOVA_STATIC UnsignedWide lastMicroseconds[kProfileSlots];
+#elif NOVA_VER <= 10006
+static uint32_t lastMicroseconds[kProfileSlots];
 #else
 static unsigned long long lastMicroseconds[kProfileSlots];
 #endif
-uint32_t iterations[kProfileSlots];
-uint32_t totalMilliseconds[kProfileSlots];    /* milliseconds */
-char name[kProfileSlots][32];
-short dependency[kProfileSlots];          /* -1 = none */
-short lastEntered;
-Boolean done[kProfileSlots];          /* dump bookkeeping */
+NOVA_STATIC uint32_t iterations[kProfileSlots];
+NOVA_STATIC uint32_t totalMilliseconds[kProfileSlots];
+NOVA_STATIC char name[kProfileSlots][32];
+NOVA_STATIC ProfileInt dependency[kProfileSlots];         /* -1 = none */
+NOVA_STATIC ProfileInt lastEntered;
+NOVA_STATIC Boolean done[kProfileSlots];                  /* already in the report */
 
 EXTERN_C_BEGIN
 
-/* print_dependents (mac _print_dependents). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046fa30
 // MAC: _print_dependents i386 0x000a4e86 ppc 0x000b0b80
-#ifndef MACBUILD
-void print_dependents(FILE *f, short slot, short depth)
+#if !TARGET_OS_MAC
+void print_dependents(FILE *f, ProfileInt slot, ProfileInt depth)
 #include "../engine/printdependents.inc"
 #endif
 
-/* MyProfileInit (mac _MyProfileInit). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046fbf0
 // MAC: _MyProfileInit i386 0x000a514f ppc 0x000b0eb8
 void MyProfileInit(void)
 {
-    short i;
+    ProfileInt i;
 
     for (i = 0; i < kProfileSlots; i++)
         strcpy(name[i], "");
     MyProfileReset();
 }
 
-/* MyProfileReset. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046fc10
 // MAC: _MyProfileReset i386 0x000a4d23 ppc 0x000b0988
 void MyProfileReset(void)
 {
-    short i;
+    ProfileInt i;
 
     for (i = 0; i < kProfileSlots; i++) {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
         lastMicroseconds[i].hi = 0;
         lastMicroseconds[i].lo = 0;
 #else
@@ -62,25 +62,25 @@ void MyProfileReset(void)
     lastEntered = -1;
 }
 
-/* MyProfileSetName (mac _MyProfileSetName). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046fde0
 // MAC: _MyProfileSetName i386 0x000a4d8a ppc 0x000b09f0
-void MyProfileSetName(short slot, const char *slotName)
+void MyProfileSetName(ProfileInt slot, const char *slotName)
 {
     if (slot < 0 || slot >= kProfileSlots)
         return;
     strncpy(name[slot], slotName, 31);
 }
 
-/* MyProfileEnter (mac _MyProfileEnter). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046fe20
 // MAC: _MyProfileEnter i386 0x000a4dbd ppc 0x000b0a14
-void MyProfileEnter(short slot)
+void MyProfileEnter(ProfileInt slot)
 {
     if (slot < 0 || slot >= kProfileSlots)
         return;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     Microseconds(&lastMicroseconds[slot]);
+#elif NOVA_VER <= 10006
+    lastMicroseconds[slot] = ReadTickMicroseconds();
 #else
     lastMicroseconds[slot] = TimerGetMicroseconds();
 #endif
@@ -89,21 +89,22 @@ void MyProfileEnter(short slot)
     lastEntered = slot;
 }
 
-/* MyProfileExit (mac _MyProfileExit). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046fe80
 // MAC: _MyProfileExit i386 0x000a4e11 ppc 0x000b0a94
-void MyProfileExit(short slot)
+void MyProfileExit(ProfileInt slot)
 {
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     UnsignedWide now;
     uint32_t elapsed;
+#elif NOVA_VER <= 10006
+    uint32_t now;
 #else
     unsigned long long now;
 #endif
 
     if (slot < 0 || slot >= kProfileSlots)
         return;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     Microseconds(&now);
     if (now.hi > lastMicroseconds[slot].hi)
         elapsed = (0xffffffff - (lastMicroseconds[slot].lo - now.lo)) / 1000;
@@ -111,8 +112,12 @@ void MyProfileExit(short slot)
         elapsed = (now.lo - lastMicroseconds[slot].lo) / 1000;
     totalMilliseconds[slot] += elapsed;
 #else
+#if NOVA_VER <= 10006
+    now = ReadTickMicroseconds();
+#else
     now = TimerGetMicroseconds();
-    totalMilliseconds[slot] += ((now - lastMicroseconds[slot]) / 1000);
+#endif
+    totalMilliseconds[slot] += (now - lastMicroseconds[slot]) / 1000;
 #endif
     iterations[slot]++;
     if (lastEntered == slot) {
@@ -123,18 +128,17 @@ void MyProfileExit(short slot)
     }
 }
 
-#ifdef MACBUILD
-void print_dependents(FILE *f, short slot, short depth)
+#if TARGET_OS_MAC
+void print_dependents(FILE *f, ProfileInt slot, ProfileInt depth)
 #include "../engine/printdependents.inc"
 #endif
 
-/* MyProfileDump (mac _MyProfileDump). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ff00
 // MAC: _MyProfileDump i386 0x000a5088 ppc 0x000b0dc0
 void MyProfileDump(const char *path)
 {
     FILE *f;
-    short i;
+    ProfileInt i;
 
     f = fopen(path, "r");
     if (f == 0)

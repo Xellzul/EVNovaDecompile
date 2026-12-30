@@ -1,21 +1,26 @@
-/* body of DumpPilotLog: the head is in loaddata.c and, under MACBUILD, in loadintfres.c */
+/* DumpPilotLog's body: the function is in loaddata.c on Windows, in loadintfres.c on the mac */
+#define YesNo(flag)             ((flag) != 0 ? "yes" : "no")
+#define ResourceIDOrNone(index) ((index) == -1 ? -1 : (index) + kFirstResourceID)
 {
     FILE *log;
     DateTimeRec dtr;
-    PStrChar name[255];
+    char name[255];
     short i;
     short mi;
     short found;
-#ifdef MACBUILD
+#if TARGET_OS_MAC
     char *dir;
     char *path;
+#if NOVA_VER > 10008
     uint32_t contribute[2];
 #endif
+#endif
 
-    if ((shipClass[gameIsRegisteredIndex].registered != 0 ? 1 : 0) == 0)
+    log = NULL;
+    if (!IS_REGISTERED())
         return;
 
-#if defined(MACBUILD) && V111
+#if NOVA_VER > 10010
     if (novaSupportFolder != NULL) {
         dir = malloc(512);
         FSRefMakePath(novaSupportFolder, (UInt8 *)dir, 512);
@@ -56,23 +61,23 @@
     else
         fprintf(log, "%i:%02i PM", dtr.hour - 12, dtr.minute);
     fprintf(log, "\n\n");
-#if V111
-    fprintf(log, "Game version:      %s", "1.1.1");
-#else
-    fprintf(log, "Game version:      %s", "1.0.A");
-#endif
+#if NOVA_VER > 10004
+    fprintf(log, "Game version:      %s", kGameVersion);
     fprintf(log, "\n\n");
 
     fprintf(log, "Plugins loaded:\n");
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
     if (CountEVPlugins(gARef, "\pNova Plug-Ins", kPlugInFileType, log) == 0)
-#elif defined(MACBUILD)
+#elif TARGET_OS_MAC
     if (CountEVPlugins(pluginsFolder, kPlugInFileType) == 0)
+#elif NOVA_VER <= 10006
+    if (CountEVPlugins("9:Nova Plug-Ins", "rez") == 0)
 #else
     if (CountEVPlugins("Nova Plug-Ins", ".rez", log) == 0)
 #endif
         fprintf(log, "  none\n");
     fprintf(log, "\n");
+#endif
 
     pstrcpy((StringPtr)name, playerName);
     PtoCstr((StringPtr)name);
@@ -81,8 +86,8 @@
     PtoCstr((StringPtr)name);
     fprintf(log, "Pilot nickname:    %s\n", name);
     fprintf(log, "Pilot gender:      %s\n", playerGender != 0 ? "male" : "female");
-    fprintf(log, "Strict play:       %s\n", strictPlay != 0 ? "yes" : "no");
-    fprintf(log, "Seen intro screen: %s\n", seenIntroScreen != 0 ? "yes" : "no");
+    fprintf(log, "Strict play:       %s\n", YesNo(strictPlay));
+    fprintf(log, "Seen intro screen: %s\n", YesNo(seenIntroScreen));
 
     pstrcpy((StringPtr)name, shipName);
     PtoCstr((StringPtr)name);
@@ -90,14 +95,14 @@
 
     pstrcpy((StringPtr)name, shipClass[shipData->type].name);
     PtoCstr((StringPtr)name);
-    fprintf(log, "Ship type:         %s (%i)\n", name, shipData->type + 0x80);
+    fprintf(log, "Ship type:         %s (%i)\n", name, shipData->type + kFirstResourceID);
 
     pstrcpy((StringPtr)name, systemData[shipData->curSystem].name);
     PtoCstr((StringPtr)name);
-    fprintf(log, "Current system:    %s (%i)\n", name, shipData->curSystem + 0x80);
+    fprintf(log, "Current system:    %s (%i)\n", name, shipData->curSystem + kFirstResourceID);
 
     fprintf(log, "Legal status:      %i (in system %i)\n",
-            playerRecord[shipData->curSystem], shipData->curSystem + 0x80);
+            playerRecord[shipData->curSystem], shipData->curSystem + kFirstResourceID);
 
     fprintf(log, "Game date:         %i/%i/%i\n",
             gameTime.month, gameTime.day, gameTime.year);
@@ -116,7 +121,7 @@
     }
     for (i = 0; i < kMaxJunks; i++) {
         if (junkData[i].held > 0) {
-            fprintf(log, "  junk type %i: %i\n", i + 0x80, junkData[i].held);
+            fprintf(log, "  junk type %i: %i\n", i + kFirstResourceID, junkData[i].held);
             found++;
         }
     }
@@ -130,55 +135,51 @@
             found++;
             pstrcpy((StringPtr)name, (unsigned char *)currentMissions[mi].name);
             PtoCstr((StringPtr)name);
-            fprintf(log, "  %s (%i):\n", name, currentMissions[mi].misnIndex + 0x80);
-            fprintf(log, "    travelObjComplete:        %s\n",
-                    currentMissionObjectives[mi].returnDone != 0 ? "yes" : "no");
-            fprintf(log, "    shipObjComplete:          %s\n",
-                    currentMissionObjectives[mi].objectivesDone != 0 ? "yes" : "no");
-            fprintf(log, "    missionFailed:            %s\n",
-                    currentMissionObjectives[mi].failed != 0 ? "yes" : "no");
+            fprintf(log, "  %s (%i):\n", name, currentMissions[mi].misnIndex + kFirstResourceID);
+            fprintf(log, "    travelObjComplete:        %s\n", YesNo(currentMissionObjectives[mi].travelObjComplete));
+            fprintf(log, "    shipObjComplete:          %s\n", YesNo(currentMissionObjectives[mi].shipObjComplete));
+            fprintf(log, "    missionFailed:            %s\n", YesNo(currentMissionObjectives[mi].missionFailed));
+#if NOVA_VER > 10004
             fprintf(log, "    flags:                    %04X\n", currentMissions[mi].flags);
             fprintf(log, "    flags2:                   %04X\n", currentMissions[mi].flags2);
-            fprintf(log, "    canAbort:                 %s\n",
-                    currentMissions[mi].canAbort != 0 ? "yes" : "no");
-            fprintf(log, "    timeLeft:                 %i\n", currentMissions[mi].timeLimit);
-            fprintf(log, "    destStellar:              %i\n",
-                    currentMissions[mi].travelStellar == -1 ? -1 : currentMissions[mi].travelStellar + 0x80);
-            fprintf(log, "    returnStellar:            %i\n",
-                    currentMissions[mi].returnStellar == -1 ? -1 : currentMissions[mi].returnStellar + 0x80);
+#endif
+            fprintf(log, "    canAbort:                 %s\n", YesNo(currentMissions[mi].canAbort));
+            fprintf(log, "    timeLeft:                 %i\n", currentMissions[mi].timeLeft);
+            fprintf(log, "    destStellar:              %i\n", ResourceIDOrNone(currentMissions[mi].destStellar));
+            fprintf(log, "    returnStellar:            %i\n", ResourceIDOrNone(currentMissions[mi].returnStellar));
             fprintf(log, "    initialShipCount:         %i\n", currentMissions[mi].initialShipCount);
-            fprintf(log, "    specialShipCount:         %i\n", currentMissions[mi].shipCount);
-            fprintf(log, "    specialShipDude:          %i\n",
-                    currentMissions[mi].shipDude == -1 ? -1 : currentMissions[mi].shipDude + 0x80);
-            fprintf(log, "    specialShipGoal:          %i\n", currentMissions[mi].shipGoal);
-            fprintf(log, "    specialShipBehavior:      %i\n", currentMissions[mi].shipBehav);
-            fprintf(log, "    specialShipStart:         %i\n", currentMissions[mi].shipStart);
-            fprintf(log, "    specialShipSyst:          %i\n", currentMissions[mi].shipSyst);
+            fprintf(log, "    specialShipCount:         %i\n", currentMissions[mi].specialShipCount);
+            fprintf(log, "    specialShipDude:          %i\n", ResourceIDOrNone(currentMissions[mi].specialShipDude));
+            fprintf(log, "    specialShipGoal:          %i\n", currentMissions[mi].specialShipGoal);
+            fprintf(log, "    specialShipBehavior:      %i\n", currentMissions[mi].specialShipBehavior);
+            fprintf(log, "    specialShipStart:         %i\n", currentMissions[mi].specialShipStart);
+            fprintf(log, "    specialShipSyst:          %i\n", currentMissions[mi].specialShipSyst);
             fprintf(log, "    specialShipsKilled:       %i\n", currentMissions[mi].specialShipsKilled);
             fprintf(log, "    specialShipsBoarded:      %i\n", currentMissions[mi].specialShipsBoarded);
             fprintf(log, "    specialShipsDisabled:     %i\n", currentMissions[mi].specialShipsDisabled);
             fprintf(log, "    specialShipsJumpedIn:     %i\n", currentMissions[mi].specialShipsJumpedIn);
             fprintf(log, "    specialShipsJumpedOut:    %i\n", currentMissions[mi].specialShipsJumpedOut);
-            fprintf(log, "    specialShipNameIndex:     %i\n", currentMissions[mi].destStrIndex);
-            fprintf(log, "    specialShipSubtitleIndex: %i\n", currentMissions[mi].shipStrIndex);
-            fprintf(log, "    specialShipPreselectType: %i\n", currentMissions[mi].shipTypeIndex);
+            fprintf(log, "    specialShipNameIndex:     %i\n", currentMissions[mi].specialShipNameIndex);
+            fprintf(log, "    specialShipSubtitleIndex: %i\n", currentMissions[mi].specialShipSubtitleIndex);
+            fprintf(log, "    specialShipPreselectType: %i\n", currentMissions[mi].specialShipPreselectType);
             fprintf(log, "    auxShipCount:             %i\n", currentMissions[mi].auxShipCount);
             fprintf(log, "    auxShipsLeft:             %i\n", currentMissions[mi].auxShipsLeft);
-            fprintf(log, "    auxShipDude:              %i\n",
-                    currentMissions[mi].auxShipDude == -1 ? -1 : currentMissions[mi].auxShipDude + 0x80);
+            fprintf(log, "    auxShipDude:              %i\n", ResourceIDOrNone(currentMissions[mi].auxShipDude));
             fprintf(log, "    auxShipSyst:              %i\n", currentMissions[mi].auxShipSyst);
             fprintf(log, "    cargoType:                %i\n", currentMissions[mi].cargoType);
             fprintf(log, "    cargoQty:                 %i\n", currentMissions[mi].cargoQty);
             fprintf(log, "    pickupMode:               %i\n", currentMissions[mi].pickupMode);
             fprintf(log, "    dropoffMode:              %i\n", currentMissions[mi].dropoffMode);
-            fprintf(log, "    cargoLoaded:              %s\n",
-                    currentMissions[mi].hasCargo != 0 ? "yes" : "no");
+            fprintf(log, "    cargoLoaded:              %s\n", YesNo(currentMissions[mi].cargoLoaded));
+#if NOVA_VER <= 10004
+            fprintf(log, "    scanGovt:                 %i\n", ResourceIDOrNone(currentMissions[mi].scanMask));
+#else
             fprintf(log, "    scanMask:                 %04X\n", currentMissions[mi].scanMask);
-            fprintf(log, "    compGovt:                 %i\n",
-                    currentMissions[mi].compGovt == -1 ? -1 : currentMissions[mi].compGovt + 0x80);
+#endif
+            fprintf(log, "    compGovt:                 %i\n", ResourceIDOrNone(currentMissions[mi].compGovt));
             fprintf(log, "    compReward:               %i\n", currentMissions[mi].compReward);
             fprintf(log, "    datePostIncrement:        %i\n", currentMissions[mi].datePostIncrement);
-            fprintf(log, "    pay:                      %i\n", currentMissions[mi].payment);
+            fprintf(log, "    pay:                      %i\n", currentMissions[mi].pay);
             fprintf(log, "\n");
         }
     }
@@ -195,8 +196,8 @@
     }
     if (found == 0)
         fprintf(log, "  none\n");
-#ifdef MACBUILD
 
+#if TARGET_OS_MAC && NOVA_VER > 10008
     fprintf(log, "\nContribute bits:\n");
     GetPlayerContributeBits(&contribute[0], &contribute[1]);
     fprintf(log, "  0x%08X\n", contribute[0]);
@@ -210,8 +211,12 @@
             found++;
             pstrcpy((StringPtr)name, shipClass[shipData[i].type].name);
             PtoCstr((StringPtr)name);
-            fprintf(log, "  %s (%i) - ", name, shipData[i].type + 0x80);
-            if (shipData[i].aiType == 5)
+#if NOVA_VER <= 10000
+            fprintf(log, "  %s (%i) - "); /* BUG: no arguments for the name and the number */
+#else
+            fprintf(log, "  %s (%i) - ", name, shipData[i].type + kFirstResourceID);
+#endif
+            if (shipData[i].aiType == kAITypeFighter)
                 fprintf(log, "fighter");
             else if (shipData[i].specialMission != -1)
                 fprintf(log, "mission escort");
@@ -235,7 +240,7 @@
         if (shipSystems[i] > 0) {
             pstrcpy((StringPtr)name, outfitSystem[i].name);
             PtoCstr((StringPtr)name);
-            fprintf(log, "  %i %s (%i)\n", shipSystems[i], name, i + 0x80);
+            fprintf(log, "  %i %s (%i)\n", shipSystems[i], name, i + kFirstResourceID);
             found++;
         }
     }
@@ -246,9 +251,9 @@
     found = 0;
     for (i = 0; i < kMaxStellars; i++) {
         if (stellarData[i].prepared != 0 && stellarData[i].dominated != 0) {
-            pstrcpy((StringPtr)name, stellarData[i].name);
+            pstrcpy((StringPtr)name, (StringPtr)stellarData[i].name);
             PtoCstr((StringPtr)name);
-            fprintf(log, "  %s (%i)\n", name, i + 0x80);
+            fprintf(log, "  %s (%i)\n", name, i + kFirstResourceID);
             found++;
         }
     }
@@ -259,9 +264,9 @@
     found = 0;
     for (i = 0; i < kMaxStellars; i++) {
         if (stellarData[i].prepared != 0 && StellarIsDestroyed(&stellarData[i])) {
-            pstrcpy((StringPtr)name, stellarData[i].name);
+            pstrcpy((StringPtr)name, (StringPtr)stellarData[i].name);
             PtoCstr((StringPtr)name);
-            fprintf(log, "  %s (%i)\n", name, i + 0x80);
+            fprintf(log, "  %s (%i)\n", name, i + kFirstResourceID);
             found++;
         }
     }
@@ -272,10 +277,7 @@
     found = 0;
     for (i = 0; i < kMaxRanks; i++) {
         if (rankData[i].loaded != 0 && rankData[i].active != 0) {
-            /* the exe passes the PASCAL string straight to %s here, with no
-               pstrcpy/PtoCstr conversion (unlike every other name section) -
-               read directly off the call site, not a guess */
-            fprintf(log, "  %s (%i)\n", rankData[i].name, i + 0x80);
+            fprintf(log, "  %s (%i)\n", rankData[i].name, i + kFirstResourceID);
             found++;
         }
     }
@@ -288,11 +290,11 @@
         if (disasterData[i].loaded != 0 && disasterData[i].stellarID != -1) {
             pstrcpy((StringPtr)name, disasterData[i].name);
             PtoCstr((StringPtr)name);
-            fprintf(log, "  %s (%i) on ", name, i + 0x80);
-            pstrcpy((StringPtr)name, stellarData[disasterData[i].stellarID].name);
+            fprintf(log, "  %s (%i) on ", name, i + kFirstResourceID);
+            pstrcpy((StringPtr)name, (StringPtr)stellarData[disasterData[i].stellarID].name);
             PtoCstr((StringPtr)name);
             fprintf(log, "%s (%i) - %i days left\n",
-                    name, disasterData[i].stellarID + 0x80, disasterData[i].countdown);
+                    name, disasterData[i].stellarID + kFirstResourceID, disasterData[i].countdown);
             found++;
         }
     }
@@ -304,7 +306,7 @@
     for (i = 0; i < kMaxCrons; i++) {
         if (cronEvent[i].loaded != 0 && cronEvent[i].active != 0) {
             fprintf(log, "  %i - durationCounter: %i\tholdoffCounter: %i\n",
-                    i + 0x80, cronEvent[i].daysLeft, cronEvent[i].holdoffLeft);
+                    i + kFirstResourceID, cronEvent[i].durationCounter, cronEvent[i].holdoffCounter);
             found++;
         }
     }

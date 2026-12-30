@@ -1,6 +1,4 @@
-/* jpegerrmgr.h -- the error manager the interface tool hands libjpeg 6b (example.c's
-   my_error_mgr): jerror.c's error_exit longjmps to it, the JPEG loader in itjpeg.c sets it.
-   Types only. Notes: Research/notes/jpeg.md */
+/* the error manager the interface tool hands libjpeg (example.c's my_error_mgr): error_exit longjmps to it */
 #ifndef JPEGERRMGR_H
 #define JPEGERRMGR_H
 

@@ -1,12 +1,10 @@
-/* scrolling.c -- SpriteWorld 2.3.1's Scrolling.c as the mac 1.1.1 fork built it (mac only). Notes: Research/notes/spriteworld-mac.md */
+/* SpriteWorld 2.3.1's Scrolling.c */
 #include "macport.h"
-#include "burger.h"
 #include "spriteworld.h"
 #include "render.h"
 
-/* SWUpdateScrollingWindow (mac _SWUpdateScrollingWindow, mac-only). STATE: see the mac gate. */
 // MAC: _SWUpdateScrollingWindow i386 0x000b3db7 ppc 0x000bf1b8
-void SWUpdateScrollingWindow(
+SW_FUNC void SWUpdateScrollingWindow(
     SpriteWorldPtr spriteWorldP)
 {
     GWorldPtr       holdGWorld;
@@ -32,9 +30,8 @@ void SWUpdateScrollingWindow(
         SetGWorld( holdGWorld, NULL );
 }
 
-/* SWUpdateScrollingSpriteWorld (mac _SWUpdateScrollingSpriteWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWUpdateScrollingSpriteWorld i386 0x000b4092 ppc 0x000bf560
-void SWUpdateScrollingSpriteWorld(
+SW_FUNC void SWUpdateScrollingSpriteWorld(
     SpriteWorldPtr spriteWorldP,
     Boolean updateWindow)
 {
@@ -190,9 +187,8 @@ void SWUpdateScrollingSpriteWorld(
         SetGWorld( saveGWorld, NULL );
 }
 
-/* SWProcessScrollingSpriteWorld (mac _SWProcessScrollingSpriteWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWProcessScrollingSpriteWorld i386 0x000b6915 ppc 0x000c2474
-void SWProcessScrollingSpriteWorld(
+SW_FUNC void SWProcessScrollingSpriteWorld(
     SpriteWorldPtr spriteWorldP)
 {
     SWProcessSpriteWorld(spriteWorldP);
@@ -220,9 +216,8 @@ void SWProcessScrollingSpriteWorld(
     gSWCurrentSpriteWorld = NULL;
 }
 
-/* SWAnimateScrollingSpriteWorld (mac _SWAnimateScrollingSpriteWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWAnimateScrollingSpriteWorld i386 0x000b4bad ppc 0x000c03b4
-void SWAnimateScrollingSpriteWorld(
+SW_FUNC void SWAnimateScrollingSpriteWorld(
     SpriteWorldPtr spriteWorldP)
 {
     UpdateRectStructPtr         curRectStructP,
@@ -790,9 +785,8 @@ void SWAnimateScrollingSpriteWorld(
     }
 }
 
-/* SWFastAnimateScrollingSpriteWorld (mac _SWFastAnimateScrollingSpriteWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWFastAnimateScrollingSpriteWorld i386 0x000b5fe7 ppc 0x000c1a54
-void SWFastAnimateScrollingSpriteWorld(
+SW_FUNC void SWFastAnimateScrollingSpriteWorld(
     SpriteWorldPtr spriteWorldP)
 {
     UpdateRectStructPtr         curRectStructP,
@@ -1133,9 +1127,8 @@ void SWFastAnimateScrollingSpriteWorld(
     }
 }
 
-/* SWUnwrapWorkAreaToBackground (mac _SWUnwrapWorkAreaToBackground, mac-only). STATE: see the mac gate. */
 // MAC: _SWUnwrapWorkAreaToBackground i386 0x000b6701 ppc 0x000c22a0
-void SWUnwrapWorkAreaToBackground(
+SW_FUNC void SWUnwrapWorkAreaToBackground(
     SpriteWorldPtr spriteWorldP)
 {
     Rect    destRect;
@@ -1146,9 +1139,8 @@ void SWUnwrapWorkAreaToBackground(
     SWWrapWorkAreaToFrame(spriteWorldP, spriteWorldP->backFrameP, &destRect);
 }
 
-/* SWDrawWrappedSprite (mac _SWDrawWrappedSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawWrappedSprite i386 0x000b3e8c ppc 0x000bf2a0
-void SWDrawWrappedSprite(
+SW_FUNC void SWDrawWrappedSprite(
     SpritePtr srcSpriteP,
     FramePtr dstFrameP,
     Rect* srcRect,
@@ -1239,9 +1231,8 @@ void SWDrawWrappedSprite(
     }
 }
 
-/* SWEraseWrappedSprite (mac _SWEraseWrappedSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWEraseWrappedSprite i386 0x000b43ec ppc 0x000bf984
-void SWEraseWrappedSprite(
+SW_FUNC void SWEraseWrappedSprite(
     SpriteWorldPtr spriteWorldP,
     Rect* dstRect)
 {
@@ -1329,9 +1320,8 @@ void SWEraseWrappedSprite(
     }
 }
 
-/* SWWrapWorkAreaToFrame (mac _SWWrapWorkAreaToFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWWrapWorkAreaToFrame i386 0x000b3747 ppc 0x000bebac
-void SWWrapWorkAreaToFrame(
+SW_FUNC void SWWrapWorkAreaToFrame(
     SpriteWorldPtr  spriteWorldP,
     FramePtr dstFrameP,
     Rect *dstRectP)
@@ -1553,9 +1543,8 @@ void SWWrapWorkAreaToFrame(
     }
 }
 
-/* SWWrapRectToScreen (mac _SWWrapRectToScreen, mac-only). STATE: see the mac gate. */
 // MAC: _SWWrapRectToScreen i386 0x000b584d ppc 0x000c1350
-void SWWrapRectToScreen(
+SW_FUNC void SWWrapRectToScreen(
     SpriteWorldPtr  spriteWorldP,
     Rect            *srcRectP)
 {
@@ -1817,9 +1806,8 @@ void SWWrapRectToScreen(
     }
 }
 
-/* SWCheckWrappedIdleSpriteOverlap (mac _SWCheckWrappedIdleSpriteOverlap, mac-only). STATE: see the mac gate. */
 // MAC: _SWCheckWrappedIdleSpriteOverlap i386 0x000b4997 ppc 0x000c0140
-void SWCheckWrappedIdleSpriteOverlap(
+SW_FUNC void SWCheckWrappedIdleSpriteOverlap(
     SpriteWorldPtr  spriteWorldP,
     SpritePtr       idleSpriteP,
     SpritePtr       headActiveSpriteP)
@@ -1888,9 +1876,8 @@ void SWCheckWrappedIdleSpriteOverlap(
     }
 }
 
-/* SWCheckWrappedIdleSpritesWithTiles (mac _SWCheckWrappedIdleSpritesWithTiles, mac-only). STATE: see the mac gate. */
 // MAC: _SWCheckWrappedIdleSpritesWithTiles i386 0x000b45b5 ppc 0x000bfc0c
-void SWCheckWrappedIdleSpritesWithTiles(
+SW_FUNC void SWCheckWrappedIdleSpritesWithTiles(
     SpriteWorldPtr  spriteWorldP,
     SpritePtr       headIdleSpriteP)
 {
@@ -1965,9 +1952,8 @@ void SWCheckWrappedIdleSpritesWithTiles(
     }
 }
 
-/* SWCheckWrappedIdleSpritesWithRects (mac _SWCheckWrappedIdleSpritesWithRects, mac-only). STATE: see the mac gate. */
 // MAC: _SWCheckWrappedIdleSpritesWithRects i386 0x000b47a6 ppc 0x000bfeac
-void SWCheckWrappedIdleSpritesWithRects(
+SW_FUNC void SWCheckWrappedIdleSpritesWithRects(
     SpriteWorldPtr  spriteWorldP,
     SpritePtr       headIdleSpriteP)
 {
@@ -2046,9 +2032,8 @@ void SWCheckWrappedIdleSpritesWithRects(
     }
 }
 
-/* SWSetScrollingWorldMoveBounds (mac _SWSetScrollingWorldMoveBounds, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetScrollingWorldMoveBounds i386 0x000b6a62 ppc 0x000c25a8
-void SWSetScrollingWorldMoveBounds(
+SW_FUNC void SWSetScrollingWorldMoveBounds(
     SpriteWorldPtr  spriteWorldP,
     Rect* scrollRectMoveBounds)
 {
@@ -2059,9 +2044,8 @@ void SWSetScrollingWorldMoveBounds(
             spriteWorldP->visScrollRect.top);
 }
 
-/* SWSetScrollingWorldMoveProc (mac _SWSetScrollingWorldMoveProc, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetScrollingWorldMoveProc i386 0x000b6758 ppc 0x000c2310
-void SWSetScrollingWorldMoveProc(
+SW_FUNC void SWSetScrollingWorldMoveProc(
     SpriteWorldPtr spriteWorldP,
     WorldMoveProcPtr worldMoveProcP,
     SpritePtr followSpriteP)
@@ -2070,18 +2054,16 @@ void SWSetScrollingWorldMoveProc(
     spriteWorldP->followSpriteP = followSpriteP;
 }
 
-/* SWSetDoubleRectDrawProc (mac _SWSetDoubleRectDrawProc, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetDoubleRectDrawProc i386 0x000b676f ppc 0x000c231c
-void SWSetDoubleRectDrawProc(
+SW_FUNC void SWSetDoubleRectDrawProc(
     SpriteWorldPtr      spriteWorldP,
     DoubleDrawProcPtr   drawProc)
 {
     spriteWorldP->doubleRectDrawProc = drawProc;
 }
 
-/* SWSetSpriteWorldScrollDelta (mac _SWSetSpriteWorldScrollDelta, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteWorldScrollDelta i386 0x000b677d ppc 0x000c2324
-void SWSetSpriteWorldScrollDelta(
+SW_FUNC void SWSetSpriteWorldScrollDelta(
     SpriteWorldPtr  spriteWorldP,
     short           horizDelta,
     short           vertDelta)
@@ -2090,9 +2072,8 @@ void SWSetSpriteWorldScrollDelta(
     spriteWorldP->vertScrollDelta = vertDelta;
 }
 
-/* SWMoveVisScrollRect (mac _SWMoveVisScrollRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWMoveVisScrollRect i386 0x000b6988 ppc 0x000c2504
-void SWMoveVisScrollRect(
+SW_FUNC void SWMoveVisScrollRect(
     SpriteWorldPtr  spriteWorldP,
     short           horizPos,
     short           vertPos)
@@ -2137,9 +2118,8 @@ void SWMoveVisScrollRect(
     SWCalculateOffscreenScrollRect(spriteWorldP);
 }
 
-/* SWOffsetVisScrollRect (mac _SWOffsetVisScrollRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWOffsetVisScrollRect i386 0x000b6820 ppc 0x000c239c
-void SWOffsetVisScrollRect(
+SW_FUNC void SWOffsetVisScrollRect(
     SpriteWorldPtr  spriteWorldP,
     short           horizOffset,
     short           vertOffset)
@@ -2187,9 +2167,8 @@ void SWOffsetVisScrollRect(
     SWCalculateOffscreenScrollRect(spriteWorldP);
 }
 
-/* SWResizeVisScrollRect (mac _SWResizeVisScrollRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWResizeVisScrollRect i386 0x000b6a93 ppc 0x000c25c4
-void SWResizeVisScrollRect(
+SW_FUNC void SWResizeVisScrollRect(
     SpriteWorldPtr  spriteWorldP,
     short           width,
     short           height)
@@ -2220,9 +2199,8 @@ void SWResizeVisScrollRect(
     SWCalculateOffscreenScrollRect(spriteWorldP);
 }
 
-/* SWCalculateOffscreenScrollRect (mac _SWCalculateOffscreenScrollRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWCalculateOffscreenScrollRect i386 0x000b6793 ppc 0x000c2330
-void SWCalculateOffscreenScrollRect(
+SW_FUNC void SWCalculateOffscreenScrollRect(
     SpriteWorldPtr spriteWorldP)
 {
     Rect *offscreenScrollRectP = &spriteWorldP->offscreenScrollRect;

@@ -1,6 +1,8 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; C++ with bool support off, BurgerLib's own build of it (mangled statics in the archive members; float fabs/floor overloads and int-typed && results in the exe); runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); BurgerLib's Ogg/Vorbis is one build unit in forward source order with its small same-TU callees inlined (framing.c's line; dropping -inline auto loses MATCHes here; inlined: _float32_unpack, _dist and vorbis_book_clear); Research/notes/burgervorbis.md
-/* sharedbook.c -- libvorbis 1.0rc3 lib/sharedbook.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. BurgerLib's copy (allocation checks, unconditional frees, FastMemSet); altered: comments and the functions the exe does not link removed. Notes: Research/notes/burgervorbis.md */
+// COMPILE-WHY: BurgerLib's line
+/* libvorbis 1.0rc3 lib/sharedbook.c, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in
+   codec.h. BurgerLib's copy (allocation checks, unconditional frees, FastMemSet); altered: comments and
+   unlinked functions removed */
 
 #include <stdlib.h>
 #include <math.h>
@@ -11,8 +13,6 @@
 #include "codebook.h"
 #include "scales.h"
 
-/* _ilog. STATE: BurgerLib's libvorbis 1.0rc3 (a guarded do-while), MATCH.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544280
 int _ilog(unsigned int v){
   int ret=0;
@@ -29,7 +29,7 @@ int _ilog(unsigned int v){
 #define VQ_FMAN 21
 #define VQ_FEXP_BIAS 768
 
-/* not linked */
+/* dropped by the linker */
 int32_t _float32_pack(float val){
   int sign=0;
   int32_t exp;
@@ -52,8 +52,7 @@ float _float32_unpack(int32_t val){
   return(ldexp(mant,exp-(VQ_FMAN-1)-VQ_FEXP_BIAS));
 }
 
-/* _make_words. STATE: BurgerLib's libvorbis 1.0rc3, the body under if(r) so a failed
-   allocation leaves through return(r) (MATCH, byte-identical). OPEN: none. */
+/* the body under if(r) so a failed allocation leaves through return(r) */
 // FUNCTION: EVNOVA 0x005442a0
 int32_t *_make_words(int32_t *l,int32_t n){
   int32_t i,j;
@@ -109,8 +108,6 @@ int32_t *_make_words(int32_t *l,int32_t n){
   return(r);
 }
 
-/* _make_decode_tree. STATE: BurgerLib's libvorbis 1.0rc3, MATCH, byte-identical (835 B).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544500
 decode_aux *_make_decode_tree(codebook *c){
   const static_codebook *s=c->c;
@@ -181,8 +178,6 @@ decode_aux *_make_decode_tree(codebook *c){
   return(NULL);
 }
 
-/* _book_maptype1_quantvals. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544850
 int32_t _book_maptype1_quantvals(const static_codebook *b){
   int32_t vals=floor(pow((float)b->entries,1.f/b->dim));
@@ -207,8 +202,7 @@ int32_t _book_maptype1_quantvals(const static_codebook *b){
   }
 }
 
-/* _book_unquantize. STATE: BurgerLib's libvorbis 1.0rc3, the allocation checked, a failure
-   joining the final return(NULL) (MATCH, byte-identical). OPEN: none. */
+/* the allocation checked, a failure joining the final return(NULL) */
 // FUNCTION: EVNOVA 0x005449c0
 float *_book_unquantize(const static_codebook *b){
   int32_t j,k;
@@ -228,7 +222,7 @@ float *_book_unquantize(const static_codebook *b){
 	  for(k=0;k<b->dim;k++){
 	    int index= (j/indexdiv)%quantvals;
 	    float val=b->quantlist[index];
-	    val=fabs(val)*delta+mindel+last;
+	    val=(float)fabs(val)*delta+mindel+last;
 	    if(b->q_sequencep)last=val;
 	    r[j*b->dim+k]=val;
 	    indexdiv*=quantvals;
@@ -240,7 +234,7 @@ float *_book_unquantize(const static_codebook *b){
 	  float last=0.f;
 	  for(k=0;k<b->dim;k++){
 	    float val=b->quantlist[j*b->dim+k];
-	    val=fabs(val)*delta+mindel+last;
+	    val=(float)fabs(val)*delta+mindel+last;
 	    if(b->q_sequencep)last=val;
 	    r[j*b->dim+k]=val;
 	  }
@@ -253,8 +247,6 @@ float *_book_unquantize(const static_codebook *b){
   return(NULL);
 }
 
-/* vorbis_staticbook_clear. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544c00
 void vorbis_staticbook_clear(static_codebook *b){
   if(b->allocedp){
@@ -279,8 +271,6 @@ void vorbis_staticbook_clear(static_codebook *b){
   }
 }
 
-/* vorbis_staticbook_destroy. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544d10
 void vorbis_staticbook_destroy(static_codebook *b){
   if(b->allocedp){
@@ -289,8 +279,6 @@ void vorbis_staticbook_destroy(static_codebook *b){
   }
 }
 
-/* vorbis_book_clear. STATE: BurgerLib's libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544d40
 void vorbis_book_clear(codebook *b){
   if(b->decode_tree){
@@ -307,8 +295,6 @@ void vorbis_book_clear(codebook *b){
   FastMemSet(b,0,sizeof(*b));
 }
 
-/* vorbis_book_init_encode. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544df0
 int vorbis_book_init_encode(codebook *c,const static_codebook *s){
   int32_t j,k;
@@ -324,7 +310,7 @@ int vorbis_book_init_encode(codebook *c,const static_codebook *s){
     for(j=0;j<s->entries;j++){
       int flag=1;
       for(k=0;k<s->dim;k++){
-	if(fabs(c->valuelist[j*s->dim+k])>1e-12f){
+	if((float)fabs(c->valuelist[j*s->dim+k])>1e-12f){
 	  flag=0;
 	  break;
 	}
@@ -337,8 +323,6 @@ int vorbis_book_init_encode(codebook *c,const static_codebook *s){
   return(0);
 }
 
-/* vorbis_book_init_decode. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00544f10
 int vorbis_book_init_decode(codebook *c,const static_codebook *s){
   FastMemSet(c,0,sizeof(*c));
@@ -364,8 +348,6 @@ static float _dist(int el,float *ref, float *b,int step){
   return(acc);
 }
 
-/* _best. STATE: BurgerLib's libvorbis 1.0rc3 (.5f), MATCH, byte-identical (2349 B).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00545030
 int _best(codebook *book, float *a, int step){
   encode_aux_nearestmatch *nt=book->c->nearest_tree;
@@ -467,8 +449,6 @@ int _best(codebook *book, float *a, int step){
   }
 }
 
-/* vorbis_book_besterror. STATE: genuine libvorbis 1.0rc3 (runtime band, a floor).
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x00545960
 int vorbis_book_besterror(codebook *book,float *a,int step,int addmul){
   int dim=book->dim,i,o;

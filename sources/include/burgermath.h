@@ -1,23 +1,15 @@
-/* burgermath.h -- BurgerLib's FloatAbs, the one definition every engine TU uses. */
+/* BurgerLib's FloatAbs, the one definition every engine file uses */
 #ifndef BURGERMATH_H
 #define BURGERMATH_H
 
 #include <math.h>
 
-#ifdef MACBUILD
-/* the mac engine calls the out-of-line FloatAbs in physics.c (MathUtil.o) */
-extern float FloatAbs(float x);
+#if TARGET_OS_MAC
+/* the mac engine calls the out-of-line FloatAbs */
+extern float FloatAbs(float Input);
 #else
-static inline float FloatAbs(float x)
-{
-    return fabs((double)x);
-}
-#ifdef __cplusplus
-static inline double FloatAbs(double x)
-{
-    return fabs(x);
-}
-#endif
+/* Burger.h's own macro */
+#define FloatAbs(x) (float)fabs(x)
 #endif
 
-#endif /* BURGERMATH_H */
+#endif

@@ -1,14 +1,11 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-// COMPILE-WHY: ModalDialog alone is built under `#pragma opt_lifetimes off'; not
-// `-opt ...,nolifetimes' because file-wide it breaks PopUpListSelect and nv_NewDialog.
-/* dialogmgr.c -- the port's Dialog, Control and List Manager (win 0x004cea90..0x004d2950, in exe order). Notes: Research/notes/dialogmgr.md */
-#include "burgerplat.h"
-#ifndef MACBUILD
-#include "win32.h"
-#endif
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the port's Dialog, Control and List Managers, its window and its popup menus */
+#include <stdlib.h>
 #include <stddef.h>
-#include <string.h>   /* strcpy 0x004d6010, strlen 0x004eedb0 */
+#include <string.h>
 #include <stdio.h>
+#include "burgerplat.h"
+#include "win32.h"
 
 #include "macport.h"
 #include "gametypes.h"
@@ -17,320 +14,148 @@
 #include "render.h"
 #include "sound.h"
 #include "dialogs.h"
-#include "prototypes.h"
 #include "cefix.h"
 #include "endianswap.h"
 
-#ifndef MACBUILD
-/* A control points back at the dialog that owns it so that changing a value
-   can mark the dialog dirty. */
+/* the kinds of dialog items; the Dialog Manager's own numbers but for kListItem */
+#define kUserItem            0
+#define kHelpItem            1
+#define kButtonItem          4
+#define kCheckBoxItem        5
+#define kRadioButtonItem     6
+#define kResourceControlItem 7
+#define kStaticTextItem      8
+#define kEditTextItem        0x10
+#define kIconItem            0x20
+#define kPictureItem         0x40
+#define kListItem            128     /* a popup menu */
 
-#define kEditTextItem 0x10
+#define kListLabelWidth      100     /* the menu's title stands before the box */
+#define kListRowHeight       20
+#define kCaretTicks          15
+#define kMaxOpenDialogs      16
 
-/* the dialog manager's globals */
-DialogPtr gCurDialog;
-int32_t gDialogCount;
-DialogPtr gDialogStack[16];
-int32_t gBlinkTick;
-int32_t gLastModifiers;
+DialogPtr gTopDialog;
+int32_t gNumOpenDialogs;
+DialogPtr gOpenDialogs[kMaxOpenDialogs];
+int32_t cursorBlinkTick;
+NOVA_STATIC int32_t gLastModifiers;
+#if NOVA_VER > 10006
 uint32_t gClickTime;
-void *gClickDialog;
-void *gClickItem;
-unsigned char DAT_00864f9c[4];
-int32_t gRezOpenPending;
-int32_t paintBlackFlag;
-void *gKeyboardHook;
-int32_t gUseKeyboardHook;
-OSVERSIONINFOA gOSVersionInfo;
+DialogPtr gClickDialog;
+ControlRecord *gClickItem;
+#endif
 
-/* the port has exactly one window, so there is nothing to search */
-
-/* the Toolbox GetMouse answers in port-local coordinates, so the port's
-   raw global reading has the current dialog's top left taken off it */
-
-/* a dialog record starts with the GWorldContainer it draws into */
-
-/* clamps into the control's own range, then marks its dialog for redraw */
-
-/* the GetWindowPortRect of the port's own dialog record */
-
-/* Three Toolbox entry points that collapsed to the same store: the item and
-   the rect saying WHAT to invalidate are discarded and the dialog is redrawn. */
-
-/* an item with no text of its own answers the empty string */
-
-/* only the three editable item kinds carry text */
-
-/*
- * Resize a dialog and the offscreen world behind it (win 0x004d18b0). The DIB
- * section is rebuilt at the new size, so the old bitmap is deleted first and
- * the port's baseAddr is re-pointed by CreateDIBSection.
- */
-
-/*
- * Replaces an item's text, reallocating to fit. An editable item also has its
- * selection reset to the whole string, which is what reuses minValue/maxValue.
- * The dialog is only marked dirty when text was actually installed.
- */
-
-/* the pascal-string entry point SetControlTitle dispatches to */
-
-/* and the pascal-string reader that mirrors it */
-
-/* set the text back without disturbing the caret or the selection */
-
-/*
- * A list item's data block: the MENU's title, then fixed-width C-string
- * entries, each with its flag byte at [0x100]. Indices are 1-based.
- */
-#define kListItem 0x80
-
+/* a popup menu: its title and its items */
 typedef struct DlgListEntry {
-    char text[0x100];
+    char text[256];
     char flag;
 } DlgListEntry;
 
+#if NOVA_VER <= 10006
+#define kListItemMax 16
+#else
+#define kListItemMax 256
+#endif
+
 typedef struct DlgListRec {
-    char title[0x100];          /* +0x000 */
-    int32_t count;                 /* +0x100 */
-    DlgListEntry item[256];     /* +0x104 */
+    char title[256];
+    int32_t count;
+    DlgListEntry item[kListItemMax];
 } DlgListRec;
 
-/*
- * The scroll state behind a list; a separate record from the dialog, sharing
- * only the convention of being reached through a handle.
- */
+int32_t gCaretPhase = 1; /* 0x00576130 */
 
-/* The two "no such item" stores load their zero byte from a pooled empty string, so
-   they are an inlined strcpy: this file takes <string.h> and intrinsics. */
-
-/* scroll by `delta`, then clamp to the last full page and to zero */
-
-/* The bevel the port draws round a control: an optional fill, then a highlight
-   down the top and left edges and a shadow up the bottom and right. Each edge is
-   drawn as its own move/line pair rather than a polyline, so the corner pixel is
-   painted twice and both diagonals start from the same inset corner. */
-
-/* The vertical run's `if (n == 9) n = 0;' can never fire and is in the original. The
-   corner goes through the botRight Point view of the Rect: spelled r->bottom/r->right
-   it value-numbers into the loop bounds. */
-
-/* scroll the selected row into view, doing nothing when the whole list already
-   fits or when the row is already on screen */
-
-/* the box a run of wrapped text will occupy, sat on its baseline */
-
-/*
- * The item list is a plain 0x28-stride array hanging off the dialog, and
- * item numbers are 1-based as the Toolbox has them. Every Dialog Manager
- * entry point that takes an item number funnels through this.
- */
-#define kDialogItemSize 0x28
-
-/* An absent item answers zero in each out-parameter except the handle, which
-   gets the null record itself. */
-
-/*
- * The Toolbox signature carries the type and handle too, but the port stores
- * only the box — the other two are set when the item is built. Marking the
- * owning dialog for update is what makes a moved item repaint.
- */
-
-/* The three resource-backed item kinds load their resource here; the three longs ahead
-   of the box are the control's value and its range. The length is unsigned and the
-   guard casts it signed, so a negative count means "no data". */
-#define kResourceControlItem 7
-#define kIconItem         0x20
-#define kPictureItem      0x40
-
-#define kHelpItem         1
-#define kButtonItem       4
-#define kCheckBoxItem     5
-#define kRadioButtonItem  6
-#define kStaticTextItem   8
-
-int32_t gCaretPhase = 1;                             /* 0x00576130 (name invented) */
-
-/* 0x0056f118 / 11e / 124 / 12a (names invented) */
+#if NOVA_VER > 10006
 static const RGBColor bevelGray1 = { 50000, 50000, 50000 };
 static const RGBColor bevelGray2 = { 35000, 35000, 35000 };
 static const RGBColor bevelGray3 = { 25000, 25000, 25000 };
 static const RGBColor bevelGray4 = { 15000, 15000, 15000 };
+#endif
 
 EXTERN_C_BEGIN
 
-/* A CNTL resource, big-endian as it comes off the rez file. Only min, procID
-   and the title survive; bounds/value/max are swapped and dropped. */
+/* a CNTL resource: only min (a MENU ID there), procID, refCon and the title are used */
 #pragma options align=packed
 typedef struct CntlTemplate {
-    Rect bounds;                     /* +0x00, discarded */
-    short value;                     /* +0x08, discarded */
-    char visible;                    /* +0x0a, discarded */
-    char filler;                     /* +0x0b, discarded */
-    short max;                       /* +0x0c, discarded */
-    short min;                       /* +0x0e */
-    short procID;                    /* +0x10 */
-    int32_t refCon;                     /* +0x12 */
-    unsigned char title[1];          /* +0x16, Str255 */
+    Rect bounds;
+    short value;
+    char visible;
+    char filler;
+    short max;
+    short min;
+    short procID;
+    int32_t refCon;
+    unsigned char title[1];         /* a Str255 */
 } CntlTemplate;
+
+/* a DLOG resource; behind the title, at an even address, stands the word that places the window */
+typedef struct DialogTemplate {
+    Rect boundsRect;
+    short procID;
+    Boolean visible;
+    Boolean filler1;
+    Boolean goAwayFlag;
+    Boolean filler2;
+    int32_t refCon;
+    short itemsID;
+    unsigned char title[1];         /* a Str255 */
+} DialogTemplate;
 #pragma options align=reset
 
-#define kCNTLType 0x434e544c
+#define kCNTLType 0x434e544c    /* 'CNTL' */
+#define kMENUType 0x4d454e55    /* 'MENU' */
+#define kDLOGType 0x444c4f47    /* 'DLOG' */
+#define kDITLType 0x4449544c    /* 'DITL' */
 
-#define kResourceSliderProc  1008
-#define kResourceRangeProc   1012
+#define popupMenuProc        1008
+#define kPopupAddResProc     1012   /* popupMenuProc + popupUseAddResMenu: refCon is a resource type */
 
-#define kMENUType 0x4d454e55
-
-/*
- * Put the selection on an editable item's text (win 0x004cfca0). The range is
- * clamped to the text that is actually there, an item with no text gets an
- * empty selection, and the dialog remembers which item owns the caret.
- */
-
-/*
- * Redraw the dialog stack (win 0x004d1810). Screen updates are suspended for
- * the duration and the previous suspend state restored, the game's own screen
- * is refreshed underneath first, and `all` says whether the frontmost dialog
- * is included or left for its own update proc.
- */
-
-/*
- * Blit the dialogs' offscreen worlds to the screen (win 0x004d16f0). `all`
- * walks the whole stack; otherwise only the current dialog goes up. A dialog
- * with visible clear has nothing on screen yet and is skipped either way.
- */
-
-/* a control's storage is the item array itself, so there is nothing to free */
+/* a control is one of its dialog's items, which owns all of it */
 static __inline void DisposeControl(void *ctl)
 {
 }
 
-/* Dialog Manager item types, as far as the port distinguishes them */
-#define kResCtrlItem 7                  /* ctrlItem + resCtrl */
-#define kPicItem    64
-
-#define kDLOGType 0x444c4f47
-#define kDITLType 0x4449544c
-
 typedef char (*DialogEventProc)(DialogPtr dlg, EventRecord *ev,
                                 short *itemHit);
 
-/* keys come back from KeyboardGet2 as BurgerLib ASCII codes */
+/* KeyboardGet2's characters */
 #define ASCII_BACKSPACE  0x08
 #define ASCII_TAB        0x09
 #define ASCII_DOWNARROW  0x0a
 #define ASCII_UPARROW    0x0b
 #define ASCII_RETURN     0x0d
 #define ASCII_ESCAPE     0x1b
+#define ASCII_SPACE      0x20
 #define ASCII_RIGHTARROW 0x15
 #define ASCII_LEFTARROW  0x96
 #define ASCII_DELETE     0x97
 
-/*
- * Build a dialog from its DLOG and DITL (win 0x004cf760) and make it current.
- * The DLOG parser answers the DITL's id. The window rect starts as a copy of
- * the screen bounds moved to the origin, because the dialog draws into its own
- * offscreen world and is blitted into place later.
- */
-
-/*
- * Register the window class and create the app's single window (win
- * 0x004d2950), called once from WinMain with the instance handle. Also
- * decides whether to poll or hook the keyboard: Win95/98/Me (dwPlatformId
- * 1, VER_PLATFORM_WIN32_WINDOWS) leave the screen saver disabled instead,
- * everything else installs a low-level keyboard hook once.
- */
-
-#define CS_DBLCLKS  0x0008
-#define CS_OWNDC    0x0020
-
-#define kMainWindowStyle (WS_POPUP | WS_VISIBLE | WS_BORDER | WS_SYSMENU | WS_MINIMIZEBOX)
-
-#define WS_EX_APPWINDOW 0x00040000
-
-#define VER_PLATFORM_WIN32_WINDOWS 1
-
-#define SPI_SCREENSAVERRUNNING 0x61
-
-#define WH_KEYBOARD_LL 0xd
-
-/*
- * The rest of the window plumbing: the list scrollbar pair the dialog list
- * accessors above reach through nv_NewDialog records, the WinKey-eating
- * low-level keyboard hook, the main window proc CreateGameWindow registers, and
- * the atexit handler winmain.c installs by pointer.
- */
-
-typedef struct WinPoint {
-    int32_t x;
-    int32_t y;
-} WinPoint;
-
-typedef struct MINMAXINFO {
-    WinPoint ptReserved;        /* +0x00 */
-    WinPoint ptMaxSize;         /* +0x08 */
-    WinPoint ptMaxPosition;     /* +0x10 */
-    WinPoint ptMinTrackSize;    /* +0x18 */
-    WinPoint ptMaxTrackSize;    /* +0x20 */
-} MINMAXINFO;
-
-#define HC_ACTION   0
-
-#define GWL_EXSTYLE (-20)
-#define GWL_STYLE   (-16)
-
-                                                         /* IAT 0x0058f8f8 */
-                                                         /* IAT 0x0058f8e4 */
-                                                         /* IAT 0x0058f8e8 */
-                                                         /* IAT 0x0058f8ec */
-
-/*
- * A click in one of the lists behind an nv_NewDialog record: either drives
- * the scrollbar (arrows scroll one row, the shaft pages by a screenful,
- * against the same 15-wide geometry LUpdate draws) or picks the row
- * under the point. Both paths timestamp the click for the callers that
- * detect double clicks.
- */
-
-/*
- * WH_KEYBOARD_LL hook: eat the two Windows keys so a fullscreen game does
- * not lose focus. CreateGameWindow installs it on NT-family systems only.
- */
-
-/* nv_GetDialogItemRecord. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cea90
-void *nv_GetDialogItemRecord(DialogPtr dlg, int32_t item)
+ControlRecord *GetDialogItemRecord(DialogPtr dlg, int item)
 {
-    void *rec;
+    ControlRecord *rec;
 
-    if (item < 1 || item > dlg->itemCount)
-        rec = NULL;
+    if (item >= 1 && item <= dlg->itemCount)
+        rec = &dlg->items[item - 1];
     else
-        rec = (char *)dlg->items + (item - 1) * kDialogItemSize;
+        rec = NULL;
     return rec;
 }
 
-/* LoadMenuListItem. STATE: MATCH 149/149, byte-identical, relocregcheck 0 of 13. OPEN: none */
 // FUNCTION: EVNOVA 0x004ceac0
-void LoadMenuListItem(ControlRecord *rec, int32_t menuID, unsigned char *promptTitle,
-                  int32_t resType)
+#if NOVA_VER <= 10006
+void LoadMenuListItem(ControlRecord *rec, int32_t menuID, unsigned char *promptTitle)
+#else
+void LoadMenuListItem(ControlRecord *rec, int32_t menuID, unsigned char *promptTitle, int32_t resType)
+#endif
 {
     DlgListRec *list;
     Handle h;
-    unsigned char *scratch;
-    int32_t i, idx;
-    int32_t count;
-    Handle rh;
     unsigned char *p;
-    char *dest;
-    unsigned char entry[256];
-    unsigned char name[256];
-    short id;
-    uint32_t type;
-    unsigned char title[256];
-    int32_t slot;
-    char *line;
+    DlgListEntry *item;
+    Str255 title;
+    Str255 entry;
     unsigned char flag;
 
     h = GetResource(kMENUType, menuID);
@@ -342,65 +167,105 @@ void LoadMenuListItem(ControlRecord *rec, int32_t menuID, unsigned char *promptT
     rec->data = AllocAPointer(sizeof(DlgListRec));
     rec->value = 1;
     list = (DlgListRec *)rec->data;
+    /* menuID, procID, enableFlags: the answers are dropped */
     SwapEndianShort((unsigned short *)p);
     SwapEndianShort((unsigned short *)(p + 6));
-    SwapEndianLong((uint32_t *)(p + 0xa));
-    title[0] = p[0xe];
-    p += 0xf;
+    SwapEndianLong((uint32_t *)(p + 10));
+    title[0] = p[14];
+    p += 15;
     memcpy(&title[1], p, title[0]);
     p += title[0];
+#ifdef CEFIX /* F13.05 */
+    PStr2CStr(list->title, promptTitle);
+#else
     PStr2CStr(list->title, title);
+#endif
     list->count = 0;
-    scratch = &entry[1];
-    while (*p != 0 && list->count < 256) {
-        idx = list->count++;
-        dest = list->item[idx].text;
+#if NOVA_VER <= 10006
+    while (*p != 0) {
+#else
+    while (*p != 0 && list->count < kListItemMax) {
+#endif
+        item = &list->item[list->count++];
         entry[0] = *p;
         p += 1;
-        memcpy(scratch, p, entry[0]);
+        memcpy(&entry[1], p, entry[0]);
         p += entry[0];
-        PStr2CStr(dest, entry);
+        PStr2CStr(item->text, entry);
         flag = p[1];
         p += 4;
-        dest[0x100] = flag;
+        item->flag = flag;
     }
+#if NOVA_VER > 10006
     if (resType != 0) {
+        int32_t i;
+        int32_t count;
+        Handle rh;
+        DlgListEntry *line;
+        short id;
+        uint32_t type;
+        Str255 name;
+
         count = CountResources(resType);
         i = 0;
-        while (i < count && list->count < 256) {
-            rh = GetIndResource(resType, (i + 1));
+        while (i < count && list->count < kListItemMax) {
+            rh = GetIndResource(resType, i + 1);
             if (rh != NULL) {
                 GetResInfo(rh, &id, &type, name);
                 if (name[1] != '.') {
-                    slot = list->count++;
-                    line = list->item[slot].text;
-                    PStr2CStr(line, name);
-                    line[0x100] = 0;
+                    line = &list->item[list->count++];
+                    PStr2CStr(line->text, name);
+                    line->flag = 0;
                 }
                 ReleaseResource(rh);
             }
             i += 1;
         }
     }
+#endif
     ReleaseResource(h);
 }
 
-/* LoadControlResource. STATE: MATCH. OPEN: none. see notes */
 // FUNCTION: EVNOVA 0x004cecf0
 void LoadControlResource(ControlRecord *rec, uint32_t resID)
 {
     int32_t min;
+#if NOVA_VER > 10006
     uint32_t refCon;
-    short procID;
-    unsigned char title[256];
-    CntlTemplate *t;
+#endif
+    int32_t procID;
+    Str255 title;
     Handle h;
+#if NOVA_VER <= 10006
+    unsigned char *p;
+    Rect *r;
+#else
+    CntlTemplate *t;
+#endif
 
     h = GetResource(kCNTLType, resID);
     if (h == NULL)
         return;
     LockAHandle(h);
+#if NOVA_VER <= 10006
+    r = (Rect *)*h;
+    /* the answers are dropped: unused fields */
+    SwapShort(r->top);
+    SwapShort(r->left);
+    SwapShort(r->bottom);
+    SwapShort(r->right);
+    SwapShort(*(short *)(r + 1));
+    p = (unsigned char *)(r + 1) + 2;
+    SwapShort(*(short *)(p + 2));
+    min = SwapShort(*(short *)(p + 4));
+    procID = SwapShort(*(short *)(p + 6));
+    SwapULong(*(uint32_t *)(p + 8));
+    p += 12;
+    title[0] = *p++;
+    memcpy(&title[1], p, title[0]);
+#else
     t = (CntlTemplate *)*h;
+    /* the answers are dropped: unused fields */
     SwapEndianShort((unsigned short *)&t->bounds.top);
     SwapEndianShort((unsigned short *)&t->bounds.left);
     SwapEndianShort((unsigned short *)&t->bounds.bottom);
@@ -412,22 +277,27 @@ void LoadControlResource(ControlRecord *rec, uint32_t resID)
     refCon = SwapEndianLong((uint32_t *)&t->refCon);
     title[0] = t->title[0];
     memcpy(&title[1], &t->title[1], title[0]);
+#endif
     ReleaseResource(h);
     switch (procID) {
-    case kResourceSliderProc:
+    case popupMenuProc:
+#if NOVA_VER > 10006
         LoadMenuListItem(rec, min, title, 0);
         break;
-    case kResourceRangeProc:
+    case kPopupAddResProc:
         LoadMenuListItem(rec, min, title, refCon);
         break;
     default:
         break;
+#else
+    case kPopupAddResProc:
+        LoadMenuListItem(rec, min, title);
+#endif
     }
 }
 
-/* nv_AppendDialogItem. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cede0
-ControlRecord *nv_AppendDialogItem(int32_t kind, int32_t value, int32_t minValue,
+ControlRecord *AppendDialogItem(int32_t kind, int32_t value, int32_t minValue,
                                    int32_t maxValue, const Rect *box,
                                    const void *data, uint32_t dataLen,
                                    DialogPtr dlg)
@@ -436,17 +306,14 @@ ControlRecord *nv_AppendDialogItem(int32_t kind, int32_t value, int32_t minValue
     ControlRecord *rec;
 
     index = dlg->itemCount;
-    dlg->itemCount = dlg->itemCount + 1;
-    rec = (ControlRecord *)((char *)dlg->items + index * kDialogItemSize);
+    dlg->itemCount++;
+    rec = &dlg->items[index];
     rec->kind = kind;
     rec->itemNo = index + 1;
     rec->value = value;
     rec->minValue = minValue;
     rec->maxValue = maxValue;
-    rec->box.top = box->top;
-    rec->box.left = box->left;
-    rec->box.bottom = box->bottom;
-    rec->box.right = box->right;
+    rec->box = *box;
     rec->data = NULL;
     rec->owner = dlg;
     rec->enabled = 1;
@@ -474,34 +341,37 @@ done:
     return rec;
 }
 
-/* nv_SetDialogTemplateBounds. STATE: MATCH, byte-identical. OPEN: none
-   Second live use of itemsID forces early widening (notes). */
 // FUNCTION: EVNOVA 0x004ceec0
-short nv_SetDialogTemplateBounds(DialogPtr dlg, const unsigned short *tmpl)
+short SetDialogTemplateBounds(DialogPtr dlg, const DialogTemplate *tmpl)
 {
+    Boolean visible;
     int32_t itemsID;
+    int32_t width;
+    int32_t height;
     int32_t halfWidth;
     int32_t halfHeight;
     int32_t centerX;
     int32_t centerY;
 
-    dlg->bounds.top = SwapEndianShort(&tmpl[0]);
-    dlg->bounds.left = SwapEndianShort(&tmpl[1]);
-    dlg->bounds.bottom = SwapEndianShort(&tmpl[2]);
-    dlg->bounds.right = SwapEndianShort(&tmpl[3]);
-    itemsID = SwapEndianShort(&tmpl[9]);
-    halfWidth = (dlg->bounds.right - dlg->bounds.left) >> 1;
-    halfHeight = (dlg->bounds.bottom - dlg->bounds.top) >> 1;
-    centerX = gVideoWidth >> 1;
-    centerY = gVideoHeight >> 1;
+    dlg->bounds.top = SwapShort(tmpl->boundsRect.top);
+    dlg->bounds.left = SwapShort(tmpl->boundsRect.left);
+    dlg->bounds.bottom = SwapShort(tmpl->boundsRect.bottom);
+    dlg->bounds.right = SwapShort(tmpl->boundsRect.right);
+    itemsID = (short)SwapShort(tmpl->itemsID);
+    visible = tmpl->visible ? 1 : 0; /* V109 pad: itemsID is widened where it is read */
+    width = dlg->bounds.right - dlg->bounds.left;
+    height = dlg->bounds.bottom - dlg->bounds.top;
+    halfWidth = width >> 1;
+    halfHeight = height >> 1;
+    centerX = ScreenWidth >> 1;
+    centerY = ScreenHeight >> 1;
     dlg->bounds.left = centerX - halfWidth;
     dlg->bounds.right = centerX + halfWidth;
     dlg->bounds.top = centerY - halfHeight;
     dlg->bounds.bottom = centerY + halfHeight;
-    return itemsID ? itemsID : itemsID;
+    return itemsID;
 }
 
-/* ParseDITL. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cef50
 void ParseDITL(DialogPtr dlg, unsigned char *p)
 {
@@ -511,15 +381,15 @@ void ParseDITL(DialogPtr dlg, unsigned char *p)
     unsigned char rawType;
     int32_t value;
     int32_t dataLen;
-    int32_t len0;
+    int32_t titleLen;
     Rect box;
-    unsigned char text[256];
+    Str255 text;
     ControlRecord *item;
 
     lastIndex = SwapEndianShort((unsigned short *)p);
     p += 2;
     if (lastIndex >= 0)
-        dlg->items = AllocAPointer((lastIndex + 1) * kDialogItemSize);
+        dlg->items = (ControlRecord *)AllocAPointer((lastIndex + 1) * sizeof(ControlRecord));
     else
         dlg->items = NULL;
 
@@ -535,10 +405,10 @@ void ParseDITL(DialogPtr dlg, unsigned char *p)
         if (type == kButtonItem || type == kCheckBoxItem ||
             type == kRadioButtonItem || type == kStaticTextItem ||
             type == kEditTextItem) {
-            len0 = p[0];
+            titleLen = p[0];
             PStr2CStr((char *)text, p);
             dataLen = strlen((char *)text) + 1;
-            p += (unsigned char)len0 + 1;
+            p += (unsigned char)titleLen + 1;
         } else if (type == kResourceControlItem || type == kIconItem ||
                    type == kPictureItem) {
             value = SwapEndianShort((unsigned short *)(p + 1));
@@ -551,39 +421,39 @@ void ParseDITL(DialogPtr dlg, unsigned char *p)
         CE_ScaleRect(&box);
 #endif
         switch (type) {
-        case 0:
-            item = nv_AppendDialogItem(0, 0, 0, 1, &box, NULL, 0, dlg);
+        case kUserItem:
+            item = AppendDialogItem(kUserItem, 0, 0, 1, &box, NULL, 0, dlg);
             break;
         case kHelpItem:
-            break;
+            break; /* BUG: item stays the one before, or unset */
         case kButtonItem:
-            item = nv_AppendDialogItem(kButtonItem, 0, 0, 1, &box, text, dataLen, dlg);
+            item = AppendDialogItem(kButtonItem, 0, 0, 1, &box, text, dataLen, dlg);
             break;
         case kCheckBoxItem:
         case kRadioButtonItem:
-            item = nv_AppendDialogItem(kCheckBoxItem, 0, 0, 1, &box, text, dataLen, dlg);
+            item = AppendDialogItem(kCheckBoxItem, 0, 0, 1, &box, text, dataLen, dlg);
             break;
         case kResourceControlItem:
-            item = nv_AppendDialogItem(kResourceControlItem, value, 0, 1, &box, NULL, 0, dlg);
+            item = AppendDialogItem(kResourceControlItem, value, 0, 1, &box, NULL, 0, dlg);
             break;
         case kStaticTextItem:
-            item = nv_AppendDialogItem(kStaticTextItem, 0, 0, 1, &box, text, dataLen, dlg);
+            item = AppendDialogItem(kStaticTextItem, 0, 0, 1, &box, text, dataLen, dlg);
             break;
         case kEditTextItem:
-            item = nv_AppendDialogItem(kEditTextItem, 0, 0, 0, &box, text, dataLen, dlg);
+            item = AppendDialogItem(kEditTextItem, 0, 0, 0, &box, text, dataLen, dlg);
             break;
         case kIconItem:
-            item = nv_AppendDialogItem(kIconItem, value, 0, 1, &box, NULL, 0, dlg);
+            item = AppendDialogItem(kIconItem, value, 0, 1, &box, NULL, 0, dlg);
             break;
         case kPictureItem:
-            item = nv_AppendDialogItem(kPictureItem, value, 0, 1, &box, NULL, 0, dlg);
+            item = AppendDialogItem(kPictureItem, value, 0, 1, &box, NULL, 0, dlg);
             break;
         }
 
         if (dlg->editItem == 0) {
             if (item->kind != kPictureItem && item->kind != kIconItem &&
-                item->kind != 0 && item->kind != kStaticTextItem &&
-                item->kind != 1)
+                item->kind != kUserItem && item->kind != kStaticTextItem &&
+                item->kind != kHelpItem)
                 dlg->editItem = item->itemNo;
         }
         if (((int32_t)p & 1) != 0)
@@ -591,7 +461,7 @@ void ParseDITL(DialogPtr dlg, unsigned char *p)
     }
 }
 
-/* PopUpListSelect. STATE: MATCH, exe 397 / obj 397, byte-identical yes. OPEN: none. see notes */
+#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x004cf1c0
 int32_t PopUpListSelect(DialogPtr dlg, ControlRecord *rec)
 {
@@ -617,11 +487,12 @@ int32_t PopUpListSelect(DialogPtr dlg, ControlRecord *rec)
     result = 0;
     scroll = 0;
     maxScroll = 0;
-    box.top = rec->box.top;
-    box.left = rec->box.left;
-    box.bottom = rec->box.bottom;
-    box.right = rec->box.right;
-    box.left += 100;
+    CopyRect(&box, &rec->box);
+#ifdef CEFIX /* F13.04 */
+    box.left += ceControlLabelWidth;
+#else
+    box.left += kListLabelWidth;
+#endif
     GetGlobalMouse(&pt);
     if (PtInRect(pt.h - dlg->bounds.left, pt.v - dlg->bounds.top, &box)) {
         portRect = GetCWindowPortRect(gWind);
@@ -636,12 +507,12 @@ int32_t PopUpListSelect(DialogPtr dlg, ControlRecord *rec)
         DisposeGWorldContainer(&gw);
         if ((box.right - box.left) % 2 != 0)
             box.right += 1;
-        box.bottom = box.top + list->count * 20;
+        box.bottom = box.top + list->count * kListRowHeight;
         OffsetRect(&box, dlg->bounds.left, dlg->bounds.top);
-        if (list->count * 20 > portRect->bottom - portRect->top) {
+        if (list->count * kListRowHeight > portRect->bottom - portRect->top) {
             box.top = portRect->top;
             box.bottom = portRect->bottom;
-            maxScroll = list->count * 20 - (portRect->bottom - portRect->top);
+            maxScroll = list->count * kListRowHeight - (portRect->bottom - portRect->top);
         } else if (box.bottom > portRect->bottom) {
             OffsetRect(&box, 0, portRect->bottom - box.bottom);
         } else if (box.top < portRect->top) {
@@ -657,21 +528,21 @@ int32_t PopUpListSelect(DialogPtr dlg, ControlRecord *rec)
             h = pt.h;
             x = h;
             v = pt.v;
-            if (maxScroll != 0 && scroll > 0 && pt.v < 20) {
-                scroll -= 20;
+            if (maxScroll != 0 && scroll > 0 && pt.v < kListRowHeight) {
+                scroll -= kListRowHeight;
                 if (scroll < 0)
                     scroll = 0;
                 lastH = lastV = -1;
             } else if (maxScroll != 0 && scroll < maxScroll &&
-                       pt.v > portRect->bottom - portRect->top - 20) {
-                scroll += 20;
+                       pt.v > portRect->bottom - portRect->top - kListRowHeight) {
+                scroll += kListRowHeight;
                 if (scroll > maxScroll)
                     scroll = maxScroll;
                 lastH = lastV = -1;
             }
             if (h != lastH || pt.v != lastV) {
                 if (PtInRect(x, v, &box))
-                    result = (v - (box.top - scroll)) / 20 + 1;
+                    result = (v - (box.top - scroll)) / kListRowHeight + 1;
                 else
                     result = 0;
                 GetPort(&savedPort);
@@ -682,21 +553,21 @@ int32_t PopUpListSelect(DialogPtr dlg, ControlRecord *rec)
                 for (i = 0; i < list->count; i++) {
                     w = MeasureCString(list->item[i].text) + 4;
                     MoveTo(box.right - w,
-                           box.top - scroll + i * 20 +
-                               (CurrentGrafPort->txSize + 20) / 2 - 1);
+                           box.top - scroll + i * kListRowHeight +
+                               (CurrentGrafPort->txSize + kListRowHeight) / 2 - 1);
                     DrawCString((char *)&list->item[i]);
                     if (i == result - 1) {
                         hilite.left = box.left + 2;
                         hilite.right = box.right - 2;
-                        hilite.top = box.top - scroll + i * 20 + 2;
-                        hilite.bottom = hilite.top + 0x12;
+                        hilite.top = box.top - scroll + i * kListRowHeight + 2;
+                        hilite.bottom = hilite.top + 18;
                         InvertRect(&hilite);
                     }
                 }
                 DrawBevel(&box, NULL, &bevelGray1, &bevelGray4);
-                CopyBits((BitMapPtr)GetGWCPixMap(&gw),
+                CopyBits(GetGWCPixMap(&gw),
                          GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
-                         &box, &box, 0, NULL);
+                         &box, &box, srcCopy, NULL);
                 SetPort(savedPort);
                 ScreenEndScene();
                 lastV = pt.v;
@@ -712,8 +583,8 @@ int32_t PopUpListSelect(DialogPtr dlg, ControlRecord *rec)
     }
     return result;
 }
+#endif
 
-/* GetNewDialog. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cf760
 DialogPtr GetNewDialog(short dlogID, void *updateProc, void *eventProc)
 {
@@ -721,6 +592,7 @@ DialogPtr GetNewDialog(short dlogID, void *updateProc, void *eventProc)
     Handle dlogRes;
     Handle ditlRes;
     short ditlID;
+
     dlg = (DialogPtr)AllocAPointerClear(sizeof(DialogRecord));
     dlg->itemCount = 0;
     dlg->editItem = 0;
@@ -735,51 +607,48 @@ DialogPtr GetNewDialog(short dlogID, void *updateProc, void *eventProc)
 #ifdef CEFIX /* F12.87 */
     ditlID = CE_SetDialogTemplateBounds(dlg, (const unsigned short *)*dlogRes);
 #else
-    ditlID = nv_SetDialogTemplateBounds(dlg,
-                                        (const unsigned short *)*dlogRes);
+    ditlID = SetDialogTemplateBounds(dlg, (const DialogTemplate *)*dlogRes);
 #endif
     ditlRes = GetResource(kDITLType, ditlID);
     LockAHandle(ditlRes);
     ParseDITL(dlg, (unsigned char *)*ditlRes);
     ReleaseResource(ditlRes);
     ReleaseResource(dlogRes);
-    dlg->portRect.top = dlg->bounds.top;
-    dlg->portRect.left = dlg->bounds.left;
-    dlg->portRect.bottom = dlg->bounds.bottom;
-    dlg->portRect.right = dlg->bounds.right;
+    dlg->portRect = dlg->bounds;
     OffsetRect(&dlg->portRect, -dlg->bounds.left, -dlg->bounds.top);
-    CreateGWorldContainer((GWorldContainer *)dlg, 0, 0, &dlg->portRect);
-    SetGWorldContainer((GWorldContainer *)dlg);
+    CreateGWorldContainer(&dlg->gwc, 0, 0, &dlg->portRect);
+    SetGWorldContainer(&dlg->gwc);
     EraseRect(&dlg->portRect);
-    UnsetGWorldContainer((GWorldContainer *)dlg);
-    gDialogStack[gDialogCount] = dlg;
-    gDialogCount += 1;
-    gCurDialog = dlg;
+    UnsetGWorldContainer(&dlg->gwc);
+    gOpenDialogs[gNumOpenDialogs] = dlg;
+    gNumOpenDialogs++;
+    gTopDialog = dlg;
     MouseClicked = 0;
     return dlg;
 }
 
-/* DisposeDialog. STATE: MATCH, 71/71, displacement at the stack pop checked by hand (+0);
-   byte check pending the next regate. OPEN: none */
 // FUNCTION: EVNOVA 0x004cf890
 void DisposeDialog(DialogPtr dlg)
 {
     ControlPtr item;
-    int32_t i;
+    int i;
 
-    if (dlg->items != NULL) {
+#if NOVA_VER > 10006
+    if (dlg->items != NULL)
+#endif
+    {
         for (i = 0; i < dlg->itemCount; i++) {
-            item = &((ControlPtr)dlg->items)[i];
+            item = &dlg->items[i];
             if (item->data != NULL) {
                 switch (item->kind) {
-                case kResCtrlItem:
+                case kResourceControlItem:
                     if (item->data != NULL)
                         DisposeControl(item->data);
                     break;
                 case kIconItem:
                     DisposeCIcon((Image_t *)item->data);
                     break;
-                case kPicItem:
+                case kPictureItem:
                     QDReleaseResource((PicHandle)item->data);
                     break;
                 default:
@@ -790,30 +659,39 @@ void DisposeDialog(DialogPtr dlg)
             }
         }
     }
-    DisposeGWorldContainer((GWorldContainer *)dlg);
+    DisposeGWorldContainer(&dlg->gwc);
     if (dlg->items != NULL)
         DeallocAPointer(dlg->items);
     DeallocAPointer(dlg);
-    gDialogCount -= 1;
-    gDialogStack[gDialogCount] = NULL;
-    if (gDialogCount > 0) {
-        i = gDialogCount - 1;
-        gCurDialog = gDialogStack[i];
+    gNumOpenDialogs--;
+    gOpenDialogs[gNumOpenDialogs] = NULL;
+    if (gNumOpenDialogs > 0) {
+        i = gNumOpenDialogs;
+        gTopDialog = gOpenDialogs[i - 1];
     } else {
-        gCurDialog = NULL;
+        gTopDialog = NULL;
     }
     RedrawDialogs(1);
     ScreenEndScene();
 }
 
-/* GetDialogItem. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cf960
-void GetDialogItem(DialogPtr dlg, int32_t item, short *type, Handle *handle,
+void GetDialogItem(DialogPtr dlg, int32_t item, DialogItemType *type, Handle *handle,
                    Rect *box)
 {
     ControlRecord *rec;
 
-    rec = (ControlRecord *)nv_GetDialogItemRecord(dlg, item);
+    rec = GetDialogItemRecord(dlg, item);
+#if NOVA_VER <= 10006
+    if (type != NULL)
+        *type = rec->kind;
+    if (handle != NULL)
+        *handle = (Handle)rec;
+    if (box != NULL) {
+        CopyRect(box, &rec->box);
+    }
+}
+#else
     if (type != NULL)
         *type = rec != NULL ? rec->kind : 0;
     if (handle != NULL)
@@ -825,27 +703,25 @@ void GetDialogItem(DialogPtr dlg, int32_t item, short *type, Handle *handle,
         box->right = rec != NULL ? rec->box.right : 0;
     }
 }
+#endif
 
-/* SetDialogItem. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cf9f0
-void SetDialogItem(DialogPtr dlg, int32_t item, short type, void *handle,
+void SetDialogItem(DialogPtr dlg, int32_t item, DialogItemType type, Handle handle,
                    const Rect *box)
 {
     ControlRecord *rec;
 
-    rec = (ControlRecord *)nv_GetDialogItemRecord(dlg, item);
+    rec = GetDialogItemRecord(dlg, item);
+#if NOVA_VER > 10006
     if (rec == NULL)
         return;
+#endif
     if (box != NULL) {
-        rec->box.top = box->top;
-        rec->box.left = box->left;
-        rec->box.bottom = box->bottom;
-        rec->box.right = box->right;
+        CopyRect(&rec->box, box);
         rec->owner->needsUpdate = 1;
     }
 }
 
-/* SetDialogDefaultItem. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfa40
 void SetDialogDefaultItem(DialogPtr dlg, int32_t value)
 {
@@ -853,7 +729,6 @@ void SetDialogDefaultItem(DialogPtr dlg, int32_t value)
     dlg->needsUpdate = 1;
 }
 
-/* GetMenuItemCText. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfa60
 void GetMenuItemCText(ControlPtr ctl, int index, char *text)
 {
@@ -863,14 +738,14 @@ void GetMenuItemCText(ControlPtr ctl, int index, char *text)
         strcpy(text, "");
     } else {
         list = (DlgListRec *)ctl->data;
-        if (list->count <= 0 || index < 1 || index > list->count)
-            strcpy(text, "");
-        else
+        if (list->count > 0 && index >= 1 && index <= list->count)
             strcpy(text, list->item[index - 1].text);
+        else
+            strcpy(text, "");
     }
 }
 
-/* GetMenuItemText. STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x004cfac0
 void GetMenuItemText(ControlPtr ctl, int index, unsigned char *text)
 {
@@ -880,8 +755,8 @@ void GetMenuItemText(ControlPtr ctl, int index, unsigned char *text)
     text[0] = strlen(buf);
     memcpy(text + 1, buf, text[0]);
 }
+#endif
 
-/* SetControlText. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfb10
 void SetControlText(ControlPtr ctl, const char *text)
 {
@@ -895,11 +770,17 @@ void SetControlText(ControlPtr ctl, const char *text)
     }
     if (text != NULL) {
         len = strlen(text);
-        ctl->data = AllocAPointer(len + 1);
+        len++;
+        ctl->data = AllocAPointer(len);
         strcpy((char *)ctl->data, text);
         if (ctl->kind == kEditTextItem) {
+#if NOVA_VER <= 10006
+            len = strlen((char *)ctl->data);
+            ctl->minValue = len;
+#else
             ctl->minValue = 0;
             ctl->maxValue = strlen((char *)ctl->data);
+#endif
         }
         changed = 1;
     }
@@ -907,7 +788,7 @@ void SetControlText(ControlPtr ctl, const char *text)
         ctl->owner->needsUpdate = 1;
 }
 
-/* SetDialogItemText. STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x004cfb90
 void SetDialogItemText(Handle item, const unsigned char *text)
 {
@@ -917,8 +798,8 @@ void SetDialogItemText(Handle item, const unsigned char *text)
     buf[text[0]] = 0;
     SetControlText((ControlPtr)item, buf);
 }
+#endif
 
-/* GetControlText. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfbe0
 void GetControlText(ControlPtr ctl, char *text)
 {
@@ -931,7 +812,7 @@ void GetControlText(ControlPtr ctl, char *text)
         *text = 0;
 }
 
-/* GetDialogItemText. STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x004cfc10
 void GetDialogItemText(Handle item, unsigned char *text)
 {
@@ -941,35 +822,47 @@ void GetDialogItemText(Handle item, unsigned char *text)
     text[0] = strlen(buf);
     memcpy(text + 1, buf, text[0]);
 }
+#endif
 
-/* InvalDialogItem. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfc60
 void InvalDialogItem(DialogPtr dlg, int32_t item)
 {
     dlg->needsUpdate = 1;
 }
 
-/* SetControlTitle. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfc70
-void SetControlTitle(ControlPtr ctl, const unsigned char *text)
+void SetControlTitle(ControlRef ctl, const unsigned char *text)
 {
     switch (ctl->kind) {
-    case 4:
-    case 5:
-    case 6:
+    case kButtonItem:
+    case kCheckBoxItem:
+    case kRadioButtonItem:
+#if NOVA_VER <= 10006
+        SetControlText(ctl, (const char *)text);
+#else
         SetDialogItemText((Handle)ctl, text);
+#endif
     }
 }
 
-/* SelectDialogItemText. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfca0
 void SelectDialogItemText(DialogPtr dlg, int32_t item, int32_t start, int32_t end)
 {
     ControlRecord *rec;
     int32_t len;
 
-    rec = (ControlRecord *)nv_GetDialogItemRecord(dlg, item);
+    rec = GetDialogItemRecord(dlg, item);
     if (rec != NULL) {
+#if NOVA_VER <= 10006
+        rec->minValue = end;
+        if (rec->data != NULL) {
+            len = strlen((char *)rec->data);
+            if (rec->minValue > len)
+                rec->minValue = len;
+        } else {
+            rec->minValue = 0;
+        }
+#else
         rec->minValue = start;
         rec->maxValue = end;
         if (rec->data != NULL) {
@@ -984,30 +877,27 @@ void SelectDialogItemText(DialogPtr dlg, int32_t item, int32_t start, int32_t en
             rec->minValue = 0;
             rec->maxValue = 0;
         }
+#endif
         dlg->editItem = rec->itemNo;
         dlg->needsUpdate = 1;
     }
 }
 
-#endif
-
-/* GetDialogPortRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfd30
+#if NOVA_VER <= 10006
+void GetDialogPortRect(DialogPtr dlg, Rect *bounds)
+{
+    CopyRect(bounds, &dlg->portRect);
+}
+#else
 Rect *GetDialogPortRect(DialogPtr dlg)
 {
-#ifdef MACBUILD
-    GetWindowBounds(GetDialogWindow(dlg), kWindowContentRgn, &gPortRect);
-    OffsetRect(&gPortRect, -gPortRect.left, -gPortRect.top);
-    return &gPortRect;
-#else
     return &dlg->portRect;
-#endif
 }
+#endif
 
-#ifndef MACBUILD
-/* SetControlValue. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfd40
-void SetControlValue(ControlPtr ctl, int32_t value)
+void SetControlValue(ControlRef ctl, int32_t value)
 {
     int32_t lo;
     int32_t hi;
@@ -1024,9 +914,8 @@ void SetControlValue(ControlPtr ctl, int32_t value)
     }
 }
 
-/* GetControlValue. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfd80
-int32_t GetControlValue(ControlPtr ctl)
+int32_t GetControlValue(ControlRef ctl)
 {
     int32_t value;
 
@@ -1036,7 +925,6 @@ int32_t GetControlValue(ControlPtr ctl)
     return value;
 }
 
-/* DisableControl. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfd90
 void DisableControl(ControlPtr ctl)
 {
@@ -1046,83 +934,80 @@ void DisableControl(ControlPtr ctl)
     }
 }
 
-/* RedrawDialog. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfdb0
 void RedrawDialog(DialogPtr dlg)
 {
     dlg->needsUpdate = 1;
 }
 
-/* InvalDialogRect (the InvalWindowRect twin). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004cfdc0
-void InvalDialogRect(DialogPtr dlg, Rect *box)
+void InvalDialogRect(DialogPtr dlg, const Rect *box)
 {
     dlg->needsUpdate = 1;
 }
 
-#pragma opt_lifetimes off
-/* ModalDialog. STATE: MATCH 100.0%, exe 546 / obj 546, byte-identical yes.
-   OPEN: none; the two-role `saved'/`list', the round trips and the pun are the only
-   spellings measured to match (notes, lanes RC and CL3). */
+#define kClickNone   0
+#define kClickButton 1
+#define kClickList   2
+#define kClickText   3
+
 // FUNCTION: EVNOVA 0x004cfdd0
 void ModalDialog(void *filterProc, short *itemHitPtr)
 {
-#ifndef MACBUILD
-    extern int PtInRect(int32_t h, int32_t v, Rect *r);
-#endif
-    char handled;
-    int32_t mods;
-    uint32_t saved;    /* the tick rate, then the eventProc's itemHit save: one register */
-    int32_t temp;
-    int32_t doubleClick;
+    char *text;
     int32_t clicked;
-    int32_t localH;
-    int32_t keyChar;
-    short itemHit;
-    int32_t tick;
+    int32_t newValue;
     Point pt;
-    ControlRecord *esc;
-    uint32_t list;     /* the double-click threshold, then the DOWN arm's DlgListRec */
-    int32_t val;
-    char res;
     ControlRecord *next;
-    DialogPtr dlg;
-    int32_t keyItem;
-    ControlRecord *rec;
-    short lastV;
-    short boxTop;
     int32_t key;
-    short boxLeft;
-    int32_t shift;
-    int32_t item;
-    int32_t i;
-    short lastH;
-    short boxBottom;
-    int32_t cur;
-    ControlRecord *editRec;
     int32_t found;
-    int32_t j;
-    int32_t w;
-    int32_t n;
-    int32_t clickKind;
-    int32_t pos;
+    int32_t mods;
+    int32_t startItem;
     int32_t located;
-    int32_t editKind;
+    DialogPtr dlg;
+    int32_t clickKind;
     EventRecord event;
+    int32_t pos;
+    int32_t oldValue;
+    short itemHit;
+    int32_t clickX;
+    int32_t i;
+    int32_t item;
+    int32_t tick;
+    int32_t len;
     Point pt2;
+    int32_t startValue;
+    int32_t w;
+    int32_t keyChar;
+    int32_t editKind;
+    int localV;
+    Point last;
+    int localH;
+    short savedHit;
+    char handled;
+    int32_t shift;
+    Rect box;
+    ControlRecord *rec;
+#if NOVA_VER > 10006
+    int32_t val;
+    int32_t doubleClick;
+#else
+    DlgListRec *list;
+    Rect menu;
+#endif
 
     handled = 0;
+#if NOVA_VER > 10006
     doubleClick = 0;
-    dlg = gCurDialog;
+#endif
+    dlg = gTopDialog;
     mods = GetKeyModifiers();
     HandleIntroMusic(0);
     do {
         key = KeyboardGet2();
     } while (key != 0 && (key & 0x8000) != 0);
-    if (key != 0) {
-        keyChar = key;
-        keyChar &= 0xff;
-    }
+    if (key != 0)
+        keyChar = key & 0xff;
     MouseReadButtons();
     if (MouseClicked != 0) {
         MouseClicked = 0;
@@ -1131,137 +1016,176 @@ void ModalDialog(void *filterProc, short *itemHitPtr)
         clicked = 0;
     }
     tick = ReadTick();
-    if (tick > gBlinkTick) {
-        gBlinkTick = tick + 15;
+    if (tick > cursorBlinkTick) {
+        cursorBlinkTick = tick + kCaretTicks;
         gCaretPhase = (gCaretPhase == 0);
-        if (gCurDialog != NULL)
-            gCurDialog->needsUpdate = 1;
+        if (gTopDialog != NULL)
+            gTopDialog->needsUpdate = 1;
     }
     itemHit = 0;
     if (clicked != 0) {
         GetGlobalMouse(&pt2);
         localH = pt2.h - dlg->bounds.left;
-        clicked = pt2.v - dlg->bounds.top;
-        for (j = 0; j < dlg->itemCount; j++) {
-            rec = &((ControlRecord *)dlg->items)[j];
-            if (PtInRect(localH, clicked, &rec->box)) {
+        localV = pt2.v - dlg->bounds.top;
+        for (item = 0; item < dlg->itemCount; item++) {
+            rec = &dlg->items[item];
+            if (PtInRect(localH, localV, &rec->box)) {
                 itemHit = rec->itemNo;
-                if (rec->kind != kPicItem && rec->kind != kIconItem &&
-                    rec->kind != 0 && rec->kind != 8 && rec->kind != 1) {
+                if (rec->kind != kPictureItem && rec->kind != kIconItem &&
+                    rec->kind != kUserItem && rec->kind != kStaticTextItem &&
+                    rec->kind != kHelpItem) {
                     dlg->editItem = rec->itemNo;
                     dlg->needsUpdate = 1;
                 }
                 break;
             }
         }
-        saved = TimerGetTickRate();
-        list = saved / 2;
-        list = (int32_t)list;  /* code-free signedness round trip: the exe's EBX colouring */
-        if (TimerGetTicks() - gClickTime < list) {
-            if (gClickItem == rec && gClickDialog == dlg)
-                doubleClick = 1;
-        }
+#if NOVA_VER > 10006
+        if (TimerGetTicks() - gClickTime < TimerGetTickRate() / 2 &&
+            gClickItem == rec && gClickDialog == dlg)
+            doubleClick = 1;
         gClickTime = TimerGetTicks();
         gClickItem = rec;
         gClickDialog = dlg;
+#endif
         if (dlg->eventProc != NULL) {
+            savedHit = itemHit;
             event.where.h = localH;
-            event.where.v = clicked;
+            event.where.v = localV;
             event.modifiers = mods;
-            saved = *(uint32_t *)&itemHit;   /* the exe's dword load; `= itemHit' is movsx */
             event.what = kMouseDown;
-            res = ((DialogEventProc)dlg->eventProc)(dlg, &event, &itemHit);
-            if (res != 0)
+            handled = ((DialogEventProc)dlg->eventProc)(dlg, &event, &itemHit);
+            if (handled != 0)
                 dlg->needsUpdate = 1;
             else
-                itemHit = saved;
+                itemHit = savedHit;
         } else {
-            res = 0;
+            handled = 0;
         }
-        if (itemHit != 0 && res == 0) {
+        if (itemHit != 0 && handled == 0) {
             switch (rec->kind) {
             case kEditTextItem:
-                clickKind = 3;
+                clickKind = kClickText;
                 break;
             case kListItem:
-                clickKind = 2;
+                clickKind = kClickList;
                 break;
-            case 4:
-            case 5:
-            case 6:
-                clickKind = 1;
+            case kButtonItem:
+            case kCheckBoxItem:
+            case kRadioButtonItem:
+                clickKind = kClickButton;
                 break;
             default:
-                clickKind = 0;
+                clickKind = kClickNone;
                 break;
             }
-            if (clickKind == 1) {
-                keyChar = doubleClick = rec->value;
-                lastV = pt2.v;
-                lastH = pt2.h;
+            if (clickKind == kClickButton) {
+                startValue = oldValue = rec->value;
+                last = pt2;
                 switch (rec->kind) {
-                case 4:
-                    temp = 1;
+                case kButtonItem:
+                    newValue = 1;
                     break;
-                case 5:
-                case 6:
-                    temp = (doubleClick == 0);
+                case kCheckBoxItem:
+                case kRadioButtonItem:
+                    newValue = (oldValue == 0);
                     break;
                 }
-                rec->value = temp;
+                rec->value = newValue;
                 DrawDialog(dlg);
                 do {
                     GetGlobalMouse(&pt2);
-                    if (pt2.h != lastH || pt2.v != lastV) {
+                    if (pt2.h != last.h || pt2.v != last.v) {
                         if (PtInRect(pt2.h - dlg->bounds.left,
                                      pt2.v - dlg->bounds.top, &rec->box))
-                            rec->value = temp;
+                            rec->value = newValue;
                         else
-                            rec->value = keyChar;
+                            rec->value = startValue;
                         DrawDialog(dlg);
-                        lastV = pt2.v;
-                        lastH = pt2.h;
+                        last = pt2;
                     }
                     KeyboardKbhit();
                 } while (MouseReadButtons() != 0);
-                if (rec->value != doubleClick) {
-                    switch (rec->kind) {
-                    case 4:
-                        rec->value = 0;
-                    }
-                } else {
+                if (rec->value == oldValue) {
                     itemHit = 0;
+                } else {
+                    switch (rec->kind) {
+                    case kButtonItem:
+                        rec->value = 0;
+                        break;
+                    }
                 }
-            } else if (clickKind == 2) {
+            } else if (clickKind == kClickList) {
+#if NOVA_VER > 10006
                 val = PopUpListSelect(dlg, rec);
                 if (val != 0)
                     rec->value = val;
                 else
                     itemHit = 0;
                 dlg->needsUpdate = 1;
-            } else if (clickKind == 3) {
+#else
+                list = (DlgListRec *)rec->data;
+                startValue = rec->value;
+                menu = rec->box;
+                menu.left += kListLabelWidth;
+                if (PtInRect(localH, localV, &menu)) {
+                    menu.bottom = menu.top + list->count * kListRowHeight;
+                    last = pt2;
+                    rec->minValue = 1;
+                    DrawDialog(dlg);
+                    do {
+                        GetGlobalMouse(&pt2);
+                        if (pt2.h != last.h || pt2.v != last.v) {
+                            localH = pt2.h - dlg->bounds.left;
+                            localV = pt2.v - dlg->bounds.top;
+                            if (PtInRect(localH, localV, &menu))
+                                rec->value = (localV - menu.top) / kListRowHeight + 1;
+                            else
+                                rec->value = 0;
+                            DrawDialog(dlg);
+                            last = pt2;
+                        }
+                        KeyboardKbhit();
+                    } while (MouseReadButtons() != 0);
+                    rec->minValue = 0;
+                    dlg->needsUpdate = 1;
+                    if (rec->value == 0) {
+                        rec->value = startValue;
+                        itemHit = 0;
+                    }
+                }
+#endif
+            } else if (clickKind == kClickText) {
                 if (rec->data != NULL) {
-                    keyChar = localH - (rec->box.left + 2);
-                    localH = strlen((char *)rec->data);
+                    clickX = localH - (rec->box.left + 2);
+                    len = strlen((char *)rec->data);
                     located = 0;
-                    temp = (int32_t)rec->data;
+                    text = (char *)rec->data;
+#if NOVA_VER > 10006
                     if (doubleClick != 0) {
                         rec->minValue = 0;
-                        rec->maxValue = localH;
-                    } else {
-                        for (pos = 0; pos < localH; pos++) {
-                            w = TextWidth((char *)temp, pos + 1);
-                            if (keyChar < w) {
+                        rec->maxValue = len;
+                    } else
+#endif
+                    {
+                        for (pos = 0; pos < len; pos++) {
+                            w = TextWidth(text, pos + 1);
+                            if (clickX < w) {
                                 located = 1;
-                                rec->maxValue = pos;
+#if NOVA_VER > 10006
+                                rec->minValue = rec->maxValue = pos;
+#else
                                 rec->minValue = pos;
+#endif
                                 break;
                             }
                         }
-                        if (located == 0) {
-                            rec->maxValue = localH;
-                            rec->minValue = rec->maxValue;
-                        }
+                        if (located == 0)
+#if NOVA_VER > 10006
+                            rec->minValue = rec->maxValue = len;
+#else
+                            rec->minValue = len;
+#endif
                     }
                 }
             }
@@ -1279,8 +1203,7 @@ void ModalDialog(void *filterProc, short *itemHitPtr)
                 event.what = kKeyDown;
                 event.message = key;
                 event.modifiers = mods;
-                handled = ((DialogEventProc)dlg->eventProc)(dlg, &event,
-                                                            &itemHit);
+                handled = ((DialogEventProc)dlg->eventProc)(dlg, &event, &itemHit);
                 if (handled != 0)
                     dlg->needsUpdate = 1;
                 else
@@ -1289,100 +1212,93 @@ void ModalDialog(void *filterProc, short *itemHitPtr)
             if (handled == 0 && keyChar != 0) {
                 switch (keyChar) {
                 case ASCII_TAB:
-                    shift = KeyIsDown(kScanLShift) || KeyIsDown(kScanRShift);
+                    shift = KeyboardIsPressed(SC_LEFTSHIFT) || KeyboardIsPressed(SC_RIGHTSHIFT);
                     item = dlg->editItem;
-                    clicked = item;
+                    startItem = item;
                     if (item == 0)
                         break;
                     for (;;) {
                         if (shift == 0) {
-                            if (item <= dlg->itemCount)
-                                dlg->editItem += 1;
+                            if (item <= dlg->itemCount) /* BUG: < is meant: items[] is read past its end */
+                                dlg->editItem++;
                             else
                                 dlg->editItem = 1;
                         } else {
                             if (item > 1)
-                                dlg->editItem -= 1;
+                                dlg->editItem--;
                             else
                                 dlg->editItem = dlg->itemCount;
                         }
                         item = dlg->editItem;
-                        if (item == clicked)
+                        if (item == startItem)
                             break;
-                        next = &((ControlRecord *)dlg->items)[item - 1];
+                        next = &dlg->items[item - 1];
                         switch (next->kind) {
-                        case 0:
-                        case 1:
-                        case 8:
+                        case kUserItem:
+                        case kHelpItem:
+                        case kStaticTextItem:
                         case kIconItem:
-                        case kPicItem:
+                        case kPictureItem:
                             continue;
                         }
-                        boxTop = next->box.top;
-                        boxLeft = next->box.left;
-                        boxBottom = next->box.bottom;
-                        if (next->box.right < 0)
-                            continue;
-                        if (boxLeft > dlg->portRect.right)
-                            continue;
-                        if (boxBottom < 0)
-                            continue;
-                        if (boxTop > dlg->portRect.bottom)
-                            continue;
-                        break;
+                        box = next->box;
+                        if (box.right >= 0 && box.left <= dlg->portRect.right
+                            && box.bottom >= 0 && box.top <= dlg->portRect.bottom)
+                            break;
                     }
                     dlg->needsUpdate = 1;
                     break;
                 case ASCII_RETURN:
-                    keyItem = dlg->defaultItem;
-                    if (keyItem == 0)
+                    item = dlg->defaultItem;
+                    if (item == 0)
                         break;
-                    rec = (ControlRecord *)nv_GetDialogItemRecord(dlg, keyItem);
+                    rec = GetDialogItemRecord(dlg, item);
                     itemHit = rec->itemNo;
                     dlg->needsUpdate = 1;
                     break;
                 case ASCII_ESCAPE:
-                    tick = dlg->cancelItem;
-                    if (tick == 0)
+                    item = dlg->cancelItem;
+                    if (item == 0)
                         break;
-                    esc = (ControlRecord *)nv_GetDialogItemRecord(dlg, tick);
-                    itemHit = esc->itemNo;
+                    rec = GetDialogItemRecord(dlg, item);
+                    itemHit = rec->itemNo;
                     dlg->needsUpdate = 1;
                     break;
                 default:
-                    cur = dlg->editItem;
-                    if (cur == 0)
+                    item = dlg->editItem;
+                    if (item == 0)
                         break;
-                    editRec = (ControlRecord *)nv_GetDialogItemRecord(dlg, cur);
-                    editKind = editRec->kind;
+                    rec = GetDialogItemRecord(dlg, item);
+                    editKind = rec->kind;
                     if (editKind == kEditTextItem) {
-                        EditTextKey(editRec, keyChar, mods);
-                        itemHit = editRec->itemNo;
+#if NOVA_VER > 10006
+                        EditTextKey(rec, keyChar, mods);
+#else
+                        EditTextKey(rec, keyChar);
+#endif
+                        itemHit = rec->itemNo;
                         dlg->needsUpdate = 1;
-                    } else if (keyChar == 0x20) {
+                    } else if (keyChar == ASCII_SPACE) {
                         switch (editKind) {
-                        case 4:
-                            itemHit = editRec->itemNo;
+                        case kButtonItem:
+                            itemHit = rec->itemNo;
                             break;
-                        case 5:
-                        case 6:
-                            editRec->value = (editRec->value == 0);
+                        case kCheckBoxItem:
+                        case kRadioButtonItem:
+                            rec->value = (rec->value == 0);
                             break;
                         }
                         dlg->needsUpdate = 1;
                     } else if (keyChar == ASCII_UPARROW) {
-                        if (editKind == kListItem && editRec->value > 1) {
-                            editRec->value -= 1;
+                        if (editKind == kListItem && rec->value > 1) {
+                            rec->value--;
                             dlg->needsUpdate = 1;
                         }
                     } else if (keyChar == ASCII_DOWNARROW) {
-                        if (editKind == kListItem) {
-                            list = (uint32_t)editRec->data;
-                            list = (int32_t)list;  /* the same round trip */
-                            if (editRec->value < ((DlgListRec *)list)->count) {
-                                editRec->value += 1;
-                                dlg->needsUpdate = 1;
-                            }
+                        if (editKind == kListItem &&
+                            rec->value < ((DlgListRec *)rec->data)->count) {
+                            rec->value++;
+                            dlg->needsUpdate = 1;
                         }
                     }
                     break;
@@ -1395,9 +1311,8 @@ void ModalDialog(void *filterProc, short *itemHitPtr)
                 event.where.h = pt.h - dlg->bounds.left;
                 event.where.v = pt.v - dlg->bounds.top;
                 event.modifiers = mods;
-                res = ((DialogEventProc)dlg->eventProc)(dlg, &event,
-                                                        &itemHit);
-                if (res != 0)
+                handled = ((DialogEventProc)dlg->eventProc)(dlg, &event, &itemHit);
+                if (handled != 0)
                     dlg->needsUpdate = 1;
                 else
                     itemHit = 0;
@@ -1407,20 +1322,30 @@ void ModalDialog(void *filterProc, short *itemHitPtr)
     *itemHitPtr = itemHit;
     gLastModifiers = mods;
     found = 0;
-    for (i = 0; i < gDialogCount; i++)
-        found = found || gDialogStack[i]->needsUpdate;
+#if NOVA_VER > 10006
+    for (i = 0; i < gNumOpenDialogs; i++)
+        found = found || gOpenDialogs[i]->needsUpdate;
     if (found != 0) {
         gDisableUpdatesMode = 1;
-        for (n = 0; n < gDialogCount; n++)
-            DrawDialog(gDialogStack[n]);
+        for (i = 0; i < gNumOpenDialogs; i++)
+            DrawDialog(gOpenDialogs[i]);
         gDisableUpdatesMode = 0;
         ScreenEndScene();
     }
+#else
+    gDisableUpdatesMode = 1;
+    for (i = 0; i < gNumOpenDialogs; i++) {
+        if (found || gOpenDialogs[i]->needsUpdate) {
+            found = 1;
+            DrawDialog(dlg); /* BUG: the current dialog, not dialog i */
+        }
+    }
+    gDisableUpdatesMode = 0;
+    if (found)
+        ScreenEndScene();
+#endif
 }
 
-#pragma opt_lifetimes reset
-
-/* SetControlTextKeepSelection. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d0610
 void SetControlTextKeepSelection(ControlPtr ctl, const char *text)
 {
@@ -1437,9 +1362,12 @@ void SetControlTextKeepSelection(ControlPtr ctl, const char *text)
     ctl->value = caret;
 }
 
-/* EditTextKey. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d0640
+#if NOVA_VER <= 10006
+void EditTextKey(ControlRecord *rec, int32_t key)
+#else
 void EditTextKey(ControlRecord *rec, int32_t key, int32_t mods)
+#endif
 {
     char buf[256];
     char prefix[256];
@@ -1455,38 +1383,52 @@ void EditTextKey(ControlRecord *rec, int32_t key, int32_t mods)
     len = strlen(buf);
     switch (key) {
     case ASCII_UPARROW:
+#if NOVA_VER > 10006
         rec->minValue = 0;
         if ((mods & shiftKey) == 0)
             rec->maxValue = rec->minValue;
         break;
+#endif
     case ASCII_LEFTARROW:
         if (rec->minValue > 0)
-            rec->minValue -= 1;
+            rec->minValue--;
+#if NOVA_VER > 10006
         if ((mods & shiftKey) == 0)
             rec->maxValue = rec->minValue;
+#endif
         break;
     case ASCII_DOWNARROW:
+#if NOVA_VER > 10006
         rec->maxValue = len;
         if ((mods & shiftKey) == 0)
             rec->minValue = rec->maxValue;
         break;
+#endif
     case ASCII_RIGHTARROW:
+#if NOVA_VER > 10006
         if (rec->maxValue < len)
-            rec->maxValue += 1;
+            rec->maxValue++;
         if ((mods & shiftKey) == 0)
             rec->minValue = rec->maxValue;
+#else
+        if (rec->minValue < len)
+            rec->minValue++;
+#endif
         break;
     case ASCII_BACKSPACE:
+#if NOVA_VER > 10006
         if (rec->maxValue != rec->minValue) {
             memmove(buf + rec->minValue, buf + rec->maxValue,
                     len - rec->maxValue + 1);
             SetControlTextKeepSelection(rec, buf);
             rec->maxValue = rec->minValue;
-        } else if (rec->minValue > 0) {
+        } else
+#endif
+        if (rec->minValue > 0) {
             if (rec->minValue > len)
                 rec->minValue = len;
             if (rec->minValue == len) {
-                len -= 1;
+                len--;
                 buf[len] = 0;
                 SetControlTextKeepSelection(rec, buf);
             } else {
@@ -1496,21 +1438,26 @@ void EditTextKey(ControlRecord *rec, int32_t key, int32_t mods)
                 sprintf(dest, "%s%s", prefix, buf + rec->minValue);
                 SetControlTextKeepSelection(rec, dest);
             }
-            rec->minValue -= 1;
+            rec->minValue--;
+#if NOVA_VER > 10006
             rec->maxValue = rec->minValue;
+#endif
         }
         break;
     case ASCII_DELETE:
+#if NOVA_VER > 10006
         if (rec->maxValue != rec->minValue) {
             memmove(buf + rec->minValue, buf + rec->maxValue,
                     len - rec->maxValue + 1);
             SetControlTextKeepSelection(rec, buf);
             rec->maxValue = rec->minValue;
-        } else if (rec->minValue < len) {
+        } else
+#endif
+        if (rec->minValue < len) {
             if (rec->minValue < 0)
                 rec->minValue = 0;
             if (rec->minValue == len - 1) {
-                len -= 1;
+                len--;
                 buf[len] = 0;
                 SetControlTextKeepSelection(rec, buf);
             } else {
@@ -1519,43 +1466,49 @@ void EditTextKey(ControlRecord *rec, int32_t key, int32_t mods)
                 sprintf(dest2, "%s%s", prefix2, buf + (rec->minValue + 1));
                 SetControlTextKeepSelection(rec, dest2);
             }
+#if NOVA_VER > 10006
             rec->maxValue = rec->minValue;
+#endif
         }
         break;
     default:
-        if (!isprint(key))
-            break;
-        if (len >= 0xff)
-            break;
-        if (rec->maxValue != rec->minValue) {
-            memmove(buf + rec->minValue, buf + rec->maxValue,
-                    len - rec->maxValue + 1);
+        if (isprint(key) && len < 0xff) {
+#if NOVA_VER > 10006
+            if (rec->maxValue != rec->minValue) {
+                memmove(buf + rec->minValue, buf + rec->maxValue,
+                        len - rec->maxValue + 1);
+                rec->maxValue = rec->minValue;
+            }
+#endif
+            if (rec->minValue == 0) {
+                sprintf(dest3, "%c%s", key, buf);
+                SetControlTextKeepSelection(rec, dest3);
+            } else if (rec->minValue > len) {
+                sprintf(dest3, "%s%c", buf, key);
+                SetControlTextKeepSelection(rec, dest3);
+            } else {
+                strcpy(prefix3, buf);
+                prefix3[rec->minValue] = 0;
+                sprintf(dest3, "%s%c%s", prefix3, key, buf + rec->minValue);
+                SetControlTextKeepSelection(rec, dest3);
+            }
+            rec->minValue++;
+#if NOVA_VER > 10006
             rec->maxValue = rec->minValue;
+#endif
         }
-        if (rec->minValue == 0) {
-            sprintf(dest3, "%c%s", key, buf);
-            SetControlTextKeepSelection(rec, dest3);
-        } else if (rec->minValue <= len) {
-            strcpy(prefix3, buf);
-            prefix3[rec->minValue] = 0;
-            sprintf(dest3, "%s%c%s", prefix3, key, buf + rec->minValue);
-            SetControlTextKeepSelection(rec, dest3);
-        } else {
-            sprintf(dest3, "%s%c", buf, key);
-            SetControlTextKeepSelection(rec, dest3);
-        }
-        rec->minValue += 1;
-        rec->maxValue = rec->minValue;
         break;
     }
 }
 
-/* DrawBevel. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d0a50
 void DrawBevel(Rect *r, const RGBColor *fill, const RGBColor *light,
                   const RGBColor *dark)
 {
-    if (fill != NULL) {
+#if NOVA_VER > 10006
+    if (fill != NULL)
+#endif
+    {
         RGBForeColor(fill);
         PaintRect(r);
     }
@@ -1571,64 +1524,67 @@ void DrawBevel(Rect *r, const RGBColor *fill, const RGBColor *light,
     LineTo(r->right - 1, r->top + 1);
 }
 
-/* MeasureTextBox. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d0b70
-void MeasureTextBox(const char *text, int left, int bottom, Rect *box)
+void MeasureTextBox(const char *text, int32_t left, int32_t bottom, Rect *box)
 {
     int32_t width;
     int32_t height;
+    Rect r;
 
     width = MeasureCString(text);
     height = MeasureWrappedText(text, strlen(text), width);
-    box->top = (bottom + 3) - height;
-    box->left = left;
-    box->bottom = bottom + 3;
-    box->right = left + width;
+    r.right = left + width;
+    r.left = left;
+    r.top = bottom + 3 - height;
+    r.bottom = bottom + 3;
+
+    *box = r;
 }
 
-/* DrawDottedFrame. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d0bd0
 void DrawDottedFrame(Rect *r)
 {
-    int at;
+    int x;
+    int y;
     unsigned int n;
 
-    at = r->left;
+    x = r->left;
     n = 0;
-    if (at < r->right) {
-        do {
-            if ((n & 1) != 0) {
-                MoveTo(at, r->top);
-                LineTo(at + 1, r->top);
-                MoveTo(at, r->bottom);
-                LineTo(at + 1, r->bottom);
-            }
-            at = at + 1;
-            n = n + 1;
-        } while (at < r->right);
+    while (x < r->right) {
+        if ((n & 1) != 0) {
+            MoveTo(x, r->top);
+            LineTo(x + 1, r->top);
+            MoveTo(x, r->bottom);
+            LineTo(x + 1, r->bottom);
+        }
+        x++;
+        n++;
     }
-    at = r->top;
     n = 0;
-    if (at < r->bottom) {
-        do {
-            if ((n & 1) == 0) {
-                if (n == 9)
-                    n = 0;
-            } else {
-                MoveTo(r->left, at);
-                LineTo(r->left, at + 1);
-                MoveTo(r->right, at);
-                LineTo(r->right, at + 1);
-            }
-            at = at + 1;
-            n = n + 1;
-        } while (at < r->bottom);
+    y = r->top;
+    while (y < r->bottom) {
+        if ((n & 1) != 0) {
+            MoveTo(r->left, y);
+            LineTo(r->left, y + 1);
+            MoveTo(r->right, y);
+            LineTo(r->right, y + 1);
+        } else if (n == 9) { /* always false, 9 is odd */
+            n = 0;
+        }
+        y++;
+        n++;
     }
-    MoveTo(((Point *) r)[1].h - 1, ((Point *) r)[1].v - 1);
-    LineTo(((Point *) r)[1].h, ((Point *) r)[1].v);
+
+#if NOVA_VER <= 10006
+    MoveTo(r->right - 1, r->bottom - 1);
+    LineTo(r->right, r->bottom);
+#else
+    /* the rect's bottom right as a Point */
+    MoveTo(((Point *)r)[1].h - 1, ((Point *)r)[1].v - 1);
+    LineTo(((Point *)r)[1].h, ((Point *)r)[1].v);
+#endif
 }
 
-/* DrawDialog. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d0d00
 void DrawDialog(DialogPtr dlg)
 {
@@ -1643,9 +1599,6 @@ void DrawDialog(DialogPtr dlg)
     int32_t rowWidth;
     int32_t titleWidth;
     short maxW;
-    ControlRecord *item;
-    DlgListRec *list;
-    int32_t row;
     int32_t count;
     int32_t rowY;
     char *entry;
@@ -1653,16 +1606,25 @@ void DrawDialog(DialogPtr dlg)
     int32_t titleX;
     int32_t titleY;
     CGrafPtr savedPort;
-    Rect sel;
-    Rect focus;
+    Rect label;
+    Rect frame;
     Rect bevel;
-    Rect focus2;
+    Rect focus;
+    Rect sel;
+    Rect value;
 
     if (dlg->visible != 0) {
+#if NOVA_VER <= 10006
+        RGBColor bevelGray1 = { 50000, 50000, 50000 };
+        RGBColor bevelGray2 = { 35000, 35000, 35000 };
+        RGBColor bevelGray3 = { 25000, 25000, 25000 };
+        RGBColor bevelGray4 = { 15000, 15000, 15000 };
+#else
         if (gWind == NULL)
             SetupWind();
+#endif
         GetPort(&savedPort);
-        SetPort(dlg->port);
+        SetPort(dlg->gwc.world);
         dlg->needsUpdate = 0;
         RGBForeColor(&rgbBlack);
         BackColor(&rgbWhite);
@@ -1670,52 +1632,48 @@ void DrawDialog(DialogPtr dlg)
         FrameRect(&dlg->portRect);
 
         for (i = 0; i < dlg->itemCount; i++) {
-            item = (ControlRecord *)((char *)dlg->items + i * kDialogItemSize);
+            ControlRecord *item = &dlg->items[i];
             Rect box = item->box;
+            DlgListRec *list;
+            int32_t row;
+            Rect focus2;
+
             if (item->enabled == 0)
                 continue;
             TextFace(1);
-            TextSize(0xc);
+            TextSize(12);
             TextFont(0);
             switch (item->kind) {
-            case kListItem: {
-                Rect label;
-                Rect value;
-
+            case kListItem:
                 list = (DlgListRec *)item->data;
-                label.top = box.top;
-                label.left = box.left;
-                label.bottom = box.bottom;
-                label.right = box.right;
-                value.top = box.top;
-                value.left = box.left;
-                value.bottom = box.bottom;
-                value.right = box.right;
-                label.left += 100;
+                label = box;
+                value = box;
+#ifdef CEFIX /* F13.03 */
+                label.left += ceControlLabelWidth;
+#else
+                label.left += kListLabelWidth;
+#endif
                 value.left += 5;
                 value.right = label.left;
                 EraseRect(&value);
                 RGBForeColor(&rgbBlack);
-                MoveTo(value.left, value.top + (CurrentGrafPort->txSize + 20) / 2 - 1);
+                MoveTo(value.left, value.top + (CurrentGrafPort->txSize + kListRowHeight) / 2 - 1);
                 DrawCString(list->title);
 
                 if (item->minValue == 0) {
-                    if (list->count <= 0) {
-                        shown = list->title;
-                    } else {
+                    if (list->count > 0) {
                         shown = list->item[item->value - 1].text;
+                    } else {
+                        shown = list->title;
                     }
                     DrawBevel(&label, &bevelGray2, &bevelGray1, &bevelGray4);
                     RGBForeColor(&rgbBlack);
                     width = MeasureCString(shown) + 3;
                     MoveTo(label.right - width,
-                           label.top + (CurrentGrafPort->txSize + 20) / 2 - 1);
+                           label.top + (CurrentGrafPort->txSize + kListRowHeight) / 2 - 1);
                     DrawCString(shown);
                     if (dlg->editItem == item->itemNo) {
-                        focus.top = label.top;
-                        focus.left = label.left;
-                        focus.bottom = label.bottom;
-                        focus.right = label.right;
+                        focus = label;
                         InsetRect(&focus, 3, 3);
                         focus.right -= 1;
                         focus.bottom -= 1;
@@ -1723,16 +1681,16 @@ void DrawDialog(DialogPtr dlg)
                     }
                 } else {
                     count = list->count;
-                    label.bottom = label.top + (count * 20);
+                    label.bottom = label.top + (count * kListRowHeight);
                     EraseRect(&label);
                     DrawBevel(&label, &bevelGray2, &bevelGray1, &bevelGray4);
                     RGBForeColor(&rgbBlack);
                     for (row = 0; row < list->count; row++) {
                         entry = list->item[row].text;
                         rowWidth = MeasureCString(entry) + 3;
-                        rowY = row * 20;
+                        rowY = row * kListRowHeight;
                         MoveTo(label.right - rowWidth,
-                               label.top + rowY + (CurrentGrafPort->txSize + 20) / 2 - 1);
+                               label.top + rowY + (CurrentGrafPort->txSize + kListRowHeight) / 2 - 1);
                         DrawCString(list->item[row].text);
                         if (row == item->value - 1) {
                             Rect hilite;
@@ -1740,19 +1698,15 @@ void DrawDialog(DialogPtr dlg)
                             hilite.left = label.left + 2;
                             hilite.right = label.right - 2;
                             hilite.top = label.top + rowY + 2;
-                            hilite.bottom = hilite.top + 0x12;
+                            hilite.bottom = hilite.top + 18;
                             InvertRect(&hilite);
                         }
                     }
                 }
                 break;
-            }
             case kCheckBoxItem:
-            case kRadioButtonItem: {
-                bevel.top = box.top;
-                bevel.left = box.left;
-                bevel.bottom = box.bottom;
-                bevel.right = box.right;
+            case kRadioButtonItem:
+                bevel = box;
                 bevel.right = bevel.left + 17;
                 bevel.bottom = bevel.top + 17;
                 if (item->value != 0) {
@@ -1773,15 +1727,12 @@ void DrawDialog(DialogPtr dlg)
                     MoveTo(x, y);
                     DrawCString((char *)item->data);
                     if (item->itemNo == dlg->editItem) {
-                        Rect label;
-
-                        MeasureTextBox((char *)item->data, x, y, &label);
-                        DrawDottedFrame(&label);
+                        MeasureTextBox((char *)item->data, x, y, &frame);
+                        DrawDottedFrame(&frame);
                     }
                 }
                 break;
-            }
-            case kButtonItem: {
+            case kButtonItem:
                 if (item->value != 0) {
                     DrawBevel(&box, &bevelGray3, &bevelGray4, &bevelGray1);
                     RGBForeColor(&rgbBlack);
@@ -1799,10 +1750,7 @@ void DrawDialog(DialogPtr dlg)
                     MoveTo(titleX, titleY);
                     DrawCString((char *)item->data);
                     if (item->itemNo == dlg->editItem) {
-                        focus2.top = box.top;
-                        focus2.left = box.left;
-                        focus2.bottom = box.bottom;
-                        focus2.right = box.right;
+                        focus2 = box;
                         InsetRect(&focus2, 3, 3);
                         focus2.right -= 1;
                         focus2.bottom -= 1;
@@ -1811,7 +1759,6 @@ void DrawDialog(DialogPtr dlg)
                 }
                 RGBForeColor(&rgbBlack);
                 break;
-            }
             case kResourceControlItem:
                 break;
             case kStaticTextItem:
@@ -1821,11 +1768,8 @@ void DrawDialog(DialogPtr dlg)
                         DrawDottedFrame(&box);
                 }
                 break;
-            case kEditTextItem: {
-                bevel.top = box.top;
-                bevel.left = box.left;
-                bevel.bottom = box.bottom;
-                bevel.right = box.right;
+            case kEditTextItem:
+                bevel = box;
                 InsetRect(&bevel, -1, -1);
                 DrawBevel(&bevel, &rgbWhite, &bevelGray1, &rgbWhite);
                 RGBForeColor(&rgbBlack);
@@ -1841,6 +1785,7 @@ void DrawDialog(DialogPtr dlg)
                     DrawTextRun(item->data, strlen((char *)item->data), &inner, 0, 0);
                 }
                 if (dlg->editItem == item->itemNo) {
+#if NOVA_VER > 10006
                     if (item->minValue < item->maxValue) {
                         sel.top = box.top + 1;
                         sel.left = box.left + 1;
@@ -1855,7 +1800,9 @@ void DrawDialog(DialogPtr dlg)
                         if (item->minValue > 0)
                             sel.left += TextWidth((char *)item->data, item->minValue);
                         InvertRect(&sel);
-                    } else if (gCaretPhase != 0) {
+                    } else
+#endif
+                    if (gCaretPhase != 0) {
                         caretX = box.left + 2;
                         prefix = item->minValue > 0
                             ? TextWidth((char *)item->data, item->minValue) : 0;
@@ -1867,9 +1814,8 @@ void DrawDialog(DialogPtr dlg)
                     }
                 }
                 break;
-            }
             case kIconItem:
-                nv_BlitImageOr(&box, (Image_t *)item->data);
+                PlotCIcon(&box, (CIconHandle)item->data);
                 break;
             case kPictureItem:
                 DrawPicHandle((PicHandle)item->data, &box);
@@ -1881,77 +1827,73 @@ void DrawDialog(DialogPtr dlg)
         if (updateProc != NULL)
             updateProc();
 
-        CopyBits((BitMapPtr)GetGWCPixMap((GWorldContainer *)dlg),
+        CopyBits(GetGWCPixMap(&dlg->gwc),
                  GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
-                 &dlg->portRect, &dlg->bounds, 0, 0);
+                 &dlg->portRect, &dlg->bounds, srcCopy, NULL);
         SetPort(savedPort);
         ScreenEndScene();
     }
 }
 
-/* nv_UpdateDialogWindow. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d16f0
-void nv_UpdateDialogWindow(int all)
+void UpdateDialogWindow(int all)
 {
     DialogPtr dlg;
     int i;
     DialogPtr cur;
 
     if (all != 0) {
-        for (i = 0; i < gDialogCount; i++) {
-            dlg = gDialogStack[i];
+        for (i = 0; i < gNumOpenDialogs; i++) {
+            dlg = gOpenDialogs[i];
             if (dlg->visible != 0)
-                CopyBits((BitMapPtr)GetGWCPixMap((GWorldContainer *)dlg),
+                CopyBits(GetGWCPixMap(&dlg->gwc),
                          GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
-                         &dlg->portRect, &dlg->bounds, 0, 0);
+                         &dlg->portRect, &dlg->bounds, srcCopy, NULL);
         }
     } else {
-        cur = gCurDialog;
+        cur = gTopDialog;
         if (cur->visible != 0)
-            CopyBits((BitMapPtr)GetGWCPixMap((GWorldContainer *)cur),
+            CopyBits(GetGWCPixMap(&cur->gwc),
                      GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
-                     &cur->portRect, &cur->bounds, 0, 0);
+                     &cur->portRect, &cur->bounds, srcCopy, NULL);
     }
     ScreenEndScene();
 }
 
-/* SetDialogGWorld. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d17a0
 void SetDialogGWorld(DialogPtr dlg)
 {
-    SetGWorldContainer((GWorldContainer *)dlg);
+    SetGWorldContainer(&dlg->gwc);
 }
 
-/* FrontWindow. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d17b0
-CWindowPtr FrontWindow(void *window)
+#if NOVA_VER > 10006
+WindowRef FrontWindow(DialogPtr dlg)
 {
     return gWind;
 }
+#endif
 
-/* GetDialogPort. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d17c0
 CGrafPtr GetDialogPort(DialogPtr dlg)
 {
     CGrafPtr port;
 
-    if (dlg == NULL)
-        port = NULL;
+    if (dlg != NULL)
+        port = dlg->gwc.world;
     else
-        port = dlg->port;
+        port = NULL;
     return port;
 }
 
-/* GetMouse. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d17e0
 void GetMouse(Point *pt)
 {
     GetGlobalMouse(pt);
-    pt->h -= gCurDialog->bounds.left;
-    pt->v -= gCurDialog->bounds.top;
+    pt->h -= gTopDialog->bounds.left;
+    pt->v -= gTopDialog->bounds.top;
 }
 
-/* RedrawDialogs. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1810
 void RedrawDialogs(int all)
 {
@@ -1962,20 +1904,23 @@ void RedrawDialogs(int all)
     saved = gDisableUpdatesMode;
     gDisableUpdatesMode = 1;
     if (gPause != 0)
-        MainScreenUpdate(1);
+#if NOVA_VER <= 10006 /* no prototype was in scope there: the argument goes as an int */
+        ((void (*)())MainScreenUpdate)(kUpdateWindow);
+#else
+        MainScreenUpdate(kUpdateWindow);
+#endif
     else if (gSpriteWorld != NULL)
         RefreshSAT();
-    n = gDialogCount;
+    n = gNumOpenDialogs;
     if (n > 0) {
         if (all == 0)
             n -= 1;
         for (i = 0; i < n; i++)
-            DrawDialog(gDialogStack[i]);
+            DrawDialog(gOpenDialogs[i]);
     }
     gDisableUpdatesMode = saved;
 }
 
-/* SetDialogVisible. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1890
 void SetDialogVisible(DialogPtr dlg, unsigned char value)
 {
@@ -1984,7 +1929,6 @@ void SetDialogVisible(DialogPtr dlg, unsigned char value)
     ScreenEndScene();
 }
 
-/* SizeDialogWindow. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d18b0
 void SizeDialogWindow(DialogPtr dlg, short width, short height, char update)
 {
@@ -1994,39 +1938,36 @@ void SizeDialogWindow(DialogPtr dlg, short width, short height, char update)
         return;
     dlg->bounds.right = dlg->bounds.left + width;
     dlg->bounds.bottom = dlg->bounds.top + height;
-    dlg->portRect.top = dlg->bounds.top;
-    dlg->portRect.left = dlg->bounds.left;
-    dlg->portRect.bottom = dlg->bounds.bottom;
-    dlg->portRect.right = dlg->bounds.right;
+    dlg->portRect = dlg->bounds;
     OffsetRect(&dlg->portRect, -dlg->bounds.left, -dlg->bounds.top);
-    gw = dlg->port;
-    gw->pix.width = width;
-    gw->pix.height = height;
+    gw = dlg->gwc.world;
+    gw->pix.image.Width = width;
+    gw->pix.image.Height = height;
     {
-        BitmapInfo bmi = {0};
+        BITMAPINFO bmi = {0};
 
-        bmi.bmiHeader.biSize = kDIBHeaderSize;
-        bmi.bmiHeader.biWidth = gw->pix.width;
-        bmi.bmiHeader.biHeight = -gw->pix.height;
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = gw->pix.image.Width;
+        bmi.bmiHeader.biHeight = -gw->pix.image.Height;
         bmi.bmiHeader.biPlanes = 1;
         bmi.bmiHeader.biBitCount = gw->pix.pixelSize;
         bmi.bmiHeader.biCompression = 0;
         bmi.bmiHeader.biSizeImage = 0;
-        DeleteObject(gw->bitmap);
-        gw->bitmap = CreateDIBSection(gw->hdc, &bmi, 0, &gw->pix.baseAddr, NULL, 0);
+        DeleteObject(gw->pix.bitmap);
+        gw->pix.bitmap = CreateDIBSection(gw->pix.hdc, &bmi, 0,
+                                          (void **)&gw->pix.image.ImagePtr, NULL, 0);
     }
-    gw->pix.rowBytes = gw->pix.pixelSize / 8 * gw->pix.width;
-    dlg->port->pix.bounds.right = dlg->port->pix.bounds.left + width;
-    dlg->port->pix.bounds.bottom = dlg->port->pix.bounds.top + height;
-    dlg->port->pix.width = width;
-    dlg->port->pix.height = height;
-    dlg->gwBounds.right = dlg->gwBounds.left + width;
-    dlg->gwBounds.bottom = dlg->gwBounds.top + height;
+    gw->pix.image.RowBytes = gw->pix.pixelSize / 8 * gw->pix.image.Width;
+    dlg->gwc.world->pix.bounds.right = dlg->gwc.world->pix.bounds.left + width;
+    dlg->gwc.world->pix.bounds.bottom = dlg->gwc.world->pix.bounds.top + height;
+    dlg->gwc.world->pix.image.Width = width;
+    dlg->gwc.world->pix.image.Height = height;
+    dlg->gwc.bounds.right = dlg->gwc.bounds.left + width;
+    dlg->gwc.bounds.bottom = dlg->gwc.bounds.top + height;
     if (update)
         dlg->needsUpdate = 1;
 }
 
-/* OffsetDialogWindow. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1a30
 void OffsetDialogWindow(DialogPtr dlg, short dh, short dv, char redraw)
 {
@@ -2034,34 +1975,19 @@ void OffsetDialogWindow(DialogPtr dlg, short dh, short dv, char redraw)
     dlg->needsUpdate = 1;
 }
 
-/* nv_NewDialog. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1a60
-ScrollRec **nv_NewDialog(const Rect *rView, const Rect *dataBounds,
+ScrollRec **LNew(const Rect *rView, const Rect *dataBounds,
                          Point cellSize, ListDrawProcPtr drawProc, CGrafPtr port,
                          unsigned char hasScrollBar)
 {
     ScrollRec **list;
-    Rect *r;
-    Point *p;
 
     list = (ScrollRec **)AllocAHandle2(sizeof(ScrollRec), 0);
     memset(*list, 0, sizeof(ScrollRec));
     (*list)->port = port;
-    r = &(*list)->rView;
-    r->top = rView->top;
-    r->left = rView->left;
-    r->bottom = rView->bottom;
-    r->right = rView->right;
-    r = &(*list)->dataBounds;
-    r->top = dataBounds->top;
-    r->left = dataBounds->left;
-    r->bottom = dataBounds->bottom;
-    r->right = dataBounds->right;
-    /* the exe writes the cell size through a Point pointer: any other
-       spelling costs 3.9 points */
-    p = &(*list)->cellSize;
-    p->v = cellSize.v;
-    p->h = cellSize.h;
+    (*list)->rView = *rView;
+    (*list)->dataBounds = *dataBounds;
+    (*list)->cellSize = cellSize;
     (*list)->drawProc = drawProc;
     (*list)->hasScrollBar = hasScrollBar;
     (*list)->drawIt = 0;
@@ -2071,7 +1997,6 @@ ScrollRec **nv_NewDialog(const Rect *rView, const Rect *dataBounds,
     return list;
 }
 
-/* LDispose. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1b40
 void LDispose(ScrollRec **list)
 {
@@ -2082,66 +2007,55 @@ void LDispose(ScrollRec **list)
     DeallocAHandle(list);
 }
 
-/* LSetDrawingMode. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1b70
 void LSetDrawingMode(char value, ScrollRec **list)
 {
     (*list)->drawIt = value;
 }
 
-/* LSetCell (mac _LSetCell, a Carbon import). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1b80
-void LSetCell(void *text, int32_t length, Point cell, ScrollRec **rec)
+void LSetCell(const void *text, int32_t length, Point cell, ScrollRec **list)
 {
+    int32_t delta;
     int32_t lineNo;
     short start;
-    int32_t delta;
-    int32_t k;
-    int32_t next;
+    int k;
 
-    start = (*rec)->cellArray[lineNo = cell.v];
-    next = cell.v + 1;
-    delta = length - ((*rec)->cellArray[next] - start);
+    start = (*list)->cellArray[lineNo = cell.v];
+    delta = length - ((*list)->cellArray[cell.v + 1] - start);
     if (delta == 0) {
-        memcpy(*(*rec)->cells + start, text, length);
+        memcpy(*(*list)->cells + start, text, length);
         return;
     }
-    (*rec)->maxIndex += delta;
+    (*list)->maxIndex += delta;
     if (delta > 0)
-        (*rec)->cells = ResizeAHandle((*rec)->cells, (*rec)->maxIndex);
-    if (cell.v != (*rec)->dataBounds.bottom - 1) {
+        (*list)->cells = ResizeAHandle((*list)->cells, (*list)->maxIndex);
+    if (cell.v != (*list)->dataBounds.bottom - 1) {
         char *tail;
 
-        tail = *(*rec)->cells + (*rec)->cellArray[cell.v + 1];
+        tail = *(*list)->cells + (*list)->cellArray[cell.v + 1];
         memmove(tail + delta, tail,
-                (*rec)->maxIndex - delta - (*rec)->cellArray[cell.v + 1]);
+                (*list)->maxIndex - delta - (*list)->cellArray[cell.v + 1]);
     }
     if (delta < 0)
-        (*rec)->cells = ResizeAHandle((*rec)->cells, (*rec)->maxIndex);
-    memcpy(*(*rec)->cells + (*rec)->cellArray[lineNo], text, length);
-    for (k = next; k <= (*rec)->dataBounds.bottom; k++)
-        (*rec)->cellArray[k] += delta;
+        (*list)->cells = ResizeAHandle((*list)->cells, (*list)->maxIndex);
+    memcpy(*(*list)->cells + (*list)->cellArray[lineNo], text, length);
+    for (k = cell.v + 1; k <= (*list)->dataBounds.bottom; k++)
+        (*list)->cellArray[k] += delta;
 }
 
-/* LSetSelect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1cd0
 void LSetSelect(int track, Point pt, ScrollRec **list)
 {
-    Point *hp;
-
-    if (track == 0) {
+    if (track == 0)
         (*list)->lastClick.h = (*list)->lastClick.v = -1;
-    } else {
-        hp = &(*list)->lastClick;
-        hp->v = pt.v;
-        hp->h = pt.h;
-    }
+    else
+        (*list)->lastClick = pt;
     LUpdate(list);
 }
 
-/* LGetSelect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1d10
-char LGetSelect(int32_t unused, Point *pt, ScrollRec **list)
+char LGetSelect(Boolean unused, Point *pt, ScrollRec **list)
 {
     int same;
 
@@ -2151,386 +2065,160 @@ char LGetSelect(int32_t unused, Point *pt, ScrollRec **list)
     return same;
 }
 
-/* LAutoScroll. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1d40
-void LAutoScroll(ScrollRec **h)
+void LAutoScroll(ScrollRec **list)
 {
-    int32_t page;
+    int32_t rows;
     int32_t sel;
     ScrollRec *sc;
     int32_t scroll;
 
-    sc = *h;
-    page = (sc->rView.bottom - sc->rView.top) / sc->cellSize.v;
+    sc = *list;
+    rows = (sc->rView.bottom - sc->rView.top) / sc->cellSize.v;
     sel = sc->lastClick.v;
-    if (page >= sc->dataBounds.bottom)
+    if (rows >= sc->dataBounds.bottom)
         return;
     if (sel == -1)
         return;
     scroll = sc->scroll;
-    if (sel >= scroll && sel < scroll + page)
+    if (sel >= scroll && sel < scroll + rows)
         return;
-    LScroll(0, (sel - scroll), h);
+    LScroll(0, sel - scroll, list);
 }
 
-/* LClick. STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER <= 10006
+#undef LClick /* macport.h maps it to EV_LClick */
+#endif
 // FUNCTION: EVNOVA 0x004d1db0
-char LClick(Point where, short modifiers, ScrollRec **h)
+char LClick(Point where, short modifiers, ScrollRec **list)
 {
     Rect r;
-    int32_t t;
+    int32_t rows;
     int32_t line;
     int32_t thumb;
 
-    SetRect(&r, 0, 0, 15, (*h)->rView.bottom - (*h)->rView.top);
-    OffsetRect(&r, (*h)->rView.right, (*h)->rView.top);
-    if ((*h)->hasScrollBar == 0 || PtInRect(where.h, where.v, &r) == 0) {
-        line = (where.v - (*h)->rView.top) / (*h)->cellSize.v + (*h)->scroll;
-        (*h)->lastClick.h = 0;
-        (*h)->lastClick.v = line;
-    } else {
-        t = ((*h)->rView.bottom - (*h)->rView.top) / (*h)->cellSize.v;
-        if (where.v < r.top + 15) {
-            (*h)->scroll -= 1;
-        } else if (where.v > r.bottom - 15) {
-            (*h)->scroll += 1;
+    SetRect(&r, 0, 0, kScrollBarWidth, (*list)->rView.bottom - (*list)->rView.top);
+    OffsetRect(&r, (*list)->rView.right, (*list)->rView.top);
+    if ((*list)->hasScrollBar != 0 && PtInRect(where.h, where.v, &r) != 0) {
+        rows = ((*list)->rView.bottom - (*list)->rView.top) / (*list)->cellSize.v;
+        if (where.v < r.top + kScrollBarWidth) {
+            (*list)->scroll -= 1;
+        } else if (where.v > r.bottom - kScrollBarWidth) {
+            (*list)->scroll += 1;
         } else {
-            thumb = ((*h)->scroll
-                    * (((*h)->rView.bottom - (*h)->rView.top - 45)
-                       / (float)((*h)->dataBounds.bottom - t))
-                    + 15.0f + (*h)->rView.top);
+            thumb = ((*list)->scroll
+                    * (((*list)->rView.bottom - (*list)->rView.top - 3 * kScrollBarWidth)
+                       / (float)((*list)->dataBounds.bottom - rows))
+                    + 15.0f + (*list)->rView.top);
             if (where.v < thumb)
-                (*h)->scroll -= t;
-            else if (where.v > thumb + 15)
-                (*h)->scroll += t;
+                (*list)->scroll -= rows;
+            else if (where.v > thumb + kScrollBarWidth)
+                (*list)->scroll += rows;
         }
-        if ((*h)->scroll > (*h)->dataBounds.bottom - t)
-            (*h)->scroll = (*h)->dataBounds.bottom - t;
-        if ((*h)->scroll < 0)
-            (*h)->scroll = 0;
+        if ((*list)->scroll > (*list)->dataBounds.bottom - rows)
+            (*list)->scroll = (*list)->dataBounds.bottom - rows;
+        if ((*list)->scroll < 0)
+            (*list)->scroll = 0;
+    } else {
+        line = (where.v - (*list)->rView.top) / (*list)->cellSize.v + (*list)->scroll;
+        (*list)->lastClick.h = 0;
+        (*list)->lastClick.v = line;
     }
-    (*h)->clikTime = ReadTick();
+    (*list)->clikTime = ReadTick();
+
     return 0;
 }
 
-/* GetListCellRect. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1f50
-void GetListCellRect(Rect *box, Point cell, ScrollRec **h)
+void GetListCellRect(Rect *box, Point cell, ScrollRec **list)
 {
-    SetRect(box, 0, (*h)->cellSize.v * cell.v, (*h)->cellSize.h, (*h)->cellSize.v * (cell.v + 1));
-    OffsetRect(box, 0, (*h)->cellSize.v * (*h)->scroll);
-    OffsetRect(box, (*h)->rView.left, (*h)->rView.top);
+    SetRect(box, 0, (*list)->cellSize.v * cell.v, (*list)->cellSize.h, (*list)->cellSize.v * (cell.v + 1));
+    OffsetRect(box, 0, (*list)->cellSize.v * (*list)->scroll); /* BUG: to be taken off: wrong in a scrolled list */
+    OffsetRect(box, (*list)->rView.left, (*list)->rView.top);
 }
 
-/* LScroll. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d1fb0
-void LScroll(int32_t unused, short delta, ScrollRec **h)
+void LScroll(short unused, short delta, ScrollRec **list)
 {
-    ScrollRec *sc;
-    int32_t limit;
+    int32_t rows;
 
-    if ((*h)->hasScrollBar == 0)
+    if ((*list)->hasScrollBar == 0)
         return;
-    (*h)->scroll += delta;
-    limit = (*h)->dataBounds.bottom - ((*h)->rView.bottom - (*h)->rView.top) / (*h)->cellSize.v;
-    if ((*h)->scroll > limit)
-        (*h)->scroll = limit;
-    sc = *h;
-    if (sc->scroll < 0)
-        sc->scroll = 0;
+    (*list)->scroll += delta;
+    rows = ((*list)->rView.bottom - (*list)->rView.top) / (*list)->cellSize.v;
+    if ((*list)->scroll > (*list)->dataBounds.bottom - rows)
+        (*list)->scroll = (*list)->dataBounds.bottom - rows;
+    if ((*list)->scroll < 0)
+        (*list)->scroll = 0;
 }
 
-/* LUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004d2010
-void LUpdate(void *list)
+void LUpdate(ScrollRec **list)
 {
-    Rect *vr;
-    int32_t i;
-    short penV;
-    int32_t t;
-    Point *pen;
-    short penH;
-    ScrollRec **h;
-    int32_t last;
-    int32_t line;
-    ScrollRec *lp;
-    int32_t j;
-    int32_t cellH;
-    short start;
+    int i;
+    int rows;
+    Point pen;
+    int last;
+    int line;
     Point cell;
     CGrafPtr port;
     Rect r;
     Rect r2;
-    short len;
-    int nextRow;
     float scale;
 
-    h = (ScrollRec **)list;
-    if ((*h)->drawIt == 0 || (*h)->drawProc == NULL)
+    if ((*list)->drawIt == 0 || (*list)->drawProc == NULL)
         return;
-    cellH = (unsigned short)(*h)->cellSize.v;
-    t = ((*h)->rView.bottom - (*h)->rView.top) / (short)cellH;
-    line = (*h)->scroll;
-    last = line + t;
-    if (last > (*h)->dataBounds.bottom)
-        last = (*h)->dataBounds.bottom;
-    SetRect(&r, 0, 0, (*h)->cellSize.h, (short)cellH);
-    OffsetRect(&r, (*h)->rView.left, (*h)->rView.top);
+    rows = ((*list)->rView.bottom - (*list)->rView.top) / (*list)->cellSize.v;
+    line = (*list)->scroll;
+    last = line + rows;
+    if (last > (*list)->dataBounds.bottom)
+        last = (*list)->dataBounds.bottom;
+    SetRect(&r, 0, 0, (*list)->cellSize.h, (*list)->cellSize.v);
+    OffsetRect(&r, (*list)->rView.left, (*list)->rView.top);
     while (line < last) {
-        nextRow = line + 1;
         cell.h = 0;
         cell.v = line;
-        lp = *h;
-        start = lp->cellArray[line];
-        len = -start + lp->cellArray[nextRow];
-        lp->drawProc(1, lp->lastClick.v == line, &r, &cell, start, len, h);
+        (*list)->drawProc(1, (*list)->lastClick.v == line, &r, &cell, (*list)->cellArray[line],
+                       (*list)->cellArray[line + 1] - (*list)->cellArray[line], list);
         line++;
-        OffsetRect(&r, 0, (*h)->cellSize.v);
+        OffsetRect(&r, 0, (*list)->cellSize.v);
     }
-    if ((*h)->hasScrollBar != 0) {
-        vr = &(*h)->rView;
-        CopyRect(&r, vr);
+    if ((*list)->hasScrollBar != 0) {
+        r = (*list)->rView;
         r.left = r.right;
-        r.right = r.left + 15;
+        r.right = r.left + kScrollBarWidth;
         GetPort(&port);
-        pen = &port->pnSize;
-        penV = pen->v;
-        penH = pen->h;
+        pen = port->pnSize;
         PenSize(1, 1);
-        RGBForeColor(&redRGB);
+        RGBForeColor(&rgbRed);
         FrameRect(&r);
-        CopyRect(&r2, &r);
-        r2.top += 15;
-        r2.bottom -= 15;
+        r2 = r;
+        r2.top += kScrollBarWidth;
+        r2.bottom -= kScrollBarWidth;
         FrameRect(&r2);
-        scale = (r2.bottom - r2.top - 15) / (float)((*h)->dataBounds.bottom - t);
-        r2.bottom = r2.top + 15;
+        scale = (r2.bottom - r2.top - kScrollBarWidth) / (float)((*list)->dataBounds.bottom - rows);
+        r2.bottom = r2.top + kScrollBarWidth;
         InsetRect(&r2, 1, 1);
-        OffsetRect(&r2, 0, ((*h)->scroll * scale));
+        OffsetRect(&r2, 0, (*list)->scroll * scale);
         FrameRect(&r2);
-        for (i = 0, j = 0; i < 4; i++, j += 2) {
-            MoveTo(r2.left + 3, r2.top + 3 + j);
+        for (i = 0; i < 4; i++) {
+            MoveTo(r2.left + 3, r2.top + 3 + i * 2);
             Line(7, 0);
         }
-        CopyRect(&r2, &r);
-        r2.bottom = r2.top + 15;
+        r2 = r;
+        r2.bottom = r2.top + kScrollBarWidth;
         InsetRect(&r2, 1, 1);
         MoveTo(r2.left, r2.bottom);
         LineTo((r2.left + r2.right) / 2, r2.top);
         LineTo(r2.right, r2.bottom);
-        CopyRect(&r2, &r);
-        r2.top = r2.bottom - 15;
+        r2 = r;
+        r2.top = r2.bottom - kScrollBarWidth;
         InsetRect(&r2, 1, 1);
         MoveTo(r2.left, r2.top);
         LineTo((r2.left + r2.right) / 2, r2.bottom);
         LineTo(r2.right, r2.top);
-        PenSize(penH, penV);
+        PenSize(pen.h, pen.v);
     }
-}
-
-/* KeyboardHookProc. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x004d23f0
-int32_t __stdcall KeyboardHookProc(int code, uint32_t wParam, int32_t lParam)
-{
-    int32_t *key;
-
-    key = (int32_t *)lParam;
-#ifndef CEFIX /* F27.01 */
-    if (code == HC_ACTION) {
-        if (*key == VK_LWIN)
-            return 1;
-        if (*key == VK_RWIN)
-            return 1;
-    }
-#endif
-    return CallNextHookEx(gKeyboardHook, code, wParam, lParam);
-}
-
-/* WinGameWndProc. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x004d2440
-int32_t __stdcall WinGameWndProc(void *hwnd, uint32_t msg,
-                            uint32_t wParam, int32_t lParam)
-{
-    PAINTSTRUCT ps;
-    WinRect wr;
-    WinRect br;
-    WinRect lr;
-    WinRect mr;
-    void *dc;
-    int32_t savedSuspend;
-    MINMAXINFO *mmi;
-
-    switch (msg) {
-    case WM_ACTIVATEAPP:
-        Win95ApplsActive = wParam;
-        KeyboardFlush();
-        if (Win95ApplsActive != 0 && gWind != NULL)
-            gNeedUpdateFlag = 1;
-        if (Win95ApplsActive != 0)
-            RT3_Idle();
-        if (Win95ApplsActive != 0)
-            SwitchedIn(0);
-        else
-            SwitchedOut(0);
-        break;
-    case WM_GETMINMAXINFO:
-        if (gVideoWidth == 0)
-            break;
-        mr.bottom = gVideoHeight;
-        mr.top = 0;
-        mr.left = 0;
-        mr.right = gVideoWidth;
-        AdjustWindowRectEx(&mr, GetWindowLongA(Win95MainWindow, GWL_STYLE),
-                           GetMenu(Win95MainWindow) != NULL,
-                           GetWindowLongA(Win95MainWindow, GWL_EXSTYLE));
-        mmi = (MINMAXINFO *)lParam;
-        mmi->ptMaxSize.x = gVideoWidth;
-        mmi->ptMaxSize.y = gVideoHeight;
-        mmi->ptMaxTrackSize.x = mr.right - mr.left;
-        mmi->ptMaxTrackSize.y = mr.bottom - mr.top;
-        mmi->ptMinTrackSize.x = mmi->ptMaxTrackSize.x;
-        mmi->ptMinTrackSize.y = mmi->ptMaxTrackSize.y;
-        return 0;
-    case WM_MOVE:
-    case WM_SIZE:
-        if (IsIconic(hwnd) != 0)
-            Win95ApplsActive = 0;
-        if (Win95MainWindow != NULL) {
-            GetWindowRect(Win95MainWindow, &wr);
-            MoveWindow(Win95MainWindow, wr.left, wr.top, wr.right - wr.left,
-                       wr.bottom - wr.top, 1);
-        }
-        break;
-    case WM_SETCURSOR:
-        return 1;
-    case WM_QUERYNEWPALETTE:
-        PaletteSetPtr(0, 0x100, gGamePalette);
-        break;
-    case WM_SYSKEYDOWN:
-    case WM_SYSKEYUP:
-        if ((unsigned char)wParam == VK_MENU)
-            return 0;
-        break;
-    case WM_SYSCHAR:
-        return 1;
-    case WM_PAINT:
-        dc = BeginPaint(hwnd, &ps);
-        if (paintBlackFlag != 0) {
-            GetWindowRect(hwnd, &br);
-            FillRect(dc, &br, GetStockObject(BLACK_BRUSH));
-            gNeedUpdateFlag = 1;
-        } else if (gWind != NULL) {
-            SWSetPortToWindow(gSpriteWorld);
-            if (creatingPilotFile == 0) {
-                savedSuspend = gDisableUpdatesMode;
-                gDisableUpdatesMode = 1;
-                if (gameInProgress != 0 && gameLoaded != 0) {
-                    if (onPlanet != 0 || inBackground != 0) {
-                        RedrawStatus(1);
-                        RefreshSAT();
-                        RedrawComm(1);
-                    }
-                } else {
-                    if (loadPort.world != NULL) {
-                        CopyBits((BitMapPtr)GetGWCPixMap(&loadPort),
-                                 GetPortBitMapForCopyBits(
-                                     GetCWindowGrafPort(gWind)),
-                                 GetCWindowPortRect(gWind),
-                                 GetCWindowPortRect(gWind), 0, 0);
-                    } else {
-                        GetWindowRect(hwnd, &lr);
-                        FillRect(dc, &lr, GetStockObject(BLACK_BRUSH));
-                    }
-                }
-                nv_UpdateDialogWindow(1);
-                gDisableUpdatesMode = savedSuspend;
-                ScreenEndScene();
-            }
-            SWSetPortToWindow(gSpriteWorld);
-        }
-        EndPaint(hwnd, &ps);
-        return 1;
-    case WM_CHAR:
-        return 1;
-    case WM_CLOSE:
-        if (gameLoaded != 0 && screenFaded == 0)
-            closeRequested = 1;
-        return 1;
-    case WM_DESTROY:
-        PostQuitMessage(0);
-        break;
-    case WM_QUIT:
-        exit(0);
-    }
-    HandleIntroMusic(0);
-    return DefWindowProcA(hwnd, msg, wParam, lParam);
-}
-
-/* ShutdownWinGame. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x004d28b0
-void ShutdownWinGame(void)
-{
-    int wasRunning;
-
-    JoystickDestroy();
-    KeyboardDestroy();
-    MouseDestroy();
-    KillSoundPlayer();
-    DigitalMusicShutdown();
-    if (VideoWidth != 0) {
-        LockVideoPage();
-        DrawARect16(0, 0, gVideoWidth, gVideoHeight, 0);
-        UpdateAndPageFlip();
-        ReleaseVideo();
-    }
-    if (gUseKeyboardHook != 0) {
-        if (gKeyboardHook != NULL) {
-            UnhookWindowsHookEx(gKeyboardHook);
-            gKeyboardHook = NULL;
-        }
-    } else {
-        SystemParametersInfoA(SPI_SCREENSAVERRUNNING, 0, &wasRunning, 0);
-    }
-}
-
-/* CreateGameWindow. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x004d2950
-void CreateGameWindow(void *hInstance, int32_t nCmdShow)
-{
-    WNDCLASSA wc;
-    int classAtom;
-    int screenSaverWasRunning;
-
-    FastMemSet(&wc, 0, sizeof(wc));
-    wc.style = CS_OWNDC | CS_DBLCLKS;
-#ifdef CEFIX /* F05.01 */
-    wc.lpfnWndProc = CE_WndProc;
-#else
-    wc.lpfnWndProc = WinGameWndProc;
-#endif
-    wc.hInstance = hInstance;
-    wc.lpszClassName = "WinGameClass";
-    classAtom = RegisterClassA(&wc);
-    if (classAtom == 0)
-        Fatal("Can't register my game class");
-    Win95MainWindow = CreateWindowExA(WS_EX_APPWINDOW, "WinGameClass", "EV Nova",
-                                  kMainWindowStyle, 0, 0, 0x280, 0x1e0,
-                                  NULL, NULL, hInstance, NULL);
-    if (Win95MainWindow == NULL)
-        Fatal("Can't allocate my window");
-    UpdateWindow(Win95MainWindow);
-    SetFocus(Win95MainWindow);
-    gOSVersionInfo.dwOSVersionInfoSize = sizeof(gOSVersionInfo);
-    GetVersionExA(&gOSVersionInfo);
-    if (gOSVersionInfo.dwPlatformId == VER_PLATFORM_WIN32_WINDOWS)
-        gUseKeyboardHook = 0;
-    else
-        gUseKeyboardHook = 1;
-    if (gUseKeyboardHook == 0)
-        SystemParametersInfoA(SPI_SCREENSAVERRUNNING, 1, &screenSaverWasRunning, 0);
-    else if (gKeyboardHook == NULL)
-        gKeyboardHook = SetWindowsHookExA(WH_KEYBOARD_LL, KeyboardHookProc, hInstance, 0);
 }
 
 EXTERN_C_END
-#endif

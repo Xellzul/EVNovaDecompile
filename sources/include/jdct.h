@@ -1,4 +1,5 @@
-/* jdct.h -- IJG libjpeg 6b jdct.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered: comments, the #if branches this build does not take and the functions the exe does not link removed. Notes: Research/notes/jpeg.md */
+/* IJG libjpeg 6b jdct.h, Copyright (C) 1991-1998, Thomas G. Lane; licence in jpeglib.h; altered:
+   comments, other builds' #if branches and unlinked functions removed */
 typedef int DCTELEM;
 
 typedef JMETHOD(void, forward_DCT_method_ptr, (DCTELEM * data));

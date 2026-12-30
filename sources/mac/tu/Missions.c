@@ -1,6 +1,10 @@
-/* Missions.c -- the mac 1.1.1 Missions.o: mission.c, missionbits.c, missionbiteffects.c, offermissionfromport.c and listdefdraw.c in win link order. Notes: Research/notes/mission.md */
+// WIN106 ORDER: MissionListDefinition before InitMissions
+// WIN106 ORDER: MissionFilter before DoMissionDialog
+// WIN106 ORDER: MissionInfoFilter before DoMissionInfoDialog
+// WIN106 ORDER: OfferOneMission before SingleMissionDialogUpdate
+// WIN106 ORDER: DumpMissionBitLog last
 #include "int32.h"
-static void MissionListDefinition(short lMessage, Boolean lSelect, Rect *lRect, int32_t lCell,
+static pascal void MissionListDefinition(short lMessage, Boolean lSelect, Rect *lRect, int32_t lCell,
                          short lDataOffset, short lDataLen, ListHandle lHandle);
 #include "../../engine/mission.c"
 #include "../../engine/missionbits.c"

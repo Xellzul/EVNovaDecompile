@@ -1,3 +1,9 @@
-/* Interface.c -- the mac 1.1.1 Interface.o: all of tradedlg.c (the trade, outfit, shipyard, port, player-info and text dialogs, the movie and AppleEvent helpers); the mac-only functions are MACBUILD hunks in place. Notes: Research/notes/tradedlg.md */
+// WIN106 ORDER: TradeFilter before DoTradeDialog
+// WIN106 ORDER: OutfitFilter before DoOutfitDialog
+// WIN106 ORDER: PortFilter before DoPortDialog
+// WIN106 ORDER: ShipyardFilter before DoShipyardDialog
+// WIN106 ORDER: ShipDescFilter before DoShipyardDescription
+// WIN106 ORDER: CapturedAssignmentFilter before DoCapturedShipAssignmentDialog
+// WIN106 ORDER: TextDialogFilter before ShowTextDialog
+// WIN106 ORDER: PlayerInfoFilter before DoPlayerInfoDialog
 #include "../../engine/tradedlg.c"
-unsigned char modKeyDown[2];

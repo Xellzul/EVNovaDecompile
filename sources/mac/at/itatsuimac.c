@@ -1,26 +1,13 @@
-/* itatsuimac.c -- 1.0.10: ATSUI for Carbon's text box: a laid-out text broken into lines and drawn, a font from a QuickDraw family. Notes: Research/notes/maclibs.md */
+/* ATSUI for Carbon's text box: a text broken into lines and drawn, a font from a QuickDraw family */
 #pragma optimization_level 2
 #include "burgertypes.h"
 #include "burgerplat.h"
 #if TARGET_API_MAC_CARBON
-#include <ATSUnicode.h>
-#include <Fonts.h>
+#include "itatsui.h"
 
-#define kNoFontErr      -8795
+#define kRotatedNinety (-90 << 16)
 
-typedef struct ATSULine {
-    UniCharArrayOffset start;
-    UniCharArrayOffset end;
-    ATSUTextMeasurement ascent;
-    ATSUTextMeasurement descent;
-    ATSUTextMeasurement offset;
-} ATSULine;
-
-#define kRotatedNinety  (-90 << 16)
-
-extern OSStatus ATSU_LayoutGetControl(ATSUTextLayout layout, ATSUAttributeTag tag, ByteCount size, ATSUAttributeValuePtr value);
-
-OSStatus ATSU_DrawTextBox(ATSUTextLayout layout, const Rect *box, Handle lines)
+OSStatus atsuDrawTextInBoxAndRecordLineInfo(ATSUTextLayout layout, const Rect *box, Handle lines)
 {
     OSStatus err;
     Handle table;
@@ -72,12 +59,12 @@ opened:
     y = box->top << 16;
     from = x;
     to = box->right << 16;
-    offset = 0;
-    total = offset;
+    offset = 0; /* stand-in: one zero more, for the registers, in a local that is a guess */
+    total = 0;
     count = 0;
     width = 0;
     rotation = 0;
-    err = ATSU_LayoutGetControl(layout, kATSULineRotationTag, sizeof(rotation), &rotation);
+    err = atsuGetOneLayoutControl(layout, kATSULineRotationTag, sizeof(rotation), &rotation);
     if (err != 0)
         goto done;
     if (rotation != 0) {
@@ -87,7 +74,7 @@ opened:
         from = y;
         to = box->bottom << 16;
     }
-    err = ATSU_LayoutGetControl(layout, kATSULineWidthTag, sizeof(width), &width);
+    err = atsuGetOneLayoutControl(layout, kATSULineWidthTag, sizeof(width), &width);
     if (err != 0)
         goto done;
     if (width == 0)
@@ -96,7 +83,8 @@ opened:
         err = ATSUBreakLine(layout, lineStart, width, true, &lineEnd);
         if (err != 0)
             goto done;
-        err = ATSUGetGlyphBounds(layout, 0, 0, lineStart, lineEnd - lineStart, kATSUseFractionalOrigins, 1, &bounds, 0);
+        err = ATSUGetGlyphBounds(layout, 0, 0, lineStart, lineEnd - lineStart, kATSUseFractionalOrigins, 1,
+                                 &bounds, 0);
         if (err != 0)
             goto done;
         if (rotation == 0) {
@@ -141,7 +129,7 @@ done:
     return err;
 }
 
-OSStatus ATSU_FontFromFamily(FMFontFamily family, FMFontStyle style, ATSUFontID *font, FMFontStyle *fontStyle)
+OSStatus atsuFONDtoFontID(FMFontFamily family, FMFontStyle style, ATSUFontID *font, FMFontStyle *fontStyle)
 {
     OSStatus err;
 
@@ -150,7 +138,7 @@ OSStatus ATSU_FontFromFamily(FMFontFamily family, FMFontStyle style, ATSUFontID 
     if (fontStyle != 0)
         *fontStyle = 0;
     err = ATSUFONDtoFontID(family, style, font);
-    if (fontStyle != 0 && (err == 0 || err == kNoFontErr)) {
+    if (fontStyle != 0 && (err == 0 || err == kATSUNoCorrespondingFontErr)) {
         FMInput input = { 0, 1, 0, false, 0, { 1, 1 }, { 1, 1 } };
         FMOutput *output;
 

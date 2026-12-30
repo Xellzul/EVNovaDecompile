@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgermace.c -- BurgerLib's MACE 3:1 and 6:1 expanders (PkMACE), unsigned 8-bit output. Notes: Research/notes/burgermace.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib PkMACE: the MACE 3:1 and 6:1 expanders, unsigned 8-bit output */
 
 #include <string.h>
 
@@ -232,15 +232,14 @@ static const short Table8Big[128][8] = {
     9639, 29727, 32767, 32767, -32768, -32768, -29728, -9640
 };
 
-/* Step1 (BurgerLib PkMACE, static): one MACE 6:1 step; the row index is pre-shifted into the
-   flat table. STATE: MATCH 100%, exe 64 / obj 64, byte-identical yes. OPEN: none */
+/* one 6:1 step; the row index comes shifted into the flat table */
 // FUNCTION: EVNOVA 0x005303c0
 static int32_t Step1(Word Val, Word Use8, MACEState_t *State)
 {
     int32_t TableIndex;
     int32_t Current;
-    int32_t Direction;
     int32_t Slope;
+    int32_t Direction;
 
     TableIndex = State->TableIndex;
     if (Use8) {
@@ -271,8 +270,6 @@ static int32_t Step1(Word Val, Word Use8, MACEState_t *State)
     return Current;
 }
 
-/* MACEExp1to6 (BurgerLib PkMACE). STATE: MATCH 100%, exe 210 / obj 210, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x005304a0
 void MACEExp1to6(const Word8 *InBufPtr, Word8 *OutBufPtr, Word32 Count,
     MACEState_t *InStatePtr, MACEState_t *OutStatePtr, Word NumChannels, Word WhichChannel)
@@ -337,18 +334,16 @@ void MACEExp1to6(const Word8 *InBufPtr, Word8 *OutBufPtr, Word32 Count,
     }
 }
 
-/* MACEExp1to3 (BurgerLib PkMACE). STATE: MATCH 100%, exe 262 / obj 262, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x005307b0
 void MACEExp1to3(const Word8 *InBufPtr, Word8 *OutBufPtr, Word32 Count,
     MACEState_t *InStatePtr, MACEState_t *OutStatePtr, Word NumChannels, Word WhichChannel)
 {
     MACEState_t TempState;
     int32_t Sample2;
+    int32_t Temp;
     int32_t Sample1;
     Word InputByte;
     Word Index;
-    int32_t Temp;
 
     if (!InStatePtr) {
         FastMemSet(&TempState, 0, sizeof(TempState));

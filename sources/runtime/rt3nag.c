@@ -1,160 +1,499 @@
-// COMPILE: -opt level=2,speed -enum min -align 8 -Cpp_exceptions off
+// COMPILE: -opt level=2,speed -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: RT3's own line (rt3.c): the reminder is part of the RT3 library, one compiler and one line for the whole library; its 16-aligned run 0x004ee7a0-0x004eecdf is the speed idiom of line C; Research/runtime-compiler-ceiling.md, notes/rt3nag.md
-/* rt3nag.c -- the RT3 trial reminder: the dialog run, its page callback and text variables. Notes: Research/notes/rt3nag.md */
+// COMPILE-WHY: RT3's line: that of AmbrosiaTools' sound part with -inline auto,deferred
+/* RT3's reminder to register: its dialog, and the start of the register program */
 
 #include "burgertypes.h"
 #include "burger.h"
 #include "ambrosia.h"
 #include "burgerplat.h"
+#if TARGET_OS_MAC
+#include <CFBundle.h>
+#include <CFURL.h>
+#else
 #include "win32.h"
+#endif
 
+#include "../runtime/rt3badness.inc"
+#include "aterrors.h"
+
+/* mac 1.0.0 to 1.0.2 have this in reg_tool_3.c's object, the dialog and its caller in two places */
+#ifndef RT3_NOTICE_DIALOG
+#define RT3_NOTICE_DIALOG
 struct FolderSpec;
 
-__declspec(dllimport) uint32_t __stdcall SearchPathA(const char *path, const char *file,
-                                                          const char *ext, uint32_t size,
-                                                          char *buffer, char **filePart);
-
 #define kReminderChunk      950
-#define kChunkType          0x43484e4bUL    /* 'CHNK' */
-#define kTrialGraceDays     7
-#define kLevel2Days         30
-#define kLevel2Hours        6
-#define kLevel3Days         60
-#define kLevel3Hours        12
+#define kChunkType          'CHNK'
 #define kSecondsPerLevel    5
-#define kEventOpen          2
-#define kEventShow          3
-#define kShellFailed        32
-#define SW_SHOWNORMAL       1
 #define kBeeps              5
 #define kBeepGap            2000
+#if TARGET_OS_MAC
+#define kBeepLength         7
+#define kRegisterType       'APPL'
+#define kRegisterCreator    'Areg'
+#define kMaxMatches         20
+#else
+#define kShellFailed        32
+#endif
 
-int32_t RT3_SetReminderVariables(void *window);
-int32_t RT3_ReminderCallback(WindowNode *window, int32_t refcon, int32_t event, void *where, int32_t item,
-                  const char *name);
+#if TARGET_API_MAC_CARBON
+#define kReminderPage       0
+extern unsigned char *PStringAppend(unsigned char *dst, const unsigned char *src);
+extern Boolean CFURLGetFSRef(CFURLRef url, FSRef *fsRef);
+#else
+#define kReminderPage "classic.iml"
+#endif
 
-static unsigned char delayPending;               /* 0x00867174 the NOTYET delay not started */
-static ULong delayStart;                         /* 0x00867170 when it started */
+#if TARGET_OS_MAC
+extern pascal OSErr NameFileSearch(const unsigned char *volName, short vRefNum, const unsigned char *fileName,
+                            FSSpec *matches, int32_t reqMatchCount, int32_t *actMatchCount,
+                            Boolean newSearch, Boolean partial);
+#endif
 
-static inline int32_t ReminderLaunch(const char *command)
+static AT_FUNC int32_t _RT3_DisplayNoticeCallback(WindowNode *window, int32_t refcon, int32_t event,
+                                                  void *where, int32_t item, const char *name);
+static int32_t _RT3_LaunchRegisterApp(const char *name, unsigned char search);
+
+#if NOVA_VER > 10008
+static unsigned char gRT3_FirstCall;               /* 0x00867174 */
+static ULong gRT3_StartTicks;                      /* 0x00867170 */
+#endif
+
+#if TARGET_OS_MAC
+#line 754 "reg_tool_3.c"
+static int32_t _RT3_LaunchRegisterApp(const char *name, unsigned char search)
+{
+    int32_t err = 0;
+    short vRefNum;
+    int32_t dirID;
+    ProcessSerialNumber psn;
+    LaunchParamBlockRec launch;
+    ProcessInfoRec process;
+#if TARGET_API_MAC_CARBON
+    FSSpec spec;
+#if NOVA_VER > 10006
+    FSSpec bundleSpec;
+#endif
+    FSRef bundleRef;
+    Str255 pname;
+#if NOVA_VER > 10006
+    Str255 tail;
+#endif
+#else
+    Str255 pname;
+    FSSpec spec;
+#endif
+    int32_t count;
+    FInfo finfo;
+    FSSpec matches[kMaxMatches];
+
+    ASSERT(name != 0);
+    ASSERT(name[0] != 0);
+    if (search) {
+        unsigned char found = 0;
+
+        if (!found) {
+            C2PStringCopy(pname, name);
+            err = HGetVol(0, &vRefNum, &dirID);
+            if (err == 0)
+                err = FSMakeFSSpec(vRefNum, dirID, pname, &spec);
+            if (err == 0)
+                found = 1;
+        }
+        if (!found) {
+            psn.highLongOfPSN = 0;
+            psn.lowLongOfPSN = kCurrentProcess;
+            process.processInfoLength = sizeof(ProcessInfoRec);
+            process.processAppSpec = &spec;
+            process.processName = pname;
+            err = GetProcessInformation(&psn, &process);
+            if (err == 0) {
+                C2PStringCopy(pname, name);
+                vRefNum = spec.vRefNum;
+                dirID = spec.parID;
+                err = FSMakeFSSpec(vRefNum, dirID, pname, &spec);
+            }
+            if (err == 0)
+                found = 1;
+        }
+#if TARGET_API_MAC_CARBON
+        if (!found) {
+            CFBundleRef bundle = 0;
+            CFURLRef url = 0;
+            Boolean isFolder = 0;
+
+            if ((bundle = CFBundleGetMainBundle()) != 0
+                && (url = CFBundleCopyBundleURL(bundle)) != 0
+                && CFURLGetFSRef(url, &bundleRef)) {
+#if NOVA_VER <= 10006
+                err = FSGetCatalogInfo(&bundleRef, 0, 0, 0, &spec, 0);
+                if (err == 0) {
+                    C2PStringCopy(pname, name);
+                    vRefNum = spec.vRefNum;
+                    dirID = spec.parID;
+                    err = FSMakeFSSpec(vRefNum, dirID, pname, &spec);
+                    found = 1;
+                }
+#else
+                err = FSGetCatalogInfo(&bundleRef, 0, 0, 0, &bundleSpec, 0);
+                if (err == 0) {
+                    C2PStringCopy(pname, name);
+                    vRefNum = bundleSpec.vRefNum;
+                    dirID = bundleSpec.parID;
+                    err = FSMakeFSSpec(bundleSpec.vRefNum, bundleSpec.parID, pname, &spec);
+                    if (err == 0) {
+                        found = 1;
+                    } else {
+                        C2PStringCopy(pname, ":");
+                        PStringAppend(pname, bundleSpec.name);
+                        PStringAppend(pname, C2PStringCopy(tail, ":Contents:Resources:"));
+                        PStringAppend(pname, C2PStringCopy(tail, name));
+                        vRefNum = bundleSpec.vRefNum;
+                        dirID = bundleSpec.parID;
+                        err = FSMakeFSSpec(bundleSpec.vRefNum, bundleSpec.parID, pname, &spec);
+                        if (err == 0)
+                            found = 1;
+                    }
+                }
+#endif
+            }
+            if (url != 0)
+                CFRelease(url);
+        }
+#endif
+        if (found) {
+            launch.launchBlockID = extendedBlock;
+            launch.launchEPBLength = extendedBlockLen;
+            launch.launchFileFlags = 0;
+            launch.launchControlFlags = launchContinue | launchNoFileFlags;
+            launch.launchAppSpec = &spec;
+            launch.launchAppParameters = 0;
+            err = LaunchApplication(&launch);
+            if (err == 0)
+                goto done;
+        }
+    }
+    if (search && err == 0)
+        goto done;
+    count = 0;
+    {
+        CursHandle cursor = GetCursor(watchCursor);
+
+        if (cursor != 0)
+            SetCursor(*cursor);
+    }
+    C2PStringCopy(pname, name);
+    err = NameFileSearch(0, -1, pname, matches, kMaxMatches, &count, 1, 0);
+    InitCursor();
+    if (count > 0) {
+        short i;
+        short best = -1;
+
+        for (i = 0; i < count; i++) {
+            FSpGetFInfo(&matches[i], &finfo);
+            if (finfo.fdType == kRegisterType && finfo.fdCreator == kRegisterCreator
+                && (finfo.fdFlags & kIsAlias) == 0)
+                best = i;
+        }
+        if (best != -1) {
+            launch.launchBlockID = extendedBlock;
+            launch.launchEPBLength = extendedBlockLen;
+            launch.launchFileFlags = 0;
+            launch.launchControlFlags = launchContinue | launchNoFileFlags;
+            launch.launchAppSpec = &matches[best];
+            launch.launchAppParameters = 0;
+            err = LaunchApplication(&launch);
+        }
+    }
+done:
+    return err;
+}
+#else
+static int32_t _RT3_LaunchRegisterApp(const char *name, unsigned char search)
 {
     ULong shell;
     int32_t err;
-    char path[0x208];
+    char path[520];
     char *filePart;
 
     err = 0;
     shell = 0;
-    shell = (ULong)ShellExecuteA(_PlatformGetWindow(), "open", command, 0, 0, SW_SHOWNORMAL);
+    shell = (ULong)ShellExecuteA(_PlatformGetWindow(), "open", name, 0, 0, SW_SHOWNORMAL);
     if (shell <= kShellFailed
-        && SearchPathA(0, command, 0, sizeof(path), path, &filePart) != 0)
+        && SearchPathA(0, name, 0, sizeof(path), path, &filePart) != 0)
         shell = (ULong)ShellExecuteA(_PlatformGetWindow(), "open", path, 0, 0, SW_SHOWNORMAL);
-    if (shell <= kShellFailed)
-        err = shell;
+    THROW_IF_TEXT(shell <= kShellFailed, shell, 0);
+done:
     return err;
 }
+#endif
 
-static inline int32_t ReminderRegister(void)
+#if NOVA_VER > 10008
+#if TARGET_API_MAC_CARBON
+/* the word for a count: the window's language table has it wide or plain, else the English one */
+#define SET_WORD(name, count, wide, wides, plain, plains, english, englishes)                  \
+    if (IT_ViewGetUnicode(window)                                                              \
+        && (w = HashLookupUnicode(                                                             \
+                strings, (const unsigned short *)((count) == 1 ? wide : wides), 0)) != 0)      \
+        THROW_ERR(IT_ViewParamUnicode(0, name, w != 0 ? w : kEmptyW));                         \
+    else if (!IT_ViewGetUnicode(window)                                                        \
+             && (s = HashLookup(strings, (count) == 1 ? plain : plains, 0)) != 0)              \
+        THROW_ERR(IT_ViewParamText(0, name, s != 0 ? s : ""));                                 \
+    else                                                                                       \
+        THROW_ERR(IT_ViewParamText(0, name, (count) == 1 ? english : englishes));
+
+#define kDayW L"DAY"
+#define kDaysW L"DAYS"
+#define kTimeW L"TIME"
+#define kTimesW L"TIMES"
+
+static int32_t _RT3_DisplayNoticeParameterize(void *window)
 {
     int32_t err = 0;
-    int32_t e;
-    char command[256];
+    ULong days;
+    ULong launches;
+    ITElement *index;
+    struct HashTable *strings;
+    const unsigned short *w;
+    const char *s;
+    char text[256];
 
-    StringCopySafe(command, "Register ", sizeof(command));
-    StringAppendSafe((unsigned char *)command, (unsigned char *)gPrivateProductName, sizeof(command));
-    StringAppendSafe((unsigned char *)command, (const unsigned char *)".EXE", sizeof(command));
-    e = ReminderLaunch(command);
-    if (e)
-        err = e;
+    index = 0;
+    strings = 0;
+    THROW_ERR(IT_ViewParamText(0, "RT3_PRODUCT", gDisplayProductName));
+    THROW_ERR(IT_ViewGetPageNode(window, &index));
+    THROW_ERR(PT_StringTableLoad(index, 0, &strings));
+    ASSERT_STATE(!IT_ViewGetUnicode(window) || (HashGetFlags(strings) & kKindUTF16));
+    ASSERT_STATE(IT_ViewGetUnicode(window) || !(HashGetFlags(strings) & kKindUTF16));
+    days = RT3_GetDaysHad();
+    StringFromNumber(text, days);
+    THROW_ERR(IT_ViewParamText(0, "RT3_DAY_COUNT", text));
+    SET_WORD("RT3_DAY_WORD", days, kDayW, kDaysW, "DAY", "DAYS", "day", "days")
+    launches = RT3_GetNumLaunches();
+    StringFromNumber(text, launches);
+    THROW_ERR(IT_ViewParamText(0, "RT3_TIME_COUNT", text));
+    SET_WORD("RT3_TIME_WORD", launches, kTimeW, kTimesW, "TIME", "TIMES", "time", "times")
+done:
+    if (strings != 0)
+        HashDispose(strings);
+    return err;
+}
+#else
+// FUNCTION: EVNOVA 0x004eebe0
+static int32_t _RT3_DisplayNoticeParameterize(void *window)
+{
+    int32_t err = 0;
+    ULong days;
+    ULong launches;
+    char text[256];
+
+    THROW_ERR(IT_ViewParamText(0, "RT3_PRODUCT", gDisplayProductName));
+    StringFromNumber(text, days = RT3_GetDaysHad());
+    THROW_ERR(IT_ViewParamText(0, "RT3_DAY_COUNT", text));
+    THROW_ERR(IT_ViewParamText(0, "RT3_DAY_WORD", days == 1 ? "day" : "days"));
+    StringFromNumber(text, launches = RT3_GetNumLaunches());
+    THROW_ERR(IT_ViewParamText(0, "RT3_TIME_COUNT", text));
+    THROW_ERR(IT_ViewParamText(0, "RT3_TIME_WORD", launches == 1 ? "time" : "times"));
+done:
+    return err;
+}
+#endif
+#endif
+
+#if NOVA_VER <= 10008
+static int32_t gRT3_StartTicks = -1;
+#endif
+
+/* NOTYET is enabled only after `refcon' times 5 seconds */
+// FUNCTION: EVNOVA 0x004eea80
+#line 927 "reg_tool_3.c"
+static AT_FUNC int32_t _RT3_DisplayNoticeCallback(WindowNode *window, int32_t refcon, int32_t event,
+                                                  void *where, int32_t item, const char *name)
+{
+    int32_t err = 0;
+    ULong delay = refcon;
+    ULong index = -1;
+
+    switch (event) {
+#if NOVA_VER > 10008
+    case kViewEventPageOpen:
+        _RT3_DisplayNoticeParameterize(window);
+        break;
+#endif
+    case kViewEventPageShown:
+        index = IT_ViewGetNamedItem(window, "REGISTER");
+        THROW_IF_TEXT(index == -1, kATErrBadState, "Dialog resource is missing or modified");
+        index = IT_ViewGetNamedItem(window, "NOTYET");
+
+
+        THROW_IF_TEXT(index == -1, kATErrBadState, "Dialog resource is missing or modified");
+        THROW_ERR(IT_ViewSetItemEnabled(window, index, 0));
+        THROW_ERR(IT_ViewSetItemVisible(window, index, 1));
+        index = IT_ViewGetNamedItem(window, "HOWLONG");
+
+
+        THROW_IF_TEXT(index == -1, kATErrBadState, "Dialog resource is missing or modified");
+
+        THROW_ERR(IT_ViewSetItemVisible(window, index, delay != 0 ? true : false));
+#if NOVA_VER <= 10008
+        gRT3_StartTicks = TimerGetTicks();
+        break;
+    case kViewEventIdle:
+        if (gRT3_StartTicks != 0
+            && TimerGetTicks() - gRT3_StartTicks >= TimerGetTickRate() * ((int32_t)delay * kSecondsPerLevel)) {
+            index = IT_ViewGetNamedItem(window, "NOTYET");
+
+
+            THROW_IF_TEXT(index == -1, kATErrBadState, "Dialog resource is missing or modified");
+            THROW_ERR(IT_ViewSetItemEnabled(window, index, 1));
+            gRT3_StartTicks = 0;
+        }
+        break;
+#else
+        if (gRT3_FirstCall) {
+            gRT3_FirstCall = 0;
+            gRT3_StartTicks = TimerGetTicks();
+        }
+    case kViewEventIdle:
+        if (gRT3_FirstCall == 0
+            && TimerGetTicks() - gRT3_StartTicks >= TimerGetTickRate() * ((int32_t)delay * kSecondsPerLevel)) {
+            index = IT_ViewGetNamedItem(window, "NOTYET");
+            THROW_IF_TEXT(index == -1, kATErrBadState, "Dialog resource is missing or modified");
+            THROW_ERR(IT_ViewSetItemEnabled(window, index, 1));
+        }
+        break;
+#endif
+    }
+done:
     return err;
 }
 
-static inline int32_t ReminderLevel(void)
+#if NOVA_VER <= 10008
+#if NOVA_VER <= 10006
+// WIN106: 0x004fb1c0
+#line 981 "reg_tool_3.c"
+static int32_t _RT3_DisplayNoticeDialog(struct FolderSpec **folder, const char *page)
+#else
+static int32_t _RT3_DisplayNoticeDialog(struct FolderSpec **folder, const char *page,
+                                        unsigned char *registered)
+#endif
 {
-    int32_t level = 1;
+    int32_t err = 0;
+    int32_t level = 0; /* unused */
     ULong days;
     ULong hours;
+    ULong launches;
+    char text[256];
 
-    days = RT3_GetDaysHad();
-    hours = RT3_GetHoursUsed();
-    if (days > kLevel2Days && hours > kLevel2Hours)
-        level++;
-    if (days > kLevel3Days && hours > kLevel3Hours)
-        level++;
-    return level;
-}
+    THROW_ERR(IT_ViewParamText(0, "PRODUCT", gDisplayProductName));
+    StringFromNumber(text, days = RT3_GetDaysHad());
 
-static inline int32_t ReminderRun(struct FolderSpec **folder, unsigned char *registered)
-{
-    int32_t err = 0;
-    int32_t e = 0;
-    int32_t result;
-    int32_t launch;
-    char button[256];
+    THROW_ERR(IT_ViewParamText(0, "DAYS", text));
 
-    delayPending = 1;
-    e = IT_ViewCreateModal(folder, "classic.iml", 0, RT3_ReminderCallback, ReminderLevel(), button);
-    if (e != 0)
-        err = e;
-    else if (StringCompare(String2Upper(button), "NOTYET") != 0) {
-        launch = ReminderRegister();
-        if (launch)
-            err = launch;
-        else if (registered != 0)
+    THROW_ERR(IT_ViewParamText(0, "DAYS_PLURAL", days == 1 ? "" : "s"));
+    StringFromNumber(text, hours = RT3_GetHoursUsed());
+
+    THROW_ERR(IT_ViewParamText(0, "HOURS", text));
+
+    THROW_ERR(IT_ViewParamText(0, "HOURS_PLURAL", hours == 1 ? "" : "s"));
+    StringFromNumber(text, launches = RT3_GetNumLaunches());
+
+    THROW_ERR(IT_ViewParamText(0, "LAUNCHES", text));
+
+    THROW_ERR(IT_ViewParamText(0, "LAUNCHES_PLURAL", launches == 1 ? "" : "s"));
+#line 1014 "reg_tool_3.c"
+    THROW_ERR(IT_ViewCreateModal(folder, page, 0, _RT3_DisplayNoticeCallback, _RT3_CalcBadness(), text));
+    if (StringCompare(String2Upper(text), "NOTYET") != 0) {
+#if NOVA_VER <= 10006
+        StringCopySafe(text, "Register ", sizeof(text));
+        StringAppendSafe(text, gPrivateProductName, sizeof(text));
+#if !TARGET_OS_MAC
+        StringAppendSafe(text, ".EXE", sizeof(text));
+#endif
+#line 1021 "reg_tool_3.c"
+        THROW_ERR(_RT3_LaunchRegisterApp(text, 1));
+#else
+        THROW_ERR(RT3_LaunchRegisterApp());
+        if (registered != 0)
             *registered = 1;
+#endif
     }
-    result = err;
+done:
     return err;
 }
-
-/* Stand-in: the linker strips this; the exe keeps its literals (body not recoverable). */
-int32_t RT3_LaunchRegister(void)
+#else
+static int32_t _RT3_DisplayNoticeDialog(struct FolderSpec **folder, const char *page,
+                                        unsigned char *registered)
 {
-    return ReminderRegister();
-}
+    int32_t err = 0;
+    int32_t level = 0; /* unused */
+    char button[256];
 
-/* RT3_RunReminder (the RT3 trial reminder: after the grace week, unless the product is
-   registered, or always when forced, run classic.iml from resource CHNK 950 as a dialog at a
-   level 1..3 by days and hours used; a button other than NOTYET launches `Register
-   <product>.EXE', found through the search path when the shell cannot; `registered' says it
-   launched; any failure beeps five times). STATE: MATCH 100%, exe 220 / obj 220,
-   byte-identical yes. OPEN: none */
+    gRT3_FirstCall = 1;
+    THROW_ERR(IT_ViewCreateModal(folder, page, 0, _RT3_DisplayNoticeCallback, _RT3_CalcBadness(), button));
+    if (StringCompare(String2Upper(button), "NOTYET") != 0) {
+        THROW_ERR(RT3_LaunchRegisterApp());
+        if (registered != 0)
+            *registered = 1;
+    }
+done:
+    return err;
+}
+#endif
+#endif
+
+#ifndef RT3_ONLY_DIALOG
+#if NOVA_VER <= 10006
+// WIN106: 0x004fb0a0
+#line 1165 "reg_tool_3.c"
+AT_FUNC int32_t RT3_DisplayNotice(unsigned char force)
+#else
+/* `registered': the user has started the register program */
 // FUNCTION: EVNOVA 0x004ee7a0
-int32_t RT3_RunReminder(unsigned char force, unsigned char *registered)
+AT_FUNC int32_t RT3_DisplayNotice(unsigned char force, unsigned char *registered)
+#endif
 {
     int32_t err = 0;
     void **chunk = 0;
     struct FolderSpec **folder = 0;
-    int32_t e;
+#if TARGET_OS_MAC && NOVA_VER > 10008
+    Handle resource;
+#endif
     ULong i;
 
+#if NOVA_VER > 10006
     if (registered != 0)
         *registered = 0;
+#endif
+    ASSERT_STATE(gRT3_Open);
     if (!force && (RT3_GetDaysHad() < kTrialGraceDays || RT3_IsRegistered() != 0))
         goto done;
-    if (!DT_IsOpen() && (e = DT_Open()) != 0) {
-        err = e;
-        goto done;
-    }
-    if (!IT_IsOpen() && (e = IT_Open()) != 0) {
-        err = e;
-        goto done;
-    }
-    e = FT_ResourceLoad(FT_GetResFile(), kReminderChunk, "CHNK", kChunkType, kChunkMax, 0, &chunk);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    e = FT_VirtualPathMount(chunk, 1, &folder);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
+#if !TARGET_OS_MAC || NOVA_VER > 10003
+    if (!DT_IsOpen())
+        THROW_ERR(DT_Open());
+    if (!IT_IsOpen())
+        THROW_ERR(IT_Open());
+#endif
+#if !TARGET_OS_MAC || NOVA_VER <= 10008
+#line 1189 "reg_tool_3.c"
+    THROW_ERR(FT_ResourceLoad(FT_GetResFile(), kReminderChunk, "CHNK", kChunkType, kChunkMax, 0, &chunk));
+#else
+    THROW_IF_AS((resource = GetResource(kChunkType, kReminderChunk)) == 0, ResError(), kATErrNoMemory);
+    chunk = IndirectDuplicate((void **)resource);
+    ReleaseResource(resource);
+    THROW_IF(chunk == 0, kATErrNoMemory);
+#endif
+#line 1190 "reg_tool_3.c"
+    THROW_ERR(FT_VirtualPathMount(chunk, 1, &folder));
+
+#if NOVA_VER <= 10006
+    THROW_ERR(_RT3_DisplayNoticeDialog(folder, 0));
+#elif NOVA_VER <= 10008
+    THROW_ERR(_RT3_DisplayNoticeDialog(folder, 0, registered));
+#else
     IT_SetCursor(0);
-    e = ReminderRun(folder, registered);
-    if (e)
-        err = e;
+    THROW_ERR(_RT3_DisplayNoticeDialog(folder, kReminderPage, registered));
+#endif
 done:
     if (folder != 0)
         FT_PathDispose(folder);
@@ -164,121 +503,30 @@ done:
         for (i = 0; i < kBeeps; i++) {
             if (i != 0)
                 SystemWait(kBeepGap);
+#if TARGET_OS_MAC
+            SysBeep(kBeepLength);
+#else
             MessageBeep(0);
+#endif
         }
     }
     return err;
 }
 
-/* RT3_ReminderCallback (the reminder page's callback: its text variables when it opens; when shown,
-   NOTYET disabled and shown, HOWLONG shown when there is a delay, the delay clock started on
-   the first showing; while idle, NOTYET enabled once refcon x 5 seconds have passed; -7002
-   when the page lacks a button). STATE: MATCH 100%, exe 118 / obj 118, byte-identical yes.
-   OPEN: none */
-// FUNCTION: EVNOVA 0x004eea80
-int32_t RT3_ReminderCallback(WindowNode *window, int32_t refcon, int32_t event, void *where, int32_t item,
-                  const char *name)
+#if NOVA_VER > 10006
+AT_FUNC int32_t RT3_LaunchRegisterApp(void)
 {
     int32_t err = 0;
-    ULong delay = refcon;
-    int32_t index = -1;
-    int32_t e;
+    char command[256];
 
-    switch (event) {
-    case kEventOpen:
-        RT3_SetReminderVariables(window);
-        break;
-    case kEventShow:
-        index = IT_ViewGetNamedItem(window, "REGISTER");
-        if (index == -1) {
-            err = kNotAWindow;
-            goto done;
-        }
-        index = IT_ViewGetNamedItem(window, "NOTYET");
-        if (index == -1) {
-            err = kNotAWindow;
-            goto done;
-        }
-        e = IT_ViewSetItemEnabled(window, index, 0);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        e = IT_ViewSetItemVisible(window, index, 1);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        index = IT_ViewGetNamedItem(window, "HOWLONG");
-        if (index == -1) {
-            err = kNotAWindow;
-            goto done;
-        }
-        e = IT_ViewSetItemVisible(window, index, delay != 0 ? (unsigned char)1 : (unsigned char)0);
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-        if (delayPending) {
-            delayPending = 0;
-            delayStart = TimerGetTicks();
-        }
-    case kEventIdle:
-        if (delayPending == 0
-            && TimerGetTicks() - delayStart >= TimerGetTickRate() * (delay * kSecondsPerLevel)) {
-            index = IT_ViewGetNamedItem(window, "NOTYET");
-            if (index == -1) {
-                err = kNotAWindow;
-                goto done;
-            }
-            e = IT_ViewSetItemEnabled(window, index, 1);
-            if (e != 0)
-                err = e;
-        }
-        break;
-    }
+    StringCopySafe(command, "Register ", sizeof(command));
+    StringAppendSafe(command, gPrivateProductName, sizeof(command));
+#if !TARGET_OS_MAC
+    StringAppendSafe(command, ".EXE", sizeof(command));
+#endif
+    THROW_ERR(_RT3_LaunchRegisterApp(command, 1));
 done:
     return err;
 }
-
-/* RT3_SetReminderVariables (set the reminder dialog's global text variables: the product, the days
-   used and the launches, each with its singular or plural word). STATE: MATCH 100%, exe 81 /
-   obj 81, byte-identical yes. OPEN: none */
-// FUNCTION: EVNOVA 0x004eebe0
-int32_t RT3_SetReminderVariables(void *window)
-{
-    int32_t err = 0;
-    int32_t e;
-    ULong n;
-    char text[256];
-
-    e = IT_ViewParamText(0, "RT3_PRODUCT", gDisplayProductName);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    n = RT3_GetDaysHad();
-    StringFromNumber(text, n);
-    e = IT_ViewParamText(0, "RT3_DAY_COUNT", text);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    e = IT_ViewParamText(0, "RT3_DAY_WORD", n == 1 ? "day" : "days");
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    n = RT3_GetNumLaunches();
-    StringFromNumber(text, n);
-    e = IT_ViewParamText(0, "RT3_TIME_COUNT", text);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    e = IT_ViewParamText(0, "RT3_TIME_WORD", n == 1 ? "time" : "times");
-    if (e != 0)
-        err = e;
-done:
-    return err;
-}
+#endif
+#endif

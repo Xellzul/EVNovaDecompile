@@ -1,4 +1,6 @@
-/* jconfig.h -- IJG libjpeg 6b jconfig.vc (Microsoft Visual C++ on Windows), or under MAC1010 jconfig.mac (CodeWarrior on Apple Macintosh), the configuration each exe was built with, plus NO_GETENV (install.doc); licence in jpeglib.h; altered: comments and the #if branches this build does not take removed. Notes: Research/notes/jpeg.md */
+/* IJG libjpeg 6b jconfig.vc (Microsoft Visual C++ on Windows), or on the mac jconfig.mac (CodeWarrior on
+   Apple Macintosh), the configuration each exe was built with, plus NO_GETENV (install.doc); licence in
+   jpeglib.h; altered: comments and other builds' #if branches removed */
 #include "int32.h"
 #define HAVE_PROTOTYPES
 #define HAVE_UNSIGNED_CHAR
@@ -13,7 +15,7 @@
 #undef NEED_SHORT_EXTERNAL_NAMES
 #undef INCOMPLETE_TYPES_BROKEN
 
-#ifndef MAC1010
+#if !TARGET_OS_MAC
 #ifndef __RPCNDR_H__
 typedef unsigned char boolean;
 #endif
@@ -24,7 +26,7 @@ typedef unsigned char boolean;
 
 #undef RIGHT_SHIFT_IS_UNSIGNED
 
-#ifdef MAC1010
+#if TARGET_OS_MAC
 #define USE_MAC_MEMMGR
 
 #define ALIGN_TYPE int32_t

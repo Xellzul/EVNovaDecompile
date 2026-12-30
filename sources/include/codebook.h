@@ -1,4 +1,5 @@
-/* codebook.h -- libvorbis 1.0rc3 lib/codebook.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h. altered: comments removed. Notes: Research/notes/burgervorbis.md */
+/* libvorbis 1.0rc3 lib/codebook.h, (C) COPYRIGHT 1994-2001 by the XIPHOPHORUS Company; licence in codec.h.
+   altered: comments removed */
 #ifndef _V_CODEBOOK_H_
 #define _V_CODEBOOK_H_
 

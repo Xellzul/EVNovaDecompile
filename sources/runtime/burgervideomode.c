@@ -1,150 +1,150 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); noieeefp, the band's float model; runtime P band, one line for BurgerLib and its Ogg/Vorbis (user ruling 2026-09-27: -proc pentium4 for the one big band, no per-file flags); -inline auto -align 4 are the library's (Vorbis), listing-identical here; -lang c++ -bool off: BurgerLib is C++ (the archive's mangled statics, COM calls as virtual calls) (Research/runtime-compiler-ceiling.md)
-/* burgervideomode.c -- BurgerLib GrWin95Code: the display mode, the page lock and flip, the release, the filled rectangle, the gamma save. Notes: Research/notes/burgervideomode.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib GrWin95Code: DirectDraw */
 
 #include <string.h>
 
 #include "burgerddraw.h"
 #include "burgerchan.h"
+#include "burgergl.h"
 #include "burger.h"
 #include "win32.h"
+#include "drawtool.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-extern void *gMsimgTransparentBlit;                      /* atpalinit.c     */
 
 Word ScreenClipRight;                            /* 0x0086ffe4 */
 Word ScreenClipBottom;                           /* 0x008701c0 */
 Word ScreenClipLeft;                             /* 0x00870d8c */
 Word ScreenClipTop;                              /* 0x0087091c */
-char *VideoPointer;                              /* 0x00870114 */
-char *Win95VideoPointer;                         /* 0x008706f4 */
-int32_t Win95DestScreenX;                          /* 0x008701a4 */
-int32_t Win95DestScreenY;                           /* 0x008701a8 */
-int32_t VideoPageLocked;                            /* 0x008700c4 */
-DDrawSurface *Win95WorkBuffer;                   /* 0x0086ffa8 */
+Word8 *VideoPointer;                             /* 0x00870114 */
+Word8 *Win95VideoPointer;                        /* 0x008706f4 */
+int32_t Win95DestScreenX;                        /* 0x008701a4 */
+int32_t Win95DestScreenY;                        /* 0x008701a8 */
+int32_t VideoPageLocked;                         /* 0x008700c4 */
+IDirectDrawSurface *Win95WorkBuffer;             /* 0x0086ffa8 */
 void *Win95LockedMemory;                         /* 0x008705e0 */
 void *Direct3DViewPortPtr;
 
-static DDBltFx BlitTable = { sizeof(DDBltFx) };
+static DDBLTFX BlitTable = { sizeof(DDBLTFX) };
 
-/* GrWin95Code's .bss, 0x00866540..0x00867170 in the member's order. */
-static void *DirectDrawInstance;                 /* 0x00866540 DDRAW.DLL */
-static void *DirectDrawCreatePtr;                /* 0x00866544 */
-static void *DirectDrawEnumerateAPtr;            /* 0x00866548 */
-static void *DirectDrawEnumerateExAPtr;          /* 0x0086654c */
-static int32_t OldWindowXYValid;                    /* 0x00866550 */
-static int32_t OldWindowX;                          /* 0x00866554 */
-static int32_t OldWindowY;                          /* 0x00866558 */
-static DDrawGammaControl *lpDDGammaControl;      /* 0x0086655c */
-static DDGammaRamp DDGammaOld;                   /* 0x00866560 */
-static DDGammaRamp DDGammaCurrent;               /* 0x00866b60 */
+static HINSTANCE DirectDrawInstance;             /* 0x00866540 */
+static LPDIRECTDRAWCREATE DirectDrawCreatePtr;   /* 0x00866544 */
+static LPDIRECTDRAWENUMERATEA DirectDrawEnumerateAPtr; /* 0x00866548 */
+static LPDIRECTDRAWENUMERATEEXA DirectDrawEnumerateExAPtr; /* 0x0086654c */
+#if NOVA_VER > 10006
+static int32_t OldWindowXYValid;                 /* 0x00866550 */
+#endif
+static int32_t OldWindowX;                       /* 0x00866554 */
+static int32_t OldWindowY;                       /* 0x00866558 */
+static IDirectDrawGammaControl *lpDDGammaControl; /* 0x0086655c */
+static DDGAMMARAMP DDGammaOld;                   /* 0x00866560 */
+static DDGAMMARAMP DDGammaCurrent;               /* 0x00866b60 */
 static unsigned char GammaDC;                    /* 0x00867160 */
-static unsigned char GammaInit;                  /* 0x00867161 gamma saved */
-static unsigned char GammaTry;                   /* 0x00867162 gamma wanted */
+static unsigned char GammaInit;                  /* 0x00867161, the ramp is saved */
+static unsigned char GammaTry;                   /* 0x00867162, the ramp is wanted */
+#if NOVA_VER > 10006
 static unsigned char *Direct3DExecInstEndPtr;    /* 0x00867164 */
-static void *OpenGLContext;                      /* 0x00867168 */
-static void *OpenGLDeviceContext;                /* 0x0086716c */
+static HGLRC OpenGLContext;                      /* 0x00867168 */
+static HDC OpenGLDeviceContext;                  /* 0x0086716c */
+#else
+HGLRC OpenGLContext;
+static int32_t OldWindowXYValid;
+#endif
 
-int32_t VideoFullScreen;                            /* 0x00870054 */
+int32_t VideoFullScreen;                         /* 0x00870054 */
 ULong VideoTrueScreenWidth;                      /* 0x00870168 */
 ULong VideoTrueScreenHeight;                     /* 0x008707bc */
-DDraw *DirectDrawPtr;                           /* 0x008707c0 */
-DDraw4 *DirectDraw4Ptr;                          /* 0x00870960 */
-DDraw2 *DirectDraw2Ptr;                          /* 0x0087095c */
-DDrawSurface *Win95FrontBuffer;                  /* 0x008701b0 */
-DDrawSurface *Win95BackBuffer;                   /* 0x008700c8 */
-DDrawClipper *Win95WindowClipperPtr;             /* 0x008707b0 */
-DDrawPalette *Win95WindowPalettePtr;             /* 0x008707d0 */
+IDirectDraw *DirectDrawPtr;                      /* 0x008707c0 */
+IDirectDraw4 *DirectDraw4Ptr;                    /* 0x00870960 */
+IDirectDraw2 *DirectDraw2Ptr;                    /* 0x0087095c */
+IDirectDrawSurface *Win95FrontBuffer;            /* 0x008701b0 */
+IDirectDrawSurface *Win95BackBuffer;             /* 0x008700c8 */
+IDirectDrawClipper *Win95WindowClipperPtr;       /* 0x008707b0 */
+IDirectDrawPalette *Win95WindowPalettePtr;       /* 0x008707d0 */
 void *BurgerHPalette;                            /* 0x00870db4 GDI palette */
 void *BurgerHBitMap;                             /* 0x008706f8 DIB section */
-char *VideoOffscreen;                            /* 0x00870dbc */
-int32_t VideoHardWidth;                             /* 0x00870de8 */
+Word8 *VideoOffscreen;                           /* 0x00870dbc */
+int32_t VideoHardWidth;                          /* 0x00870de8 */
 Word VideoColorDepth;
-int32_t VideoTrueScreenDepth;                       /* 0x008700e0 */
-int32_t VideoRedShift;                              /* 0x008707ac */
-int32_t VideoRedMask;                               /* 0x008700fc */
-int32_t VideoGreenBits;                             /* 0x00870978 */
-int32_t VideoGreenMask;                             /* 0x00870dc0 */
-int32_t VideoBlueShift;                             /* 0x00870dd8 */
-int32_t VideoBlueMask;                              /* 0x0087092c */
-int32_t VideoBlueBits;                              /* 0x008707d4 */
-int32_t VideoGreenShift;                            /* 0x00870000 */
-int32_t VideoRedBits;                               /* 0x008700e8 */
-unsigned char CurrentPalette[0x300];             /* 0x0086fab0 the palette bytes */
+int32_t VideoTrueScreenDepth;                    /* 0x008700e0 */
+Word VideoRedShift;                              /* 0x008707ac */
+Word VideoRedMask;                               /* 0x008700fc */
+Word VideoGreenBits;                             /* 0x00870978 */
+Word VideoGreenMask;                             /* 0x00870dc0 */
+Word VideoBlueShift;                             /* 0x00870dd8 */
+Word VideoBlueMask;                              /* 0x0087092c */
+Word VideoBlueBits;                              /* 0x008707d4 */
+Word VideoGreenShift;                            /* 0x00870000 */
+Word VideoRedBits;                               /* 0x008700e8 */
 
 #include "burgerplat.h"
 
-/* BITMAPINFO with the whole 8-bit palette inline: the same record
-   burgerplat.h declares, at the length THIS caller needs. */
-typedef struct BitmapInfoPal8 {
-    BitmapInfoHeader bmiHeader;              /* +0x000 */
-    unsigned char bmiColors[0x400];          /* +0x028 256 BGRA entries */
-} BitmapInfoPal8;
+/* GDI's LOGPALETTE with 256 colours */
+typedef struct LogPalettePal8 {
+    unsigned short palVersion;
+    unsigned short palNumEntries;
+    unsigned char palPalEntry[kPaletteEntries][4]; /* R, G, B, flags */
+} LogPalettePal8;
 
 void *BurgerHBitMapPtr;                              /* the DIB's bits */
 
+#define kStyleWindowed   (WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX)
 
-#define kFullscreen      1                      /* SETDISPLAYFULLSCREEN */
-#define kOffscreen       2                      /* SETDISPLAYOFFSCREEN */
-#define kDoubleOk        4                      /* SETDISPLAYDOUBLEOK */
-#define kDirect3D        0x10                   /* SETDISPLAYD3D */
-#define kNoRestyle       0x20                   /* SETDISPLAYNOWINDOWTWIDDLE */
-#define kStyleIndex      -16
-#define kExStyleIndex    -20
-#define kStylePopup      0x80000000             /* WS_POPUP */
-#define kStyleWindowed   0x00c60000             /* WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX */
-#define kWorkArea        0x30
+#if NOVA_VER <= 10006
+extern HDC OpenGLDeviceContext;
 
-#define kEnumAllDevices  7                      /* attached, detached, non-display */
-#define kEnumStop        0                      /* DDENUMRET_CANCEL */
-#define kEnumContinue    1                      /* DDENUMRET_OK */
-#define kCapsBackBuffer  4                      /* DDSCAPS_BACKBUFFER */
-#define kCapsOffscreen   0x40                   /* DDSCAPS_OFFSCREENPLAIN */
-#define kCaps3DDevice    0x2000                 /* DDSCAPS_3DDEVICE */
-#define kPaletteCaps     4                      /* DDPCAPS_8BIT */
-#define kPaletteVersion  0x300
-#define kBltDone         2                      /* DDGBS_ISBLTDONE */
-#define kLockWait        1                      /* DDLOCK_WAIT */
-#define kFlipWait        1                      /* DDFLIP_WAIT */
-#define kSrcCopy         0xcc0020               /* SRCCOPY */
+HGLRC WinSetupGL(void)
+{
+    PIXELFORMATDESCRIPTOR pfd = {
+        sizeof(PIXELFORMATDESCRIPTOR), 1,
+        PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, 0, 24,
+        0, 0, 0, 0, 0, 0, 0, 0,                   /* red, green, blue, alpha: bits and shifts */
+        0, 0, 0, 0, 0,                            /* accumulation bits */
+        32
+    };
+    int format;
+    HGLRC context;
 
-/* DDRAW.DLL is loaded by the first entry point that needs it; the call sites each carry an
-   inlined copy. Not linked. */
+    format = ChoosePixelFormat(OpenGLDeviceContext, &pfd);
+    if (format && SetPixelFormat(OpenGLDeviceContext, format, &pfd)) {
+        context = wglCreateContext(OpenGLDeviceContext);
+        if (context) {
+            if (wglMakeCurrent(OpenGLDeviceContext, context))
+                return context;
+            wglDeleteContext(context);
+        }
+    }
+    return 0;
+}
+#endif
+
 void GetDDRAWDLL(void)
 {
     if (DirectDrawInstance == 0) {
         DirectDrawInstance = LoadLibraryA("DDRAW.DLL");
         if (DirectDrawInstance != 0) {
-            DirectDrawCreatePtr = GetProcAddress(DirectDrawInstance, "DirectDrawCreate");
-            DirectDrawEnumerateAPtr = GetProcAddress(DirectDrawInstance, "DirectDrawEnumerate");
-            DirectDrawEnumerateExAPtr = GetProcAddress(DirectDrawInstance, "DirectDrawEnumerateExA");
+            DirectDrawCreatePtr = (LPDIRECTDRAWCREATE)GetProcAddress(DirectDrawInstance, "DirectDrawCreate");
+            DirectDrawEnumerateAPtr =
+                (LPDIRECTDRAWENUMERATEA)GetProcAddress(DirectDrawInstance, "DirectDrawEnumerate"); /* BUG: no such export */
+            DirectDrawEnumerateExAPtr =
+                (LPDIRECTDRAWENUMERATEEXA)GetProcAddress(DirectDrawInstance, "DirectDrawEnumerateExA");
         }
     }
 }
 
-/* LOGPALETTE: the entries are what DirectDraw's CreatePalette takes, the
-   whole record what GDI's does. */
-typedef struct LogPalette {
-    unsigned short version;                      /* +0x000 */
-    unsigned short count;                        /* +0x002 */
-    unsigned char entries[kPaletteEntries][4];   /* +0x004 R,G,B,flags */
-} LogPalette;
-
-/* The device search DirectDrawEnumerateExA is handed: counts down to the
-   wanted device and keeps a copy of its GUID. */
+/* FindDeviceCallback's: counts down to the wanted device */
 typedef struct DeviceSearch {
-    ULong remaining;                             /* +0x00 */
-    Guid *guid;                                  /* +0x04 */
-    Guid storage;                                /* +0x08 */
+    ULong remaining;
+    GUID *guid;
+    GUID storage;
 } DeviceSearch;
 
-/* FindDeviceCallback (BurgerLib FindDeviceCallback). STATE: MATCH 100%, exe 27 / obj 27,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ec420
-int __stdcall FindDeviceCallback(Guid *guid, char *description, char *driverName,
+int __stdcall FindDeviceCallback(GUID *guid, char *description, char *driverName,
                            void *context, void *monitor)
 {
     DeviceSearch *search;
@@ -153,23 +153,21 @@ int __stdcall FindDeviceCallback(Guid *guid, char *description, char *driverName
     if (--search->remaining == 0) {
         if (guid != 0) {
             search->guid = &search->storage;
-            memcpy(&search->storage, guid, sizeof(Guid));
+            memcpy(&search->storage, guid, sizeof(GUID));
         } else {
             search->guid = 0;
         }
-        return kEnumStop;
+        return DDENUMRET_CANCEL;
     }
-    return kEnumContinue;
+    return DDENUMRET_OK;
 }
 
-/* LockVideoPage (BurgerLib GrWin95Code). STATE: MATCH 100.0%, exe 113 / obj 113,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ec480
 void LockVideoPage(void)
 {
-    DDrawSurface *surface;
+    IDirectDrawSurface *surface;
     int32_t result;
-    DDSurfaceDesc desc;
+    DDSURFACEDESC desc;
     ULong offset;
 
     if (VideoPageLocked == 0) {
@@ -183,49 +181,47 @@ void LockVideoPage(void)
             surface = Win95BackBuffer;
         else
             surface = Win95FrontBuffer;
-        while (surface->vtbl->GetBltStatus(surface, kBltDone) == kStillDrawing)
+        while (surface->vtbl->GetBltStatus(surface, DDGBS_ISBLTDONE) == DDERR_WASSTILLDRAWING)
             ;
-        desc.size = sizeof(DDSurfaceDesc);
-        desc.flags = 0;
-        result = surface->vtbl->Lock(surface, 0, &desc, kLockWait, 0);
-        if (result == 0) {
+        desc.dwSize = sizeof(DDSURFACEDESC);
+        desc.dwFlags = 0;
+        result = surface->vtbl->Lock(surface, 0, &desc, DDLOCK_WAIT, 0);
+        if (result != 0)
+            goto Failed;
 Locked:
-            VideoPageLocked = 1;
-            VideoPointer = (char *)desc.surface;
-            Win95LockedMemory = VideoPointer;
-            Win95WorkBuffer = surface;
-            Win95VideoPointer = VideoPointer;
-            VideoWidth = desc.pitch;
-            if (Win95UseBackBuffer != 0)
-                return;
-            offset = ((VideoColorDepth + 7) >> 3) * Win95DestScreenX;
-            VideoPointer += Win95DestScreenY * VideoWidth + offset;
-            Win95VideoPointer = VideoPointer;
-        } else {
-            if (result == kSurfaceLost) {
-                result = surface->vtbl->Restore(surface);
-                if (result == 0) {
-                    result = surface->vtbl->Lock(surface, 0, &desc, kLockWait, 0);
-                    if (result == 0)
-                        goto Locked;
-                } else if (result == kWrongMode) {
-                    result = Win95FrontBuffer->vtbl->Restore(Win95FrontBuffer);
-                    if (result == 0) {
-                        result = surface->vtbl->Lock(surface, 0, &desc, kLockWait, 0);
-                        if (result == 0)
-                            goto Locked;
-                    }
-                }
-            }
-            VideoPointer = 0;
-            NonFatal("Can't lock the buffer bits!\n");
+        VideoPageLocked = 1;
+        VideoPointer = (Word8 *)desc.lpSurface;
+        Win95LockedMemory = VideoPointer;
+        Win95WorkBuffer = surface;
+        Win95VideoPointer = VideoPointer;
+        VideoWidth = desc.lPitch;
+        if (Win95UseBackBuffer != 0)
             return;
+        offset = ((VideoColorDepth + 7) >> 3) * Win95DestScreenX;
+        VideoPointer += Win95DestScreenY * VideoWidth + offset;
+        Win95VideoPointer = VideoPointer;
+    }
+    return;
+Failed:
+    if (result == DDERR_SURFACELOST) {
+        result = surface->vtbl->Restore(surface);
+        if (result == 0) {
+            result = surface->vtbl->Lock(surface, 0, &desc, DDLOCK_WAIT, 0);
+            if (result == 0)
+                goto Locked;
+        } else if (result == DDERR_IMPLICITLYCREATED) {
+            result = Win95FrontBuffer->vtbl->Restore(Win95FrontBuffer);
+            if (result == 0) {
+                result = surface->vtbl->Lock(surface, 0, &desc, DDLOCK_WAIT, 0);
+                if (result == 0)
+                    goto Locked;
+            }
         }
     }
+    VideoPointer = 0;
+    NonFatal("Can't lock the buffer bits!\n");
 }
 
-/* UnlockVideoPage (BurgerLib GrWin95Code; DrawARect16 inlines it). STATE: MATCH 100.0%,
-   exe 18 / obj 18, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004ec670
 void UnlockVideoPage(void)
 {
@@ -238,15 +234,13 @@ void UnlockVideoPage(void)
     }
 }
 
-/* UpdateAndNoPageFlip (BurgerLib GrWin95Code). STATE: MATCH 100%, exe 129 / obj 129,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ec6c0
 void UpdateAndNoPageFlip(void)
 {
-    char *offscreen;
+    Word8 *offscreen;
     ULong bytes;
-    void *memDC;
-    void *hdc;
+    HDC memDC;
+    HDC hdc;
 
     UnlockVideoPage();
     if (Win95UseBackBuffer != 0) {
@@ -269,17 +263,17 @@ void UpdateAndNoPageFlip(void)
                 }
                 VideoOffscreen = offscreen;
             }
-            Win95FrontBuffer->vtbl->Flip(Win95FrontBuffer, 0, kFlipWait);
+            Win95FrontBuffer->vtbl->Flip(Win95FrontBuffer, 0, DDFLIP_WAIT);
         } else {
-            hdc = GetDC(Win95MainWindow);
+            hdc = GetDC((HWND)Win95MainWindow);
             memDC = CreateCompatibleDC(hdc);
             if (BurgerHPalette != 0)
-                SelectPalette(hdc, BurgerHPalette, 0);
+                SelectPalette(hdc, (HPALETTE)BurgerHPalette, 0);
             RealizePalette(hdc);
             SelectObject(memDC, BurgerHBitMap);
-            BitBlt(hdc, 0, 0, ScreenWidth, ScreenHeight, memDC, 0, 0, kSrcCopy);
+            BitBlt(hdc, 0, 0, ScreenWidth, ScreenHeight, memDC, 0, 0, SRCCOPY);
             DeleteDC(memDC);
-            ReleaseDC(Win95MainWindow, hdc);
+            ReleaseDC((HWND)Win95MainWindow, hdc);
         }
         Win95UseBackBuffer = 0;
         Win95WorkBuffer = Win95FrontBuffer;
@@ -287,8 +281,6 @@ void UpdateAndNoPageFlip(void)
     }
 }
 
-/* UpdateAndPageFlip (BurgerLib GrWin95Code). STATE: MATCH 100.0%, exe 7 / obj 7,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ec960
 void UpdateAndPageFlip(void)
 {
@@ -298,8 +290,6 @@ void UpdateAndPageFlip(void)
     Win95VideoPointer = VideoPointer;
 }
 
-/* ReleaseVideo (BurgerLib GrWin95Code). STATE: MATCH 100.0%, exe 121 / obj 121,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ec990
 void ReleaseVideo(void)
 {
@@ -359,9 +349,24 @@ void ReleaseVideo(void)
     }
 }
 
-/* Win95VideoGetGuid (BurgerLib GrWin95Code): the exe has no body of its own; SetDisplayToSize
-   inlines it. */
-static inline Word Win95VideoGetGuid(Guid **OutPtr, Guid *Output, Word DevNum)
+/* the exports of DDRAW.DLL, loaded at the first call */
+static inline int32_t CallDirectDrawCreate(GUID *lpGUID, IDirectDraw **lplpDD, void *pUnkOuter)
+{
+    GetDDRAWDLL();
+    if (DirectDrawCreatePtr != 0)
+        return DirectDrawCreatePtr(lpGUID, lplpDD, pUnkOuter);
+    return CO_E_NOTINITIALIZED;
+}
+
+static inline int32_t CallDirectDrawEnumerateExA(LPDDENUMCALLBACKEXA callback, void *lpContext, ULong Flags)
+{
+    GetDDRAWDLL();
+    if (DirectDrawEnumerateExAPtr != 0)
+        return DirectDrawEnumerateExAPtr(callback, lpContext, Flags);
+    return CO_E_NOTINITIALIZED;
+}
+
+static inline Word Win95VideoGetGuid(GUID **OutPtr, GUID *Output, Word DevNum)
 {
     DeviceSearch search;
     int32_t result;
@@ -369,17 +374,14 @@ static inline Word Win95VideoGetGuid(Guid **OutPtr, Guid *Output, Word DevNum)
     if (!DevNum)
         DevNum = 1;
     search.remaining = DevNum;
-    GetDDRAWDLL();
-    result = (DirectDrawEnumerateExAPtr == 0)
-        ? kNoInterface
-        : ((int32_t (__stdcall *)(void *, void *, ULong))DirectDrawEnumerateExAPtr)(
-              FindDeviceCallback, &search, kEnumAllDevices);
+    result = CallDirectDrawEnumerateExA(FindDeviceCallback, &search, DDENUM_ATTACHEDSECONDARYDEVICES |
+                                        DDENUM_DETACHEDSECONDARYDEVICES | DDENUM_NONDISPLAYDEVICES);
     if (result == 0 && search.remaining == 0) {
         if (search.guid != 0) {
             *OutPtr = Output;
-            memcpy(Output, search.guid, sizeof(Guid));
+            memcpy(Output, search.guid, sizeof(GUID));
         } else {
-            FastMemSet(Output, 0, sizeof(Guid));
+            FastMemSet(Output, 0, sizeof(GUID));
             *OutPtr = 0;
         }
         return 0;
@@ -387,119 +389,114 @@ static inline Word Win95VideoGetGuid(Guid **OutPtr, Guid *Output, Word DevNum)
     return 1;
 }
 
-/* SetDisplayToSize (BurgerLib SetDisplayToSize). STATE: MATCH 100%, exe 1199 / obj 1199,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ecbd0
-int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
+Word SetDisplayToSize(ULong Width, ULong Height, ULong Depth, ULong Flags)
 {
     unsigned char *entryPtr;
-    const unsigned char *src;
-    DDSurfaceDesc desc;
+    DDSURFACEDESC desc;
     ULong gammaWanted;
-    int32_t rect[4];
+    RECT rect;
     ULong caps;
-    int32_t workArea[4];
-    LogPalette palette;
+    RECT workArea;
+    LogPalettePal8 palette;
     ULong style;
     ULong exStyle;
     ULong refresh;
-    Word device;
     ULong wantFifteen;
-    DDSurfaceDesc probeDesc;
+    DDSURFACEDESC probeDesc;
+    GUID deviceGuid;
     int32_t result;
-    DDrawSurface *probe;
-    void *probeDC;
-    void *hdc;
-    void *memDC;
+    IDirectDrawSurface *probe;
+    HDC probeDC;
+#if NOVA_VER <= 10006
+    HDC memDC;
+#endif
+    Word device;
+    HDC hdc;
+#if NOVA_VER > 10006
+    HDC memDC;
+#endif
     ULong pixel;
     BitmapInfoPal8 info;
-    ULong windowRect[4];
-    Guid deviceGuid;
-    Guid *deviceGuidPtr;
-    ULong fullScreen;
+    RECT windowRect;
+    GUID *deviceGuidPtr;
     unsigned short *pixels;
-    Word i;
-    unsigned char *colors;
+    ULong fullScreen;
 
     gammaWanted = GammaInit;
     if (gammaWanted != 0)
         GammaTry = 1;
 
-    refresh = depth >> 16;
-    depth = (unsigned short)depth;
+    refresh = Depth >> 16;
+    Depth = (unsigned short)Depth;
     wantFifteen = 0;
-    if (depth == 24)
-        depth = 32;
-    if (depth == 15) {
-        if ((flags & kOffscreen) != 0)
+    if (Depth == 24)
+        Depth = 32;
+    if (Depth == 15) {
+        if ((Flags & SETDISPLAYOFFSCREEN) != 0)
             wantFifteen = 1;
-        depth = 16;
+        Depth = 16;
     }
 
     if (VideoFullScreen == 0) {
-        GetWindowRect(Win95MainWindow, (WinRect *)rect);
-        OldWindowX = rect[0];
-        OldWindowY = rect[1];
+        GetWindowRect((HWND)Win95MainWindow, &rect);
+        OldWindowX = rect.left;
+        OldWindowY = rect.top;
         OldWindowXYValid = 1;
     }
 
     ReleaseVideo();
-    ScreenWidth = width;
-    ScreenHeight = height;
-    flags &= ~kDoubleOk;
-    ScreenFlags = flags;
-    fullScreen = flags & kFullscreen;
+    ScreenWidth = Width;
+    ScreenHeight = Height;
+    Flags &= ~SETDISPLAYDOUBLEOK;
+    ScreenFlags = Flags;
+    fullScreen = Flags & SETDISPLAYFULLSCREEN;
     VideoFullScreen = fullScreen;
     ScreenClipTop = 0;
     ScreenClipLeft = 0;
-    ScreenClipRight = width;
-    ScreenClipBottom = height;
-    VideoTrueScreenWidth = width;
-    VideoTrueScreenHeight = height;
+    ScreenClipRight = Width;
+    ScreenClipBottom = Height;
+    VideoTrueScreenWidth = Width;
+    VideoTrueScreenHeight = Height;
 
-    if ((flags & kNoRestyle) == 0) {
+    if ((Flags & SETDISPLAYNOWINDOWTWIDDLE) == 0) {
         if (fullScreen == 0) {
-            style = (GetWindowLongA(Win95MainWindow, kStyleIndex) & ~kStylePopup)
-                  | kStyleWindowed;
-            SetWindowLongA(Win95MainWindow, kStyleIndex, style);
-            windowRect[1] = windowRect[0] = 0;
-            windowRect[2] = width;
-            windowRect[3] = height;
-            exStyle = GetWindowLongA(Win95MainWindow, kExStyleIndex);
-            AdjustWindowRectEx((WinRect *)windowRect, style,
-                               GetMenu(Win95MainWindow) != 0, exStyle);
-            SetWindowPos(Win95MainWindow, (void *)-2, 0, 0,
-                         windowRect[2] - windowRect[0],
-                         windowRect[3] - windowRect[1], 0x12);
-            SystemParametersInfoA(kWorkArea, 0, workArea, 0);
-            if (OldWindowXYValid == 0) {
-                GetWindowRect(Win95MainWindow, (WinRect *)windowRect);
+            result = GetWindowLongA((HWND)Win95MainWindow, GWL_STYLE);
+            style = (result & ~WS_POPUP) | kStyleWindowed;
+            SetWindowLongA((HWND)Win95MainWindow, GWL_STYLE, style);
+            windowRect.top = windowRect.left = 0;
+            windowRect.right = Width;
+            windowRect.bottom = Height;
+            exStyle = GetWindowLongA((HWND)Win95MainWindow, GWL_EXSTYLE);
+            AdjustWindowRectEx(&windowRect, style,
+                               GetMenu((HWND)Win95MainWindow) != 0, exStyle);
+            SetWindowPos((HWND)Win95MainWindow, HWND_NOTOPMOST, 0, 0,
+                         windowRect.right - windowRect.left,
+                         windowRect.bottom - windowRect.top, SWP_NOMOVE | SWP_NOACTIVATE);
+            SystemParametersInfoA(SPI_GETWORKAREA, 0, &workArea, 0);
+            if (OldWindowXYValid != 0) {
+                windowRect.left = OldWindowX;
+                windowRect.top = OldWindowY;
             } else {
-                windowRect[0] = OldWindowX;
-                windowRect[1] = OldWindowY;
+                GetWindowRect((HWND)Win95MainWindow, &windowRect);
             }
-            if ((int32_t)windowRect[0] < workArea[0])
-                windowRect[0] = workArea[0];
-            if ((int32_t)windowRect[1] < workArea[1])
-                windowRect[1] = workArea[1];
-            SetWindowPos(Win95MainWindow, 0, windowRect[0], windowRect[1],
-                         0, 0, 0x15);
+            if (windowRect.left < workArea.left)
+                windowRect.left = workArea.left;
+            if (windowRect.top < workArea.top)
+                windowRect.top = workArea.top;
+            SetWindowPos((HWND)Win95MainWindow, 0, windowRect.left, windowRect.top,
+                         0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         } else {
-            style = GetWindowLongA(Win95MainWindow, kStyleIndex);
-            SetWindowLongA(Win95MainWindow, kStyleIndex,
-                           (style | kStylePopup) & ~kStyleWindowed);
+            style = GetWindowLongA((HWND)Win95MainWindow, GWL_STYLE);
+            SetWindowLongA((HWND)Win95MainWindow, GWL_STYLE,
+                           (style | WS_POPUP) & ~kStyleWindowed);
         }
     }
 
-    device = flags >> 16;
+    device = Flags >> 16;
     if (device != 0) {
         if (Win95VideoGetGuid(&deviceGuidPtr, &deviceGuid, device) == 0) {
-            GetDDRAWDLL();
-            result = (DirectDrawCreatePtr == 0)
-                ? kNoInterface
-                : ((int32_t (__stdcall *)(void *, DDraw **, void *))DirectDrawCreatePtr)(
-                      deviceGuidPtr, &DirectDrawPtr, 0);
-            if (result != 0) {
+            if (CallDirectDrawCreate(deviceGuidPtr, &DirectDrawPtr, 0) != 0) {
                 NonFatal(
                     "Couldn't create the direct draw instance for device #%d\n",
                     device);
@@ -510,19 +507,13 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
             return 1;
         }
     } else {
-        GetDDRAWDLL();
-        result = (DirectDrawCreatePtr == 0)
-            ? kNoInterface
-            : ((int32_t (__stdcall *)(void *, DDraw **, void *))DirectDrawCreatePtr)(
-                  0, &DirectDrawPtr, 0);
-        if (result != 0) {
+        if (CallDirectDrawCreate(0, &DirectDrawPtr, 0) != 0) {
             NonFatal("Couldn't create the direct draw buffer\n");
             return 1;
         }
     }
 
-    /* IDirectDraw2 first, and only with it IDirectDraw4, the one whose
-       SetDisplayMode takes a refresh rate. */
+    /* IDirectDraw4's SetDisplayMode takes a refresh rate */
     if (DirectDrawPtr->vtbl->QueryInterface(DirectDrawPtr, &IID_IDirectDraw2,
                                            &DirectDraw2Ptr) == 0) {
         if (DirectDrawPtr->vtbl->QueryInterface(DirectDrawPtr,
@@ -534,45 +525,45 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
     }
 
     if (DirectDrawPtr->vtbl->SetCooperativeLevel(
-            DirectDrawPtr, Win95MainWindow,
-            (fullScreen != 0) ? 0x51 : 8) != 0) {
+            DirectDrawPtr, (HWND)Win95MainWindow,
+            (fullScreen != 0) ? DDSCL_FULLSCREEN | DDSCL_EXCLUSIVE | DDSCL_ALLOWMODEX : DDSCL_NORMAL) != 0) {
         NonFatal("Couldn't set direct draw cooperative level\n");
         return 1;
     }
 
     FastMemSet(&desc, 0, sizeof(desc));
-    desc.size = sizeof(desc);
+    desc.dwSize = sizeof(desc);
 
     if (fullScreen != 0) {
-        if (DirectDraw4Ptr == 0) {
-            if (DirectDrawPtr->vtbl->SetDisplayMode(DirectDrawPtr, width,
-                                                   height, depth) != 0) {
-                ReleaseVideo();
-                NonFatal("Couldn't set display mode %dx%dx%d\n",
-                             width, height, depth);
-                return 1;
-            }
-        } else {
-            if (DirectDraw4Ptr->vtbl->SetDisplayMode(DirectDraw4Ptr, width,
-                                                   height, depth,
+        if (DirectDraw4Ptr != 0) {
+            if (DirectDraw4Ptr->vtbl->SetDisplayMode(DirectDraw4Ptr, Width,
+                                                   Height, Depth,
                                                    refresh, 0) != 0) {
                 ReleaseVideo();
                 NonFatal(
                     "Couldn't set display mode %dx%dx%d at %d hertz\n",
-                    width, height, depth, refresh);
+                    Width, Height, Depth, refresh);
+                return 1;
+            }
+        } else {
+            if (DirectDrawPtr->vtbl->SetDisplayMode(DirectDrawPtr, Width,
+                                                   Height, Depth) != 0) {
+                ReleaseVideo();
+                NonFatal("Couldn't set display mode %dx%dx%d\n",
+                             Width, Height, Depth);
                 return 1;
             }
         }
-        desc.backBufferCount = 2;
-        desc.flags = 0x21;
-        desc.caps = 0x218;
+        desc.dwBackBufferCount = 2;
+        desc.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+        desc.ddsCaps = DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE;
     } else {
-        desc.flags = 1;
-        desc.caps = 0x200;
+        desc.dwFlags = DDSD_CAPS;
+        desc.ddsCaps = DDSCAPS_PRIMARYSURFACE;
     }
 
-    if ((flags & kDirect3D) != 0)
-        desc.caps = desc.caps | kCaps3DDevice;
+    if ((Flags & SETDISPLAYD3D) != 0)
+        desc.ddsCaps = desc.ddsCaps | DDSCAPS_3DDEVICE;
 
     if (DirectDrawPtr->vtbl->CreateSurface(DirectDrawPtr, &desc,
                                           &Win95FrontBuffer, 0) != 0) {
@@ -583,9 +574,9 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
 
     if (fullScreen != 0) {
         FastMemSet(&caps, 0, sizeof(caps));
-        caps = kCapsBackBuffer;
-        if ((flags & kDirect3D) != 0)
-            caps = caps | kCaps3DDevice;
+        caps = DDSCAPS_BACKBUFFER;
+        if ((Flags & SETDISPLAYD3D) != 0)
+            caps = caps | DDSCAPS_3DDEVICE;
         if (Win95FrontBuffer->vtbl->GetAttachedSurface(Win95FrontBuffer, &caps,
                                                    &Win95BackBuffer) != 0) {
             ReleaseVideo();
@@ -593,14 +584,17 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
             return 1;
         }
     } else {
+        Word i;
+        RGBQUAD *colors;
+
         FastMemSet(&desc, 0, sizeof(desc));
-        desc.size = sizeof(desc);
-        desc.flags = 7;
-        desc.caps = kCapsOffscreen;
-        if ((flags & kDirect3D) != 0)
-            desc.caps = desc.caps | kCaps3DDevice;
-        desc.width = width;
-        desc.height = height;
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH;
+        desc.ddsCaps = DDSCAPS_OFFSCREENPLAIN;
+        if ((Flags & SETDISPLAYD3D) != 0)
+            desc.ddsCaps = desc.ddsCaps | DDSCAPS_3DDEVICE;
+        desc.dwWidth = Width;
+        desc.dwHeight = Height;
         if (DirectDrawPtr->vtbl->CreateSurface(DirectDrawPtr, &desc,
                                               &Win95BackBuffer, 0) != 0) {
             ReleaseVideo();
@@ -614,7 +608,7 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
             return 1;
         }
         if (Win95WindowClipperPtr->vtbl->SetHWnd(Win95WindowClipperPtr, 0,
-                                        Win95MainWindow) != 0) {
+                                        (HWND)Win95MainWindow) != 0) {
             ReleaseVideo();
             NonFatal("Couldn't set clipper hwnd\n");
             return 1;
@@ -626,60 +620,61 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
             return 1;
         }
 
-        /* BITMAPINFO carries the palette as RGBQUAD, which is B,G,R --
-           the reverse of the R,G,B triples held at 0x0086fab0, so the copy
-           is a reversal and not a memcpy. */
         i = 0;
         colors = info.bmiColors;
         do {
-            colors[2] = CurrentPalette[i];
-            colors[1] = CurrentPalette[i + 1];
-            colors[0] = CurrentPalette[i + 2];
-            colors[3] = 0;
-            colors += 4;
+            colors->red = CurrentPalette[i];
+            colors->green = CurrentPalette[i + 1];
+            colors->blue = CurrentPalette[i + 2];
+            colors->reserved = 0;
+            colors++;
             i += 3;
         } while (i < kPaletteEntries * 3);
-        VideoHardWidth = (depth >> 3) * width;
-        info.bmiHeader.biSize = sizeof(BitmapInfoHeader);
-        info.bmiHeader.biWidth = width;
-        info.bmiHeader.biHeight = -height;
+        VideoHardWidth = (Depth >> 3) * Width;
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = Width;
+        info.bmiHeader.biHeight = -Height;
         info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = depth;
-        info.bmiHeader.biCompression = 0;
-        info.bmiHeader.biSizeImage = height * VideoHardWidth;
+        info.bmiHeader.biBitCount = Depth;
+        info.bmiHeader.biCompression = BI_RGB;
+        info.bmiHeader.biSizeImage = Height * VideoHardWidth;
         info.bmiHeader.biXPelsPerMeter = 0;
         info.bmiHeader.biYPelsPerMeter = 0;
         info.bmiHeader.biClrUsed = 0;
         info.bmiHeader.biClrImportant = 0;
 
-        hdc = GetDC(Win95MainWindow);
-        BurgerHBitMap = CreateDIBSection(hdc, &info, 0, &BurgerHBitMapPtr, 0, 0);
-        VideoOffscreen = (char *)BurgerHBitMapPtr;
+        hdc = GetDC((HWND)Win95MainWindow);
+        BurgerHBitMap = CreateDIBSection(hdc, (BITMAPINFO *)&info, 0, &BurgerHBitMapPtr, 0, 0);
+        VideoOffscreen = (Word8 *)BurgerHBitMapPtr;
 
-        if (depth == 16) {
+        if (Depth == 16) {
             memDC = CreateCompatibleDC(hdc);
             SelectObject(memDC, BurgerHBitMap);
             *(unsigned short *)VideoOffscreen = 0x7fff;
             pixel = GetPixel(memDC, 0, 0);
             DeleteDC(memDC);
             if ((pixel & 0xffffff) == 0xffffff)
-                depth = 15;
+                Depth = 15;
         }
-        ReleaseDC(Win95MainWindow, hdc);
+        ReleaseDC((HWND)Win95MainWindow, hdc);
 
     }
 
-    if (depth <= 8) {
-        entryPtr = palette.entries[0];
+    if (Depth <= 8) {
+        unsigned char *colors;
+        const unsigned char *src;
+        Word i;
+
+        i = 0;
+        entryPtr = palette.palPalEntry[0];
+        colors = entryPtr;
+        src = CurrentPalette;
         CurrentPalette[0] = 0;
         CurrentPalette[1] = 0;
         CurrentPalette[2] = 0;
-        CurrentPalette[0x2fd] = 0xff;
-        CurrentPalette[0x2fe] = 0xff;
-        CurrentPalette[0x2ff] = 0xff;
-        colors = entryPtr;
-        src = CurrentPalette;
-        i = 0;
+        CurrentPalette[255 * 3] = 0xff;
+        CurrentPalette[255 * 3 + 1] = 0xff;
+        CurrentPalette[255 * 3 + 2] = 0xff;
         do {
             colors[0] = src[0];
             colors[1] = src[1];
@@ -688,34 +683,33 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
             src += 3;
             colors += 4;
         } while (++i < kPaletteEntries);
-        if (DirectDrawPtr->vtbl->CreatePalette(DirectDrawPtr, kPaletteCaps,
+        if (DirectDrawPtr->vtbl->CreatePalette(DirectDrawPtr, DDPCAPS_8BIT,
                                               entryPtr,
                                               &Win95WindowPalettePtr, 0) != 0) {
             ReleaseVideo();
             NonFatal("Couldn't create the palette\n");
             return 1;
         }
-        /* Restore and retry ONCE on a lost surface; never a loop. */
         if (Win95FrontBuffer->vtbl->SetPalette(Win95FrontBuffer,
                                                Win95WindowPalettePtr)
-            == kSurfaceLost) {
+            == DDERR_SURFACELOST) {
             Win95FrontBuffer->vtbl->Restore(Win95FrontBuffer);
             Win95FrontBuffer->vtbl->SetPalette(Win95FrontBuffer, Win95WindowPalettePtr);
         }
         if (fullScreen == 0) {
-            palette.version = kPaletteVersion;
-            palette.count = kPaletteEntries;
-            BurgerHPalette = CreatePalette(&palette);
+            palette.palVersion = 0x300;
+            palette.palNumEntries = kPaletteEntries;
+            BurgerHPalette = CreatePalette((LOGPALETTE *)&palette);
         }
     }
 
     FastMemSet(&desc, 0, sizeof(desc));
-    desc.size = sizeof(desc);
+    desc.dwSize = sizeof(desc);
 
-    result = Win95BackBuffer->vtbl->Lock(Win95BackBuffer, 0, &desc, 1, 0);
-    if (result == kSurfaceLost) {
+    result = Win95BackBuffer->vtbl->Lock(Win95BackBuffer, 0, &desc, DDLOCK_WAIT, 0);
+    if (result == DDERR_SURFACELOST) {
         Win95BackBuffer->vtbl->Restore(Win95BackBuffer);
-        result = Win95BackBuffer->vtbl->Lock(Win95BackBuffer, 0, &desc, 1, 0);
+        result = Win95BackBuffer->vtbl->Lock(Win95BackBuffer, 0, &desc, DDLOCK_WAIT, 0);
     }
     if (result != 0) {
         ReleaseVideo();
@@ -725,39 +719,39 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
 
     Win95BackBuffer->vtbl->Unlock(Win95BackBuffer, 0);
 
-    if (VideoOffscreen == 0 && (flags & kOffscreen) != 0) {
-        VideoHardWidth = ((depth + 7) >> 3) * width;
-        VideoOffscreen = (char *)AllocAPointer(VideoHardWidth * height);
+    if (VideoOffscreen == 0 && (Flags & SETDISPLAYOFFSCREEN) != 0) {
+        VideoHardWidth = ((Depth + 7) >> 3) * Width;
+        VideoOffscreen = (Word8 *)AllocAPointer(VideoHardWidth * Height);
     }
 
-    if (depth == 16 && BurgerHBitMap == 0) {
+    if (Depth == 16 && BurgerHBitMap == 0) {
         probe = Win95BackBuffer;
         if (probe->vtbl->GetDC(probe, &probeDC) == 0 ||
             (probe = Win95FrontBuffer, probe->vtbl->GetDC(probe, &probeDC) == 0)) {
-            SetPixel(probeDC, 0, 0, 0xff00);
+            SetPixel(probeDC, 0, 0, RGB(0, 0xff, 0));
             probe->vtbl->ReleaseDC(probe, probeDC);
-            probeDesc.size = sizeof(probeDesc);
-            if (probe->vtbl->Lock(probe, 0, &probeDesc, 1, 0) == 0) {
-                pixels = (unsigned short *)probeDesc.surface;
+            probeDesc.dwSize = sizeof(probeDesc);
+            if (probe->vtbl->Lock(probe, 0, &probeDesc, DDLOCK_WAIT, 0) == 0) {
+                pixels = (unsigned short *)probeDesc.lpSurface;
                 if ((*pixels & 0x7e0) != 0x7e0)
-                    depth = 15;
+                    Depth = 15;
                 probe->vtbl->Unlock(probe, 0);
             }
-            probe->vtbl->ReleaseDC(probe, probeDC);
+            probe->vtbl->ReleaseDC(probe, probeDC); /* BUG: released a second time */
         }
     }
 
     MouseSetRange(ScreenWidth, ScreenHeight);
-    VideoColorDepth = depth;
-    VideoTrueScreenDepth = depth;
+    VideoColorDepth = Depth;
+    VideoTrueScreenDepth = Depth;
 
-    if (depth == 16 && wantFifteen == 0) {
+    if (Depth == 16 && wantFifteen == 0) {
         VideoRedShift = 11;
         VideoRedMask = 0xf800;
         VideoGreenBits = 6;
         VideoGreenMask = 0x7e0;
     } else {
-        if (depth == 16 && wantFifteen != 0)
+        if (Depth == 16 && wantFifteen != 0)
             VideoColorDepth = 15;
         VideoRedShift = 10;
         VideoRedMask = 0x7c00;
@@ -779,10 +773,15 @@ int32_t SetDisplayToSize(ULong width, ULong height, ULong depth, ULong flags)
     return 0;
 }
 
-/* IsDirectInputPresent (BurgerLib GrWin95Code). Not linked. */
+void VideoSetWindowString(const char *Title)
+{
+    if (Win95MainWindow != 0)
+        SetWindowTextA((HWND)Win95MainWindow, Title);
+}
+
 Word IsDirectInputPresent(void)
 {
-    void *dll;
+    HINSTANCE dll;
     Word present;
 
     present = 0;
@@ -795,15 +794,12 @@ Word IsDirectInputPresent(void)
     return present;
 }
 
-#define kBytesPerPixel 2
-#define kBltFlags      0x600
+#define kBytesPerPixel      2
 
-/* DrawARect16 (BurgerLib DrawARect16). STATE: MATCH 100.0%, exe 155 / obj 155,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ee300
 void DrawARect16(int x, int y, Word Width, Word Height, Word Color)
 {
-    char *Screenad;
+    Word8 *Screenad;
 
     if (x >= (int)ScreenClipRight || y >= (int)ScreenClipBottom)
         goto Exit;
@@ -825,7 +821,7 @@ Clipped:
     Width -= x;
     Height -= y;
     if (VideoPointer == Win95VideoPointer) {
-        WinRect MyRect;
+        RECT MyRect;
 
         if (Win95UseBackBuffer == 0) {
             x += Win95DestScreenX;
@@ -835,14 +831,14 @@ Clipped:
         MyRect.right = x + Width;
         MyRect.top = y;
         MyRect.bottom = y + Height;
-        BlitTable.fillColor = Color;
+        BlitTable.dwFillColor = Color;
         if (VideoPageLocked != 0) {
             UnlockVideoPage();
-            Win95WorkBuffer->vtbl->Blt(Win95WorkBuffer, &MyRect, 0, 0, kBltFlags, &BlitTable);
+            Win95WorkBuffer->vtbl->Blt(Win95WorkBuffer, &MyRect, 0, 0, DDBLT_COLORFILL | DDBLT_ASYNC, &BlitTable);
             LockVideoPage();
             return;
         }
-        Win95WorkBuffer->vtbl->Blt(Win95WorkBuffer, &MyRect, 0, 0, kBltFlags, &BlitTable);
+        Win95WorkBuffer->vtbl->Blt(Win95WorkBuffer, &MyRect, 0, 0, DDBLT_COLORFILL | DDBLT_ASYNC, &BlitTable);
         return;
     }
     x *= kBytesPerPixel;
@@ -878,12 +874,42 @@ ClipBottom:
     goto Clipped;
 }
 
-/* VideoOSGammaInit (BurgerLib GrWin95Code). STATE: MATCH 100.0%, exe 72 / obj 72,
-   byte-identical yes. OPEN: none */
+#define kVertexSize         32              /* a D3DTLVERTEX */
+#define kProcessVertexSize  20              /* a D3DINSTRUCTION and a D3DPROCESSVERTICES */
+#define kInstructionSize    4               /* a D3DINSTRUCTION, room for D3DOP_EXIT */
+#define kScreenModeUnknown  0xD5AA96
+
+#if NOVA_VER <= 10006
+extern unsigned char *Direct3DExecInstEndPtr;
+#endif
+
+void Direct3DLockExecuteBuffer(void)
+{
+    if (Direct3DExecDataBuf == 0) {
+        D3DEXECUTEBUFFERDESC Desc;
+
+        FastMemSet(&Desc, 0, sizeof(Desc));
+        Desc.dwSize = sizeof(Desc);
+        if (Direct3DExecBufPtr->vtbl->Lock(Direct3DExecBufPtr, &Desc) == 0) {
+            Direct3DExecDataBuf = (Word8 *)Desc.lpData;
+            Direct3DExecInstBuf = Direct3DExecDataBuf + VideoVertexMaxCount * kVertexSize;
+            Direct3DExecInstStartPtr = Direct3DExecInstBuf;
+            Direct3DExecDataPtr = Direct3DExecDataBuf;
+            Direct3DExecInstPtr = Direct3DExecInstBuf + kProcessVertexSize;
+            Direct3DExecInstEndPtr = Direct3DExecDataBuf + Direct3DExecBuffSize - kInstructionSize;
+            VideoVertexCount = 0;
+            ScreenShadingMode = SHADINGMODE_BAD;
+            ScreenPerspectiveMode = kScreenModeUnknown;
+            ScreenBlendMode = kScreenModeUnknown;
+            ScreenCurrentTexture = kScreenModeUnknown;
+        }
+    }
+}
+
 // FUNCTION: EVNOVA 0x004ee5a0
 void VideoOSGammaInit(void)
 {
-    void *hdc;
+    HDC hdc;
 
     if (GammaInit == 0) {
         if (VideoFullScreen != 0 && OpenGLContext == 0 && Win95FrontBuffer != 0 &&
@@ -891,15 +917,15 @@ void VideoOSGammaInit(void)
                                                    &IID_IDirectDrawGammaControl,
                                                    &lpDDGammaControl) == 0) {
             lpDDGammaControl->vtbl->GetGammaRamp(lpDDGammaControl, 0, &DDGammaOld);
-            memcpy(&DDGammaCurrent, &DDGammaOld, sizeof(DDGammaRamp));
+            memcpy(&DDGammaCurrent, &DDGammaOld, sizeof(DDGAMMARAMP));
             GammaInit = 1;
             return;
         }
         if (Win95MainWindow != 0) {
-            hdc = GetDC(Win95MainWindow);
+            hdc = GetDC((HWND)Win95MainWindow);
             if (hdc != 0) {
                 GetDeviceGammaRamp(hdc, &DDGammaOld);
-                memcpy(&DDGammaCurrent, &DDGammaOld, sizeof(DDGammaRamp));
+                memcpy(&DDGammaCurrent, &DDGammaOld, sizeof(DDGAMMARAMP));
                 GammaDC = 1;
             }
             GammaInit = 1;
@@ -907,12 +933,10 @@ void VideoOSGammaInit(void)
     }
 }
 
-/* VideoOSGammaDestroy (BurgerLib GrWin95Code). STATE: MATCH 100.0%, exe 39 / obj 39,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004ee6f0
 void VideoOSGammaDestroy(void)
 {
-    void *hdc;
+    HDC hdc;
 
     GammaTry = 0;
     if (GammaInit != 0) {
@@ -922,7 +946,7 @@ void VideoOSGammaDestroy(void)
             lpDDGammaControl = 0;
         }
         if (GammaDC != 0) {
-            hdc = GetDC(Win95MainWindow);
+            hdc = GetDC((HWND)Win95MainWindow);
             if (hdc != 0)
                 SetDeviceGammaRamp(hdc, &DDGammaOld);
             GammaDC = 0;
@@ -931,7 +955,7 @@ void VideoOSGammaDestroy(void)
     }
 }
 
-#define kGammaMax 0xffff
+#define kGammaMax  0xffff
 
 static inline unsigned short GammaToWord(float f)
 {
@@ -945,10 +969,9 @@ static inline unsigned short GammaToWord(float f)
     return v;
 }
 
-/* VideoOSGammaSet and VideoOSGammaGet (BurgerLib GrWin95Code). Not linked. */
 void VideoOSGammaSet(const GammaTable_t *TablePtr)
 {
-    void *hdc;
+    HDC hdc;
     Word i;
 
     if (GammaInit != 0 && TablePtr != 0) {
@@ -961,7 +984,7 @@ void VideoOSGammaSet(const GammaTable_t *TablePtr)
         if (lpDDGammaControl != 0)
             lpDDGammaControl->vtbl->SetGammaRamp(lpDDGammaControl, 0, &DDGammaCurrent);
         if (GammaDC != 0) {
-            hdc = GetDC(Win95MainWindow);
+            hdc = GetDC((HWND)Win95MainWindow);
             if (hdc != 0)
                 SetDeviceGammaRamp(hdc, &DDGammaCurrent);
         }
@@ -988,4 +1011,8 @@ void VideoOSGammaGet(GammaTable_t *TablePtr)
 
 #ifdef __cplusplus
 }
+#endif
+
+#if NOVA_VER <= 10006
+unsigned char *Direct3DExecInstEndPtr;
 #endif

@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members); runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgermemory.c -- BurgerLib MMMemoryManager, the handle-based memory manager. Notes: Research/notes/burgermemory.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib MMMemoryManager, the handle-based memory manager */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -10,34 +10,27 @@
 extern "C" {
 #endif
 
-/* BurgerLib's memory manager handle record (0x1c bytes). A Handle is the address of one of
-   these, so its first field is the master pointer. On the free memory list Flags holds the
-   used handle that precedes the free range instead. */
+/* a Handle points at one of these, the master pointer first; on the free list Flags holds the used handle before the range */
 typedef struct MyHandle {
-    void *MemPtr;                                /* +0x00 */
-    Word32 Length;                               /* +0x04 */
-    Word32 Flags;                                /* +0x08 */
-    struct MyHandle *NextHandle;                 /* +0x0c */
-    struct MyHandle *PrevHandle;                 /* +0x10 */
-    struct MyHandle *NextPurge;                  /* +0x14 */
-    struct MyHandle *PrevPurge;                  /* +0x18 */
+    void *MemPtr;
+    Word32 Length;
+    Word32 Flags;
+    struct MyHandle *NextHandle;
+    struct MyHandle *PrevHandle;
+    struct MyHandle *NextPurge;
+    struct MyHandle *PrevPurge;
 } MyHandle;
 
-#define kHandleLocked   0x80
-#define kHandleMalloc   0x20                     /* allocated outside the heap, never purged */
 #define kMemoryIDReserved 0xFFFE0000UL           /* the ID in the high half of Flags */
 #define kMemoryIDUnused   0xABCD0000UL
 #define kAlignMask      15
 #define kHandleChunk    500                      /* records per MakeNewHandles block */
 #define kMinSuperChunk  0x10000
 #define kSearchGranule  1024
-#define kPointerHandle  -4                       /* AllocAPointer's handle, 16 bytes back */
+#define kPointerHandle  -4                       /* in pointers: AllocAPointer's handle, 16 bytes back */
 #define kPointerHeader  0x10
-#define GMEM_NOT_BANKED 0x1000
 #define MMStageCompact  0
 #define MMStagePurge    1
-#define kHexNoTerminator  0x4000
-#define kHexLeadingZeros  0x8000
 
 extern MyHandle UsedHand2;
 extern MyHandle PurgeHands;
@@ -47,31 +40,34 @@ extern MyHandle PurgeHandleFiFo;
 Word32 MaxMemSize = 0x400000;                    /* 0x00576c50 */
 Word32 MinReserveSize = 0x10000;                 /* 0x00576c54 */
 Word MinHandles = kHandleChunk;                  /* 0x00576c58 */
-MyHandle UsedHand1 = {0, 0, kMemoryIDReserved | kHandleLocked | kHandleFixed,
+MyHandle UsedHand1 = {0, 0, kMemoryIDReserved | HANDLELOCK | HANDLEFIXED,
     &UsedHand2, &UsedHand2, 0, 0};               /* 0x00576c5c */
-MyHandle UsedHand2 = {0, 0, kMemoryIDReserved | kHandleLocked | kHandleFixed,
+MyHandle UsedHand2 = {0, 0, kMemoryIDReserved | HANDLELOCK | HANDLEFIXED,
     &UsedHand1, &UsedHand1, 0, 0};               /* 0x00576c78 */
 MyHandle PurgeHands = {0, 0, kMemoryIDReserved, &PurgeHands, &PurgeHands, 0, 0};
 MyHandle FreeMemHands = {0, 0, kMemoryIDReserved, &FreeMemHands, &FreeMemHands, 0, 0};
 MyHandle PurgeHandleFiFo = {0, 0, kMemoryIDReserved, &PurgeHandleFiFo, &PurgeHandleFiFo,
     &PurgeHandleFiFo, &PurgeHandleFiFo};         /* 0x00576ccc */
 
-/* The debug source-line table (BurgerLib MMMemoryManager): which file and line allocated a
-   handle. No game code reaches it; its two bodies are dropped by the linker and only their
-   literals reach the exe, but the member's .bss, these four first, is the exe's. */
-typedef struct DebugMe {
-    Handle Owner;                                /* +0x00 */
-    Word32 Line;                                 /* +0x04 high bit: pointer */
-    const char *File;                            /* +0x08 */
-} DebugMe;
+/* the debug table: which file and line allocated a handle */
+typedef struct DebugMe_t {
+    Handle Owner;
+    Word32 Line;                                 /* high bit: a pointer; else a handle */
+    const char *File;
+} DebugMe_t;
 
 static Word DebugRecurse;                        /* 0x00865ab8 */
 static Word DebugCount;
 static Word DebugMaxCount;
-static DebugMe **DebugMeHand;
+static DebugMe_t **DebugMeHand;
 static Word32 AllocatedMemSize;                  /* 0x00865ac8 */
+#if NOVA_VER <= 10006
+MyHandle *FreeHands;
+Word8 *MemoryBlockList;
+#else
 static MyHandle *FreeHands;                      /* 0x00865acc */
 static Word8 *MemoryBlockList;                   /* 0x00865ad0 */
+#endif
 MemPurgeProcPtr MemPurgeCallBack;                /* 0x00870164 */
 
 static void *FooAlloc(Word32 size)
@@ -95,8 +91,7 @@ static void FooFree(void *block)
     }
 }
 
-/* FooFree with its guard as a pointer test: the exe keeps this one inline where the
-   integer-guard FooFree above is parked (notes). */
+/* FooFree written again; InitMemory's search uses this one */
 static void FooFreeNonNull(void *block)
 {
     Word32 length;
@@ -108,8 +103,6 @@ static void FooFreeNonNull(void *block)
     }
 }
 
-/* DeInitMemory (BurgerLib MMMemoryManager, the atexit handler InitMemory registers).
-   STATE: MATCH 100%, exe 30 / obj 30, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d7c80
 void DeInitMemory(void)
 {
@@ -129,9 +122,7 @@ void DeInitMemory(void)
     }
 }
 
-/* MakeNewHandles (BurgerLib MMMemoryManager): another block of 500 handle records onto the
-   free record list, the first one returned. STATE: MATCH 100.0%, exe 40 / obj 40,
-   byte-identical yes. OPEN: none */
+/* returns the first new record; the rest go onto the free record list */
 // FUNCTION: EVNOVA 0x004d7d00
 static MyHandle *MakeNewHandles(void)
 {
@@ -162,10 +153,7 @@ static MyHandle *MakeNewHandles(void)
     return 0;
 }
 
-/* ReleaseMemRange (BurgerLib MMMemoryManager): a range back onto the address-ordered free
-   list, merged with the free range on either side it touches. STATE: MATCH 100.0%,
-   exe 105 / obj 105, byte-identical yes (375 bytes). OPEN: none; End is built and advanced
-   in place (`End = p; End += n') */
+/* the free list is kept in address order; ranges that touch are merged */
 // FUNCTION: EVNOVA 0x004d7da0
 static void ReleaseMemRange(void *MemPtr, Word32 Length, MyHandle *Parent)
 {
@@ -202,17 +190,19 @@ static void ReleaseMemRange(void *MemPtr, Word32 Length, MyHandle *Parent)
             }
             return;
         }
-        if ((Word8 *)MemPtr + Length == Next->MemPtr) {
+        End = (Word8 *)MemPtr;
+        End += Length;
+        if (End == Next->MemPtr) {
             Next->Flags = (Word32)Parent;
             Next->Length += Length;
             Next->MemPtr = MemPtr;
             return;
         }
         New = FreeHands;
-        if (New != 0)
-            FreeHands = New->NextHandle;
-        else
+        if (New == 0)
             New = MakeNewHandles();
+        else
+            FreeHands = New->NextHandle;
         New->MemPtr = MemPtr;
         New->Length = Length;
         New->Flags = (Word32)Parent;
@@ -225,10 +215,10 @@ static void ReleaseMemRange(void *MemPtr, Word32 Length, MyHandle *Parent)
         return;
     }
     New = FreeHands;
-    if (New != 0)
-        FreeHands = New->NextHandle;
-    else
+    if (New == 0)
         New = MakeNewHandles();
+    else
+        FreeHands = New->NextHandle;
     New->MemPtr = MemPtr;
     New->Length = Length;
     New->Flags = (Word32)Parent;
@@ -240,20 +230,17 @@ static void ReleaseMemRange(void *MemPtr, Word32 Length, MyHandle *Parent)
     Next->PrevHandle = New;
 }
 
-/* InitMemory (BurgerLib MMMemoryManager): the super chunk (MaxMemSize, or the largest block
-   the OS will give, binary searched), the first handle records at its bottom, the rest one
-   free range. STATE: MATCH 100.0%, exe 213 / obj 213, byte-identical yes (935 bytes).
-   OPEN: none; the search loop's free is FooFreeNonNull, the alignment step reuses misalign */
+/* the heap is one chunk: MaxMemSize, or the largest the OS will give */
 // FUNCTION: EVNOVA 0x004d7f20
 void InitMemory(void)
 {
-    Word32 handleSize;
-    void *reserve;
     Word32 swing;
     Word32 tryme;
+    Word8 *reserve;
     Word8 *start;
     Word32 size;
     Word32 misalign;
+    Word32 handleSize;
     MyHandle *handle;
     Word i;
     MyHandle *next;
@@ -263,7 +250,7 @@ void InitMemory(void)
         NonFatal("Memory Manager already started!\n");
         return;
     }
-    reserve = FooAlloc(MinReserveSize);
+    reserve = (Word8 *)FooAlloc(MinReserveSize);
     if (reserve == 0)
         Fatal("Can't allocate minimum OS memory chunk\n");
     size = MaxMemSize;
@@ -336,8 +323,7 @@ void InitMemory(void)
     ReleaseMemRange(handle, size, &UsedHand1);
 }
 
-/* GrabMemRange (BurgerLib MMMemoryManager, inlined into AllocAHandle2 and CompactHandles):
-   take a range off the start or the end of the free range that holds it. */
+/* takes a range off the start or the end of the free range that holds it */
 static inline void GrabMemRange(void *MemPtr, Word32 Length, MyHandle *Parent, MyHandle *Scan)
 {
     Word8 *Chunk;
@@ -345,7 +331,7 @@ static inline void GrabMemRange(void *MemPtr, Word32 Length, MyHandle *Parent, M
     MyHandle *Next;
 
     Length = (Length + kAlignMask) & ~kAlignMask;
-    if (Scan == 0) {
+    if (!Scan) {
         Scan = FreeMemHands.NextHandle;
         for (;;) {
             if (MemPtr >= Scan->MemPtr) {
@@ -381,11 +367,7 @@ static inline void GrabMemRange(void *MemPtr, Word32 Length, MyHandle *Parent, M
     Scan->Length = (Word8 *)MemPtr - Scan->MemPtr;
 }
 
-/* AllocAHandle2 (BurgerLib MMMemoryManager): fixed memory from the top of the heap, movable
-   from the bottom; compact and purge until it fits, else give the record back and complain.
-   Before InitMemory, straight from the OS. STATE: MATCH 100.0%, exe 269 / obj 269,
-   byte-identical yes (1018 bytes). OPEN: none; the body sits under `if (MemSize != 0)' with a
-   trailing `return 0' (the exe's last epilogue) */
+/* fixed memory from the top of the heap, movable from the bottom; before InitMemory straight from the OS */
 // FUNCTION: EVNOVA 0x004d82d0
 void **AllocAHandle2(Word32 MemSize, Word Flag)
 {
@@ -398,20 +380,20 @@ void **AllocAHandle2(Word32 MemSize, Word Flag)
     if (MemSize != 0) {
         if (MemoryBlockList != 0) {
             NewHand = FreeHands;
-            if (NewHand != 0) {
-                FreeHands = NewHand->NextHandle;
-            } else {
+            if (NewHand == 0) {
                 NewHand = MakeNewHandles();
                 if (NewHand == 0)
                     return 0;
+            } else {
+                FreeHands = NewHand->NextHandle;
             }
             NewHand->NextPurge = 0;
             NewHand->PrevPurge = 0;
             NewHand->Length = MemSize;
-            NewHand->Flags = Flag & ~kHandleMalloc;
+            NewHand->Flags = Flag & ~HANDLEMALLOC;
             Stage = 0;
             MemSize = (MemSize + kAlignMask) & ~kAlignMask;
-            if (Flag & kHandleFixed) {
+            if (Flag & HANDLEFIXED) {
                 for (;;) {
                     Scan = FreeMemHands.PrevHandle;
                     while (Scan != &FreeMemHands) {
@@ -468,37 +450,35 @@ void **AllocAHandle2(Word32 MemSize, Word Flag)
             FreeHands = NewHand;
             if (BombFlag)
                 DumpHandles();
-        } else {
-            NewHand = (MyHandle *)FooAlloc(MemSize + sizeof(MyHandle));
-            if (NewHand != 0) {
-                AllocatedMemSize += MemSize;
-                NewHand->Length = MemSize;
-                NewHand->Flags = Flag | kHandleMalloc;
-                NewHand->PrevHandle = 0;
-                NewHand->NextHandle = 0;
-                NewHand->NextPurge = 0;
-                NewHand->PrevPurge = 0;
-                NewHand->MemPtr = NewHand + 1;
-                return (void **)NewHand;
-            }
+OutOfMemory:
+            NonFatal("Out of memory, I need %ld bytes\n", MemSize);
+            return 0;
         }
-        NonFatal("Out of memory, I need %ld bytes\n", MemSize);
-        return 0;
+        NewHand = (MyHandle *)FooAlloc(MemSize + sizeof(MyHandle));
+        if (NewHand == 0)
+            goto OutOfMemory;
+        AllocatedMemSize += MemSize;
+        NewHand->Length = MemSize;
+        NewHand->Flags = Flag | HANDLEMALLOC;
+        NewHand->PrevHandle = 0;
+        NewHand->NextHandle = 0;
+        NewHand->NextPurge = 0;
+        NewHand->PrevPurge = 0;
+        NewHand->MemPtr = NewHand + 1;
+        return (void **)NewHand;
     }
     return 0;
 }
 
-/* AllocAPointer (BurgerLib MMMemoryManager): a fixed handle, its own address in the block's
-   first word, the caller's memory 16 bytes in. STATE: MATCH 100.0%, exe 18 / obj 18,
-   byte-identical yes. OPEN: none */
+/* the handle's address stands in the block's first word, 16 bytes before the caller's memory */
 // FUNCTION: EVNOVA 0x004d86d0
-void *AllocAPointer(Word32 size)
+void *AllocAPointer(Word32 MemSize)
 {
     void **handle;
     void **block;
 
-    if (size != 0) {
-        handle = AllocAHandle2(size + kPointerHeader, kHandleFixed);
+    if (MemSize != 0) {
+        handle = AllocAHandle2(MemSize + kPointerHeader, HANDLEFIXED);
         if (handle != 0) {
             block = (void **)*handle;
             *block = handle;
@@ -508,9 +488,6 @@ void *AllocAPointer(Word32 size)
     return 0;
 }
 
-/* DeallocAHandle (BurgerLib MMMemoryManager): off the purge and used lists, its range back to
-   the free list, the record onto the free record list. STATE: MATCH 100.0%, exe 52 / obj 52,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d8710
 void DeallocAHandle(void *MemHandle)
 {
@@ -521,7 +498,7 @@ void DeallocAHandle(void *MemHandle)
     h = (MyHandle *)MemHandle;
     if (h != 0) {
         AllocatedMemSize -= h->Length;
-        if (!(h->Flags & kHandleMalloc)) {
+        if (!(h->Flags & HANDLEMALLOC)) {
             if (MemoryBlockList != 0) {
                 Next = h->NextPurge;
                 if (Next != 0) {
@@ -545,8 +522,6 @@ void DeallocAHandle(void *MemHandle)
     }
 }
 
-/* DeallocAPointer (BurgerLib MMMemoryManager). STATE: MATCH 100.0%, exe 9 / obj 9,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d87d0
 void DeallocAPointer(void *MemPtr)
 {
@@ -554,37 +529,32 @@ void DeallocAPointer(void *MemPtr)
         DeallocAHandle(((void **)MemPtr)[kPointerHandle]);
 }
 
-/* ResizeAPointer (BurgerLib MMMemoryManager): AllocAPointer for no pointer, DeallocAPointer for
-   no size (both inlined), else the handle behind the pointer resized. STATE: MATCH 100%,
-   exe 52 / obj 52, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d87f0
-void *ResizeAPointer(void *mem, uint32_t size)
+void *ResizeAPointer(void *Mem, uint32_t Size)
 {
     void **block;
 
-    if (mem == 0) {
-        if (size != 0)
-            return AllocAPointer(size);
+    if (Mem == 0) {
+        if (Size != 0)
+            return AllocAPointer(Size);
         return 0;
     }
-    if (size == 0) {
-        DeallocAPointer(mem);
+    if (Size == 0) {
+        DeallocAPointer(Mem);
         return 0;
     }
-    mem = ResizeAHandle((Handle)((void **)mem)[kPointerHandle], size + kPointerHeader);
-    if (mem != 0) {
-        block = *(void ***)mem;
-        *block = mem;
+    Mem = ResizeAHandle((Handle)((void **)Mem)[kPointerHandle], Size + kPointerHeader);
+    if (Mem != 0) {
+        block = *(void ***)Mem;
+        *block = Mem;
         return (char *)block + kPointerHeader;
     }
     return 0;
 }
 
-/* ResizeAHandle (BurgerLib MMMemoryManager): shrink in place, else allocate, copy, free, and
-   move the new memory into the OLD record so the caller's handle stays valid.
-   STATE: MATCH 100%, exe 166 / obj 166, byte-identical yes. OPEN: none */
+/* a grown block goes into the old record, so the caller's handle stays valid */
 // FUNCTION: EVNOVA 0x004d8890
-Handle ResizeAHandle(Handle h, uint32_t size)
+Handle ResizeAHandle(Handle Mem, uint32_t Size)
 {
     MyHandle *OldHand;
     MyHandle *NewHand;
@@ -595,41 +565,40 @@ Handle ResizeAHandle(Handle h, uint32_t size)
     Word32 OldSize;
     Word8 *Start;
 
-    OldHand = (MyHandle *)h;
+    OldHand = (MyHandle *)Mem;
     if (OldHand == 0) {
-        if (size != 0)
-            return (Handle)AllocAHandle2(size, 0);
+        if (Size != 0)
+            return (Handle)AllocAHandle2(Size, 0);
         return 0;
     }
-    if (size == 0) {
+    if (Size == 0) {
         DeallocAHandle(OldHand);
         return 0;
     }
     OldSize = OldHand->Length;
-    if (size == OldSize)
+    if (Size == OldSize)
         return (Handle)OldHand;
-    if (size < OldSize && !(OldHand->Flags & kHandleMalloc)) {
-        OldHand->Length = size;
-        size = (size + kAlignMask) & ~kAlignMask;
+    if (Size < OldSize && !(OldHand->Flags & HANDLEMALLOC)) {
+        OldHand->Length = Size;
+        Size = (Size + kAlignMask) & ~kAlignMask;
         OldSize = (OldSize + kAlignMask) & ~kAlignMask;
-        OldSize -= size;
+        OldSize -= Size;
         if (OldSize != 0) {
             Start = (Word8 *)OldHand->MemPtr;
-            Start += size;
+            Start += Size;
             ReleaseMemRange(Start, OldSize, OldHand);
         }
         return (Handle)OldHand;
     }
-    NewHand = (MyHandle *)AllocAHandle2(size, OldHand->Flags);
+    NewHand = (MyHandle *)AllocAHandle2(Size, OldHand->Flags);
     if (NewHand != 0) {
-        if (size < OldSize)
-            OldSize = size;
+        if (Size < OldSize)
+            OldSize = Size;
         memcpy(NewHand->MemPtr, OldHand->MemPtr, OldSize);
     }
     DeallocAHandle(OldHand);
-    /* BUG: reads OldHand after DeallocAHandle; a malloc'd handle's record is already freed
-       (exe 0x004d89e8) */
-    if (NewHand != 0 && !(OldHand->Flags & kHandleMalloc) && !(NewHand->Flags & kHandleMalloc)) {
+    /* BUG: the old handle is read after it was freed */
+    if (NewHand != 0 && !(OldHand->Flags & HANDLEMALLOC) && !(NewHand->Flags & HANDLEMALLOC)) {
         FreeNext = OldHand->NextHandle;
         OldHand->MemPtr = NewHand->MemPtr;
         OldHand->Length = NewHand->Length;
@@ -672,17 +641,16 @@ Handle ResizeAHandle(Handle h, uint32_t size)
     return (Handle)NewHand;
 }
 
-/* FindAHandle (BurgerLib MMMemoryManager): the used handle whose block holds the address.
-   Not linked. */
-Handle FindAHandle(void *Input)
+/* the used handle whose block holds the address */
+Handle FindAHandle(void *MemPtr)
 {
     MyHandle *Scan;
 
     Scan = UsedHand1.NextHandle;
     while (Scan != &UsedHand2) {
-        if ((Word32)Input < (Word32)Scan->MemPtr)
+        if ((Word32)MemPtr < (Word32)Scan->MemPtr)
             break;
-        if ((Word32)Input < (Word32)Scan->MemPtr + Scan->Length)
+        if ((Word32)MemPtr < (Word32)Scan->MemPtr + Scan->Length)
             return (Handle)Scan;
         Scan = Scan->NextHandle;
     }
@@ -690,28 +658,23 @@ Handle FindAHandle(void *Input)
     return 0;
 }
 
-/* GetAHandleSize (BurgerLib MMMemoryManager). STATE: MATCH 100.0%, exe 7 / obj 7,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d8ae0
-uint32_t GetAHandleSize(Handle h)
+uint32_t GetAHandleSize(Handle MemHandle)
 {
-    if (h != 0)
-        return ((MyHandle *)h)->Length;
+    if (MemHandle != 0)
+        return ((MyHandle *)MemHandle)->Length;
     return 0;
 }
 
-/* GetAPointerSize (BurgerLib MMMemoryManager). STATE: MATCH 100.0%, exe 8 / obj 8,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d8b00
-uint32_t GetAPointerSize(void *mem)
+uint32_t GetAPointerSize(void *MemPtr)
 {
-    if (mem != 0)
-        return ((MyHandle **)mem)[kPointerHandle]->Length;
+    if (MemPtr != 0)
+        return ((MyHandle **)MemPtr)[kPointerHandle]->Length;
     return 0;
 }
 
-/* GetTotalFreeMem (BurgerLib MMMemoryManager): the free list plus every unlocked purgeable
-   handle. STATE: MATCH 100.0%, exe 23 / obj 23, byte-identical yes. OPEN: none */
+/* the free list plus every unlocked purgeable handle */
 // FUNCTION: EVNOVA 0x004d8b20
 Word32 GetTotalFreeMem(void)
 {
@@ -730,7 +693,7 @@ Word32 GetTotalFreeMem(void)
     Scan = UsedHand1.NextHandle;
     if (Scan != &UsedHand2) {
         do {
-            if (!(Scan->Flags & kHandleLocked) && Scan->NextPurge != 0) {
+            if (!(Scan->Flags & HANDLELOCK) && Scan->NextPurge != 0) {
                 Temp = Scan->Length;
                 Temp = (Temp + kAlignMask) & ~kAlignMask;
                 Free += Temp;
@@ -741,41 +704,36 @@ Word32 GetTotalFreeMem(void)
     return Free;
 }
 
-/* LockAHandle (BurgerLib MMMemoryManager). STATE: MATCH 100.0%, exe 8 / obj 8,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d8b80
-char *LockAHandle(Handle h)
+char *LockAHandle(Handle MemHandle)
 {
-    if (h != 0) {
-        ((MyHandle *)h)->Flags |= kHandleLocked;
-        return *h;
+    if (MemHandle != 0) {
+        ((MyHandle *)MemHandle)->Flags |= HANDLELOCK;
+        return *MemHandle;
     }
     return 0;
 }
 
-/* UnlockAHandle (BurgerLib MMMemoryManager). STATE: MATCH 100.0%, exe 5 / obj 5,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d8ba0
-void UnlockAHandle(Handle h)
+void UnlockAHandle(Handle MemHandle)
 {
-    if (h != 0)
-        ((MyHandle *)h)->Flags &= ~kHandleLocked;
+    if (MemHandle != 0)
+        ((MyHandle *)MemHandle)->Flags &= ~HANDLELOCK;
 }
 
-/* SetHandlePurgeFlag (BurgerLib MMMemoryManager): move a handle to the head of the purge list,
-   or off it. STATE: MATCH 100.0%, exe 30 / obj 30, byte-identical yes. OPEN: none */
+/* move a handle to the head of the purge list, or off it */
 // FUNCTION: EVNOVA 0x004d8bb0
-void SetHandlePurgeFlag(void **handle, Word flag)
+void SetHandlePurgeFlag(void **MemHandle, Word Flag)
 {
     MyHandle *h;
 
-    h = (MyHandle *)handle;
-    if (!(h->Flags & kHandleMalloc)) {
+    h = (MyHandle *)MemHandle;
+    if (!(h->Flags & HANDLEMALLOC)) {
         if (h->NextPurge != 0) {
             h->PrevPurge->NextPurge = h->NextPurge;
             h->NextPurge->PrevPurge = h->PrevPurge;
         }
-        if (flag != 0) {
+        if (Flag != 0) {
             h->PrevPurge = &PurgeHandleFiFo;
             h->NextPurge = PurgeHandleFiFo.NextPurge;
             PurgeHandleFiFo.NextPurge->PrevPurge = h;
@@ -787,9 +745,7 @@ void SetHandlePurgeFlag(void **handle, Word flag)
     }
 }
 
-/* PurgeAHandle (BurgerLib MMMemoryManager): the memory released, the record moved to the
-   purged list with a null master pointer. STATE: MATCH 100.0%, exe 44 / obj 44,
-   byte-identical yes. OPEN: none */
+/* the record stays, on the purged list, its master pointer null */
 // FUNCTION: EVNOVA 0x004d8c20
 void PurgeAHandle(void *MemHandle)
 {
@@ -798,10 +754,10 @@ void PurgeAHandle(void *MemHandle)
     MyHandle *Next;
 
     h = (MyHandle *)MemHandle;
-    if (h != 0 && h->MemPtr != 0 && !(h->Flags & kHandleMalloc)) {
+    if (h != 0 && h->MemPtr != 0 && !(h->Flags & HANDLEMALLOC)) {
         if (MemPurgeCallBack != 0)
             MemPurgeCallBack(MMStagePurge);
-        h->Flags &= ~kHandleLocked;
+        h->Flags &= ~HANDLELOCK;
         Next = h->NextPurge;
         if (Next != 0) {
             Prev = h->PrevPurge;
@@ -824,8 +780,7 @@ void PurgeAHandle(void *MemHandle)
     }
 }
 
-/* PurgeHandles (BurgerLib MMMemoryManager): purge the oldest purgeable handles until MemSize
-   bytes are back. STATE: MATCH 100.0%, exe 38 / obj 38, byte-identical yes. OPEN: none */
+/* the oldest first, until MemSize bytes are back */
 // FUNCTION: EVNOVA 0x004d8ce0
 Word PurgeHandles(Word32 MemSize)
 {
@@ -851,9 +806,7 @@ Word PurgeHandles(Word32 MemSize)
     return Result;
 }
 
-/* CompactHandles (BurgerLib MMMemoryManager): slide every unlocked movable handle down onto
-   the one before it. STATE: MATCH 100.0%, exe 107 / obj 107, byte-identical yes (382 bytes).
-   OPEN: none; the inlined free-list search advances Chunk in place */
+/* slides every unlocked movable handle down onto the one before it */
 // FUNCTION: EVNOVA 0x004d8d60
 void CompactHandles(void)
 {
@@ -867,34 +820,31 @@ void CompactHandles(void)
     Scan = UsedHand1.NextHandle;
     if (Scan == &UsedHand2)
         return;
-    {
-        Called = 1;
-        if (MemPurgeCallBack != 0)
-            Called = 0;
-        do {
-            if (!(Scan->Flags & (kHandleLocked | kHandleFixed))) {
-                Prev = Scan->PrevHandle;
-                StartMem = (Word8 *)Prev->MemPtr + ((Prev->Length + kAlignMask) & ~kAlignMask);
-                Size = (Word8 *)Scan->MemPtr - StartMem;
-                if (Size != 0) {
-                    if (!Called) {
-                        Called = 1;
-                        MemPurgeCallBack(MMStageCompact);
-                    }
-                    OldMem = Scan->MemPtr;
-                    Scan->MemPtr = StartMem;
-                    ReleaseMemRange(OldMem, Scan->Length, Prev);
-                    GrabMemRange(StartMem, Scan->Length, Scan, 0);
-                    memmove(StartMem, OldMem, Scan->Length);
+    Called = 1;
+    if (MemPurgeCallBack != 0)
+        Called = 0;
+    do {
+        if (!(Scan->Flags & (HANDLELOCK | HANDLEFIXED))) {
+            Prev = Scan->PrevHandle;
+            StartMem = (Word8 *)Prev->MemPtr + ((Prev->Length + kAlignMask) & ~kAlignMask);
+            Size = (Word8 *)Scan->MemPtr - StartMem;
+            if (Size != 0) {
+                if (!Called) {
+                    Called = 1;
+                    MemPurgeCallBack(MMStageCompact);
                 }
+                OldMem = Scan->MemPtr;
+                Scan->MemPtr = StartMem;
+                ReleaseMemRange(OldMem, Scan->Length, Prev);
+                GrabMemRange(StartMem, Scan->Length, Scan, 0);
+                memmove(StartMem, OldMem, Scan->Length);
             }
-            Scan = Scan->NextHandle;
-        } while (Scan != &UsedHand2);
-    }
+        }
+        Scan = Scan->NextHandle;
+    } while (Scan != &UsedHand2);
 }
 
-/* PrintHandles (BurgerLib MMMemoryManager): one line per record from First up to Last.
-   STATE: MATCH 100.0%, exe 98 / obj 98, byte-identical yes. OPEN: none */
+/* one line per record from First up to Last */
 // FUNCTION: EVNOVA 0x004d8ee0
 static void PrintHandles(MyHandle *First, MyHandle *Last, Word NoCheck)
 {
@@ -905,25 +855,47 @@ static void PrintHandles(MyHandle *First, MyHandle *Last, Word NoCheck)
     DebugXString("#     Handle    Addr   Attr  ID    Size     Prev     Next\n");
     if (NoCheck || First != Last) {
         do {
-            NumberToAsciiHex(&FooBar[0], Count, kHexNoTerminator | kHexLeadingZeros | 4);
+#if NOVA_VER <= 10006
+            LongWordToAsciiHex2(Count, &FooBar[0], ASCIINONULL | ASCIILEADINGZEROS | 4);
             FooBar[4] = ' ';
-            NumberToAsciiHex(&FooBar[5], (Word32)First, kHexNoTerminator | kHexLeadingZeros | 8);
+            LongWordToAsciiHex2((Word32)First, &FooBar[5], ASCIINONULL | ASCIILEADINGZEROS | 8);
             FooBar[13] = ' ';
-            NumberToAsciiHex(&FooBar[14], (Word32)First->MemPtr,
-                kHexNoTerminator | kHexLeadingZeros | 8);
+            LongWordToAsciiHex2((Word32)First->MemPtr, &FooBar[14],
+                ASCIINONULL | ASCIILEADINGZEROS | 8);
             FooBar[22] = ' ';
-            NumberToAsciiHex(&FooBar[23], First->Flags, kHexNoTerminator | kHexLeadingZeros | 4);
+            LongWordToAsciiHex2(First->Flags, &FooBar[23], ASCIINONULL | ASCIILEADINGZEROS | 4);
             FooBar[27] = ' ';
-            NumberToAsciiHex(&FooBar[28], First->Flags >> 16,
-                kHexNoTerminator | kHexLeadingZeros | 4);
+            LongWordToAsciiHex2(First->Flags >> 16, &FooBar[28],
+                ASCIINONULL | ASCIILEADINGZEROS | 4);
             FooBar[32] = ' ';
-            NumberToAsciiHex(&FooBar[33], First->Length, kHexNoTerminator | kHexLeadingZeros | 8);
+            LongWordToAsciiHex2(First->Length, &FooBar[33], ASCIINONULL | ASCIILEADINGZEROS | 8);
             FooBar[41] = ' ';
-            NumberToAsciiHex(&FooBar[42], (Word32)First->PrevHandle,
-                kHexNoTerminator | kHexLeadingZeros | 8);
+            LongWordToAsciiHex2((Word32)First->PrevHandle, &FooBar[42],
+                ASCIINONULL | ASCIILEADINGZEROS | 8);
             FooBar[50] = ' ';
-            NumberToAsciiHex(&FooBar[51], (Word32)First->NextHandle,
-                kHexNoTerminator | kHexLeadingZeros | 8);
+            LongWordToAsciiHex2((Word32)First->NextHandle, &FooBar[51],
+                ASCIINONULL | ASCIILEADINGZEROS | 8);
+#else
+            ToAsciiHex(&FooBar[0], Count, ASCIINONULL | ASCIILEADINGZEROS | 4);
+            FooBar[4] = ' ';
+            ToAsciiHex(&FooBar[5], (Word32)First, ASCIINONULL | ASCIILEADINGZEROS | 8);
+            FooBar[13] = ' ';
+            ToAsciiHex(&FooBar[14], (Word32)First->MemPtr,
+                ASCIINONULL | ASCIILEADINGZEROS | 8);
+            FooBar[22] = ' ';
+            ToAsciiHex(&FooBar[23], First->Flags, ASCIINONULL | ASCIILEADINGZEROS | 4);
+            FooBar[27] = ' ';
+            ToAsciiHex(&FooBar[28], First->Flags >> 16,
+                ASCIINONULL | ASCIILEADINGZEROS | 4);
+            FooBar[32] = ' ';
+            ToAsciiHex(&FooBar[33], First->Length, ASCIINONULL | ASCIILEADINGZEROS | 8);
+            FooBar[41] = ' ';
+            ToAsciiHex(&FooBar[42], (Word32)First->PrevHandle,
+                ASCIINONULL | ASCIILEADINGZEROS | 8);
+            FooBar[50] = ' ';
+            ToAsciiHex(&FooBar[51], (Word32)First->NextHandle,
+                ASCIINONULL | ASCIILEADINGZEROS | 8);
+#endif
             FooBar[59] = '\n';
             FooBar[60] = 0;
             DebugXString(FooBar);
@@ -933,8 +905,6 @@ static void PrintHandles(MyHandle *First, MyHandle *Last, Word NoCheck)
     }
 }
 
-/* DumpHandles (BurgerLib MMMemoryManager). STATE: MATCH 100.0%, exe 37 / obj 37,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004d9090
 void DumpHandles(void)
 {
@@ -951,10 +921,10 @@ void DumpHandles(void)
     PrintHandles(FreeMemHands.NextHandle, &FreeMemHands, 0);
 }
 
-Word DebugRemoveSourceLine(Handle Input, const char *File, Word Line)
+Word DebugRemoveSourceLine(Handle MemHandle, const char *Source, Word LineNum)
 {
-    DebugMe *Entry;
-    DebugMe *Last;
+    DebugMe_t *Entry;
+    DebugMe_t *Last;
     Word Count;
 
     if (DebugRecurse)
@@ -964,7 +934,7 @@ Word DebugRemoveSourceLine(Handle Input, const char *File, Word Line)
     if (Count) {
         Entry = &(*DebugMeHand)[Count - 1];
         do {
-            if (Entry->Owner == Input) {
+            if (Entry->Owner == MemHandle) {
                 --DebugCount;
                 Last = &(*DebugMeHand)[DebugCount];
                 Entry->Owner = Last->Owner;
@@ -981,34 +951,34 @@ Word DebugRemoveSourceLine(Handle Input, const char *File, Word Line)
             --Entry;
         } while (--Count);
     }
-    NonFatal("Handle %08X was not in the debug list, File: %s, Line %d\n", Input, File, Line);
+    NonFatal("Handle %08X was not in the debug list, File: %s, Line %d\n", MemHandle, Source, LineNum);
     --DebugRecurse;
     return 1;
 }
 
-void DebugGetSourceLineInfo(Handle Input, const char **File, Word *Line)
+void DebugGetSourceLineInfo(Handle MemHandle, const char **Source, Word *Line)
 {
-    DebugMe *Entry;
+    DebugMe_t *Entry;
     Word Count;
 
     Count = DebugCount;
     if (Count) {
         Entry = *DebugMeHand;
         do {
-            if (Entry->Owner == Input) {
-                *File = Entry->File;
+            if (Entry->Owner == MemHandle) {
+                *Source = Entry->File;
                 *Line = Entry->Line;
                 return;
             }
             ++Entry;
         } while (--Count);
     }
-    if (Input != (Handle)DebugMeHand) {
-        *File = 0;
+    if (MemHandle != (Handle)DebugMeHand) {
+        *Source = 0;
         *Line = 0;
         return;
     }
-    *File = "MMMemoryManager.c";
+    *Source = "MMMemoryManager.c";
     *Line = 800;
 }
 

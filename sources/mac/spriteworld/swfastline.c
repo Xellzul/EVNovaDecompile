@@ -1,12 +1,11 @@
-/* swfastline.c -- SWFastLine.o, the line API: SWDrawLine to SWCopyFrameRectInScrollingWorld (mac only). Notes: Research/notes/spriteworld-mac.md */
+/* SWFastLine.c's calls; the blitters are in swfastlineblit.c */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/swutils.h"
 #include "../include/swfastline.h"
 
-/* SWDrawLine (mac _SWDrawLine, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawLine i386 0x000c6c10 ppc 0x000d2efc
-void SWDrawLine(
+SW_FUNC void SWDrawLine(
 	FramePtr dstFrameP,
 	Point srcPoint,
 	Point dstPoint,
@@ -33,9 +32,8 @@ void SWDrawLine(
 
 }
 
-/* SWCopyLine (mac _SWCopyLine, mac-only). STATE: see the mac gate. */
 // MAC: _SWCopyLine i386 0x000c70c7 ppc 0x000d3388
-void SWCopyLine(
+SW_FUNC void SWCopyLine(
 	FramePtr srcFrameP,
 	FramePtr dstFrameP,
 	Point srcPoint,
@@ -64,9 +62,8 @@ void SWCopyLine(
 
 }
 
-/* SWDrawFrameRect (mac _SWDrawFrameRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawFrameRect i386 0x000c7211 ppc 0x000d34c4
-void SWDrawFrameRect(
+SW_FUNC void SWDrawFrameRect(
 	FramePtr dstFrameP,
 	Rect *dstRectP,
 	Byte color)
@@ -128,9 +125,8 @@ void SWDrawFrameRect(
 
 }
 
-/* SWCopyFrameRect (mac _SWCopyFrameRect, mac-only). STATE: see the mac gate. */
 // MAC: _SWCopyFrameRect i386 0x000c73f3 ppc 0x000d3664
-void SWCopyFrameRect(
+SW_FUNC void SWCopyFrameRect(
 	FramePtr srcFrameP,
 	FramePtr dstFrameP,
 	Rect *dstRectP)
@@ -194,9 +190,8 @@ void SWCopyFrameRect(
 
 }
 
-/* SWDrawLineInScrollingWorld (mac _SWDrawLineInScrollingWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawLineInScrollingWorld i386 0x000c7d3f ppc 0x000d3ef8
-void SWDrawLineInScrollingWorld(
+SW_FUNC void SWDrawLineInScrollingWorld(
 	SpriteWorldPtr spriteWorldP,
 	FramePtr dstFrameP,
 	Point srcPoint,
@@ -278,9 +273,8 @@ void SWDrawLineInScrollingWorld(
 
 }
 
-/* SWCopyLineInScrollingWorld (mac _SWCopyLineInScrollingWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWCopyLineInScrollingWorld i386 0x000c88f6 ppc 0x000d49c8
-void SWCopyLineInScrollingWorld(
+SW_FUNC void SWCopyLineInScrollingWorld(
 	SpriteWorldPtr spriteWorldP,
 	FramePtr srcFrameP,
 	FramePtr dstFrameP,
@@ -370,9 +364,8 @@ void SWCopyLineInScrollingWorld(
 
 }
 
-/* SWDrawFrameRectInScrollingWorld (mac _SWDrawFrameRectInScrollingWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWDrawFrameRectInScrollingWorld i386 0x000c8cb9 ppc 0x000d4d44
-void SWDrawFrameRectInScrollingWorld(
+SW_FUNC void SWDrawFrameRectInScrollingWorld(
 	SpriteWorldPtr spriteWorldP,
 	FramePtr dstFrameP,
 	Rect *dstRectP,
@@ -464,9 +457,8 @@ void SWDrawFrameRectInScrollingWorld(
 
 }
 
-/* SWCopyFrameRectInScrollingWorld (mac _SWCopyFrameRectInScrollingWorld, mac-only). STATE: see the mac gate. */
 // MAC: _SWCopyFrameRectInScrollingWorld i386 0x000c8f87 ppc 0x000d4fe4
-void SWCopyFrameRectInScrollingWorld(
+SW_FUNC void SWCopyFrameRectInScrollingWorld(
 	SpriteWorldPtr spriteWorldP,
 	FramePtr srcFrameP,
 	FramePtr dstFrameP,

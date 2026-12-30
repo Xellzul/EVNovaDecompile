@@ -1,0 +1,22 @@
+// nethost.rc -- BurgerLib's "Select a Host" dialog (win 1.0.6 and 1.0.6.1): the library's own resource
+// file, second on the link line. mwld appends its directory and data after the game's and links only the
+// first directory, so these stay out of reach. The bitmap is an asset, read out of the user's exe.
+
+#ifdef EVNOVA_ASSETS
+4201 2 "rsrc/BITMAP_4201.bin"
+#endif
+
+4200 DIALOG 40, 40, 305, 169
+STYLE 0x80C800C0L
+CAPTION "Select a Host"
+FONT 8, "MS Sans Serif"
+BEGIN
+    CONTROL "OK", 1, "BUTTON", 0x50010001L, 237, 140, 50, 14
+    CONTROL "Cancel", 2, "BUTTON", 0x50010000L, 170, 140, 50, 14
+    CONTROL "", 3, "STATIC", 0x50000000L, 15, 140, 140, 16
+    CONTROL "Select a host to open a network connection with:", 4, "STATIC", 0x50000000L, 15, 5, 272, 8
+    CONTROL 4201, 5, "STATIC", 0x5000002EL, 20, 32, 25, 30
+    CONTROL "Internet", 6, "STATIC", 0x50000001L, 17, 54, 40, 9
+    CONTROL "Enter an Internet host name or address (eg, ""loki.avara.com"" or ""206.27.96.220""):", 7, "STATIC", 0x50000000L, 105, 33, 140, 17
+    CONTROL "", 8, "EDIT", 0x50800080L, 110, 60, 130, 11
+END

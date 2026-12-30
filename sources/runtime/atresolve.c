@@ -1,37 +1,28 @@
 // COMPILE: -opt level=2,intrinsics,space -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: AmbrosiaTools (the mac build imports it as AmbrosiaTools.framework) on its own compiler as one library: its platform, network, file and interface parts inline memset (rep stos in the exe), so ,intrinsics; -enum min -align 8 are the library's struct layout (jpeglib.h's structs in itjpeg.c, a double at 8); build 335 has no -proc; Research/runtime-compiler-ceiling.md
-/* atresolve.c -- the runtime block's host-name resolver: a network object of kind 1 whose thread runs gethostbyname / gethostbyaddr on queued lookups. Notes: Research/notes/reggie.md */
-
-#include <string.h>
+// COMPILE-WHY: AmbrosiaTools' line
+/* host names and addresses, looked up by a thread with gethostbyname and gethostbyaddr */
 
 #include "burgertypes.h"
 #include "burger.h"
 #include "ambrosia.h"
 #include "burgerplat.h"
+#include "atfilestr.h"
 #include "macport.h"
 #include "win32.h"
 
-#define kResolver           0x54
 #define kKindResolver       1
-#define kEventResolved      8
-#define kEventLookupDone    9
 #define kPortSeparators     " ,:"
-#define kNameBytes          0x100
-
-/* Placement only: no reader in the exe. */
-static unsigned char sResolverPad[8];            /* 0x0086d4c0 */
 
 #define NOTIFY_RESOLVER(r, event) \
-    NetworkMakeCallback((r)->proc, (r)->ref, (struct NetSocket *)(r), (event))
+    NetworkMakeCallback((r)->proc, (r)->refcon, (struct NetSocket *)(r), (event))
 
-ULong __stdcall _ResolverThread(void *param);
-void _ResolverPostAnswer(NetResolver *r, NetLookup *lookup, HostEnt *host, const char *name,
+DWORD __stdcall _ResolverThread(void *param);
+void _ResolverPostAnswer(NetResolver *r, NetLookup *lookup, struct hostent *host, const char *name,
                   unsigned short port);
 
-/* ResolverCreate (a new resolver). STATE: MATCH 100%, exe 59 / obj 59, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00540ba3
-NetResolver *ResolverCreate(void *unused, void *ref, NetProc proc, MutexList *doneList,
+NetResolver *ResolverCreate(NetStackID stack, void *refcon, NetProc proc, MutexList *doneList,
                           MutexList *freeList)
 {
     NetResolver *r;
@@ -39,48 +30,48 @@ NetResolver *ResolverCreate(void *unused, void *ref, NetProc proc, MutexList *do
 
     err = 0;
     r = 0;
-    r = MemoryAllocate(kResolver);
-    if (r == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    memset(r, 0, kResolver);
+    ASSERT(stack == kStackInet);
+    ASSERT(doneList != 0);
+    ASSERT(freeList != 0);
+    ASSERT_STATE(gStacks != 0);
+    THROW_IF((r = MemoryAllocate(sizeof(NetResolver))) == 0, kATErrNoMemory);
+    MemoryClear(r, sizeof(NetResolver));
     r->kind = kKindResolver;
-    r->unk6 = 0;
-    r->state = 0;
+    r->stack = kStackInet;
+    r->state = kStateClosed;
     r->proc = proc;
-    r->ref = ref;
+    r->refcon = refcon;
     r->freeList = freeList;
     r->doneList = doneList;
     r->wanted = 1;
-    if (CriticalCreate(r->lock) == 0) {
-        _EndpointRegister((struct NetSocket *)r, kListResolver);
-        NOTIFY_RESOLVER(r, kEventCreated);
-        NOTIFY_RESOLVER(r, kEventClosed);
-    }
+    THROW_ERR(CriticalCreate(r->lock));
+    _EndpointRegister((struct NetSocket *)r, kListResolver);
+    NOTIFY_RESOLVER(r, kNetEventCreated);
+    NOTIFY_RESOLVER(r, kNetEventClosed);
 done:
     return r;
 }
 
-/* ResolverTickle (report a live network object as connected). STATE: MATCH 100%, exe 13 /
-   obj 13, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00540c41
-void ResolverTickle(NetSocket *s)
+void ResolverTickle(void *ref)
 {
+    NetResolver *r;
     int32_t err;
 
+    r = ref;
     err = 0;
-    switch (s->state) {
-    case 0:
+    ASSERT(r != 0);
+    ASSERT_STATE(r->kind == kKindResolver);
+    ASSERT_STATE(r->stack == kStackInet);
+    switch (r->state) {
+    case kStateClosed:
         break;
     default:
-        NetworkMakeCallback(s->proc, s->ref, s, kEventConnected);
+        NOTIFY_RESOLVER(r, kNetEventTickle);
         break;
     }
 }
 
-/* ResolverDispose (dispose of a resolver). STATE: MATCH 100%, exe 28 / obj 28,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00540c63
 void ResolverDispose(void *ref)
 {
@@ -89,41 +80,35 @@ void ResolverDispose(void *ref)
 
     r = ref;
     err = 0;
+    ASSERT(r != 0);
+    ASSERT_STATE(r->kind == kKindResolver);
+    ASSERT_STATE(r->stack == kStackInet);
     ResolverClose(ref);
-    NOTIFY_RESOLVER(r, kEventDisposed);
+    NOTIFY_RESOLVER(r, kNetEventDisposed);
     CriticalDispose(r->lock);
     _EndpointUnregister((struct NetSocket *)r, kListResolver);
     MemoryDeallocate(r);
 }
 
-/* ResolverOpen (start a resolver's thread). STATE: MATCH 100%, exe 47 / obj 47,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00540ca3
 int32_t ResolverOpen(void *ref)
 {
     NetResolver *r;
     ULong threadId;
-    int32_t err, e;
+    int32_t err;
 
     r = ref;
     err = 0;
+    ASSERT(r != 0);
+    ASSERT_STATE(r->kind == kKindResolver);
+    ASSERT_STATE(r->stack == kStackInet);
+    ASSERT_STATE(r->state == kStateClosed);
     threadId = 0;
-    e = QueueCreate(&r->requests);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    if ((r->thread = CreateThread(0, kThreadStack, _ResolverThread, r, CREATE_SUSPENDED,
-                                  &threadId)) == 0) {
-        err = GetLastError();
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (SetThreadPriority(r->thread, THREAD_PRIORITY_ABOVE_NORMAL) == 0) {
-        err = GetLastError();
-        err = kThreadFailed;
-        goto done;
-    }
+    THROW_ERR(QueueCreate(&r->requests));
+    THROW_IF_AS((r->thread = CreateThread(0, kThreadStack, _ResolverThread, r, CREATE_SUSPENDED,
+                                  &threadId)) == 0, GetLastError(), kATErrNoMemory);
+    THROW_IF_AS(SetThreadPriority(r->thread, THREAD_PRIORITY_ABOVE_NORMAL) == 0, GetLastError(),
+                kATErrUnexpected);
     r->state = kStateOpen;
     r->wanted = 1;
     r->waiting = 1;
@@ -131,30 +116,36 @@ done:
     return err;
 }
 
-/* ResolverControl (look a name up: a dotted address completes at once, anything else goes to
-   the thread). STATE: MATCH 100%, exe 48 / obj 48, byte-identical yes. OPEN: none */
+/* a dotted address is answered at once, a name goes to the thread */
 // FUNCTION: EVNOVA 0x00540d2f
-int32_t ResolverControl(void *ref, NetLookup *lookup)
+int32_t ResolveName(void *ref, NetLookup *lookup)
 {
     NetResolver *r;
     int32_t err;
 
     r = ref;
     err = 0;
+    ASSERT(r != 0);
+    ASSERT(lookup != 0);
+    ASSERT(lookup->name[0] != 0);
+    ASSERT_STATE(r->kind == kKindResolver);
+    ASSERT_STATE(r->stack == kStackInet);
+    ASSERT_STATE(r->waiting != 0);
+    ASSERT_STATE(r->state == kStateOpen);
     AddressComposeEmpty(&lookup->address);
     if (_AddressFromString(&lookup->address, lookup->name)) {
         _ResolverPostAnswer(r, lookup, 0, 0, 0);
     } else {
+        ASSERT_STATE(r->thread != 0);
         AtomicIncrement(&r->pending, 1);
         QueueInsert(&r->requests, &lookup->link);
         lookup = 0;
         _PlatformResumeThread(r->thread);
     }
-    return 0;
+    return err;
 }
 
-/* ResolverClose (close a resolver: stop its thread, hand back what is queued). STATE:
-   MATCH 100%, exe 68 / obj 68, byte-identical yes. OPEN: none */
+/* lookups still waiting go to the done list as they are */
 // FUNCTION: EVNOVA 0x00540d9a
 void ResolverClose(void *ref)
 {
@@ -163,20 +154,29 @@ void ResolverClose(void *ref)
 
     r = ref;
     err = 0;
-    SystemCheckCallback();
-    r->state = 0;
+    ASSERT(r != 0);
+    ASSERT_STATE(r->kind == kKindResolver);
+    ASSERT_STATE(r->stack == kStackInet);
+    ASSERT_STATE_TEXT(!SystemCheckCallback(),
+                      "Unsafe operation from interrupt time");
+    r->state = kStateClosed;
     r->wanted = 1;
     r->waiting = 0;
     if (r->thread != 0) {
+#if NOVA_VER > 10006
         r->quit = 1;
         while (r->done == 0) {
             _PlatformResumeThread(r->thread);
             if (r->done == 0)
                 SleepEx(kSleepMs, 1);
         }
+#endif
         CriticalEnter(r->lock);
-        if (CloseHandle(r->thread) == 0)
-            err = GetLastError();
+#if NOVA_VER <= 10006
+        TRACE_IF_TEXT(TerminateThread(r->thread, 0) == 0, GetLastError(), 0);
+#else
+        TRACE_IF_TEXT(CloseHandle(r->thread) == 0, GetLastError(), 0);
+#endif
         if (r->current != 0)
             QueueInsert(r->doneList, &r->current->link);
         r->thread = 0;
@@ -185,18 +185,16 @@ void ResolverClose(void *ref)
     }
     QueueTransfer(r->doneList, &r->requests);
     QueueDispose(&r->requests);
-    NOTIFY_RESOLVER(r, kEventClosed);
+    NOTIFY_RESOLVER(r, kNetEventClosed);
 }
 
-/* _ResolverPostAnswer (post a lookup's answer: none, every address of a forward lookup up to
-   `wanted' (the extra ones in buffers from freeList), or the name of a reverse one with
-   ":port"). STATE: MATCH 100%, exe 225 / obj 225, byte-identical yes. OPEN: none */
+/* a NULL host sends the lookup back empty; a name gives up to `wanted' addresses, the
+   extra ones in buffers of freeList; an address gives the name and ":port" */
 // FUNCTION: EVNOVA 0x00540e55
-void _ResolverPostAnswer(NetResolver *r, NetLookup *lookup, HostEnt *host, const char *name,
+void _ResolverPostAnswer(NetResolver *r, NetLookup *lookup, struct hostent *host, const char *name,
                   unsigned short port)
 {
     ULong i;
-    ULong netPort;
     unsigned char asked;
     char portText[kNameBytes];
     ULong ip;
@@ -204,67 +202,73 @@ void _ResolverPostAnswer(NetResolver *r, NetLookup *lookup, HostEnt *host, const
 
     err = 0;
     asked = 0;
+    ASSERT(r != 0);
+    ASSERT(lookup != 0);
     CriticalEnter(r->lock);
     if (host == 0) {
         QueueInsert(r->doneList, &lookup->link);
         lookup = 0;
-        NOTIFY_RESOLVER(r, kEventResolved);
-        NOTIFY_RESOLVER(r, kEventLookupDone);
+        NOTIFY_RESOLVER(r, kNetEventResolved);
+        NOTIFY_RESOLVER(r, kNetEventLookupDone);
     } else if (lookup->name[0] != 0) {
-        memmove(&ip, host->addrList[0], sizeof(ip));
-        AddressComposeTCPIP(&lookup->address, netPort = Swap16(port), ip);
+        MemoryCopy(&ip, host->h_addr_list[0], sizeof(ip));
+        AddressComposeTCPIP(&lookup->address, Swap16(port), ip);
         QueueInsert(r->doneList, &lookup->link);
         lookup = 0;
-        NOTIFY_RESOLVER(r, kEventResolved);
-        for (i = 1; i < r->wanted && host != 0 && host->addrList[i] != 0; i++) {
-            lookup = (NetLookup *)NetworkQueuePoll(r->freeList);
+        NOTIFY_RESOLVER(r, kNetEventResolved);
+        for (i = 1; i < r->wanted && host != 0 && host->h_addr_list[i] != 0; i++) {
+            lookup = NetworkQueuePoll(r->freeList);
             if (lookup == 0 && asked == 0) {
                 asked = 1;
-                NOTIFY_RESOLVER(r, kEventNeedBuffers);
-                lookup = (NetLookup *)NetworkQueuePoll(r->freeList);
+                NOTIFY_RESOLVER(r, kNetEventNeedBuffers);
+                lookup = NetworkQueuePoll(r->freeList);
             }
             if (lookup == 0)
                 break;
             asked = 0;
-            CopyString(lookup->name, name);
-            memmove(&ip, host->addrList[i], sizeof(ip));
-            AddressComposeTCPIP(&lookup->address, netPort, ip);
+            StringCopy(lookup->name, name);
+            MemoryCopy(&ip, host->h_addr_list[i], sizeof(ip));
+            AddressComposeTCPIP(&lookup->address, Swap16(port), ip);
             QueueInsert(r->doneList, &lookup->link);
             lookup = 0;
-            NOTIFY_RESOLVER(r, kEventResolved);
+            NOTIFY_RESOLVER(r, kNetEventResolved);
         }
-        NOTIFY_RESOLVER(r, kEventLookupDone);
+        NOTIFY_RESOLVER(r, kNetEventLookupDone);
     } else {
-        CopyString(lookup->name, host->name);
+        StringCopy(lookup->name, host->h_name);
         if (port != 0) {
             StringFromNumber(portText, port);
-            StringAppendSafe((unsigned char *)lookup->name, (const unsigned char *)":", kNameBytes);
-            StringAppendSafe((unsigned char *)lookup->name, (const unsigned char *)portText,
-                      kNameBytes);
+            StringAppendSafe(lookup->name, ":", kNameBytes);
+            StringAppendSafe(lookup->name, portText, kNameBytes);
         }
         QueueInsert(r->doneList, &lookup->link);
-        NOTIFY_RESOLVER(r, kEventResolved);
-        NOTIFY_RESOLVER(r, kEventLookupDone);
+        NOTIFY_RESOLVER(r, kNetEventResolved);
+        NOTIFY_RESOLVER(r, kNetEventLookupDone);
     }
     CriticalLeave(r->lock);
 }
 
-/* _ResolverThread (the resolver thread: "host[ ,:port]" forward, an empty name reverse).
-   STATE: MATCH 100%, exe 146 / obj 146, byte-identical yes. OPEN: none */
+/* looks up "host[ ,:port]", or the address when the name is empty */
 // FUNCTION: EVNOVA 0x00541124
-ULong __stdcall _ResolverThread(void *param)
+DWORD __stdcall _ResolverThread(void *param)
 {
     NetResolver *r;
-    HostEnt *entry;
+    struct hostent *entry;
     char *separator;
     int32_t err;
 
     r = param;
     err = 0;
     entry = 0;
+    ASSERT(r != 0);
+#if NOVA_VER <= 10006
+    while (1) {
+        while ((r->current = QueueRemove(&r->requests)) != 0) {
+#else
     while (r->quit == 0) {
         while (r->quit == 0 &&
-               (r->current = (NetLookup *)QueueRemove(&r->requests)) != 0) {
+               (r->current = QueueRemove(&r->requests)) != 0) {
+#endif
             char text[kNameBytes] = "";
             char host[kNameBytes] = "";
             ULong ip;
@@ -282,13 +286,11 @@ ULong __stdcall _ResolverThread(void *param)
                     port = StringToNumber(separator + 1);
                 }
                 entry = gethostbyname(host);
-                if (entry == 0)
-                    err = _EndpointGetError((NetSocket *)r);
+                TRACE_IF_TEXT(entry == 0, _EndpointGetError(r), 0);
             } else {
                 AddressDecomposeTCPIP(&r->current->address, &port, &ip);
-                entry = gethostbyaddr(&ip, sizeof(ip), AF_INET);
-                if (entry == 0)
-                    err = _EndpointGetError((NetSocket *)r);
+                entry = gethostbyaddr((char *)&ip, sizeof(ip), AF_INET);
+                TRACE_IF_TEXT(entry == 0, _EndpointGetError(r), 0);
                 port = Swap16(port);
             }
             CriticalEnter(r->lock);
@@ -298,9 +300,13 @@ ULong __stdcall _ResolverThread(void *param)
             r->current = 0;
             CriticalLeave(r->lock);
         }
+#if NOVA_VER > 10006
         if (r->quit == 0)
+#endif
             _PlatformSuspendThread(GetCurrentThread());
     }
+#if NOVA_VER > 10006
     r->done = 1;
     return 0;
+#endif
 }

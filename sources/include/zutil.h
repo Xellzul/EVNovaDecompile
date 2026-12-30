@@ -47,13 +47,13 @@ extern const char * const z_errmsg[10];
 
 #define OS_CODE  0x0b
 
-void *zlib_memcpy OF((void *dest, const void *source, size_t len));
-void *zlib_memset OF((void *dest, int c, size_t len));
-void *zlib_malloc OF((size_t size));
-void  zlib_free   OF((void *ptr));
+void *__zlib_memcpy OF((void *dest, const void *source, size_t len));
+void *__zlib_memset OF((void *dest, int c, size_t len));
+void *__zlib_malloc OF((size_t size));
+void  __zlib_free   OF((void *ptr));
 
-#define zmemcpy zlib_memcpy
-#define zmemzero(dest, len) zlib_memset(dest, 0, len)
+#define zmemcpy __zlib_memcpy
+#define zmemzero(dest, len) __zlib_memset(dest, 0, len)
 
 #define Assert(cond,msg)
 #define Trace(x)

@@ -1,4 +1,4 @@
-/* stdlib.h -- stand-in for the MacOSX10.4u SDK header (declarations only) until the SDK is configured. */
+/* in place of the 10.4u SDK's: declarations only */
 #ifndef _STDLIB_H_
 #define _STDLIB_H_
 #include <stddef.h>

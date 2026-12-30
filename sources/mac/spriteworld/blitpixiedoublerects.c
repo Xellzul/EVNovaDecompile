@@ -1,9 +1,7 @@
-/* blitpixiedoublerects.c -- BlitPixieDoubleRects, the mac 1.1.1 BlitPixieDoubleRects.o (mac only). Notes: Research/notes/spriteworld-mac.md */
 #include "macport.h"
 #include "spriteworld.h"
 #include "../include/blitpixie.h"
 
-/* BlitPixieDoubleRects (mac _BlitPixieDoubleRects, mac-only). STATE: see the mac gate. */
 // MAC: _BlitPixieDoubleRects i386 0x000bf1e9 ppc 0x000cad9c
 void BlitPixieDoubleRects(
 	unsigned char *src,

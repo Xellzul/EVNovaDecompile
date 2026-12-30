@@ -1,46 +1,54 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* sprite.c -- SpriteWorld's Sprite.c, tu-map object O14: sprite creation, frames, movement and collision. Notes: Research/notes/sprite.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* SpriteWorld's Sprite.c: sprites, made, moved and told how to look */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define SW_LINEWIN(n) \
+    ((n) < 500 ? (n) - 65 : (n) < 1000 ? (n) - 342 : (n) < 1500 ? (n) - 697 : \
+    (n) < 1700 ? (n) - 785 : (n) < 1800 ? (n) - 850 : (n) < 2000 ? (n) - 929 : \
+    (n) < 2100 ? (n) - 998 : (n) < 2200 ? (n) - 1016 : (n) < 2300 ? (n) - 1098 : \
+    (n) < 2350 ? (n) - 1125 : (n) < 2500 ? (n) - 1187 : (n) < 2700 ? (n) - 1431 : \
+    (n) - 1488)
+#endif
 #include "macport.h"
 #include "burger.h"
 #include "spriteworld.h"
-#ifdef MACBUILD
 #include "render.h"
+
+#ifndef SW_FILE
+#define SW_FILE "Sprite.c"
 #endif
 
-/* SWCreateSpriteFromCicnResource (mac _SWCreateSpriteFromCicnResource). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00474970
 // MAC: _SWCreateSpriteFromCicnResource i386 0x000aa808 ppc 0x000b55b0
-short SWCreateSpriteFromCicnResource(SpriteWorldPtr destSpriteWorldP, SpritePtr *newSpriteP,
+SW_FUNC OSErr SWCreateSpriteFromCicnResource(SpriteWorldPtr destSpriteWorldP, SpritePtr *newSpriteP,
                                      void *spriteStorageP, short cIconID, short maxFrames,
                                      MaskType maskType)
 {
-    short err;
+    OSErr err;
     SpritePtr tempSpriteP;
     FramePtr newFrameP;
     short frame;
 
-    if (destSpriteWorldP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 366, 350);
+    SW_ASSERT(destSpriteWorldP != NULL, SW_LINES(366, 350));
 
-    *newSpriteP = 0;
+    *newSpriteP = NULL;
 
     err = SWCreateSprite(&tempSpriteP, spriteStorageP, maxFrames);
 
-    if ((int)err == noErr) {
+    if (err == noErr) {
         for (frame = 0; frame < maxFrames; frame++) {
             err = SWCreateFrameFromCicnResource(destSpriteWorldP, &newFrameP,
                     cIconID + frame, maskType);
 
-            if ((int)err == noErr) {
+            if (err == noErr) {
                 err = SWAddFrame(tempSpriteP, newFrameP);
             }
 
-            if ((int)err != noErr) {
+            if (err != noErr) {
                 SWDisposeFrame(&newFrameP);
 
                 if (tempSpriteP->numFrames == 0) {
                     DeallocAPointer(tempSpriteP->frameArray);
-                    tempSpriteP->frameArray = 0;
+                    tempSpriteP->frameArray = NULL;
                 }
 
                 SWDisposeSprite(&tempSpriteP);
@@ -48,7 +56,7 @@ short SWCreateSpriteFromCicnResource(SpriteWorldPtr destSpriteWorldP, SpritePtr 
             }
         }
 
-        if ((int)err == noErr) {
+        if (err == noErr) {
             SWSetSpriteFrameRange(tempSpriteP, 0, maxFrames - 1);
             SWSetCurrentFrameIndex(tempSpriteP, 0);
             *newSpriteP = tempSpriteP;
@@ -59,12 +67,11 @@ short SWCreateSpriteFromCicnResource(SpriteWorldPtr destSpriteWorldP, SpritePtr 
     return err;
 }
 
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 static void CalcMaxWidthHeight(RectArrayPtr newRectArrayP, short *maxWidthP, short *maxHeightP);
 
-/* SWCreateSpriteFromPictResource (mac _SWCreateSpriteFromPictResource, mac-only). STATE: see the mac gate. */
 // MAC: _SWCreateSpriteFromPictResource i386 0x000aa6b9 ppc 0x000b5460
-OSErr SWCreateSpriteFromPictResource(
+SW_FUNC OSErr SWCreateSpriteFromPictResource(
     SpriteWorldPtr destSpriteWorldP,
     SpritePtr* newSpriteP,
     void* spriteStorageP,
@@ -111,9 +118,8 @@ OSErr SWCreateSpriteFromPictResource(
     return err;
 }
 
-/* SWCreateSpriteFromSinglePict (mac _SWCreateSpriteFromSinglePict, mac-only). STATE: see the mac gate. */
 // MAC: _SWCreateSpriteFromSinglePict i386 0x000aa07b ppc 0x000b4ec8
-OSErr SWCreateSpriteFromSinglePict(
+SW_FUNC OSErr SWCreateSpriteFromSinglePict(
     SpriteWorldPtr destSpriteWorldP,
     SpritePtr* newSpriteP,
     void* spriteStorageP,
@@ -277,16 +283,11 @@ OSErr SWCreateSpriteFromSinglePict(
 }
 #endif
 
-#define kNoMask             0
-#define kOutOfRangeErr      107
 
-/* SWCreateSpriteFromSinglePictXY (mac _SWCreateSpriteFromSinglePictXY). STATE: MATCH, exe 277 / obj 277 instrs, byte-identical yes.
-   OPEN: none. see notes */
 // FUNCTION: EVNOVA 0x00474ab0
 // MAC: _SWCreateSpriteFromSinglePictXY i386 0x000a9bee ppc 0x000b4adc
-#ifdef MACBUILD
-short SWCreateSpriteFromSinglePictXY(
-        SpriteWorldRec *destSpriteWorldP,
+SW_FUNC OSErr SWCreateSpriteFromSinglePictXY(
+        SpriteWorldPtr destSpriteWorldP,
         SpritePtr *newSpriteP,
         void *spriteStorageP,
         short pictResID,
@@ -298,58 +299,65 @@ short SWCreateSpriteFromSinglePictXY(
         short maxFrames,
         MaskType maskType)
 {
-    short err;
-    void *tempPic;
-    CGrafPtr tempPictGWorldP;
-    CGrafPtr tempMaskGWorldP;
-    CGrafPtr tempTempMaskGWorldP;
+    OSErr err = noErr;
+    PicHandle tempPic;
+    GWorldPtr tempPictGWorldP, tempMaskGWorldP, tempTempMaskGWorldP;
     Rect frameRect;
     SpritePtr tempSpriteP;
     FramePtr newFrameP;
     short frame;
     Boolean needToInvertMask;
 
-    err = 0;
+    SW_ASSERT(destSpriteWorldP != NULL, SW_LINES(719, 699));
 
-    if (destSpriteWorldP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 719, 699);
-
-    tempPictGWorldP = 0;
-    tempMaskGWorldP = 0;
-    *newSpriteP = 0;
-    needToInvertMask = 1;
+    tempPictGWorldP = NULL;
+    tempMaskGWorldP = NULL;
+    *newSpriteP = NULL;
+    needToInvertMask = true;
 
     tempPic = GetPicture(pictResID);
-    if (tempPic == 0) {
+    if (tempPic == NULL) {
+#if TARGET_OS_MAC
         err = MemError();
         if (err == noErr)
+#endif
             err = resNotFound;
     } else {
         QDReleaseResource(tempPic);
     }
 
     if (err == noErr) {
+#if TARGET_OS_MAC
         err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempPictGWorldP, pictResID);
 
         if (err == noErr && maskType != kNoMask)
             err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempMaskGWorldP, maskResID);
+#else
+        err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempPictGWorldP, pictResID,
+                                             NOVA_VER <= 10006);
+
+        if (err == noErr && maskType != kNoMask)
+            err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempMaskGWorldP, maskResID, false);
+#endif
 
         SWInvertGWorld(tempMaskGWorldP);
 
         if (err == noErr) {
-            if (pictResID == maskResID && tempMaskGWorldP != 0) {
-                err = SWCreatePixelMaskFromGWorld(tempPictGWorldP, tempMaskGWorldP, 0);
-                needToInvertMask = 0;
+            if (pictResID == maskResID && tempMaskGWorldP != NULL) {
+                err = SWCreatePixelMaskFromGWorld(tempPictGWorldP, tempMaskGWorldP, NULL);
+                needToInvertMask = false;
+#if TARGET_OS_MAC
 
                 if (destSpriteWorldP->pixelDepth <= 8 && (maskType & kRegionMask) != 0) {
                     SWInvertGWorld(tempMaskGWorldP);
-                    needToInvertMask = 1;
+                    needToInvertMask = true;
                 }
+#endif
             }
         }
 
         if (maxFrames == 0) {
-            maxFrames = (GetCPortPortRect(tempPictGWorldP)->right / frameWidth) *
+            maxFrames = (GetCPortPortRect(tempPictGWorldP)->right / frameWidth) * /* BUG: tempPictGWorldP is NULL after an error */
                         (GetCPortPortRect(tempPictGWorldP)->bottom / frameHeight);
         }
 
@@ -373,7 +381,7 @@ short SWCreateSpriteFromSinglePictXY(
                         tempMaskGWorldP, tempTempMaskGWorldP, &frameRect, maskType);
 
                 if (err == noErr) {
-                    newFrameP->rleDataH = 0;
+                    newFrameP->rleDataH = NULL;
 
                     err = SWAddFrame(tempSpriteP, newFrameP);
                     if (frame < maxFrames - 1) {
@@ -410,9 +418,9 @@ short SWCreateSpriteFromSinglePictXY(
                     SWInvertGWorld(tempMaskGWorldP);
                 }
             } else {
-                if (tempMaskGWorldP != 0) {
+                if (tempMaskGWorldP != NULL) {
                     DisposeGWorld(tempMaskGWorldP);
-                    tempMaskGWorldP = 0;
+                    tempMaskGWorldP = NULL;
                 }
             }
 
@@ -428,153 +436,10 @@ short SWCreateSpriteFromSinglePictXY(
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWCreateSpriteFromSinglePictXY(
-        SpriteWorldRec *destSpriteWorldP,
-        SpritePtr *newSpriteP,
-        void *spriteStorageP,
-        short pictResID,
-        short maskResID,
-        short frameWidth,
-        short frameHeight,
-        short borderWidth,
-        short borderHeight,
-        short maxFrames,
-        unsigned char maskType)
-{
-    short err;
-    PicHandle tempPic;
-    CGrafPtr tempPictGWorldP;
-    CGrafPtr tempMaskGWorldP;
-    CGrafPtr tempTempMaskGWorldP;
-    Rect frameRect;
-    SpritePtr tempSpriteP;
-    FramePtr newFrameP;
-    short frame;
-    Boolean needToInvertMask;
 
-    err = 0;
-
-    if (destSpriteWorldP == 0)
-        SWAssertFail("Sprite.c", 719);
-
-    tempPictGWorldP = 0;
-    tempMaskGWorldP = 0;
-    *newSpriteP = 0;
-    needToInvertMask = 1;
-
-    tempPic = GetPicture(pictResID);
-    if (tempPic == 0) {
-        err = resNotFound;
-    } else {
-        QDReleaseResource(tempPic);
-    }
-
-    if ((int)err == noErr) {
-        err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempPictGWorldP, pictResID, 0);
-
-        if ((int)err == noErr && maskType != kNoMask)
-            err = SWCreateGWorldFromPictResource(destSpriteWorldP, &tempMaskGWorldP, maskResID, 0);
-
-        SWInvertGWorld(tempMaskGWorldP);
-
-        if ((int)err == noErr) {
-            if (pictResID == maskResID && tempMaskGWorldP != 0) {
-                err = SWCreatePixelMaskFromGWorld(tempPictGWorldP, tempMaskGWorldP, 0);
-                needToInvertMask = 0;
-            }
-        }
-
-        if (maxFrames == 0) {
-            maxFrames = (GetWindowPortRect(tempPictGWorldP)->right / frameWidth) *
-                        (GetWindowPortRect(tempPictGWorldP)->bottom / frameHeight);
-        }
-
-        if ((int)err == noErr) {
-            err = SWCreateSprite(&tempSpriteP, spriteStorageP, maxFrames);
-        }
-
-        if ((int)err == noErr) {
-            err = SWCreateFrameFromGWorldAndRectStart(&tempTempMaskGWorldP, frameWidth,
-                    frameHeight, maskType);
-        }
-
-        if ((int)err == noErr) {
-            frameRect.right = frameWidth;
-            frameRect.left = 0;
-            frameRect.top = 0;
-            frameRect.bottom = frameHeight;
-
-            for (frame = 0; frame < maxFrames; frame++) {
-                err = SWCreateFrameFromGWorldAndRectPartial(&newFrameP, tempPictGWorldP,
-                        tempMaskGWorldP, tempTempMaskGWorldP, &frameRect, maskType);
-
-                if ((int)err == noErr) {
-                    newFrameP->rleDataH = 0;
-
-                    err = SWAddFrame(tempSpriteP, newFrameP);
-                    if (frame < maxFrames - 1) {
-                        frameRect.left += frameWidth + borderWidth;
-                        frameRect.right = frameRect.left + frameWidth;
-                        if (frameRect.right >
-                                GetWindowPortRect(tempPictGWorldP)->right) {
-                            frameRect.top += frameHeight + borderHeight;
-                            frameRect.left = 0;
-                            frameRect.right = frameWidth;
-                            frameRect.bottom = frameRect.top + frameHeight;
-
-                            if (frameRect.bottom >
-                                    GetWindowPortRect(tempPictGWorldP)->bottom) {
-                                err = kOutOfRangeErr;
-                            }
-                        }
-                    }
-                }
-
-                if ((int)err != noErr) {
-                    SWDisposeFrame(&newFrameP);
-                    SWDisposeSprite(&tempSpriteP);
-                    break;
-                }
-            }
-
-            SWCreateFrameFromGWorldAndRectFinish(tempTempMaskGWorldP);
-        }
-
-        if ((int)err == noErr) {
-            if ((maskType & kPixelMask) != 0) {
-                if (destSpriteWorldP->pixelDepth <= 8 && needToInvertMask) {
-                    SWInvertGWorld(tempMaskGWorldP);
-                }
-            } else {
-                if (tempMaskGWorldP != 0) {
-                    DisposeGWorld(tempMaskGWorldP);
-                    tempMaskGWorldP = 0;
-                }
-            }
-
-            SWSetSpriteFrameRange(tempSpriteP, 0, maxFrames - 1);
-            SWSetCurrentFrameIndex(tempSpriteP, 0);
-            tempSpriteP->sharedPictGWorld = tempPictGWorldP;
-            tempSpriteP->sharedMaskGWorld = tempMaskGWorldP;
-
-            *newSpriteP = tempSpriteP;
-        }
-    }
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#endif
-
-#define kSolidMask      4
-
-
-/* SWCreateSpriteFromRLEResource (mac _SWCreateSpriteFromRLEResource). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00474e90
 // MAC: _SWCreateSpriteFromRLEResource i386 0x000a9990 ppc 0x000b48b8
-#ifdef MACBUILD
-short SWCreateSpriteFromRLEResource(SpritePtr *srcSpriteP, void *spriteStorageP,
+SW_FUNC OSErr SWCreateSpriteFromRLEResource(SpritePtr *newSpriteP, void *spriteStorageP,
                                     short rleResID, short maxFrames, short mask)
 {
     SpritePtr tempSpriteP;
@@ -586,17 +451,22 @@ short SWCreateSpriteFromRLEResource(SpritePtr *srcSpriteP, void *spriteStorageP,
     GDHandle device;
     short depth;
     Rect frameRect;
-    Boolean createGWorld;
+#if TARGET_OS_MAC
+    char state;
+#endif
+    unsigned char createGWorld;
 
     device = GetGDevice();
 
+#if TARGET_OS_MAC || NOVA_VER > 10006
     if (GetGDeviceDepth(device) == 8)
         spriteData = (RLEPixelDataHdl)GetResource(kRLE8ResType, rleResID);
     else
+#endif
         spriteData = (RLEPixelDataHdl)GetResource(kRLEDResType, rleResID);
 
-    if (spriteData != 0) {
-        *srcSpriteP = 0;
+    if (spriteData != NULL) {
+        *newSpriteP = NULL;
 
         if (err == noErr) {
             numFrames = (**spriteData).frames;
@@ -613,14 +483,18 @@ short SWCreateSpriteFromRLEResource(SpritePtr *srcSpriteP, void *spriteStorageP,
         err = SWCreateSprite(&tempSpriteP, spriteStorageP, numFrames);
 
         if (err == noErr) {
-            createGWorld = (mask & (kSolidMask | kPixelMask | kRegionMask)) != 0;
+            createGWorld = (mask & (kSolidMask | kPixelMask
+#if TARGET_OS_MAC
+                                    | kRegionMask
+#endif
+                                    )) != 0;
 
             for (frame = 0; err == noErr && frame < tempSpriteP->maxFrames; frame++) {
                 err = SWCreateFrame(device, &tempFrameP, &frameRect, depth, createGWorld);
 
                 if (err == noErr) {
-                    tempFrameP->rleDataH = spriteData;
-                    tempFrameP->rleTokenStart = 0;
+                    tempFrameP->rleDataH = (RLEPixelDataHdl)spriteData;
+                    tempFrameP->rleTokenStart = NULL;
 
                     err = SWAddFrame(tempSpriteP, tempFrameP);
                 }
@@ -630,107 +504,43 @@ short SWCreateSpriteFromRLEResource(SpritePtr *srcSpriteP, void *spriteStorageP,
                 SWSetSpriteFrameRange(tempSpriteP, 0, numFrames - 1);
                 SWSetCurrentFrameIndex(tempSpriteP, 0);
 
-                *srcSpriteP = tempSpriteP;
+                *newSpriteP = tempSpriteP;
             } else {
                 SWDisposeSprite(&tempSpriteP);
             }
         }
 
-        tempSpriteP->rleDataH = (Handle)spriteData;
-        tempSpriteP->ownsRLEData = 1;
+        /* BUG: tempSpriteP is NULL after an error above */
+        tempSpriteP->rleDataH = (RLEPixelDataHdl)spriteData;
+        tempSpriteP->ownsRLEData = true;
 
-        if (err == noErr && (HGetState((Handle)spriteData) & 0x20)) {
-            DetachResource((Handle)spriteData);
-            err = ResError();
+#if TARGET_OS_MAC
+        if (err == noErr) {
+            state = HGetState((Handle)spriteData);
+            if (state & kHandleIsResourceMask) {
+                DetachResource((Handle)spriteData);
+                err = ResError();
+            }
         }
+#else
+        if (err == noErr)
+            DetachResource((Handle)spriteData);
+#endif
     } else {
+#if TARGET_OS_MAC
         err = ResError();
         if (err == noErr)
+#endif
             err = resNotFound;
     }
 
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWCreateSpriteFromRLEResource(SpritePtr *srcSpriteP, void *spriteStorageP,
-                                    short rleResID, short maxFrames, short mask)
-{
-    SpritePtr tempSpriteP;
-    FramePtr tempFrameP;
-    RLEPixelDataHdl spriteData;
-    void *device;
-    short numFrames;
-    unsigned char createGWorld;
-    short frame;
-    short err = 0;
-    short depth;
-    Rect frameRect;
 
-    device = GetGDevice();
-
-    if (GetGDeviceDepth(device) == 8)
-        spriteData = (RLEPixelDataHdl)GetResource(kRLE8ResType, rleResID);
-    else
-        spriteData = (RLEPixelDataHdl)GetResource(kRLEDResType, rleResID);
-
-    if (spriteData != 0) {
-        *srcSpriteP = 0;
-
-        numFrames = (**spriteData).frames;
-        depth = (**spriteData).depth;
-        SetRect(&frameRect,
-            0, 0,
-            (**spriteData).width,
-            (**spriteData).height);
-
-        if (maxFrames > 0 && numFrames > maxFrames)
-            numFrames = maxFrames;
-
-        err = SWCreateSprite(&tempSpriteP, spriteStorageP, numFrames);
-
-        if ((int)err == noErr) {
-            createGWorld = (mask & (kSolidMask | kPixelMask)) != 0;
-
-            for (frame = 0; (int)err == noErr && frame < tempSpriteP->maxFrames; frame++) {
-                err = SWCreateFrame(device, &tempFrameP, &frameRect, depth, createGWorld);
-
-                if ((int)err == noErr) {
-                    tempFrameP->rleDataH = spriteData;
-                    tempFrameP->rleTokenStart = 0;
-
-                    err = SWAddFrame(tempSpriteP, tempFrameP);
-                }
-            }
-
-            if ((int)err == noErr) {
-                SWSetSpriteFrameRange(tempSpriteP, 0, numFrames - 1);
-                SWSetCurrentFrameIndex(tempSpriteP, 0);
-
-                *srcSpriteP = tempSpriteP;
-            } else {
-                SWDisposeSprite(&tempSpriteP);
-            }
-        }
-
-        tempSpriteP->rleDataH = (Handle)spriteData;
-        tempSpriteP->ownsRLEData = 1;
-
-        if ((int)err == noErr)
-            DetachResource((Handle)spriteData);
-    } else {
-        err = resNotFound;
-    }
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#endif
-
-#ifdef MACBUILD
-/* SWUpdateSpriteFromPictResource (mac _SWUpdateSpriteFromPictResource, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWUpdateSpriteFromPictResource i386 0x000aaadf ppc 0x000b589c
-OSErr SWUpdateSpriteFromPictResource(SpritePtr theSpriteP, short pictResID)
+SW_FUNC OSErr SWUpdateSpriteFromPictResource(SpritePtr theSpriteP, short pictResID)
 {
     OSErr err = noErr;
     GDHandle currentGDH;
@@ -784,16 +594,12 @@ OSErr SWUpdateSpriteFromPictResource(SpritePtr theSpriteP, short pictResID)
             }
         }
     }
-    if (useLegacyRenderingPipeline)
-        SetGWorld(currentGWorld, currentGDH);
-    else
-        SetGWorld(currentGWorld, NULL);
+    SW_SET_GWORLD(currentGWorld, currentGDH);
 
     SWSetStickyIfError(err);
     return err;
 }
 
-/* CalcMaxWidthHeight (mac static, inlined). STATE: see the mac gate. */
 static void CalcMaxWidthHeight(RectArrayPtr newRectArrayP, short *maxWidthP, short *maxHeightP)
 {
     short frame;
@@ -817,15 +623,14 @@ static void CalcMaxWidthHeight(RectArrayPtr newRectArrayP, short *maxWidthP, sho
     *maxHeightP =maxHeight;
 }
 
-/* SWSaveRLESprite (mac _SWSaveRLESprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWSaveRLESprite i386 0x000a92c6 ppc 0x000b41e4
-OSErr SWSaveRLESprite(SpritePtr srcSpriteP, short rleResID)
+SW_FUNC OSErr SWSaveRLESprite(SpritePtr srcSpriteP, short rleResID)
 {
     OSErr err = noErr;
     Handle spriteData;
     Handle oldResHandle;
 
-    spriteData = srcSpriteP->rleDataH;
+    spriteData = (Handle)srcSpriteP->rleDataH;
     if (spriteData == NULL)
         err = kSpriteNotCompiledErr;
 
@@ -856,55 +661,57 @@ OSErr SWSaveRLESprite(SpritePtr srcSpriteP, short rleResID)
 }
 #endif
 
-#define kNilParameterErr        104
-
-/* SWCloneSprite (mac _SWCloneSprite). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475050
 // MAC: _SWCloneSprite i386 0x000a9419 ppc 0x000b430c
-#ifdef MACBUILD
-short SWCloneSprite(SpritePtr cloneSpriteP, SpritePtr *newSpriteP, void *spriteStorageP)
+SW_FUNC OSErr SWCloneSprite(SpritePtr cloneSpriteP, SpritePtr *newSpriteP, void *spriteStorageP)
 {
     SpritePtr tempSpriteP;
     short index;
     int32_t frameArraySize;
-    short err = 0;
+    OSErr err = noErr;
 
-    if (cloneSpriteP == 0)
+    if (cloneSpriteP == NULL)
         return kNilParameterErr;
 
-    tempSpriteP = (spriteStorageP == 0) ? (SpritePtr)AllocAPointer(sizeof(SpriteRec))
+    tempSpriteP = (spriteStorageP == NULL) ? (SpritePtr)AllocAPointer(sizeof(SpriteRec))
                                         : (SpritePtr)spriteStorageP;
-    if (tempSpriteP == 0)
+    if (tempSpriteP == NULL)
+#if TARGET_OS_MAC
         err = MemError();
+#else
+        err = memFullErr;
+#endif
 
     if (err == noErr) {
-        if (GetPtrSize((Ptr)tempSpriteP) < sizeof(SpriteRec))
-            SW_ASSERT_FAIL("Sprite.c", 1400, 1361);
+        SW_ASSERT(GetAPointerSize(tempSpriteP) >= sizeof(SpriteRec), SW_LINES(1400, 1361));
 
         *tempSpriteP = *cloneSpriteP;
 
-        tempSpriteP->parentSpriteLayerP = 0;
-        tempSpriteP->nextSpriteP = 0;
-        tempSpriteP->prevSpriteP = 0;
+        tempSpriteP->parentSpriteLayerP = NULL;
+        tempSpriteP->nextSpriteP = NULL;
+        tempSpriteP->prevSpriteP = NULL;
 
         tempSpriteP->spriteMoveProc = SWTempSpriteMoveProc;
         tempSpriteP->realSpriteMoveProc = cloneSpriteP->realSpriteMoveProc;
-        tempSpriteP->ownsRLEData = 0;
+        tempSpriteP->ownsRLEData = false;
     }
 
     if (err == noErr) {
         frameArraySize = cloneSpriteP->maxFrames * sizeof(FramePtr);
         tempSpriteP->frameArray = (FramePtr *)AllocAPointerClear(frameArraySize);
 
-        if (tempSpriteP->frameArray != 0) {
+        if (tempSpriteP->frameArray != NULL) {
             for (index = 0; index < cloneSpriteP->maxFrames; index++) {
                 tempSpriteP->frameArray[index] = cloneSpriteP->frameArray[index];
-                if (tempSpriteP->frameArray[index] == 0)
-                    SW_ASSERT_FAIL("Sprite.c", 1430, 1391);
+                SW_ASSERT(tempSpriteP->frameArray[index] != NULL, SW_LINES(1430, 1391));
                 tempSpriteP->frameArray[index]->useCount++;
             }
         } else {
+#if TARGET_OS_MAC
             err = MemError();
+#else
+            err = memFullErr;
+#endif
             DeallocAPointer(tempSpriteP);
         }
     }
@@ -915,66 +722,10 @@ short SWCloneSprite(SpritePtr cloneSpriteP, SpritePtr *newSpriteP, void *spriteS
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWCloneSprite(SpritePtr cloneSpriteP, SpritePtr *newSpriteP, void *spriteStorageP)
-{
-    SpritePtr tempSpriteP;
-    short index;
-    int32_t frameArraySize;
-    short err = 0;
 
-    if (cloneSpriteP == 0)
-        return kNilParameterErr;
-
-    tempSpriteP = (spriteStorageP == 0) ? (SpritePtr)AllocAPointer(sizeof(SpriteRec))
-                                        : (SpritePtr)spriteStorageP;
-    if (tempSpriteP == 0)
-        err = memFullErr;
-
-    if ((int)err == noErr) {
-        if (GetAPointerSize(tempSpriteP) < sizeof(SpriteRec))
-            SWAssertFail("Sprite.c", 1400);
-
-        *tempSpriteP = *cloneSpriteP;
-
-        tempSpriteP->parentSpriteLayerP = 0;
-        tempSpriteP->nextSpriteP = 0;
-        tempSpriteP->prevSpriteP = 0;
-
-        tempSpriteP->spriteMoveProc = SWTempSpriteMoveProc;
-        tempSpriteP->realSpriteMoveProc = cloneSpriteP->realSpriteMoveProc;
-        tempSpriteP->ownsRLEData = 0;
-    }
-
-    if ((int)err == noErr) {
-        frameArraySize = cloneSpriteP->maxFrames * sizeof(FramePtr);
-        tempSpriteP->frameArray = (FramePtr *)AllocAPointerClear(frameArraySize);
-
-        if (tempSpriteP->frameArray != 0) {
-            for (index = 0; index < cloneSpriteP->maxFrames; index++) {
-                tempSpriteP->frameArray[index] = cloneSpriteP->frameArray[index];
-                if (tempSpriteP->frameArray[index] == 0)
-                    SWAssertFail("Sprite.c", 1430);
-                tempSpriteP->frameArray[index]->useCount++;
-            }
-        } else {
-            err = memFullErr;
-            DeallocAPointer(tempSpriteP);
-        }
-    }
-
-    if ((int)err == noErr)
-        *newSpriteP = tempSpriteP;
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#endif
-
-#ifdef MACBUILD
-/* SWCloneSpriteFromTile (mac _SWCloneSpriteFromTile, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWCloneSpriteFromTile i386 0x000a979a ppc 0x000b46f4
-OSErr SWCloneSpriteFromTile(
+SW_FUNC OSErr SWCloneSpriteFromTile(
     SpriteWorldPtr spriteWorldP,
     SpritePtr* newSpriteP,
     void* spriteStorageP,
@@ -1024,9 +775,8 @@ OSErr SWCloneSpriteFromTile(
     return err;
 }
 
-/* SWRemoveSpriteFromAnimation (mac _SWRemoveSpriteFromAnimation, mac-only). STATE: see the mac gate. */
 // MAC: _SWRemoveSpriteFromAnimation i386 0x000a95dc ppc 0x000b450c
-void SWRemoveSpriteFromAnimation(
+SW_FUNC void SWRemoveSpriteFromAnimation(
     SpriteWorldPtr spriteWorldP,
     SpritePtr spriteP,
     Boolean disposeOfSprite)
@@ -1045,38 +795,33 @@ void SWRemoveSpriteFromAnimation(
 }
 #endif
 
-/* +0xd2 marks a sprite that owns none of the things SWCloseSprite frees; +0xd1 is
-   RLE-handle OWNERSHIP, since SWCloneSprite copies the handle and clears it. */
-
-/* SWDisposeSprite (mac _SWDisposeSprite). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475470
 // MAC: _SWDisposeSprite i386 0x000a974e ppc 0x000b468c
-void SWDisposeSprite(SpritePtr *deadSpritePP)
+SW_FUNC void SWDisposeSprite(SpritePtr *deadSpritePP)
 {
     SpritePtr deadSpriteP = *deadSpritePP;
 
-    if (deadSpriteP != 0) {
+    if (deadSpriteP != NULL) {
         if (!deadSpriteP->isEmptySprite)
             SWCloseSprite(deadSpriteP);
 
         DeallocAPointer(deadSpriteP);
 
-        *deadSpritePP = 0;
+        *deadSpritePP = NULL;
     }
 }
 
-/* SWCloseSprite (mac _SWCloseSprite). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004754a0
 // MAC: _SWCloseSprite i386 0x000a9666 ppc 0x000b459c
-void SWCloseSprite(SpritePtr deadSpriteP)
+SW_FUNC void SWCloseSprite(SpritePtr deadSpriteP)
 {
     short frame;
     Boolean framesDisposed;
 
-    if (deadSpriteP != 0) {
-        if (deadSpriteP->ownsRLEData && deadSpriteP->rleDataH != 0) {
+    if (deadSpriteP != NULL) {
+        if (deadSpriteP->ownsRLEData && deadSpriteP->rleDataH != NULL) {
             DeallocAHandle(deadSpriteP->rleDataH);
-            deadSpriteP->rleDataH = 0;
+            deadSpriteP->rleDataH = NULL;
         }
 
         for (frame = 0; frame < deadSpriteP->numFrames; frame++) {
@@ -1085,88 +830,67 @@ void SWCloseSprite(SpritePtr deadSpriteP)
 
         /* BUG: read uninitialised when numFrames is 0 */
         if (framesDisposed) {
-            if (deadSpriteP->sharedPictGWorld != 0) {
+            if (deadSpriteP->sharedPictGWorld != NULL) {
                 DisposeGWorld(deadSpriteP->sharedPictGWorld);
-                deadSpriteP->sharedPictGWorld = 0;
+                deadSpriteP->sharedPictGWorld = NULL;
             }
 
-            if (deadSpriteP->sharedMaskGWorld != 0) {
+            if (deadSpriteP->sharedMaskGWorld != NULL) {
                 DisposeGWorld(deadSpriteP->sharedMaskGWorld);
-                deadSpriteP->sharedMaskGWorld = 0;
+                deadSpriteP->sharedMaskGWorld = NULL;
             }
         }
 
-        if (deadSpriteP->frameArray != 0) {
+        if (deadSpriteP->frameArray != NULL) {
             DeallocAPointer(deadSpriteP->frameArray);
-            deadSpriteP->frameArray = 0;
+            deadSpriteP->frameArray = NULL;
         }
     }
 }
 
-/* Token constants read off the exe: `shr edx,0x18' gives kTokenShift 24 and makes
-   TokenDataType unsigned, kEndShapeToken is 0, kLineStartToken 1, kCountMask 0xffffff and
-   kRLEResourceHeaderSize 0x10. `dataLength' is SIGNED -- the difference is tested `jle'. */
-
-
-typedef uint32_t TokenDataType;
-
-#define kTokenShift             24
-#define kCountMask              0x00ffffff
-
-/* SWLockSprite (mac _SWLockSprite). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475550
 // MAC: _SWLockSprite i386 0x000aa965 ppc 0x000b5710
-void SWLockSprite(SpritePtr srcSpriteP)
+SW_FUNC void SWLockSprite(SpritePtr srcSpriteP)
 {
     register int32_t curFrame;
     FramePtr srcFrameP;
-    Handle spriteData;
+    RLEPixelDataHdl spriteData;
     int32_t dataLength;
     TokenDataType *tokens;
     int32_t offset;
 
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 1623, 1585);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(1623, 1585));
 
     for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++)
         SWLockFrame(srcSpriteP->frameArray[curFrame]);
 
     spriteData = srcSpriteP->rleDataH;
-    if (spriteData != 0) {
-        LockAHandle(spriteData);
+    if (spriteData != NULL) {
+        LockAHandle((Handle)spriteData);
 
-        dataLength = GetAHandleSize(spriteData) - kRLEResourceHeaderSize;
-        if (dataLength <= 0)
-            SW_ASSERT_FAIL("Sprite.c", 1642, 1604);
+        dataLength = GetAHandleSize((Handle)spriteData) - kRLEResourceHeaderSize;
+        SW_ASSERT(dataLength > 0, SW_LINES(1642, 1604));
 
         offset = 0;
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-        tokens = (TokenDataType *)(*spriteData + kRLEResourceHeaderSize
-                                   - ((int32_t)(*spriteData + kRLEResourceHeaderSize) & 3));
-#else
-        tokens = (TokenDataType *)(*spriteData + kRLEResourceHeaderSize);
-#if defined(MACBUILD) && V111
-        (int32_t)tokens &= ~3;
-#endif
+        tokens = (TokenDataType *)(*spriteData + 1);
+#if TARGET_API_MAC_CARBON
+        (char *)tokens -= (int32_t)tokens & 3;
 #endif
 
         for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++) {
             srcFrameP = srcSpriteP->frameArray[curFrame];
-            if (srcFrameP->rleDataH != spriteData)
-                SW_ASSERT_FAIL("Sprite.c", 1656, 1618);
+            SW_ASSERT(srcFrameP->rleDataH == spriteData, SW_LINES(1656, 1618));
 
-            srcFrameP->rleTokenStart = tokens;
+            srcFrameP->rleTokenStart = (unsigned char *)tokens;
 
             while (*tokens != (kEndShapeToken << kTokenShift)) {
-                if ((*tokens >> kTokenShift) != kLineStartToken)
-                    SW_ASSERT_FAIL("Sprite.c", 1665, 1627);
+                SW_ASSERT((*tokens >> kTokenShift) == kLineStartToken, SW_LINES(1665, 1627));
 
                 offset += (*tokens & kCountMask) + sizeof(TokenDataType);
                 tokens = (TokenDataType *)((char *)tokens + sizeof(TokenDataType) +
                                            (*tokens & kCountMask));
 
-                if (offset > dataLength)
-                    SW_ASSERT_FAIL("Sprite.c", 1672, 1634);
+                SW_ASSERT(offset <= dataLength, SW_LINES(1672, 1634));
             }
 
             offset += sizeof(TokenDataType);
@@ -1175,67 +899,37 @@ void SWLockSprite(SpritePtr srcSpriteP)
     }
 }
 
-/* SWUnlockSprite (mac _SWUnlockSprite). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004756c0
 // MAC: _SWUnlockSprite i386 0x000aad04 ppc 0x000b5aa8
-#ifdef MACBUILD
-void SWUnlockSprite(SpritePtr srcSpriteP)
+SW_FUNC void SWUnlockSprite(SpritePtr srcSpriteP)
 {
     register int32_t curFrame;
     Handle spriteData;
     FramePtr srcFrameP;
 
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 1693, 1655);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(1693, 1655));
 
-    for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++) {
-        SWUnlockFrame(srcSpriteP->frameArray[curFrame]);
-    }
-
-    spriteData = srcSpriteP->frameArray[0]->rleDataH;
-    if (spriteData != 0) {
-        for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++) {
-            srcFrameP = srcSpriteP->frameArray[curFrame];
-
-            srcFrameP->rleTokenStart = 0;
-        }
-
-        UnlockAHandle(spriteData);
-    }
-}
-#else
-void SWUnlockSprite(SpritePtr srcSpriteP)
-{
-    register int32_t curFrame;
-    Handle spriteData;
-    FramePtr srcFrameP;
-
-    if (srcSpriteP == 0)
-        SWAssertFail("Sprite.c", 1693);
-
-    if (srcSpriteP->frameArray != 0) {
-        for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++) {
-            SWUnlockFrame(srcSpriteP->frameArray[curFrame]);
-        }
-    }
-
-    spriteData = (Handle)srcSpriteP->frameArray[0]->rleDataH;
-    if (spriteData != 0) {
-        for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++) {
-            srcFrameP = srcSpriteP->frameArray[curFrame];
-
-            srcFrameP->rleTokenStart = 0;
-        }
-
-        UnlockAHandle(spriteData);
-    }
-}
+#if !TARGET_OS_MAC && NOVA_VER > 10006
+    if (srcSpriteP->frameArray != NULL)
 #endif
+        for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++)
+            SWUnlockFrame(srcSpriteP->frameArray[curFrame]);
 
-#ifdef MACBUILD
-/* SWFlipSprite (mac _SWFlipSprite, mac-only). STATE: see the mac gate. */
+    spriteData = (Handle)srcSpriteP->frameArray[0]->rleDataH; /* BUG: read even when frameArray is NULL */
+    if (spriteData != NULL) {
+        for (curFrame = 0; curFrame < srcSpriteP->numFrames; curFrame++) {
+            srcFrameP = srcSpriteP->frameArray[curFrame];
+
+            srcFrameP->rleTokenStart = NULL;
+        }
+
+        UnlockAHandle(spriteData);
+    }
+}
+
+#if TARGET_OS_MAC
 // MAC: _SWFlipSprite i386 0x000aadc0 ppc 0x000b5b84
-void SWFlipSprite(SpritePtr srcSpriteP, FlipType direction)
+SW_FUNC void SWFlipSprite(SpritePtr srcSpriteP, FlipType direction)
 {
     int32_t curFrame;
     FramePtr srcFrameP;
@@ -1271,20 +965,13 @@ void SWFlipSprite(SpritePtr srcSpriteP, FlipType direction)
 }
 #endif
 
-/* kMaxFramesErr = 101, read straight off the exe's `mov ebx, 0x65'.
-   SpriteRec layout: macport.h; its evidence: Research/notes/swsetcurrentframeindex.md. */
-
-#define kMaxFramesErr   101
-
-/* SWAddFrame (mac _SWAddFrame). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475740
 // MAC: _SWAddFrame i386 0x000a9043 ppc 0x000b3eec
-short SWAddFrame(SpritePtr srcSpriteP, FramePtr newFrameP)
+SW_FUNC OSErr SWAddFrame(SpritePtr srcSpriteP, FramePtr newFrameP)
 {
-    short err = 0;
+    OSErr err = noErr;
 
-    if (srcSpriteP == 0 || newFrameP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 1783, 1742);
+    SW_ASSERT(srcSpriteP != NULL && newFrameP != NULL, SW_LINES(1783, 1742));
 
     if (srcSpriteP->numFrames < srcSpriteP->maxFrames) {
         srcSpriteP->frameArray[srcSpriteP->numFrames] = newFrameP;
@@ -1299,10 +986,9 @@ short SWAddFrame(SpritePtr srcSpriteP, FramePtr newFrameP)
     return err;
 }
 
-#ifdef MACBUILD
-/* SWInsertFrame (mac _SWInsertFrame, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWInsertFrame i386 0x000aaea5 ppc 0x000b5c88
-OSErr SWInsertFrame(SpritePtr srcSpriteP, FramePtr newFrameP, int32_t frameIndex)
+SW_FUNC OSErr SWInsertFrame(SpritePtr srcSpriteP, FramePtr newFrameP, int32_t frameIndex)
 {
     register int32_t index;
     register FramePtr *frameArray;
@@ -1329,9 +1015,8 @@ OSErr SWInsertFrame(SpritePtr srcSpriteP, FramePtr newFrameP, int32_t frameIndex
     return err;
 }
 
-/* SWRemoveFrame (mac _SWRemoveFrame, mac-only). STATE: see the mac gate. */
 // MAC: _SWRemoveFrame i386 0x000aaf72 ppc 0x000b5d6c
-void SWRemoveFrame(SpritePtr srcSpriteP, FramePtr oldFrameP)
+SW_FUNC void SWRemoveFrame(SpritePtr srcSpriteP, FramePtr oldFrameP)
 {
     register int32_t curFrame;
     register FramePtr *frameArray;
@@ -1357,23 +1042,18 @@ void SWRemoveFrame(SpritePtr srcSpriteP, FramePtr oldFrameP)
 }
 #endif
 
-/* maskRgn is never dereferenced -- this port has no Region Manager, so the donor's
-   OffsetRgn block is gone -- but the handle is still PASSED to CopyBits as the mask,
-   which is why the field is read at all. */
-
-/* SWStdSpriteDrawProc (mac _SWStdSpriteDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004757a0
 // MAC: _SWStdSpriteDrawProc i386 0x000ab015 ppc 0x000b5e34
-#ifdef MACBUILD
-void SWStdSpriteDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect *srcRect, Rect *dstRect)
+SW_FUNC void SWStdSpriteDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect *srcRect, Rect *dstRect)
 {
-    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, 1851);
+    SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, SW_LINES(1892, 1851));
 
+#if TARGET_OS_MAC
     if (srcFrameP->maskRgn != NULL) {
         Rect rgnRect;
 
-#if defined(MAC1010) && !TARGET_API_MAC_CARBON
-        rgnRect = (**(RgnHandle)srcFrameP->maskRgn).rgnBBox;
+#if !TARGET_API_MAC_CARBON
+        rgnRect = (**srcFrameP->maskRgn).rgnBBox;
 #else
         GetRegionBounds(srcFrameP->maskRgn, &rgnRect);
 #endif
@@ -1386,24 +1066,20 @@ void SWStdSpriteDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect *srcRect, 
     }
 
     CopyBits((BitMapPtr)srcFrameP->framePix, (BitMapPtr)dstFrameP->framePix,
-             srcRect, dstRect, srcCopy, srcFrameP->maskRgn);
-}
 #else
-void SWStdSpriteDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect *srcRect, Rect *dstRect)
-{
-    if (!srcFrameP->isFrameLocked || !dstFrameP->isFrameLocked)
-        SWAssertFail("Sprite.c", 1892);
-
     CopyBits(GetPortBitMapForCopyBits(srcFrameP->framePort),
              GetPortBitMapForCopyBits(dstFrameP->framePort),
-             srcRect, dstRect, srcCopy, srcFrameP->maskRgn);
-}
 #endif
+#if TARGET_OS_MAC || NOVA_VER > 10006
+             srcRect, dstRect, srcCopy, srcFrameP->maskRgn);
+#else
+             srcRect, dstRect, srcCopy, NULL);
+#endif
+}
 
-#ifdef MACBUILD
-/* SWStdSpriteColorDrawProc (mac _SWStdSpriteColorDrawProc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWStdSpriteColorDrawProc i386 0x000ab0e9 ppc 0x000b5f24
-void SWStdSpriteColorDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
+SW_FUNC void SWStdSpriteColorDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcRect, Rect* dstRect)
 {
     SW_ASSERT(srcFrameP->isFrameLocked && dstFrameP->isFrameLocked, 1887);
 
@@ -1425,27 +1101,21 @@ void SWStdSpriteColorDrawProc(FramePtr srcFrameP, FramePtr dstFrameP, Rect* srcR
 }
 #endif
 
-/* `[s+0x8c] = [s+0x90]', then a call through +0x90 guarded on the byte +0x15: that is
-   what pins spriteMoveProc/realSpriteMoveProc to +0x8c/+0x90 and needsToBeDrawn to +0x15
-   for the rest of the file. */
-
-/* SWTempSpriteMoveProc (mac _SWTempSpriteMoveProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475800
 // MAC: _SWTempSpriteMoveProc i386 0x000ab1c9 ppc 0x000b600c
-void SWTempSpriteMoveProc(SpritePtr srcSpriteP)
+SW_FUNC void SWTempSpriteMoveProc(SpritePtr srcSpriteP)
 {
     srcSpriteP->spriteMoveProc = srcSpriteP->realSpriteMoveProc;
 
-    if (srcSpriteP->needsToBeDrawn == 0) {
-        if (srcSpriteP->realSpriteMoveProc != 0)
+    if (srcSpriteP->needsToBeDrawn == false) {
+        if (srcSpriteP->realSpriteMoveProc != NULL)
             (*srcSpriteP->realSpriteMoveProc)(srcSpriteP);
     }
 }
 
-#ifdef MACBUILD
-/* SWSetCurrentFrame (mac _SWSetCurrentFrame, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSetCurrentFrame i386 0x000ab1f2 ppc 0x000b6034
-OSErr SWSetCurrentFrame(SpritePtr srcSpriteP, FramePtr newFrameP)
+SW_FUNC OSErr SWSetCurrentFrame(SpritePtr srcSpriteP, FramePtr newFrameP)
 {
     short frameIndex = 0;
     Boolean foundFrame = false;
@@ -1469,16 +1139,14 @@ OSErr SWSetCurrentFrame(SpritePtr srcSpriteP, FramePtr newFrameP)
 }
 #endif
 
-/* SWSetCurrentFrameIndex (mac _SWSetCurrentFrameIndex). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475830
 // MAC: _SWSetCurrentFrameIndex i386 0x000a90b6 ppc 0x000b3f88
-void SWSetCurrentFrameIndex(SpritePtr srcSpriteP, short frameIndex)
+SW_FUNC void SWSetCurrentFrameIndex(SpritePtr srcSpriteP, short frameIndex)
 {
     register FramePtr newFrameP;
     short horizOffset, vertOffset;
 
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2025, 1980);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(2025, 1980));
 
     if (frameIndex < 0)
         frameIndex = 0;
@@ -1488,7 +1156,7 @@ void SWSetCurrentFrameIndex(SpritePtr srcSpriteP, short frameIndex)
     if (frameIndex < srcSpriteP->numFrames) {
         newFrameP = srcSpriteP->frameArray[frameIndex];
 
-        if (srcSpriteP->curFrameP == 0)
+        if (srcSpriteP->curFrameP == NULL)
             srcSpriteP->curFrameP = newFrameP;
 
         horizOffset = (srcSpriteP->destFrameRect.left - newFrameP->frameRect.left) +
@@ -1513,29 +1181,22 @@ void SWSetCurrentFrameIndex(SpritePtr srcSpriteP, short frameIndex)
 
         srcSpriteP->curFrameIndex = frameIndex;
 
-        srcSpriteP->needsToBeDrawn = 1;
+        srcSpriteP->needsToBeDrawn = true;
     }
 }
 
-/* The only store is `[sprite+0x94] = arg2', and +0x94 is spriteCollideProc -- pinned by
-   SWTempSpriteMoveProc, which moves +0x90 into +0x8c and so fixes
-   realSpriteMoveProc/spriteMoveProc, leaving the donor's next member at +0x94. */
-
-/* SWSetSpriteCollideProc (mac _SWSetSpriteCollideProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475940
 // MAC: _SWSetSpriteCollideProc i386 0x000ab28d ppc 0x000b60fc
-void SWSetSpriteCollideProc(SpritePtr srcSpriteP, CollideProcPtr collideProc)
+SW_FUNC void SWSetSpriteCollideProc(SpritePtr srcSpriteP, CollideProcPtr collideProc)
 {
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2079, 2034);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(2079, 2034));
 
     srcSpriteP->spriteCollideProc = collideProc;
 }
 
-#ifdef MACBUILD
-/* SWSetSpriteColor (mac _SWSetSpriteColor, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSetSpriteColor i386 0x000ab2d3 ppc 0x000b614c
-void SWSetSpriteColor(SpritePtr srcSpriteP, RGBColor *color)
+SW_FUNC void SWSetSpriteColor(SpritePtr srcSpriteP, RGBColor *color)
 {
     FramePtr frameP;
 
@@ -1546,23 +1207,16 @@ void SWSetSpriteColor(SpritePtr srcSpriteP, RGBColor *color)
 }
 #endif
 
-/* The framePort list repeats Mask and PartialMask, and that duplication is the donor's
-   verbatim: where the exe writes a sequence out twice, write it out twice. */
-
-
-#define kSpriteNotCompiledErr   113
-
-/* SWSetSpriteDrawProc (mac _SWSetSpriteDrawProc). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475970
 // MAC: _SWSetSpriteDrawProc i386 0x000ab327 ppc 0x000b61ac
-#ifdef MACBUILD
-OSErr SWSetSpriteDrawProc(SpritePtr srcSpriteP, DrawProcPtr drawProc)
+SW_FUNC OSErr SWSetSpriteDrawProc(SpritePtr srcSpriteP, DrawProcPtr drawProc)
 {
     OSErr err = noErr;
     FramePtr headFrameP = NULL;
 
-    SW_ASSERT(srcSpriteP != NULL && drawProc != NULL, 2067);
+    SW_ASSERT(srcSpriteP != NULL && drawProc != NULL, SW_LINES(2112, 2067));
 
+#if TARGET_OS_MAC && !SW_68K
     if (drawProc == BlitPixieCompiledSpriteDrawProc)
         drawProc = BlitPixieMaskDrawProc;
 
@@ -1572,48 +1226,73 @@ OSErr SWSetSpriteDrawProc(SpritePtr srcSpriteP, DrawProcPtr drawProc)
         err = k68kOnlyErr;
     }
 
+#endif
     headFrameP = srcSpriteP->frameArray[0];
     if (headFrameP != NULL) {
         if (headFrameP->frameDepth < 8) {
             if ((drawProc == BlitPixieRectDrawProc) ||
-                 (drawProc == BlitPixieMaskDrawProc) ||
-                 (drawProc == BlitPixiePartialMaskDrawProc) ||
-                 (drawProc == BlitPixieRLEDrawProc) ||
-                 (drawProc == BlitPixieCompiledSpriteDrawProc)) {
+#if TARGET_OS_MAC || NOVA_VER > 10006
+                (drawProc == BlitPixieMaskDrawProc) ||
+                (drawProc == BlitPixiePartialMaskDrawProc) ||
+#endif
+                (drawProc == BlitPixieRLEDrawProc)
+#if TARGET_OS_MAC
+                || (drawProc == BlitPixieCompiledSpriteDrawProc)
+#endif
+                ) {
                 err = kWrongDepthErr;
             }
         }
     }
 
-    if (headFrameP->framePort == NULL) {
-        if ((drawProc == BlitPixieAllBitRectDrawProc) ||
-                (drawProc == BlitPixieAllBitMaskDrawProc) ||
-                (drawProc == BlitPixieAllBitPartialMaskDrawProc) ||
-                (drawProc == BlitPixieRectDrawProc) ||
-                (drawProc == BlitPixieMaskDrawProc) ||
-                (drawProc == BlitPixiePartialMaskDrawProc) ||
-                (drawProc == BlitPixieMaskDrawProc) ||
-                (drawProc == BlitPixiePartialMaskDrawProc) ||
-                (drawProc == BlitPixieCompiledSpriteDrawProc)
+    if (headFrameP->framePort == NULL) { /* BUG: read even when headFrameP is NULL */
+        if (
+#if TARGET_OS_MAC
+            (drawProc == BlitPixieAllBitRectDrawProc) ||
+            (drawProc == BlitPixieAllBitMaskDrawProc) ||
+            (drawProc == BlitPixieAllBitPartialMaskDrawProc) ||
+#endif
+            (drawProc == BlitPixieRectDrawProc)
+#if TARGET_OS_MAC || NOVA_VER > 10006
+            || (drawProc == BlitPixieMaskDrawProc) ||
+            (drawProc == BlitPixiePartialMaskDrawProc) ||
+            (drawProc == BlitPixieMaskDrawProc) || /* these two again, to no effect */
+            (drawProc == BlitPixiePartialMaskDrawProc)
+#endif
+#if TARGET_OS_MAC
+            || (drawProc == BlitPixieCompiledSpriteDrawProc)
+#endif
             ) {
             err = kWrongMaskErr;
         }
     }
 
+#if TARGET_OS_MAC || NOVA_VER > 10006
     if (headFrameP->maskPort == NULL) {
-        if ((drawProc == BlitPixieAllBitMaskDrawProc) ||
-                (drawProc == BlitPixieAllBitPartialMaskDrawProc) ||
-                (drawProc == BlitPixieMaskDrawProc) ||
-                (drawProc == BlitPixiePartialMaskDrawProc) ||
-                (drawProc == BlitPixieCompiledSpriteDrawProc)
+        if (
+#if TARGET_OS_MAC
+            (drawProc == BlitPixieAllBitMaskDrawProc) ||
+            (drawProc == BlitPixieAllBitPartialMaskDrawProc) ||
+#endif
+            (drawProc == BlitPixieMaskDrawProc) ||
+            (drawProc == BlitPixiePartialMaskDrawProc)
+#if TARGET_OS_MAC
+            || (drawProc == BlitPixieCompiledSpriteDrawProc)
+#endif
             ) {
             err = kWrongMaskErr;
         }
     }
+#endif
 
     if (drawProc == BlitPixieRLEDrawProc && headFrameP->rleDataH == NULL) {
         err = kSpriteNotCompiledErr;
     }
+#if SW_68K
+    else if (drawProc == BlitPixieCompiledSpriteDrawProc && headFrameP->pixCodeH == NULL) {
+        err = kSpriteNotCompiledErr;
+    }
+#endif
 
     if (err == noErr)
         srcSpriteP->frameDrawProc = drawProc;
@@ -1621,60 +1300,10 @@ OSErr SWSetSpriteDrawProc(SpritePtr srcSpriteP, DrawProcPtr drawProc)
     SWSetStickyIfError(err);
     return err;
 }
-#else
-short SWSetSpriteDrawProc(SpritePtr srcSpriteP, DrawProcPtr drawProc)
-{
-    short err = 0;
-    FramePtr headFrameP = 0;
 
-    if (srcSpriteP == 0 || drawProc == 0)
-        SWAssertFail("Sprite.c", 2112);
-
-    headFrameP = srcSpriteP->frameArray[0];
-    if (headFrameP != 0) {
-        if (headFrameP->frameDepth < 8) {
-            if ((drawProc == BlitPixieRectDrawProc) ||
-                (drawProc == BlitPixieMaskDrawProc) ||
-                (drawProc == BlitPixiePartialMaskDrawProc) ||
-                (drawProc == BlitPixieRLEDrawProc)) {
-                err = kWrongDepthErr;
-            }
-        }
-    }
-
-    if (headFrameP->framePort == 0) {
-        if ((drawProc == BlitPixieRectDrawProc) ||
-            (drawProc == BlitPixieMaskDrawProc) ||
-            (drawProc == BlitPixiePartialMaskDrawProc) ||
-            (drawProc == BlitPixieMaskDrawProc) ||
-            (drawProc == BlitPixiePartialMaskDrawProc)) {
-            err = kWrongMaskErr;
-        }
-    }
-
-    if (headFrameP->maskPort == 0) {
-        if ((drawProc == BlitPixieMaskDrawProc) ||
-            (drawProc == BlitPixiePartialMaskDrawProc)) {
-            err = kWrongMaskErr;
-        }
-    }
-
-    if (drawProc == BlitPixieRLEDrawProc && headFrameP->rleDataH == 0) {
-        err = kSpriteNotCompiledErr;
-    }
-
-    if ((int)err == noErr)
-        srcSpriteP->frameDrawProc = drawProc;
-
-    SWSetStickyIfError(err);
-    return err;
-}
-#endif
-
-#ifdef MACBUILD
-/* SWSetSpriteFlippedMode (mac _SWSetSpriteFlippedMode, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSetSpriteFlippedMode i386 0x000ab520 ppc 0x000b6420
-void SWSetSpriteFlippedMode(
+SW_FUNC void SWSetSpriteFlippedMode(
     SpritePtr srcSpriteP,
     Boolean flippedHorizontal,
     Boolean flippedVertical)
@@ -1683,30 +1312,26 @@ void SWSetSpriteFlippedMode(
     srcSpriteP->flippedVertical = flippedVertical;
 }
 
-/* SWSetSpriteFrameAdvance (mac _SWSetSpriteFrameAdvance, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteFrameAdvance i386 0x000ab53a ppc 0x000b642c
-void SWSetSpriteFrameAdvance(SpritePtr srcSpriteP, short frameAdvance)
+SW_FUNC void SWSetSpriteFrameAdvance(SpritePtr srcSpriteP, short frameAdvance)
 {
     SW_ASSERT(srcSpriteP != NULL, 2168);
     srcSpriteP->frameAdvance = frameAdvance;
 }
 
-/* SWSetSpriteFrameAdvanceMode (mac _SWSetSpriteFrameAdvanceMode, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteFrameAdvanceMode i386 0x000ab582 ppc 0x000b647c
-void SWSetSpriteFrameAdvanceMode(SpritePtr srcSpriteP, AdvanceType advanceMode)
+SW_FUNC void SWSetSpriteFrameAdvanceMode(SpritePtr srcSpriteP, AdvanceType advanceMode)
 {
     SW_ASSERT(srcSpriteP != NULL, 2181);
     srcSpriteP->frameAdvanceMode = advanceMode;
 }
 #endif
 
-/* SWSetSpriteFrameRange (mac _SWSetSpriteFrameRange). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475a60
 // MAC: _SWSetSpriteFrameRange i386 0x000a91f3 ppc 0x000b4108
-void SWSetSpriteFrameRange(SpritePtr srcSpriteP, short firstFrameIndex, short lastFrameIndex)
+SW_FUNC void SWSetSpriteFrameRange(SpritePtr srcSpriteP, short firstFrameIndex, short lastFrameIndex)
 {
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2253, 2195);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(2253, 2195));
 
     if (firstFrameIndex < 0)
         firstFrameIndex = 0;
@@ -1723,31 +1348,27 @@ void SWSetSpriteFrameRange(SpritePtr srcSpriteP, short firstFrameIndex, short la
         SWSetCurrentFrameIndex(srcSpriteP, lastFrameIndex);
 }
 
-#ifdef MACBUILD
-/* SWSetSpriteFrameTime (mac _SWSetSpriteFrameTime, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSetSpriteFrameTime i386 0x000ab5c3 ppc 0x000b64cc
-void SWSetSpriteFrameTime(SpritePtr srcSpriteP, int32_t timeInterval)
+SW_FUNC void SWSetSpriteFrameTime(SpritePtr srcSpriteP, int32_t timeInterval)
 {
     SW_ASSERT(srcSpriteP != NULL, 2223);
     srcSpriteP->frameTimeInterval = timeInterval;
 }
 
-/* SWSetSpriteFrameProc (mac _SWSetSpriteFrameProc, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteFrameProc i386 0x000ab600 ppc 0x000b651c
-void SWSetSpriteFrameProc(SpritePtr srcSpriteP, FrameProcPtr frameProc)
+SW_FUNC void SWSetSpriteFrameProc(SpritePtr srcSpriteP, FrameProcPtr frameProc)
 {
     SW_ASSERT(srcSpriteP != NULL, 2236);
     srcSpriteP->frameChangeProc = frameProc;
 }
 #endif
 
-/* SWSetSpriteLocation (mac _SWSetSpriteLocation). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475af0
 // MAC: _SWSetSpriteLocation i386 0x000ab640 ppc 0x000b656c
-void SWSetSpriteLocation(SpritePtr srcSpriteP, short horizLoc, short vertLoc)
+SW_FUNC void SWSetSpriteLocation(SpritePtr srcSpriteP, short horizLoc, short vertLoc)
 {
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2308, 2250);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(2308, 2250));
 
     horizLoc -= srcSpriteP->curFrameP->hotSpotH;
     vertLoc -= srcSpriteP->curFrameP->hotSpotV;
@@ -1761,21 +1382,19 @@ void SWSetSpriteLocation(SpritePtr srcSpriteP, short horizLoc, short vertLoc)
 
     srcSpriteP->deltaFrameRect = srcSpriteP->destFrameRect;
 
-    srcSpriteP->needsToBeDrawn = 1;
+    srcSpriteP->needsToBeDrawn = true;
 }
 
-#ifdef MACBUILD
-/* SWSetSpriteMoveBounds (mac _SWSetSpriteMoveBounds, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWSetSpriteMoveBounds i386 0x000ab6c6 ppc 0x000b661c
-void SWSetSpriteMoveBounds(SpritePtr srcSpriteP, Rect* moveBoundsRect)
+SW_FUNC void SWSetSpriteMoveBounds(SpritePtr srcSpriteP, Rect* moveBoundsRect)
 {
     SW_ASSERT(srcSpriteP != NULL, 2276);
     srcSpriteP->moveBoundsRect = *moveBoundsRect;
 }
 
-/* SWSetSpriteMoveDelta (mac _SWSetSpriteMoveDelta, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteMoveDelta i386 0x000ab71e ppc 0x000b667c
-void SWSetSpriteMoveDelta(SpritePtr srcSpriteP, short horizDelta, short vertDelta)
+SW_FUNC void SWSetSpriteMoveDelta(SpritePtr srcSpriteP, short horizDelta, short vertDelta)
 {
     SW_ASSERT(srcSpriteP != NULL, 2290);
 
@@ -1783,17 +1402,15 @@ void SWSetSpriteMoveDelta(SpritePtr srcSpriteP, short horizDelta, short vertDelt
     srcSpriteP->vertMoveDelta = vertDelta;
 }
 
-/* SWSetSpriteMoveTime (mac _SWSetSpriteMoveTime, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteMoveTime i386 0x000ab78d ppc 0x000b66d0
-void SWSetSpriteMoveTime(SpritePtr srcSpriteP, int32_t timeInterval)
+SW_FUNC void SWSetSpriteMoveTime(SpritePtr srcSpriteP, int32_t timeInterval)
 {
     SW_ASSERT(srcSpriteP != NULL, 2306);
     srcSpriteP->moveTimeInterval = timeInterval;
 }
 
-/* SWSetSpriteMoveProc (mac _SWSetSpriteMoveProc, mac-only). STATE: see the mac gate. */
 // MAC: _SWSetSpriteMoveProc i386 0x000ab7d0 ppc 0x000b671c
-void SWSetSpriteMoveProc(SpritePtr srcSpriteP, MoveProcPtr moveProc)
+SW_FUNC void SWSetSpriteMoveProc(SpritePtr srcSpriteP, MoveProcPtr moveProc)
 {
     SW_ASSERT(srcSpriteP != NULL, 2319);
 
@@ -1804,45 +1421,40 @@ void SWSetSpriteMoveProc(SpritePtr srcSpriteP, MoveProcPtr moveProc)
 }
 #endif
 
-/* SWSetSpriteVisible (mac _SWSetSpriteVisible). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475b80
 // MAC: _SWSetSpriteVisible i386 0x000a9590 ppc 0x000b44b8
-void SWSetSpriteVisible(SpritePtr srcSpriteP, unsigned char isVisible)
+SW_FUNC void SWSetSpriteVisible(SpritePtr srcSpriteP, unsigned char isVisible)
 {
-    if (srcSpriteP == 0)
+    if (srcSpriteP == NULL)
         return;
 
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2398, 2339);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(2398, 2339));
 
     if (srcSpriteP->isVisible != isVisible) {
         if (isVisible && !srcSpriteP->needsToBeDrawn && !srcSpriteP->needsToBeErased)
-            srcSpriteP->justBecameVisible = 1;
+            srcSpriteP->justBecameVisible = true;
 
         srcSpriteP->isVisible = isVisible;
-        srcSpriteP->needsToBeDrawn = 1;
+        srcSpriteP->needsToBeDrawn = true;
         srcSpriteP->needsToBeErased = !isVisible;
     }
 }
 
-#ifdef MACBUILD
-/* SWGetSpriteVertLoc (mac _SWGetSpriteVertLoc, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWGetSpriteVertLoc i386 0x000ab81c ppc 0x000b6780
 short SWGetSpriteVertLoc(SpritePtr srcSpriteP)
 {
     return srcSpriteP->destFrameRect.top + srcSpriteP->curFrameP->hotSpotV;
 }
 
-/* SWGetSpriteHorizLoc (mac _SWGetSpriteHorizLoc, mac-only). STATE: see the mac gate. */
 // MAC: _SWGetSpriteHorizLoc i386 0x000ab830 ppc 0x000b6798
 short SWGetSpriteHorizLoc(SpritePtr srcSpriteP)
 {
     return srcSpriteP->destFrameRect.left + srcSpriteP->curFrameP->hotSpotH;
 }
 
-/* SWMoveSprite (mac _SWMoveSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWMoveSprite i386 0x000ab844 ppc 0x000b67b0
-void SWMoveSprite(SpritePtr srcSpriteP, short horizLoc, short vertLoc)
+SW_FUNC void SWMoveSprite(SpritePtr srcSpriteP, short horizLoc, short vertLoc)
 {
     SW_ASSERT(srcSpriteP != NULL, 2385);
 
@@ -1862,9 +1474,8 @@ void SWMoveSprite(SpritePtr srcSpriteP, short horizLoc, short vertLoc)
     }
 }
 
-/* SWOffsetSprite (mac _SWOffsetSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWOffsetSprite i386 0x000ab8ce ppc 0x000b6868
-void SWOffsetSprite(SpritePtr srcSpriteP, short horizOffset, short vertOffset)
+SW_FUNC void SWOffsetSprite(SpritePtr srcSpriteP, short horizOffset, short vertOffset)
 {
     SW_ASSERT(srcSpriteP != NULL, 2414);
 
@@ -1878,9 +1489,8 @@ void SWOffsetSprite(SpritePtr srcSpriteP, short horizOffset, short vertOffset)
     }
 }
 
-/* SWBounceSprite (mac _SWBounceSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWBounceSprite i386 0x000ab928 ppc 0x000b68fc
-Boolean SWBounceSprite(SpritePtr srcSpriteP)
+SW_FUNC Boolean SWBounceSprite(SpritePtr srcSpriteP)
 {
     short horizOffset, vertOffset;
 
@@ -1912,9 +1522,8 @@ Boolean SWBounceSprite(SpritePtr srcSpriteP)
     }
 }
 
-/* SWWrapSprite (mac _SWWrapSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWWrapSprite i386 0x000aba0b ppc 0x000b6a20
-Boolean SWWrapSprite(SpritePtr srcSpriteP)
+SW_FUNC Boolean SWWrapSprite(SpritePtr srcSpriteP)
 {
     short horizOffset, vertOffset;
 
@@ -1958,9 +1567,8 @@ Boolean SWWrapSprite(SpritePtr srcSpriteP)
     }
 }
 
-/* SWRegionCollision (mac _SWRegionCollision, mac-only). STATE: see the mac gate. */
 // MAC: _SWRegionCollision i386 0x000abb0f ppc 0x000b6b70
-Boolean SWRegionCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
+SW_FUNC Boolean SWRegionCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 {
     Rect rgnRect;
 
@@ -1992,20 +1600,15 @@ Boolean SWRegionCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 }
 #endif
 
-/* `/2' on a signed int is the `cmp 0x80000000 / sbb -1 / sar 1' triple, which is what
-   pins the radii SIGNED and not the donor's unsigned-looking widths. */
-
-/* SWRadiusCollision (mac _SWRadiusCollision). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475be0
 // MAC: _SWRadiusCollision i386 0x000abc88 ppc 0x000b6ce4
-Boolean SWRadiusCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
+SW_FUNC Boolean SWRadiusCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 {
     Point centerOne, centerTwo;
     register short radiusOne, radiusTwo;
     register short horizDistance, vertDistance;
 
-    if (srcSpriteP == 0 || dstSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2670, 2610);
+    SW_ASSERT(srcSpriteP != NULL && dstSpriteP != NULL, SW_LINES(2670, 2610));
 
     radiusOne = (srcSpriteP->destFrameRect.right - srcSpriteP->destFrameRect.left) / 2;
     radiusTwo = (dstSpriteP->destFrameRect.right - dstSpriteP->destFrameRect.left) / 2;
@@ -2022,10 +1625,9 @@ Boolean SWRadiusCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
         ((radiusOne + radiusTwo) * (radiusOne + radiusTwo)));
 }
 
-#ifdef MACBUILD
-/* SWPixelCollision (mac _SWPixelCollision, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWPixelCollision i386 0x000abd27 ppc 0x000b6da4
-Boolean SWPixelCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
+SW_FUNC Boolean SWPixelCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 {
     Boolean collision;
     Rect sectRect;
@@ -2070,33 +1672,21 @@ Boolean SWPixelCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 }
 #endif
 
-/* sectRect never reaches the stack -- mwcc keeps all four members in registers because
-   nothing takes its address; only srcSectRect and dstSectRect, which are passed by
-   pointer, get frame slots. */
-
-
-
-/* SWRLECollision (mac _SWRLECollision). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475c80
 // MAC: _SWRLECollision i386 0x000abfbd ppc 0x000b6ff8
-Boolean SWRLECollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
+SW_FUNC Boolean SWRLECollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 {
     Boolean collision;
     Rect sectRect;
-    Rect srcSectRect;
-    Rect dstSectRect;
+    RLERect srcSectRect;
+    RLERect dstSectRect;
     FramePtr srcFrameP, dstFrameP;
 
-    if (srcSpriteP == 0 || dstSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2761, 2701);
-    if (srcSpriteP->curFrameP->rleDataH == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2762, 2702);
-    if (dstSpriteP->curFrameP->rleDataH == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2763, 2703);
-    if (!srcSpriteP->curFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("Sprite.c", 2764, 2704);
-    if (!dstSpriteP->curFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("Sprite.c", 2765, 2705);
+    SW_ASSERT(srcSpriteP != NULL && dstSpriteP != NULL, SW_LINES(2761, 2701));
+    SW_ASSERT(srcSpriteP->curFrameP->rleDataH != NULL, SW_LINES(2762, 2702));
+    SW_ASSERT(dstSpriteP->curFrameP->rleDataH != NULL, SW_LINES(2763, 2703));
+    SW_ASSERT(srcSpriteP->curFrameP->isFrameLocked, SW_LINES(2764, 2704));
+    SW_ASSERT(dstSpriteP->curFrameP->isFrameLocked, SW_LINES(2765, 2705));
 
     sectRect.left = SW_MAX(srcSpriteP->destFrameRect.left, dstSpriteP->destFrameRect.left);
     sectRect.top = SW_MAX(srcSpriteP->destFrameRect.top, dstSpriteP->destFrameRect.top);
@@ -2119,24 +1709,20 @@ Boolean SWRLECollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 
         collision = BlitPixieRLECollisionProc(srcSpriteP, dstSpriteP, &srcSectRect, &dstSectRect);
     } else
-        collision = 0;
+        collision = false;
 
     return collision;
 }
 
-/* SWRLECollisionWithPoint (mac _SWRLECollisionWithPoint). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475e20
 // MAC: _SWRLECollisionWithPoint i386 0x000ac1ab ppc 0x000b7198
-Boolean SWRLECollisionWithPoint(SpritePtr srcSpriteP, Point *testPoint)
+SW_FUNC Boolean SWRLECollisionWithPoint(SpritePtr srcSpriteP, RLEPoint *testPoint)
 {
     Boolean collision;
 
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2810, 2750);
-    if (srcSpriteP->curFrameP->rleDataH == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2811, 2751);
-    if (!srcSpriteP->curFrameP->isFrameLocked)
-        SW_ASSERT_FAIL("Sprite.c", 2812, 2752);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(2810, 2750));
+    SW_ASSERT(srcSpriteP->curFrameP->rleDataH != NULL, SW_LINES(2811, 2751));
+    SW_ASSERT(srcSpriteP->curFrameP->isFrameLocked, SW_LINES(2812, 2752));
 
     if (testPoint->h >= srcSpriteP->destFrameRect.left &&
         testPoint->h <= srcSpriteP->destFrameRect.right &&
@@ -2146,37 +1732,26 @@ Boolean SWRLECollisionWithPoint(SpritePtr srcSpriteP, Point *testPoint)
         collision = BlitPixieRLEPointCollisionProc(srcSpriteP, testPoint,
                                                    &srcSpriteP->destFrameRect);
     } else
-        collision = 0;
+        collision = false;
 
     return collision;
 }
 
-/* SW_COLLISION_RECT_* is destFrameRect adjusted by the current frame's collisionInset:
-   sprite +0x1a/+0x1c/+0x1e/+0x20 against frame +0x2e/+0x30/+0x32/+0x34, which is how the
-   inset's four members are pinned. */
-
-/* SWIsSpriteInRect (mac _SWIsSpriteInRect). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00475ec0
 // MAC: _SWIsSpriteInRect i386 0x000ac282 ppc 0x000b7288
-Boolean SWIsSpriteInRect(SpritePtr srcSpriteP, Rect *testRect)
+SW_FUNC Boolean SWIsSpriteInRect(SpritePtr srcSpriteP, Rect *testRect)
 {
-    if (srcSpriteP == 0)
-        SW_ASSERT_FAIL("Sprite.c", 2836, 2776);
+    SW_ASSERT(srcSpriteP != NULL, SW_LINES(2836, 2776));
 
-    return ((srcSpriteP->destFrameRect.top + srcSpriteP->curFrameP->collisionInset.top)
-                < testRect->bottom) &&
-           ((srcSpriteP->destFrameRect.bottom - srcSpriteP->curFrameP->collisionInset.bottom)
-                > testRect->top) &&
-           ((srcSpriteP->destFrameRect.left + srcSpriteP->curFrameP->collisionInset.left)
-                < testRect->right) &&
-           ((srcSpriteP->destFrameRect.right - srcSpriteP->curFrameP->collisionInset.right)
-                > testRect->left);
+    return ((SW_COLLISION_RECT_TOP(srcSpriteP) < testRect->bottom) &&
+            (SW_COLLISION_RECT_BOTTOM(srcSpriteP) > testRect->top) &&
+            (SW_COLLISION_RECT_LEFT(srcSpriteP) < testRect->right) &&
+            (SW_COLLISION_RECT_RIGHT(srcSpriteP) > testRect->left));
 }
 
-#ifdef MACBUILD
-/* SWIsSpriteFullyInRect (mac _SWIsSpriteFullyInRect, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _SWIsSpriteFullyInRect i386 0x000ac312 ppc 0x000b7348
-Boolean SWIsSpriteFullyInRect(SpritePtr srcSpriteP, Rect* testRect)
+SW_FUNC Boolean SWIsSpriteFullyInRect(SpritePtr srcSpriteP, Rect* testRect)
 {
     SW_ASSERT(srcSpriteP != NULL, 2793);
 
@@ -2186,9 +1761,8 @@ Boolean SWIsSpriteFullyInRect(SpritePtr srcSpriteP, Rect* testRect)
             (SW_COLLISION_RECT_RIGHT(srcSpriteP) <= testRect->right));
 }
 
-/* SWIsPointInSprite (mac _SWIsPointInSprite, mac-only). STATE: see the mac gate. */
 // MAC: _SWIsPointInSprite i386 0x000ac3a2 ppc 0x000b7408
-Boolean SWIsPointInSprite(SpritePtr srcSpriteP, Point testPoint)
+SW_FUNC Boolean SWIsPointInSprite(SpritePtr srcSpriteP, Point testPoint)
 {
     SW_ASSERT(srcSpriteP != NULL, 2810);
 

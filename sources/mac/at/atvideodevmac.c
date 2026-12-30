@@ -1,7 +1,8 @@
-/* atvideodevmac.c -- 1.0.10: the Monitor Tool's device records: QuickDraw's device list, a device opened, closed and switched, a mode scored, a device found. Notes: Research/notes/maclibs.md */
+/* the Monitor Tool's devices: opened, closed, switched, their modes scored */
 #include "burgertypes.h"
 #if !TARGET_API_MAC_CARBON
 #include "atvideomac.h"
+#include "aterrors.h"
 
 unsigned char gVTMenuVisible = 1;
 unsigned char gVTMenuWasShown = 1;
@@ -28,7 +29,6 @@ unsigned short VT_CountDevices(void)
 int32_t VT_DeviceOpen(VTDevice *device, unsigned short index)
 {
     int32_t err;
-    int32_t e;
     GDHandle gd;
     ULong i;
     ULong last;
@@ -46,48 +46,29 @@ int32_t VT_DeviceOpen(VTDevice *device, unsigned short index)
             }
         }
     }
-    if (gd == 0) {
-        err = kVideoNoDevice;
-        goto done;
-    }
+    THROW_IF(gd == 0, kATErrNotFound);
     device->gd = gd;
     saved = GetGDevice();
     SetGDevice(device->gd);
-    i = 0;
     last = (*(*(*device->gd)->gdPMap)->pmTable)->ctSize;
-    for (; i <= last; i++) {
+    for (i = 0; i <= last; i++) {
         ProtectEntry(i, 0);
         ReserveEntry(i, 0);
         ProtectEntry(i, 0);
     }
     SetGDevice(saved);
-    device->isMain = AsByte(index == 0);
-    if ((e = VT_DeviceModes(device)) != 0) {
-        err = e;
-        goto done;
-    }
-    if ((e = VT_DMCurrentMode(device, &device->saved)) != 0)
-        err = e;
-    if ((e = VT_DMCurrentMode(device, &device->mode)) != 0)
-        err = e;
+    device->isMain = index ? (unsigned char)0 : (unsigned char)1; /* BUG: index is 0 here for every screen found */
+    THROW_ERR(VT_DeviceModes(device));
+    TRACE_ERR(VT_DMCurrentMode(device, &device->saved));
+    TRACE_ERR(VT_DMCurrentMode(device, &device->mode));
     device->ready = 1;
     if (VT_DeviceIsIndexed(device)) {
-        if ((device->clutSaved = VT_ClutCopy(device)) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        if ((device->clutWork = VT_ClutCopy(device)) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
+        THROW_IF((device->clutSaved = VT_ClutCopy(device)) == 0, kATErrNoMemory);
+        THROW_IF((device->clutWork = VT_ClutCopy(device)) == 0, kATErrNoMemory);
     }
     if (VT_DeviceHasGamma(device)) {
-        if ((device->gammaSaved = VT_GammaGet(device)) == 0) {
-            err = kOutOfMemory;
-            goto done;
-        }
-        if ((device->gammaWork = VT_GammaCopy(device, device->gammaSaved)) == 0)
-            err = kOutOfMemory;
+        THROW_IF((device->gammaSaved = VT_GammaGet(device)) == 0, kATErrNoMemory);
+        THROW_IF((device->gammaWork = VT_GammaCopy(device, device->gammaSaved)) == 0, kATErrNoMemory);
     }
 done:
     return err;
@@ -114,13 +95,13 @@ void VT_DeviceClose(VTDevice *device)
         MemoryDeallocate(device->clutWork);
         device->clutWork = 0;
     }
-    if (device->table30 != 0) {
-        MemoryDeallocate(device->table30);
-        device->table30 = 0;
+    if (device->clutFrom != 0) {
+        MemoryDeallocate(device->clutFrom);
+        device->clutFrom = 0;
     }
-    if (device->table34 != 0) {
-        MemoryDeallocate(device->table34);
-        device->table34 = 0;
+    if (device->clutTo != 0) {
+        MemoryDeallocate(device->clutTo);
+        device->clutTo = 0;
     }
     if (device->gammaSaved != 0) {
         if (gVTOpen)
@@ -145,42 +126,32 @@ void VT_DeviceClose(VTDevice *device)
 int32_t VT_DeviceSwitch(VTDevice *device, VTMode *mode)
 {
     int32_t err;
-    int32_t e;
     unsigned char faded;
     VTColor black;
 
-    black = gVTSwitchBlack;
     err = 0;
     faded = 0;
+    black = gVTSwitchBlack;
     if (mode->index != device->mode.index || mode->depth != device->mode.depth
         || mode->hasColor != device->mode.hasColor) {
         if (!device->switched) {
-            if ((e = GammaFadeToColor((ULong)device, &black, 100, kFadeTicks, 0)) != 0) {
-                err = e;
-                goto done;
-            }
+            THROW_ERR(GammaFadeToColor(device, &black, 100, kFadeMillis, 0));
             faded = 1;
         }
-        if ((e = VT_DMSetMode(device, mode)) != 0) {
-            err = e;
-            goto done;
-        }
+        THROW_ERR(VT_DMSetMode(device, mode));
         if (device->clutWork != 0) {
             MemoryDeallocate(device->clutWork);
             device->clutWork = 0;
         }
         if (VT_DeviceIsIndexed(device)) {
-            if ((device->clutWork = VT_ClutCopy(device)) == 0)
-                err = kOutOfMemory;
+            THROW_IF((device->clutWork = VT_ClutCopy(device)) == 0, kATErrNoMemory);
         }
     }
 done:
     if (faded) {
-        if ((e = GammaFadeToColor((ULong)device, 0, 100, kFadeTicks, 0)) != 0)
-            err = e;
+        TRACE_ERR(GammaFadeToColor(device, 0, 100, kFadeMillis, 0));
     }
-    if ((e = VT_DMCurrentMode(device, &device->mode)) != 0)
-        err = e;
+    TRACE_ERR(VT_DMCurrentMode(device, &device->mode));
     return err;
 }
 
@@ -192,15 +163,15 @@ ULong VT_ScoreSize(VTModeEntry *entry, VTRequest *req)
     score = kNoScore;
     result = score;
     switch (req->sizeRule) {
-    case 0:
+    case kVTAny:
         result = 0;
         break;
-    case 1:
-        if (entry->interlaced) {
+    case kVTExact:
+        if (entry->excluded) {
             result = score;
             break;
         }
-        if (entry->stretched) {
+        if (entry->unsafe) {
             result = score;
             break;
         }
@@ -210,12 +181,12 @@ ULong VT_ScoreSize(VTModeEntry *entry, VTRequest *req)
         }
         result = kNoScore;
         break;
-    case 2:
-        if (entry->interlaced) {
+    case kVTAtMost:
+        if (entry->excluded) {
             result = score;
             break;
         }
-        if (entry->stretched) {
+        if (entry->unsafe) {
             result = score;
             break;
         }
@@ -223,18 +194,18 @@ ULong VT_ScoreSize(VTModeEntry *entry, VTRequest *req)
             result = 0;
             break;
         }
-        if (entry->width > req->width && entry->height > req->height) {
+        if (entry->width > req->width && entry->height > req->height) { /* BUG: || is meant */
             result = kNoScore;
             break;
         }
         result = (req->width - entry->width) + (req->height - entry->height);
         break;
-    case 3:
-        if (entry->interlaced) {
+    case kVTAtLeast:
+        if (entry->excluded) {
             result = score;
             break;
         }
-        if (entry->stretched) {
+        if (entry->unsafe) {
             result = score;
             break;
         }
@@ -242,7 +213,7 @@ ULong VT_ScoreSize(VTModeEntry *entry, VTRequest *req)
             result = 0;
             break;
         }
-        if (entry->width < req->width && entry->height < req->height) {
+        if (entry->width < req->width && entry->height < req->height) { /* BUG: || is meant */
             result = kNoScore;
             break;
         }
@@ -258,16 +229,16 @@ ULong VT_ScoreRate(VTModeEntry *entry, VTRequest *req)
 
     score = kNoScore;
     switch (req->rateRule) {
-    case 0:
+    case kVTAny:
         score = 0;
         break;
-    case 1:
+    case kVTExact:
         if (entry->rate == req->rate)
             score = 0;
         else
             score = kNoScore;
         break;
-    case 2:
+    case kVTAtMost:
         if (entry->rate == req->rate) {
             score = 0;
             break;
@@ -278,7 +249,7 @@ ULong VT_ScoreRate(VTModeEntry *entry, VTRequest *req)
         }
         score = req->rate - entry->rate;
         break;
-    case 3:
+    case kVTAtLeast:
         if (entry->rate == req->rate) {
             score = 0;
             break;
@@ -297,47 +268,52 @@ ULong VT_ScoreDepth(VTModeEntry *entry, VTRequest *req, ULong *depth)
 {
     ULong score;
 
-    *depth = req->depth;
     score = kNoScore;
+    *depth = req->depth;
     switch (req->depthRule) {
-    case 0:
+    case kVTAny:
         score = 0;
         if (*depth < entry->depthMin)
             *depth = entry->depthMin;
         if (*depth > entry->depthMax)
             *depth = entry->depthMax;
         break;
-    case 1:
+    case kVTExact:
         if (entry->depths & req->depth) {
             score = 0;
             break;
         }
+        score = kNoScore;
         if (*depth < entry->depthMin)
             *depth = entry->depthMin;
         if (*depth > entry->depthMax)
             *depth = entry->depthMax;
         break;
-    case 2:
+    case kVTAtMost:
         if (entry->depths & req->depth) {
             score = 0;
             break;
         }
         if (entry->depthMin > req->depth) {
+            score = kNoScore;
             *depth = entry->depthMin;
             break;
         }
-        *depth = entry->depthMin;       /* BUG: the same limit on both arms; the larger depth was meant here */
+        score = kNoScore;
+        *depth = entry->depthMin; /* BUG: the same limit on both arms; the larger depth was meant here */
         break;
-    case 3:
+    case kVTAtLeast:
         if (entry->depths & req->depth) {
             score = 0;
             break;
         }
         if (entry->depthMax < req->depth) {
+            score = kNoScore;
             *depth = entry->depthMax;
             break;
         }
-        *depth = entry->depthMax;       /* BUG: the same limit on both arms; the smaller depth was meant here */
+        score = kNoScore;
+        *depth = entry->depthMax; /* BUG: the same limit on both arms; the smaller depth was meant here */
         break;
     }
     return score;
@@ -358,14 +334,14 @@ unsigned char VT_DeviceIsIndexed(VTDevice *device)
     GDPtr gd;
     unsigned char indexed;
 
-    indexed = 0;
     gd = *device->gd;
-    if ((*gd->gdPMap)->pixelSize <= 8 && gd->gdType <= fixedType)
+    indexed = 0;
+    if ((*gd->gdPMap)->pixelSize <= 8 && gd->gdType <= 1) /* clutType or fixedType */
         indexed = 1;
     return indexed;
 }
 
-VTDevice *VT_DeviceFind(ULong id)
+VTDevice *VT_DeviceFind(void *id)
 {
     VTDevice *found;
     ULong i;
@@ -373,7 +349,7 @@ VTDevice *VT_DeviceFind(ULong id)
     found = 0;
     if (gVTDevices != 0) {
         for (i = 0; i < gVTDeviceCount; i++) {
-            if (id == i + 1)
+            if (id == (void *)(i + 1))
                 break;
         }
         if (i < gVTDeviceCount)
@@ -381,7 +357,7 @@ VTDevice *VT_DeviceFind(ULong id)
     }
     if (found == 0 && gVTDevices != 0) {
         for (i = 0; i < gVTDeviceCount; i++) {
-            if ((VTDevice *)id == &gVTDevices[i])
+            if (id == &gVTDevices[i])
                 break;
         }
         if (i < gVTDeviceCount)
@@ -389,7 +365,7 @@ VTDevice *VT_DeviceFind(ULong id)
     }
     if (found == 0 && gVTDevices != 0) {
         for (i = 0; i < gVTDeviceCount; i++) {
-            if ((GDHandle)id == gVTDevices[i].gd)
+            if (id == gVTDevices[i].gd)
                 break;
         }
         if (i < gVTDeviceCount)

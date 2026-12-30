@@ -1,11 +1,7 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* parser.c -- the Parser.c object: the mission-bit expression machine, ParseTextDescription and the parse-buffer save/restore (win 0x00448ba0-0x0044aa60, from its head Trim, the space skipper). Notes: Research/notes/parser.md */
-/*
- * The filename is not a guess: both functions assert with the literal
- * "Parser.c" and a line number (1116 and 1126), so the original TU is named
- * by the binary itself.
- */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the scenario's little languages: test and set expressions on the mission bits, and the {..} in descriptions */
 #include <stddef.h>
+
 #include "burger.h"
 #include "gametypes.h"
 #include "shipobj.h"
@@ -17,13 +13,29 @@
 #include "macport.h"
 #include "missions.h"
 #include "player.h"
-#include "prototypes.h"
 #include "render.h"
 #include "stellar.h"
 
-/* Trim. STATE: MATCH, byte-identical. OPEN: none */
+#define kParseBufSize 8192
+
 // FUNCTION: EVNOVA 0x00448ba0
 // MAC: _Trim i386 0x000147ac ppc 0x00018064
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static void Trim(int *pos)
+{
+    int len;
+    int p;
+
+    len = strlen(parseBuffer);
+    p = *pos;
+    while (parseBuffer[p] == ' ') {
+        p++;
+        if (p >= len)
+            break;
+    }
+    *pos = p;
+}
+#else
 void Trim(short *pos)
 {
     while (parseBuffer[*pos] == ' ') {
@@ -32,169 +44,266 @@ void Trim(short *pos)
             break;
     }
 }
+#endif
 
-/* GetToken. STATE: MATCH, byte-identical. OPEN: none */
+/* the digits at parseBuffer[pos] go into num, counted with i; pos goes behind them */
+#define ReadNumber(num, pos, i) \
+    { \
+        i = pos; \
+        while (i < strlen(parseBuffer)) { \
+            if (parseBuffer[i] < '0' || parseBuffer[i] > '9') \
+                break; \
+            num = num * 10 + parseBuffer[i] - '0'; \
+            pos += 1; \
+            i++; \
+        } \
+    }
+
 // FUNCTION: EVNOVA 0x00448be0
 // MAC: _GetToken i386 0x000147e9 ppc 0x000180c4
-char GetToken(short *pos)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+char GetToken(int *pos)
 {
-    short i;
+    int p;
+    int i;
     char c;
 
-    c = parseBuffer[*pos];
+    p = *pos;
+    c = parseBuffer[p];
     if (c == '(') {
-        *pos += 1;
+        p++;
+        *pos = p;
         return '(';
     } else if (c == ')') {
-        *pos += 1;
+        p++;
+        *pos = p;
         return ')';
     } else if (c == '[') {
-        *pos += 1;
+        p++;
+        *pos = p;
         return '[';
     } else if (c == ']') {
-        *pos += 1;
+        p++;
+        *pos = p;
         return ']';
     } else if (c == '!') {
-        *pos += 1;
+        p++;
+        *pos = p;
         return '!';
     } else if (c == '&') {
-        while (parseBuffer[*pos] == '&')
-            *pos += 1;
+        while (parseBuffer[p] == '&')
+            p++;
+        *pos = p;
         return '&';
     } else if (c == '|') {
-        while (parseBuffer[*pos] == '|')
-            *pos += 1;
+        while (parseBuffer[p] == '|')
+            p++;
+        *pos = p;
         return '|';
     } else if (c == 'p' || c == 'P') {
-        short num;
+        int num;
 
+        p++;
         num = 0;
-        *pos += 1;
-        i = *pos;
-        while (i < strlen(parseBuffer)) {
-            if (parseBuffer[i] < '0' || parseBuffer[i] > '9')
-                break;
-            num = num * 10 + parseBuffer[i] - '0';
-            *pos += 1;
-            i++;
-        }
-        if ((shipClass[gameIsRegisteredIndex].registered != 0 ? 1 : 0) != 0
-                || totalDaysPlayed < num)
+        ReadNumber(num, p, i);
+        *pos = p;
+        if (IS_REGISTERED() || totalDaysPlayed < num)
             return '1';
         return '0';
     } else if (c == 'g' || c == 'G') {
-        *pos += 1;
+        p++;
+        *pos = p;
         if (playerGender == 1)
             return '1';
         return '0';
     } else if (c == '<' || c == '>' || c == '=') {
-        *pos += 1;
-        return parseBuffer[*pos - 1];
+        p++;
+        *pos = p;
+        return parseBuffer[p - 1];
     } else if (c == 'b' || c == 'B') {
-        short num;
+        int num;
         char r;
 
+        p++;
         num = 0;
-        *pos += 1;
-        i = *pos;
-        while (i < strlen(parseBuffer)) {
-            if (parseBuffer[i] < '0' || parseBuffer[i] > '9')
-                break;
-            num = num * 10 + parseBuffer[i] - '0';
-            *pos += 1;
-            i++;
-        }
+        ReadNumber(num, p, i);
         r = '0';
-        if (num < 10000 && missionBit[num] != 0)
+        *pos = p;
+        if (num < kMaxMissionBits && missionBit[num] != 0)
             r = '1';
         return r;
     } else if (c == 'o' || c == 'O') {
-        short num;
+        int num;
         char r;
 
+        p++;
         num = 0;
-        *pos += 1;
-        i = *pos;
-        while (i < strlen(parseBuffer)) {
-            if (parseBuffer[i] < '0' || parseBuffer[i] > '9')
-                break;
-            num = num * 10 + parseBuffer[i] - '0';
-            *pos += 1;
-            i++;
-        }
+        ReadNumber(num, p, i);
         r = '0';
-        if (num >= 128 && num < 640) {
-            if (shipSystems[num - 128] > 0
-                    || PlayerHasFightersOfOutfitType(num - 128) > 0)
+        *pos = p;
+        if (num >= kFirstResourceID && num < kFirstResourceID + kMaxOutfits) {
+            if (shipSystems[num - kFirstResourceID] > 0
+                    || PlayerHasFightersOfOutfitType(num - kFirstResourceID) > 0)
                 r = '1';
         }
         return r;
     } else if (c == 'e' || c == 'E') {
+        int num;
+        char r;
+
+        p++;
+        num = 0;
+        ReadNumber(num, p, i);
+        r = '0';
+        *pos = p;
+        if (num >= kFirstResourceID && num < kFirstResourceID + kMaxSystems
+                && systemData[num - kFirstResourceID].exploreLevel > kSystemUnexplored)
+            r = '1';
+        return r;
+    } else if (c >= '0' && c <= '9') {
+        int num;
+
+        num = 0;
+        ReadNumber(num, p, i);
+        *pos = p;
+        lastInteger = num;
+        return '#';
+    }
+    p++;
+    *pos = p;
+    return '?';
+}
+#else
+char GetToken(short *pos)
+{
+    short i;
+
+    if (parseBuffer[*pos] == '(') {
+        *pos += 1;
+        return '(';
+    } else if (parseBuffer[*pos] == ')') {
+        *pos += 1;
+        return ')';
+    } else if (parseBuffer[*pos] == '[') {
+        *pos += 1;
+        return '[';
+    } else if (parseBuffer[*pos] == ']') {
+        *pos += 1;
+        return ']';
+    } else if (parseBuffer[*pos] == '!') {
+        *pos += 1;
+        return '!';
+    } else if (parseBuffer[*pos] == '&') {
+        while (parseBuffer[*pos] == '&')
+            *pos += 1;
+        return '&';
+    } else if (parseBuffer[*pos] == '|') {
+        while (parseBuffer[*pos] == '|')
+            *pos += 1;
+        return '|';
+    } else if (parseBuffer[*pos] == 'p' || parseBuffer[*pos] == 'P') {
+        short num;
+
+        num = 0;
+        *pos += 1;
+        ReadNumber(num, *pos, i);
+        if (IS_REGISTERED() || totalDaysPlayed < num)
+            return '1';
+        return '0';
+    } else if (parseBuffer[*pos] == 'g' || parseBuffer[*pos] == 'G') {
+        *pos += 1;
+        if (playerGender == 1)
+            return '1';
+        return '0';
+    } else if (parseBuffer[*pos] == '<' || parseBuffer[*pos] == '>' || parseBuffer[*pos] == '=') {
+        *pos += 1;
+        return parseBuffer[*pos - 1];
+    } else if (parseBuffer[*pos] == 'b' || parseBuffer[*pos] == 'B') {
         short num;
         char r;
 
         num = 0;
         *pos += 1;
-        i = *pos;
-        while (i < strlen(parseBuffer)) {
-            if (parseBuffer[i] < '0' || parseBuffer[i] > '9')
-                break;
-            num = num * 10 + parseBuffer[i] - '0';
-            *pos += 1;
-            i++;
-        }
+        ReadNumber(num, *pos, i);
         r = '0';
-        if (num >= 128 && num < 2176 && systemData[num - 128].exploreLevel > 0)
+        if (num < kMaxMissionBits && missionBit[num] != 0)
             r = '1';
         return r;
-    } else if (c >= '0' && c <= '9') {
+    } else if (parseBuffer[*pos] == 'o' || parseBuffer[*pos] == 'O') {
+        char r;
         short num;
 
         num = 0;
-        i = *pos;
-        while (i < strlen(parseBuffer)) {
-            if (parseBuffer[i] < '0' || parseBuffer[i] > '9')
-                break;
-            num = num * 10 + parseBuffer[i] - '0';
-            *pos += 1;
-            i++;
+        *pos += 1;
+        ReadNumber(num, *pos, i);
+        r = '0';
+        if (num >= kFirstResourceID && num < kFirstResourceID + kMaxOutfits) {
+            if (shipSystems[num - kFirstResourceID] > 0
+                    || PlayerHasFightersOfOutfitType(num - kFirstResourceID) > 0)
+                r = '1';
         }
+        return r;
+    } else if (parseBuffer[*pos] == 'e' || parseBuffer[*pos] == 'E') {
+        short num;
+        char r;
+
+        num = 0;
+        *pos += 1;
+        ReadNumber(num, *pos, i);
+        r = '0';
+        if (num >= kFirstResourceID && num < kFirstResourceID + kMaxSystems
+                && systemData[num - kFirstResourceID].exploreLevel > kSystemUnexplored)
+            r = '1';
+        return r;
+    } else if (parseBuffer[*pos] >= '0' && parseBuffer[*pos] <= '9') {
+        short num;
+
+        num = 0;
+        ReadNumber(num, *pos, i);
         lastInteger = num;
         return '#';
     }
     *pos += 1;
     return '?';
 }
+#endif
 
-/* EvalTestExp. STATE: MATCH 100.0%, exe 227 / obj 227, byte-identical yes (838 bytes).
-   OPEN: none. see notes */
 // FUNCTION: EVNOVA 0x00449020
 // MAC: _EvalTestExp i386 0x00015cd4 ppc 0x00019968
-short EvalTestExp(short *pos)
+ExpInt EvalTestExp(ExpInt *pos)
 {
-    short end;
-    short j;
-    short opens;
-    short closes;
-    short count;
-    short lastVal;
-    short result;
+    ExpInt end;
+    ExpInt j;
+    ExpInt opens;
+    ExpInt closes;
+    ExpInt count;
+    ExpInt lastVal;
+    ExpInt result;
     Boolean negate;
     char op;
-    char c;
-    short sub;
-    short i;
+    ExpInt sub;
+    ExpInt i;
     char tok;
+    ExpInt start;
 
+    start = *pos;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    i = start;
+    if (parseBuffer[start] != '(' && parseBuffer[start] != '[')
+#else
     i = *pos;
-    c = parseBuffer[*pos];
-    if (c != '(' && c != '[')
+    if (parseBuffer[*pos] != '(' && parseBuffer[*pos] != '[')
+#endif
         opens = 1;
     else
         opens = 0;
     closes = 0;
     end = -1;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    j = start;
+#else
     j = *pos;
+#endif
     while (j < strlen(parseBuffer)) {
         if (parseBuffer[j] == '(' || parseBuffer[j] == '[')
             opens++;
@@ -209,21 +318,12 @@ short EvalTestExp(short *pos)
     if (end == -1)
         end = j;
 
-#ifdef MACBUILD
     result = 1;
     lastVal = 0;
     negate = 0;
     count = 0;
     op = '?';
     i = *pos;
-#else
-    op = '?';
-    i = *pos;
-    result = 1;
-    lastVal = 0;
-    negate = 0;
-    count = 0;
-#endif
     while (i < strlen(parseBuffer)) {
         if (parseBuffer[i] == ' ') {
             Trim(&i);
@@ -231,16 +331,12 @@ short EvalTestExp(short *pos)
             tok = GetToken(&i);
             if (tok == '(' || tok == '[') {
                 sub = EvalTestExp(&i);
-                if (negate != 0) {
+                if (negate) {
                     negate = 0;
-#ifdef MACBUILD
                     if (sub == 0)
                         sub = 1;
                     else
                         sub = 0;
-#else
-                    sub = sub == 0 ? 1 : 0;
-#endif
                 }
                 if (op == '&') {
                     if (sub == 0)
@@ -259,19 +355,19 @@ short EvalTestExp(short *pos)
                 break;
             } else if (tok == ')') {
                 break;
-            } else if ((tok == '1' && negate == 0)
-                    || (tok == '0' && negate != 0)) {
+            } else if ((tok == '1' && !negate)
+                    || (tok == '0' && negate)) {
                 count++;
                 if (op == '|')
                     result = 1;
-                if (negate != 0)
+                if (negate)
                     negate = 0;
                 lastVal = 1;
-            } else if ((tok == '0' && negate == 0)
-                    || (tok == '1' && negate != 0)) {
+            } else if ((tok == '0' && !negate)
+                    || (tok == '1' && negate)) {
                 if (op == '&')
                     result = 0;
-                if (negate != 0)
+                if (negate)
                     negate = 0;
                 lastVal = 0;
             } else if (tok == '|') {
@@ -311,48 +407,55 @@ short EvalTestExp(short *pos)
     return result;
 }
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static void *SaveBuffer(void)
+{
+    void *saved;
 
+    saved = AllocAPointer(kParseBufSize);
+    memcpy(saved, parseBuffer, kParseBufSize);
+    return saved;
+}
 
-/* names not pinned by the twin -- addresses only, per the DAT_ rule */
+static void RestoreBuffer(void *saved)
+{
+    memcpy(parseBuffer, saved, kParseBufSize);
+    DeallocAPointer(saved);
+}
+#endif
 
-/* the 16 live mission slots, stride 0x14 */
-/* Their records: packed, stride 0x8e6 (`id` at the odd offset 0x4d), as LoadPilotData's. */
-#define kRankStride 0x120
-
-/* EvalSetExp (mac _EvalSetExp). STATE: MATCH 100.0%, 875/875, byte-identical yes.
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00449370
 // MAC: _EvalSetExp i386 0x000150fc ppc 0x00018ab0
 void EvalSetExp(void)
 {
-    /* short 4th argument here; game.h declares char sound */
-
-    short max;
+    ExpInt max;
     unsigned char str[256];
     char op;
+#if NOVA_VER > 10000
     void *saved;
-    short i;
-    short k;
-    short n;
-    short seen;
-    short pick;
-    int j;
+#endif
+    ExpInt i;
+    ExpInt k;
+    ExpInt n;
+    ExpInt seen;
+    ExpInt pick;
     Boolean armed;
-    char c;
     unsigned char out[256];
-    short num;
+    ExpInt num;
     Boolean wasSet;
-    short m;
+    ExpInt m;
 
     op = '?';
     pick = -1;
     seen = 0;
     num = 0;
+#if NOVA_VER > 10000
+    saved = NULL;
+#endif
     i = 0;
     while (i <= strlen(parseBuffer)) {
         armed = 0;
-        c = parseBuffer[i];
-        switch (toupper(c)) {
+        switch (toupper(parseBuffer[i])) {
         case 'B':
             num = 0;
             if (op == '?')
@@ -379,11 +482,7 @@ void EvalSetExp(void)
         case 'Y':
         case '^':
             num = 0;
-#if V111 /* V111 spelling */
             op = toupper(parseBuffer[i]);
-#else
-            op = toupper(c);
-#endif
             break;
         case 'R':
             seen = 0;
@@ -391,13 +490,8 @@ void EvalSetExp(void)
             pick = Rand(2);
             break;
         default:
-#if V111 /* V111 spelling */
             if (parseBuffer[i] >= '0' && parseBuffer[i] <= '9') {
                 num = num * 10 + parseBuffer[i] - '0';
-#else
-            if (c >= '0' && c <= '9') {
-                num = num * 10 + c - '0';
-#endif
             } else if (pick != -1 && seen == pick) {
                 if (seen == 0)
                     i++;
@@ -410,7 +504,7 @@ void EvalSetExp(void)
             }
             break;
         }
-        if (armed != 0) {
+        if (armed) {
             switch (op) {
             case ' ':
                 if (num < kMaxMissionBits)
@@ -433,9 +527,13 @@ void EvalSetExp(void)
                     for (k = 0; k < kMaxActiveMissions; k++) {
                         if (currentMissionObjectives[k].active != 0
                                 && currentMissions[k].misnIndex == num - kFirstResourceID) {
+#if NOVA_VER > 10000
                             saved = SaveBuffer();
                             AbortMission(k, 1);
                             RestoreBuffer(saved);
+#else
+                            AbortMission(k);
+#endif
                         }
                     }
                 }
@@ -445,75 +543,68 @@ void EvalSetExp(void)
                     for (k = 0; k < kMaxActiveMissions; k++) {
                         if (currentMissionObjectives[k].active != 0
                                 && currentMissions[k].misnIndex == num - kFirstResourceID)
-                            currentMissionObjectives[k].failed = 1;
+                            currentMissionObjectives[k].missionFailed = 1;
                     }
                 }
                 break;
             case 'S':
-#if V111 /* V111 spelling */
-                n = num - kFirstResourceID;
-                if (n >= 0 && n < kMaxMissions) {
-#else
                 if (num >= kFirstResourceID && num < kFirstResourceID + kMaxMissions) {
-#endif
                     wasSet = offeringFromShip;
                     if (playerIsLanded != 0)
                         offeringFromShip = 0;
                     else
                         offeringFromShip = 1;
+#if NOVA_VER > 10000
                     saved = SaveBuffer();
-#if V111 /* V111 spelling */
-                    j = n;
-#else
-                    j = num - kFirstResourceID;
 #endif
-                    RandomizeOneMission(j);
-                    DoMissionAccept(j);
+                    RandomizeOneMission(num - kFirstResourceID);
+                    DoMissionAccept(num - kFirstResourceID);
                     offeringFromShip = wasSet;
+#if NOVA_VER > 10000
                     RestoreBuffer(saved);
+#endif
                 }
                 break;
             case 'G':
                 if (num >= kFirstResourceID && num < kFirstResourceID + kMaxOutfits) {
+#if NOVA_VER > 10000
                     saved = SaveBuffer();
+#endif
                     ShipStatsToSystemInfo();
                     GrantOutfitItem(num - kFirstResourceID);
                     SystemInfoToShipStats();
+#if NOVA_VER > 10000
                     RestoreBuffer(saved);
+#endif
                 }
                 break;
             case 'D':
                 if (num >= kFirstResourceID && num < kFirstResourceID + kMaxOutfits) {
+#if NOVA_VER > 10000
                     saved = SaveBuffer();
+#endif
                     ShipStatsToSystemInfo();
                     if (shipSystems[num - kFirstResourceID] > 0)
-                        shipSystems[num - kFirstResourceID] -= 1;
+                        shipSystems[num - kFirstResourceID]--;
                     SystemInfoToShipStats();
+#if NOVA_VER > 10000
                     RestoreBuffer(saved);
+#endif
                 }
                 break;
             case 'C':
             case 'E':
             case 'H':
                 if (num >= kFirstResourceID && num < kFirstResourceID + kMaxShipTypes) {
+#if NOVA_VER > 10000
                     saved = SaveBuffer();
+#endif
                     ShipStatsToSystemInfo();
                     if (op == 'H') {
-#if V111 /* V111 spelling */
-                        for (j = 0; j < kMaxOutfits; j++) {
-                            if ((outfitSystem[j].flags & (kOutfPersistent | kOutfMissionPersistent)) == 0)
-                                shipSystems[j] = 0;
+                        for (k = 0; k < kMaxOutfits; k++) {
+                            if ((outfitSystem[k].flags & (kOutfPersistent | kOutfMissionPersistent)) == 0)
+                                shipSystems[k] = 0;
                         }
-#else
-                        for (j = 0; (short)j < kMaxOutfits; j++) {
-#ifdef MAC1010 /* 1.0.10 spelling */
-                            if ((outfitSystem[(short)j].flags & (kOutfPersistent | kOutfMissionPersistent)) == 0)
-#else
-                            if ((outfitSystem[j].flags & (kOutfPersistent | kOutfMissionPersistent)) == 0)
-#endif
-                                shipSystems[(short)j] = 0;
-                        }
-#endif
                     }
                     SystemInfoToShipStats();
                     shipData->type = num - kFirstResourceID;
@@ -528,7 +619,7 @@ void EvalSetExp(void)
                                 shipData->weap[k].ammo +=
                                     shipClass[shipData->type].weapAmmo[k];
                         }
-                        for (k = 0; k < 8; k++) {
+                        for (k = 0; k < kDefaultOutfitSlots; k++) {
                             if (shipClass[shipData->type].defOutfCount[k] > 0)
                                 shipSystems[shipClass[shipData->type].defOutfID[k]] +=
                                     shipClass[shipData->type].defOutfCount[k];
@@ -536,18 +627,26 @@ void EvalSetExp(void)
                         ShipStatsToSystemInfo();
                         for (k = 0; k < kMaxOutfits; k++) {
                             if (shipSystems[k] > 0) {
+#if NOVA_VER <= 10003
+                                HasMaxOfItem(k, &max);
+#else
                                 HasMaxOfItem(k, &max, 0);
+#endif
                                 if (max > 0 && shipSystems[k] > max)
                                     shipSystems[k] = max;
                             }
                         }
                     }
                     SystemInfoToShipStats();
-                    while (IsDisabled(shipData) != 0
+#if NOVA_VER > 10008
+                    while (IsDisabled(shipData)
                             && shipData->armor < ShipArmorCapacity(shipData))
                         shipData->armor += 1.0f;
+#endif
                     LoadIntfResource();
+#if NOVA_VER > 10000
                     RestoreBuffer(saved);
+#endif
                 }
                 break;
             case 'M':
@@ -557,6 +656,9 @@ void EvalSetExp(void)
                     shipData->targetStellar = -1;
                     for (k = 0; k < kNavSlots; k++) {
                         if (systemData[n].navDefault[k] != -1) {
+#if NOVA_VER <= 10006
+                            shipData->targetStellar = systemData[n].navDefault[k];
+#else
                             if (playerIsLanded != 0) {
                                 shipData->targetStellar = systemData[n].navDefault[k];
                             } else {
@@ -568,6 +670,7 @@ void EvalSetExp(void)
                                 shipData->vel.y = 0;
                                 shipData->targetStellar = -1;
                             }
+#endif
                             break;
                         }
                     }
@@ -575,10 +678,11 @@ void EvalSetExp(void)
                         if (shipData[k].active != 0 && shipData[k].parentShip == 0)
                             shipData[k].curSystem = shipData->curSystem;
                     }
+#if NOVA_VER > 10006
                     if (playerIsLanded != 0) {
                         for (k = 0; k < kMaxMissions; k++) {
-                            dockedPortMissions[0][k] = -1;
-                            dockedPortMissions[1][k] = -1;
+                            dockedPortMissions[kComputerMissions][k] = -1;
+                            dockedPortMissions[kOutsideMissions][k] = -1;
                         }
                     } else {
                         killShots = 1;
@@ -590,6 +694,14 @@ void EvalSetExp(void)
                         HandleStellarSystemVisibility();
                         MissionHandlePlayerEnteredNewSystem();
                     }
+#elif NOVA_VER > 10004
+                    if (playerIsLanded != 0) {
+                        for (k = 0; k < kMaxMissions; k++) {
+                            dockedPortMissions[kComputerMissions][k] = -1;
+                            dockedPortMissions[kOutsideMissions][k] = -1;
+                        }
+                    }
+#endif
                 }
                 break;
             case 'N':
@@ -597,16 +709,27 @@ void EvalSetExp(void)
                 if (n >= 0 && n < kMaxSystems) {
                     shipData->curSystem = n;
                     shipData->targetStellar = -1;
+#if NOVA_VER > 10004
                     dontMovePlayerAfterLanding = 1;
+#endif
                     for (k = 1; k < kMaxShips; k++) {
                         if (shipData[k].active != 0 && shipData[k].parentShip == 0)
                             shipData[k].curSystem = shipData->curSystem;
                     }
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                    if (playerIsLanded != 0) {
+                        for (k = 0; k < kMaxMissions; k++) {
+                            dockedPortMissions[kComputerMissions][k] = -1;
+                            dockedPortMissions[kOutsideMissions][k] = -1;
+                        }
+                    }
+#endif
                 }
+#if NOVA_VER > 10006
                 if (playerIsLanded != 0) {
                     for (k = 0; k < kMaxMissions; k++) {
-                        dockedPortMissions[0][k] = -1;
-                        dockedPortMissions[1][k] = -1;
+                        dockedPortMissions[kComputerMissions][k] = -1;
+                        dockedPortMissions[kOutsideMissions][k] = -1;
                     }
                 } else {
                     killShots = 1;
@@ -618,21 +741,37 @@ void EvalSetExp(void)
                     HandleStellarSystemVisibility();
                     MissionHandlePlayerEnteredNewSystem();
                 }
+#elif TARGET_OS_MAC && NOVA_VER > 10004
+                if (playerIsLanded != 0) {
+                    for (k = 0; k < kMaxMissions; k++) {
+                        dockedPortMissions[kComputerMissions][k] = -1;
+                        dockedPortMissions[kOutsideMissions][k] = -1;
+                    }
+                }
+#endif
                 break;
             case 'K':
                 n = num - kFirstResourceID;
                 if (n >= 0 && n < kMaxRanks) {
+#if NOVA_VER > 10000
                     saved = SaveBuffer();
-                    ActivateRank((char *)rankData + n * kRankStride);
+#endif
+                    ActivateRank(&rankData[n]);
+#if NOVA_VER > 10000
                     RestoreBuffer(saved);
+#endif
                 }
                 break;
             case 'L':
                 n = num - kFirstResourceID;
                 if (n >= 0 && n < kMaxRanks) {
+#if NOVA_VER > 10000
                     saved = SaveBuffer();
-                    DeactivateRank((char *)rankData + n * kRankStride);
+#endif
+                    DeactivateRank(&rankData[n]);
+#if NOVA_VER > 10000
                     RestoreBuffer(saved);
+#endif
                 }
                 break;
             case 'P':
@@ -642,7 +781,7 @@ void EvalSetExp(void)
                 n = num - kFirstResourceID;
                 if (n >= 0 && n < kMaxStellars) {
                     if (stellarData[n].system == shipData->curSystem) {
-                        if (StellarIsDestroyed(&stellarData[n]) == 0
+                        if (!StellarIsDestroyed(&stellarData[n])
                                 && stellarData[n].explodType != -1)
                             CreateExplosion(
                                 XYShortToFloat(stellarData[n].pos),
@@ -652,18 +791,23 @@ void EvalSetExp(void)
                         stellarData[n].deadDaysLeft = stellarData[n].deadDays;
                     else
                         stellarData[n].deadDaysLeft = 1;
-                    stellarData[n].deadCounter = -1;
+                    stellarData[n].strengthLeft = -1;
                 }
                 break;
             case 'U':
                 n = num - kFirstResourceID;
                 if (n >= 0 && n < kMaxStellars) {
                     stellarData[n].deadDaysLeft = -1;
-                    stellarData[n].deadCounter = stellarData[n].strength;
+                    stellarData[n].strengthLeft = stellarData[n].strength;
                 }
                 break;
             case 'T':
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                GetRandomIndString(out, num);
+                CStr2PStr((char *)str, (char *)out);
+#else
                 GetRandomIndString(str, num);
+#endif
                 if (str[0] != 0) {
                     out[0] = 0;
                     for (k = 1; k <= str[0]; k++) {
@@ -685,20 +829,28 @@ void EvalSetExp(void)
                 GetRandomIndString((unsigned char *)absquatulateStr, num);
                 if (currentMissionIndexForSetParser >= 0
                         && currentMissionIndexForSetParser < kMaxActiveMissions) {
+#if NOVA_VER > 10000
                     saved = SaveBuffer();
+#endif
+#if TARGET_OS_MAC || NOVA_VER > 10006
                     PtoCstr((unsigned char *)absquatulateStr);
+#endif
                     strcpy(briefingTextPtr, (char *)absquatulateStr);
                     MungeBriefing(0, currentMissionIndexForSetParser);
                     strcpy((char *)absquatulateStr, briefingTextPtr);
+#if TARGET_OS_MAC || NOVA_VER > 10006
                     CtoPstr((char *)absquatulateStr);
+#endif
+#if NOVA_VER > 10000
                     RestoreBuffer(saved);
+#endif
                 }
                 break;
             case 'X':
                 n = num - kFirstResourceID;
                 if (n >= 0 && n < kMaxSystems) {
-                    if (systemData[n].exploreLevel < 1)
-                        systemData[n].exploreLevel = 1;
+                    if (systemData[n].exploreLevel < kSystemExplored)
+                        systemData[n].exploreLevel = kSystemExplored;
                 }
                 break;
             default:
@@ -713,132 +865,133 @@ void EvalSetExp(void)
     }
 }
 
-#define kParseBufSize 0x2000
+/* ParseTextDescription's states: a description holds {test "shown if true" "shown if false"} */
+#define kText          0
+#define kTestStart     1
+#define kTestNumber    2
+#define kBeforeShown   3
+#define kShown         4
+#define kBeforeHidden  5
+#define kHidden        6
+#define kAfterHidden   7
+#define kSkipToEnd     8
 
+#define kRankTagLen    5 /* <PRK> or <SRK> */
 
-
-/* only the registration byte at the tail of the shïp record is read here */
-
-
-/* ParseTextDescription (mac _ParseTextDescription). STATE: MATCH 284/284, byte-identical,
-   once compiled after EvalSetExp, its predecessor in the original object. OPEN: none */
 // FUNCTION: EVNOVA 0x0044a4d0
 // MAC: _ParseTextDescription i386 0x00014bdd ppc 0x00018598
 void ParseTextDescription(void)
 {
     char out[kParseBufSize];
-    char c;
     char kind;
-    int32_t i;
-    int32_t outLen;
-    int32_t num;
-    int32_t state;
+    int i;
+    int outLen;
+    int num;
+    int state;
     Boolean negate;
     Boolean escape;
-    int32_t j;
-    int32_t k;
-    int32_t rank;
+    int j;
+    int k;
+    int rankGovt;
     Boolean keep;
 
-    state = 0;
+    state = kText;
     outLen = 0;
     num = 0;
     escape = 0;
     negate = 0;
     kind = '?';
     for (i = 0; i < strlen(parseBuffer); i++) {
-        if (state == 1) {
+        if (state == kTestStart) {
             if (parseBuffer[i] == 'g' || parseBuffer[i] == 'G') {
-                if (negate != 0) {
+                if (negate) {
                     if (playerGender == 1)
-                        state = 5;
+                        state = kBeforeHidden;
                     else
-                        state = 3;
+                        state = kBeforeShown;
                 } else {
                     if (playerGender == 1)
-                        state = 3;
+                        state = kBeforeShown;
                     else
-                        state = 5;
+                        state = kBeforeHidden;
                 }
             } else if (parseBuffer[i] == 'p' || parseBuffer[i] == 'P') {
                 kind = 'P';
                 num = 0;
-                state = 2;
+                state = kTestNumber;
             } else if (parseBuffer[i] == 'b' || parseBuffer[i] == 'B') {
                 kind = 'B';
                 num = 0;
-                state = 2;
+                state = kTestNumber;
             } else if (parseBuffer[i] == '!') {
-                negate = 1;
+                negate = 1; /* BUG: never cleared: negates every later test of the text too */
             }
-        } else if (state == 2) {
-            c = parseBuffer[i];
-            if (c >= '0' && c <= '9') {
-                num = num * 10 + c - '0';
+        } else if (state == kTestNumber) {
+            if (parseBuffer[i] >= '0' && parseBuffer[i] <= '9') {
+                num = num * 10 + parseBuffer[i] - '0';
             } else {
                 if (kind == 'P') {
-                    if ((shipClass[gameIsRegisteredIndex].registered != 0
-                             ? 1 : 0) != 0)
+                    if (IS_REGISTERED())
                         keep = 1;
                     else if (totalDaysPlayed < num)
                         keep = 1;
                     else
                         keep = 0;
-                } else if (num < 10000) {
+                } else if (num < kMaxMissionBits) {
                     keep = missionBit[num];
                 } else {
                     keep = 0;
                 }
-                if (negate != 0)
-                    keep = keep == 0;
-                if (keep != 0) {
-                    if (c == '"')
-                        state = 4;
+                if (negate)
+                    keep = !keep;
+                if (keep) {
+                    if (parseBuffer[i] == '"')
+                        state = kShown;
                     else
-                        state = 3;
+                        state = kBeforeShown;
                 } else {
-                    if (c == '"')
-                        state = 6;
+                    if (parseBuffer[i] == '"')
+                        state = kHidden;
                     else
-                        state = 5;
+                        state = kBeforeHidden;
                 }
                 kind = '?';
             }
-        } else if (state == 3) {
+        } else if (state == kBeforeShown) {
             if (parseBuffer[i] == '"')
-                state = 4;
-        } else if (state == 4) {
+                state = kShown;
+        } else if (state == kShown) {
             if (parseBuffer[i] == '\\') {
                 escape = 1;
-            } else if (parseBuffer[i] == '"' && escape == 0) {
-                state = 8;
+            } else if (parseBuffer[i] == '"' && !escape) {
+                state = kSkipToEnd;
             } else {
                 out[outLen] = parseBuffer[i];
                 outLen++;
                 escape = 0;
             }
-        } else if (state == 5) {
+        } else if (state == kBeforeHidden) {
             if (parseBuffer[i] == '"')
-                state = 6;
-        } else if (state == 6) {
+                state = kHidden;
+        } else if (state == kHidden) {
             if (parseBuffer[i] == '\\') {
                 escape = 1;
-            } else if (parseBuffer[i] == '"' && escape == 0) {
-                state = 7;
+            } else if (parseBuffer[i] == '"' && !escape) {
+                state = kAfterHidden;
             } else {
                 escape = 0;
             }
-        } else if (state == 7) {
+        } else if (state == kAfterHidden) {
             if (parseBuffer[i] == '}')
-                state = 0;
+                state = kText;
             else if (parseBuffer[i] == '"')
-                state = 4;
-        } else if (state == 8) {
+                state = kShown;
+        } else if (state == kSkipToEnd) {
             if (parseBuffer[i] == '}')
-                state = 0;
+                state = kText;
         } else {
             if (parseBuffer[i] == '{') {
-                state = 1;
+                state = kTestStart;
             } else {
                 out[outLen] = parseBuffer[i];
                 outLen++;
@@ -847,10 +1000,29 @@ void ParseTextDescription(void)
     }
     out[outLen] = 0;
     strcpy(parseBuffer, out);
-    if (strlen(parseBuffer) > 5) {
-        for (i = 0; i < strlen(parseBuffer) - 5; i++) {
+    if (strlen(parseBuffer) > kRankTagLen) {
+        for (i = 0; i < strlen(parseBuffer) - kRankTagLen; i++) {
             if (parseBuffer[i] == '<') {
-#ifdef MAC1010
+#if NOVA_VER <= 10004
+                if ((parseBuffer[i + 1] == 'P' || parseBuffer[i + 2] == 'S') /* BUG: the S of <SRK is at i + 1 */
+                    && parseBuffer[i + 2] == 'R' && parseBuffer[i + 3] == 'K'
+                    && parseBuffer[i + 4] != '>') {
+                    num = 0;
+                    for (outLen = i + 4; outLen < strlen(parseBuffer); outLen++) {
+                        if (parseBuffer[outLen] < '0' || parseBuffer[outLen] > '9')
+                            break;
+                        num = num * 10 + parseBuffer[outLen] - '0';
+                    }
+                    if (num >= kFirstResourceID && num < kFirstResourceID + kMaxGovts)
+                        descRankGovt[0] = num - kFirstResourceID;
+                    else
+                        descRankGovt[0] = -1;
+                    for (j = outLen; j < strlen(parseBuffer); j++)
+                        parseBuffer[i + 4 + j - outLen] = parseBuffer[j];
+                    parseBuffer[j - 3] = 0;
+                    break;
+                }
+#elif NOVA_VER <= 10006 || (TARGET_OS_MAC && NOVA_VER <= 10010)
                 if ((parseBuffer[i + 1] == 'P' || parseBuffer[i + 1] == 'S')
                     && parseBuffer[i + 2] == 'R' && parseBuffer[i + 3] == 'K'
                     && parseBuffer[i + 4] != '>') {
@@ -882,17 +1054,17 @@ void ParseTextDescription(void)
                         if (parseBuffer[k] == 'K') {
                             k = i + 4;
                             if (parseBuffer[k] != '>') {
-                                rank = 0;
+                                rankGovt = 0;
                                 for (outLen = i + 4; outLen < strlen(parseBuffer); outLen++) {
                                     if (parseBuffer[outLen] < '0' || parseBuffer[outLen] > '9')
                                         break;
-                                    rank = rank * 10 + parseBuffer[outLen] - '0';
+                                    rankGovt = rankGovt * 10 + parseBuffer[outLen] - '0';
                                 }
-                                if (rank >= kFirstResourceID && rank < kFirstResourceID + kMaxGovts) {
+                                if (rankGovt >= kFirstResourceID && rankGovt < kFirstResourceID + kMaxGovts) {
                                     if (parseBuffer[j] == 'P')
-                                        descRankGovt[0] = rank - kFirstResourceID;
+                                        descRankGovt[0] = rankGovt - kFirstResourceID;
                                     else
-                                        descRankGovt[1] = rank - kFirstResourceID;
+                                        descRankGovt[1] = rankGovt - kFirstResourceID;
                                 } else {
                                     if (parseBuffer[j] == 'P')
                                         descRankGovt[0] = -1;
@@ -910,7 +1082,7 @@ void ParseTextDescription(void)
     }
 }
 
-/* SaveBuffer. STATE: MATCH, byte-identical. OPEN: none */
+#if TARGET_OS_MAC || NOVA_VER > 10006
 // FUNCTION: EVNOVA 0x0044a980
 // MAC: _SaveBuffer i386 0x000150ae ppc 0x00018a54
 void *SaveBuffer(void)
@@ -924,7 +1096,6 @@ void *SaveBuffer(void)
     return saved;
 }
 
-/* RestoreBuffer. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0044a9d0
 // MAC: _RestoreBuffer i386 0x00015066 ppc 0x00018a00
 void RestoreBuffer(void *saved)
@@ -934,55 +1105,7 @@ void RestoreBuffer(void *saved)
     BlockMove(saved, parseBuffer, kParseBufSize);
     DeallocAPointer(saved);
 }
-
-/*
- * There is no mac symbol for any of the four below, so they keep FUN_ names;
- * 0x004d3356/0x004d3961 are unnamed helpers in the runtime block above
- * 0x004d3000 and are declared extern rather than written.
- */
-
-#ifndef MACBUILD
-/* RegScramA. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x0044aa10
-unsigned char RegScramA(unsigned int x)
-{
-    return (IsPlatformOpen() * x);
-}
-
-/* RegScramB. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x0044aa20
-void RegScramB(unsigned char x)
-{
-    gRT3Table[x]++;
-}
-
-/* RegScramC. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x0044aa30
-int RegScramC(unsigned char x)
-{
-    int n = x;
-    return ((n >> (8 - n)) | (n << n)) & 0xff;
-}
-
-/* RegScramD. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x0044aa50
-Boolean RegScramD(char *p)
-{
-    TimerGetSeconds();
-    return *p;
-}
-
-/* RegScramE. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x0044aa60
-Boolean RegScramE(void)
-{
-    return 0;
-}
 #endif
 
-char parseBuffer[8192];
-short lastInteger;
-#ifndef MACBUILD
-unsigned char DAT_007caa12[6];
-unsigned char gRT3Table[256];
-#endif
+char parseBuffer[kParseBufSize];
+NOVA_STATIC ExpInt lastInteger;

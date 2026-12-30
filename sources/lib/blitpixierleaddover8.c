@@ -1,52 +1,54 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixierleaddover8.c -- BlitPixieRLEAddOver8 (win 0x00472cf0), the 8-bit additive RLE walker and the direct-colour one's twin. Notes: Research/notes/blitpixierleaddover8.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* RLE frames, added over what is there: 8 bits */
 #include "macport.h"
 #include "shipobj.h"
 #include "spriteworld.h"
 
-/* BlitPixieRLEAddOver8 (mac _BlitPixieRLEAddOver8). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00472cf0
 // MAC: _BlitPixieRLEAddOver8 i386 0x000c21c1 ppc 0x000ce450
-void BlitPixieRLEAddOver8(unsigned char *rleTokens, unsigned char *dstPixel,
+void BlitPixieRLEAddOver8(unsigned char *srcTokens, unsigned char *dstPixel,
         int32_t dstRowBytes)
 {
-    uint32_t token, opcode, count;
-    unsigned char *rowStart = dstPixel;
+    uint32_t token, op, count;
+    unsigned char *dstRow;
+
+    dstRow = dstPixel;
 
     do {
-        token = *(uint32_t *)rleTokens;
-        opcode = token >> 24;
-        rleTokens += 4;
-        count = token & 0xffffff;
+        token = *((TokenDataType *) srcTokens);
+        srcTokens += sizeof(TokenDataType);
 
-        switch (opcode) {
-        case 2:
-            BlitPixieAddOverCopy8(dstPixel, rleTokens, count);
-            rleTokens += count;
-            PtrAddBytes(rleTokens, (-(int32_t)rleTokens) & 3);
+        op = token >> kTokenShift;
+        count = token & kCountMask;
+
+        switch (op) {
+        case kDrawPixelsToken:
+            BlitPixieAddOverCopy8(dstPixel, srcTokens, count);
+            srcTokens += count;
+            PtrAddBytes(srcTokens, ALIGN_PTR(srcTokens));
             dstPixel += count;
             break;
 
-        case 3:
+        case kSkipPixelsToken:
             dstPixel += count;
             break;
 
-        case 4:
-            BlitPixieMemSet(dstPixel, *(uint32_t *)rleTokens, count);
-            rleTokens += 4;
+        case kSingleColorToken:
+            BlitPixieMemSet(dstPixel, *(uint32_t *)srcTokens, count);
+            srcTokens += sizeof(int32_t);
             dstPixel += count;
             break;
 
-        case 1:
-            dstPixel = rowStart;
-            rowStart += dstRowBytes;
+        case kLineStartToken:
+            dstPixel = dstRow;
+            dstRow += dstRowBytes;
             break;
 
-        case 0:
+        case kEndShapeToken:
             break;
 
         default:
             return;
         }
-    } while (opcode != 0);
+    } while (op != kEndShapeToken);
 }

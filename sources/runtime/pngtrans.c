@@ -1,13 +1,13 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -g -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libpng 1.2.7's one line, compiler and headers (zlib's compiler, built with debug information on, against the 2.4-era MSL). -g moves jump threading and register choice; the 2.4-era math_x87.h makes fabs an asm inline; build 335 has no -proc generic, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* pngtrans.c -- libpng 1.2.7 pngtrans.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments and the #if branches this build does not take removed (the functions the exe does not link stay, unmarked). Notes: Research/notes/png.md */
+// COMPILE-WHY: libpng's line
+/* libpng 1.2.7 pngtrans.c, Copyright (c) 1998-2004 Glenn Randers-Pehrson, (c) 1996-1997 Andreas
+   Dilger, (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.; libpng licence in png.h; altered: comments
+   and other builds' #if branches removed (functions that the linker drops stay, marked so) */
 
 #define PNG_INTERNAL
 #include "png.h"
 
-/* png_set_bgr. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053ff0d
 void PNGAPI
 png_set_bgr(png_structp png_ptr)
@@ -16,7 +16,7 @@ png_set_bgr(png_structp png_ptr)
    png_ptr->transformations |= PNG_BGR;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_swap(png_structp png_ptr)
 {
@@ -25,8 +25,6 @@ png_set_swap(png_structp png_ptr)
       png_ptr->transformations |= PNG_SWAP_BYTES;
 }
 
-/* png_set_packing. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fef4
 void PNGAPI
 png_set_packing(png_structp png_ptr)
@@ -39,7 +37,7 @@ png_set_packing(png_structp png_ptr)
    }
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_packswap(png_structp png_ptr)
 {
@@ -48,7 +46,7 @@ png_set_packswap(png_structp png_ptr)
       png_ptr->transformations |= PNG_PACKSWAP;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_shift(png_structp png_ptr, png_color_8p true_bits)
 {
@@ -57,8 +55,6 @@ png_set_shift(png_structp png_ptr, png_color_8p true_bits)
    png_ptr->shift = *true_bits;
 }
 
-/* png_set_interlace_handling. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fed9
 int PNGAPI
 png_set_interlace_handling(png_structp png_ptr)
@@ -73,8 +69,6 @@ png_set_interlace_handling(png_structp png_ptr)
    return (1);
 }
 
-/* png_set_filler. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fe81
 void PNGAPI
 png_set_filler(png_structp png_ptr, png_uint_32 filler, int filler_loc)
@@ -98,7 +92,7 @@ png_set_filler(png_structp png_ptr, png_uint_32 filler, int filler_loc)
    }
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_add_alpha(png_structp png_ptr, png_uint_32 filler, int filler_loc)
 {
@@ -107,7 +101,7 @@ png_set_add_alpha(png_structp png_ptr, png_uint_32 filler, int filler_loc)
    png_ptr->transformations |= PNG_ADD_ALPHA;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_swap_alpha(png_structp png_ptr)
 {
@@ -115,7 +109,7 @@ png_set_swap_alpha(png_structp png_ptr)
    png_ptr->transformations |= PNG_SWAP_ALPHA;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_invert_alpha(png_structp png_ptr)
 {
@@ -123,7 +117,7 @@ png_set_invert_alpha(png_structp png_ptr)
    png_ptr->transformations |= PNG_INVERT_ALPHA;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_invert_mono(png_structp png_ptr)
 {
@@ -131,8 +125,6 @@ png_set_invert_mono(png_structp png_ptr)
    png_ptr->transformations |= PNG_INVERT_MONO;
 }
 
-/* png_do_invert. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fe06
 void
 png_do_invert(png_row_infop row_info, png_bytep row)
@@ -180,8 +172,6 @@ png_do_invert(png_row_infop row_info, png_bytep row)
    }
 }
 
-/* png_do_swap. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fdd6
 void
 png_do_swap(png_row_infop row_info, png_bytep row)
@@ -308,8 +298,6 @@ static png_byte fourbppswaptable[256] = {
    0x8F, 0x9F, 0xAF, 0xBF, 0xCF, 0xDF, 0xEF, 0xFF
 };
 
-/* png_do_packswap. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fd85
 void
 png_do_packswap(png_row_infop row_info, png_bytep row)
@@ -336,8 +324,6 @@ png_do_packswap(png_row_infop row_info, png_bytep row)
    }
 }
 
-/* png_do_strip_filler. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fbc0
 void
 png_do_strip_filler(png_row_infop row_info, png_bytep row, png_uint_32 flags)
@@ -475,8 +461,6 @@ png_do_strip_filler(png_row_infop row_info, png_bytep row, png_uint_32 flags)
    }
 }
 
-/* png_do_bgr. STATE: genuine libpng 1.2.7; MATCH, byte-identical.
-   OPEN: none. */
 // FUNCTION: EVNOVA 0x0053fb03
 void
 png_do_bgr(png_row_infop row_info, png_bytep row)
@@ -549,7 +533,7 @@ png_do_bgr(png_row_infop row_info, png_bytep row)
    }
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 void PNGAPI
 png_set_user_transform_info(png_structp png_ptr, png_voidp
    user_transform_ptr, int user_transform_depth, int user_transform_channels)
@@ -560,7 +544,7 @@ png_set_user_transform_info(png_structp png_ptr, png_voidp
    png_ptr->user_transform_channels = (png_byte)user_transform_channels;
 }
 
-/* not linked: dead-stripped in the exe; kept for the TU's data */
+/* dropped by the linker */
 png_voidp PNGAPI
 png_get_user_transform_ptr(png_structp png_ptr)
 {

@@ -1,6 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off
-/* ceblit.c -- EV Nova CE: GDI+ bicubic blitters in the CopyBits and CopyMask tables, and the
-   true row stride of a new GWorld (CEFIX only). Notes: Research/cefix-plan.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0
+/* GDI+ bicubic blitters in the CopyBits and CopyMask tables, and the true row stride of a new GWorld */
 #ifdef CEFIX
 
 #include <stdlib.h>
@@ -22,7 +21,7 @@ typedef struct WinBitmap {              /* Win32 BITMAP */
     void *bmBits;
 } WinBitmap;
 
-__declspec(dllimport) int __stdcall GetObjectA(void *object, int size, void *out);
+__declspec(dllimport) int __stdcall GetObjectA(HGDIOBJ object, int size, void *out);
 
 static uint32_t ceGdiplusToken;
 
@@ -51,15 +50,15 @@ static int PixelFormatOf(int32_t pixelSize)
     }
 }
 
-/* srcRect of SRC drawn bicubic into dstRect of DST's own pixels. */
+/* F10: srcRect of src, scaled smoothly into dstRect of dst's own pixels */
 static void DrawBitmap(GpBitmap *src, PixMapPtr dst, const Rect *srcRect, const Rect *dstRect)
 {
     GpBitmap *target;
     GpGraphics *graphics;
 
     target = NULL;
-    GdipCreateBitmapFromScan0(dst->width, dst->height, dst->rowBytes,
-                              PixelFormatOf(dst->pixelSize), dst->baseAddr, &target);
+    GdipCreateBitmapFromScan0(dst->image.Width, dst->image.Height, dst->image.RowBytes,
+                              PixelFormatOf(dst->pixelSize), dst->image.ImagePtr, &target);
     graphics = NULL;
     GdipGetImageGraphicsContext(target, &graphics);
     GdipSetInterpolationMode(graphics, InterpolationModeHighQualityBicubic);
@@ -74,7 +73,7 @@ static void DrawBitmap(GpBitmap *src, PixMapPtr dst, const Rect *srcRect, const 
     GdipDisposeImage(target);
 }
 
-/* A source whose rows are not 4-byte aligned is drawn from an aligned copy. */
+/* F10: GDI+ needs rows of a multiple of 4 bytes; any other source is drawn from an aligned copy */
 static void Blit16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect, int alpha)
 {
     GpBitmap *bitmap;
@@ -87,25 +86,26 @@ static void Blit16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect, i
 
     StartupGdiplus();
     format = alpha ? PixelFormat16bppARGB1555 : PixelFormat16bppRGB555;
-    stride = src->rowBytes;
+    stride = src->image.RowBytes;
     bitmap = NULL;
     if (stride % kGdipRowAlign != 0) {
         stride += kGdipRowAlign - stride % kGdipRowAlign;
-        buffer = malloc(stride * src->height);
+        buffer = malloc(stride * src->image.Height);
         out = buffer;
-        in = src->baseAddr;
-        for (y = 0; y < src->height; y++) {
-            memcpy(out, in, src->rowBytes);
+        in = src->image.ImagePtr;
+        for (y = 0; y < src->image.Height; y++) {
+            memcpy(out, in, src->image.RowBytes);
             out += stride;
-            in += src->rowBytes;
+            in += src->image.RowBytes;
         }
-        GdipCreateBitmapFromScan0(src->width, src->height, stride, format, buffer, &bitmap);
+        GdipCreateBitmapFromScan0(src->image.Width, src->image.Height, stride, format, buffer,
+                                  &bitmap);
         DrawBitmap(bitmap, dst, srcRect, dstRect);
         GdipDisposeImage(bitmap);
         free(buffer);
     } else {
-        GdipCreateBitmapFromScan0(src->width, src->height, stride, format, src->baseAddr,
-                                  &bitmap);
+        GdipCreateBitmapFromScan0(src->image.Width, src->image.Height, stride, format,
+                                  src->image.ImagePtr, &bitmap);
         DrawBitmap(bitmap, dst, srcRect, dstRect);
         GdipDisposeImage(bitmap);
     }
@@ -116,7 +116,7 @@ void CE_Blit16(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
     Blit16(src, dst, srcRect, dstRect, 0);
 }
 
-/* GDI+ keeps a 24bppRGB pixel as B, G, R: the source's R, G, B go to an aligned copy swapped. */
+/* F10: GDI+ keeps a pixel as B, G, R; the source has R, G, B, so an aligned copy has them swapped */
 void CE_Blit24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 {
     GpBitmap *bitmap;
@@ -128,24 +128,24 @@ void CE_Blit24(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
     int32_t y;
 
     StartupGdiplus();
-    stride = src->rowBytes;
+    stride = src->image.RowBytes;
     if (stride % kGdipRowAlign != 0)
         stride += kGdipRowAlign - stride % kGdipRowAlign;
-    buffer = malloc(stride * src->height);
+    buffer = malloc(stride * src->image.Height);
     out = buffer;
-    in = src->baseAddr;
-    for (y = 0; y < src->height; y++) {
-        for (x = 0; x < src->width; x++) {
+    in = src->image.ImagePtr;
+    for (y = 0; y < src->image.Height; y++) {
+        for (x = 0; x < src->image.Width; x++) {
             out[x * 3 + 0] = in[x * 3 + 2];
             out[x * 3 + 1] = in[x * 3 + 1];
             out[x * 3 + 2] = in[x * 3 + 0];
         }
         out += stride;
-        in += src->rowBytes;
+        in += src->image.RowBytes;
     }
     bitmap = NULL;
-    GdipCreateBitmapFromScan0(src->width, src->height, stride, PixelFormat24bppRGB, buffer,
-                              &bitmap);
+    GdipCreateBitmapFromScan0(src->image.Width, src->image.Height, stride,
+                              PixelFormat24bppRGB, buffer, &bitmap);
     DrawBitmap(bitmap, dst, srcRect, dstRect);
     GdipDisposeImage(bitmap);
     free(buffer);
@@ -157,14 +157,14 @@ void CE_Blit32(PixMapPtr src, PixMapPtr dst, Rect *srcRect, Rect *dstRect)
 
     StartupGdiplus();
     bitmap = NULL;
-    GdipCreateBitmapFromScan0(src->width, src->height, src->rowBytes, PixelFormat32bppRGB,
-                              src->baseAddr, &bitmap);
+    GdipCreateBitmapFromScan0(src->image.Width, src->image.Height, src->image.RowBytes,
+                              PixelFormat32bppRGB, src->image.ImagePtr, &bitmap);
     DrawBitmap(bitmap, dst, srcRect, dstRect);
     GdipDisposeImage(bitmap);
 }
 
-/* A black mask pixel makes its source pixel opaque, written into the source itself as CE
-   does; maskRect is not read. */
+/* F10: a black pixel of the mask makes the source's pixel opaque, in the source itself; maskRect is
+   unused */
 void CE_Blit16Mask(PixMapPtr src, PixMapPtr mask, PixMapPtr dst, Rect *srcRect,
                    Rect *maskRect, Rect *dstRect)
 {
@@ -173,28 +173,27 @@ void CE_Blit16Mask(PixMapPtr src, PixMapPtr mask, PixMapPtr dst, Rect *srcRect,
     int32_t x;
     int32_t y;
 
-    pixels = src->baseAddr;
-    maskPixels = mask->baseAddr;
-    for (y = 0; y < src->height; y++) {
-        for (x = 0; x < src->width; x++) {
-            if (maskPixels[y * mask->rowBytes + x * 2] == 0)
-                pixels[y * src->rowBytes + x * 2 + 1] |= kAlpha1555High;
+    pixels = src->image.ImagePtr;
+    maskPixels = mask->image.ImagePtr;
+    for (y = 0; y < src->image.Height; y++) {
+        for (x = 0; x < src->image.Width; x++) {
+            if (maskPixels[y * mask->image.RowBytes + x * 2] == 0)
+                pixels[y * src->image.RowBytes + x * 2 + 1] |= kAlpha1555High;
         }
     }
     Blit16(src, dst, srcRect, dstRect, 1);
 }
 
-/* NewGWorld records depth / 8 * width as the row stride, but the DIB section pads each row
-   to 4 bytes: take the stride the bitmap really has, so odd widths draw straight. */
+/* F11: takes the length of a row from the bitmap, which rounds it up to 4 bytes: pictures of an odd width are straight */
 short CE_NewGWorld(CGrafPtr *out, int depth, const Rect *bounds, void *theGDH)
 {
     WinBitmap bm;
     short err;
 
     err = NewGWorld(out, depth, bounds, theGDH);
-    GetObjectA((*out)->bitmap, sizeof(bm), &bm);
-    (*out)->pix.rowBytes = bm.bmWidthBytes;
+    GetObjectA((*out)->pix.bitmap, sizeof(bm), &bm);
+    (*out)->pix.image.RowBytes = bm.bmWidthBytes;
     return err;
 }
 
-#endif /* CEFIX */
+#endif

@@ -1,75 +1,81 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* blitpixierlecollisionwithpoint.c -- BlitPixieRLECollisionWithPoint (win 0x00472420). Notes: Research/notes/blitpixierlecollisionwithpoint.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* whether an RLE frame covers a point */
 #include "macport.h"
 #include "shipobj.h"
+#include "spriteworld.h"
+#include "burger.h"
 
 EXTERN_C_BEGIN
 
-/* BlitPixieRLECollisionWithPoint (mac _BlitPixieRLECollisionWithPoint). STATE: MATCH, exe 103 / obj 103 instrs, byte-identical yes.
-   OPEN: none. see notes */
 // FUNCTION: EVNOVA 0x00472420
 // MAC: _BlitPixieRLECollisionWithPoint i386 0x000c0ebf ppc 0x000ccd04
-Boolean BlitPixieRLECollisionWithPoint(unsigned char *rleData, Point *pt, Rect *r)
+Boolean BlitPixieRLECollisionWithPoint(unsigned char *srcTokens, RLEPoint *testPoint, RLERect *srcRect)
 {
     uint32_t token;
     uint32_t op;
     uint32_t count;
     int32_t runStart;
-    int32_t i;
+    int32_t y;
     int32_t x;
+    unsigned char *nextRow;
 
-    for (i = 0; i < pt->v - r->top; i++) {
-        token = *(uint32_t *)rleData;
-        rleData += 4;
-        op = token >> 24;
-        count = token & 0xffffff;
+    for (y = 0; y < testPoint->v - srcRect->top; y++) {
+        token = *((TokenDataType *) srcTokens);
+        srcTokens += sizeof(TokenDataType);
+        op = token >> kTokenShift;
+        count = token & kCountMask;
 
-        if (op == 1)
-            rleData += count;
-        else if (op == 0)
-            return 0;
+        if (op == kLineStartToken)
+            srcTokens += count;
+        else if (op == kEndShapeToken)
+            return false;
     }
 
-    token = *(uint32_t *)rleData;
-    rleData += 4;
-    op = token >> 24;
-    if (op == 0)
-        return 0;
+    token = *((TokenDataType *) srcTokens);
+    srcTokens += sizeof(TokenDataType);
+    op = token >> kTokenShift;
+    count = token & kCountMask;
+
+    if (op == kEndShapeToken)
+        return false;
+
+    nextRow = srcTokens + count;
 
     op = -1;
-    runStart = x = r->left;
+    runStart = x = srcRect->left;
 
-    while (op != 1 && op != 0) {
-        token = *(uint32_t *)rleData;
-        rleData += 4;
-        op = token >> 24;
-        count = token & 0xffffff;
+    while (op != kLineStartToken && op != kEndShapeToken) {
+        token = *((TokenDataType *) srcTokens);
+        srcTokens += sizeof(TokenDataType);
+        op = token >> kTokenShift;
+        count = token & kCountMask;
 
         switch (op) {
-        case 2:
+        case kDrawPixelsToken:
             x += count;
-            if (pt->h >= runStart && pt->h <= x)
-                return 1;
+            /* BUG: runStart stays behind drawn runs, so the gaps after them count too, and x is one past the run */
+            if (testPoint->h >= runStart && testPoint->h <= x)
+                return true;
 
-            rleData += count;
-            PtrAddBytes(rleData, (-(int32_t)rleData) & 3);
+            srcTokens += count;
+            PtrAddBytes(srcTokens, ALIGN_PTR(srcTokens));
             break;
 
-        case 3:
+        case kSkipPixelsToken:
             runStart += count;
             x += count;
             break;
 
-        case 1:
-            runStart = x = r->left;
+        case kLineStartToken:
+            runStart = x = srcRect->left;
             break;
 
-        case 0:
-            return 0;
+        case kEndShapeToken:
+            return false;
         }
     }
 
-    return 0;
+    return false;
 }
 
 EXTERN_C_END

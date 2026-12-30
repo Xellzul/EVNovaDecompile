@@ -1,67 +1,35 @@
-/* atnetotstack.c -- 1.0.10: the network layer's stack on Open Transport, what is available and its addresses, and the names a socket registers. Notes: Research/notes/maclibs.md */
-#include <OpenTransport.h>
-#include <OpenTptClient.h>
-#include <OpenTptInternet.h>
-#include <OpenTptAppleTalk.h>
+/* Open Transport: the stack, its addresses and the names a socket registers */
+#include <AppleTalk.h>
 
-#include "burgertypes.h"
-#include "burger.h"
-#include "ambrosia.h"
-#include "burgerplat.h"
-#include "atnetmac.h"
-#if TARGET_API_MAC_CARBON
-#include <Multiprocessing.h>
-#endif
-extern unsigned char _PlatformIsThreaded(void);
-
-extern int32_t CriticalCreateFromProvider(void *lock, ProviderRef provider);
+#include "atnetot.h"
+#include "atplatmac.h"
+#include "atfilestr.h"
 
 #if TARGET_API_MAC_CARBON
-#define InitOpenTransport() InitOpenTransportInContext(kInitOTForApplicationMask, 0)
-#define CloseOpenTransport() CloseOpenTransportInContext(0)
-#define OTOpenEndpoint(c, o, i, e) OTOpenEndpointInContext(c, o, i, e, 0)
-#define OTOpenMapper(c, o, e) OTOpenMapperInContext(c, o, e, 0)
-#define MemoryClear(p, n) BlockZero(p, n)
 #define kOTEndpointProc OTOpenEndpointInContext
 #define kOTInetProc OTOpenInternetServicesInContext
 #define kOTATalkProc OTOpenAppleTalkServicesInContext
-#define kResolverNotifier gResolverNotifierUPP
-#define kDatagramNotifier gDatagramNotifierUPP
-#define kStreamNotifier gStreamNotifierUPP
 #else
-#define kResolverNotifier ResolverNotifierOT
-#define kDatagramNotifier DatagramNotifierOT
-#define kStreamNotifier StreamNotifierOT
 #define kOTEndpointProc OTOpenEndpoint
 #define kOTInetProc OTOpenInternetServices
 #define kOTATalkProc OTOpenAppleTalkServices
 #endif
 
-#define kNetErrStartup      -7101
-#define kNameResource       -16413
-#define kNetErrConfig       -7100
-#define kBadSyncState       -3155
-#define kLoopback           0x7f000001
-
 #define kOTVersion111 0x01110000
 #define kOTVersion130 0x01300000
 
-extern unsigned char gOTOpen;
-unsigned char gOTInetOpen = 0;
-unsigned char gOTAppleTalkOpen = 0;
-EndpointRef gOTInetEndpoint = 0;
-EndpointRef gOTAppleTalkEndpoint = 0;
+unsigned char gOTTCPIPLoaded = 0;
+unsigned char gOTATalkLoaded = 0;
+EndpointRef gOTTCPIPEndpoint = 0;
+EndpointRef gOTATalkEndpoint = 0;
 #if TARGET_API_MAC_CARBON
-extern unsigned char gOTContextOpen;
-OTNotifyUPP gResolverNotifierUPP = 0;
-OTNotifyUPP gDatagramNotifierUPP = 0;
-OTNotifyUPP gStreamNotifierUPP = 0;
-extern pascal void ResolverNotifierOT(void *ref, OTEventCode code, OTResult result, void *cookie);
-extern pascal void DatagramNotifierOT(void *ref, OTEventCode code, OTResult result, void *cookie);
-extern pascal void StreamNotifierOT(void *ref, OTEventCode code, OTResult result, void *cookie);
+OTNotifyUPP gResolverNotifyUPP = 0;
+OTNotifyUPP gDatagramNotifyUPP = 0;
+OTNotifyUPP gStreamNotifyUPP = 0;
 #endif
 
-int32_t StackOpenOT(ULong wanted)
+#line 32
+int32_t _NetworkStackLoadOT(ULong wanted)
 {
     OSStatus status;
     int32_t response;
@@ -73,172 +41,100 @@ int32_t StackOpenOT(ULong wanted)
     err = 0;
     status = 0;
     response = 0;
-    if (IsPlatformOpen() == 0) {
-        int32_t e = PlatformOpen();
-        if (e != 0) {
-            err = e;
-            goto done;
-        }
-    }
-    if (Gestalt(gestaltOpenTpt, &response) != 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
-    if ((response & gestaltOpenTptPresentMask) == 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
-    if (Gestalt(gestaltOpenTptVersions, &response) != 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
-    if (response < kOTVersion111) {
-        err = kNetErrStartup;
-        goto done;
-    }
-    wantInet = wanted & 1;
-    if (wantInet != 0 && InetAvailableOT() == 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
-    wantAppleTalk = wanted & 2;
-    if (wantAppleTalk != 0 && AppleTalkAvailableOT() == 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
+    if (IsPlatformOpen() == 0)
+        THROW_ERR(PlatformOpen());
+    THROW_ERR_AS(Gestalt(gestaltOpenTpt, &response), kNetErrNoStack);
+    THROW_IF((response & gestaltOpenTptPresentMask) == 0, kNetErrNoStack);
+    THROW_ERR_AS(Gestalt(gestaltOpenTptVersions, &response), kNetErrNoStack);
+    THROW_IF(response < kOTVersion111, kNetErrNoStack);
+    wantInet = wanted & kStackBitInet;
+    THROW_IF(wantInet != 0 && _IsOpenTransportTCPIPAvail() == 0, kNetErrNoStack);
+    wantAppleTalk = wanted & kStackBitAppleTalk;
+    THROW_IF(wantAppleTalk != 0 && _IsOpenTransportATalkAvail() == 0, kNetErrNoStack);
 #if TARGET_API_MAC_CARBON
-    if (gOTOpen == 0 && gOTContextOpen == 0 && InitOpenTransport() != 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
+    THROW_IF(gOTInitialized == 0 && gOTContextOpen == 0 && InitOpenTransport() != 0, kNetErrNoStack);
     gOTContextOpen = 1;
-    gOTOpen = 1;
-    if (gResolverNotifierUPP == 0 && (gResolverNotifierUPP = NewOTNotifyUPP(ResolverNotifierOT)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (gDatagramNotifierUPP == 0 && (gDatagramNotifierUPP = NewOTNotifyUPP(DatagramNotifierOT)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
-    if (gStreamNotifierUPP == 0 && (gStreamNotifierUPP = NewOTNotifyUPP(StreamNotifierOT)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
+    gOTInitialized = 1;
+    THROW_IF(gResolverNotifyUPP == 0 && (gResolverNotifyUPP = NewOTNotifyUPP(_ResolverNotifyOT)) == 0, kATErrNoMemory);
+    THROW_IF(gDatagramNotifyUPP == 0 && (gDatagramNotifyUPP = NewOTNotifyUPP(_DatagramNotifyOT)) == 0, kATErrNoMemory);
+    THROW_IF(gStreamNotifyUPP == 0 && (gStreamNotifyUPP = NewOTNotifyUPP(_StreamNotifyOT)) == 0, kATErrNoMemory);
 #else
-    if (kOTEndpointProc == 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
-    if (gOTOpen == 0 && InitOpenTransport() != 0) {
-        err = kNetErrStartup;
-        goto done;
-    }
-    gOTOpen = 1;
+    THROW_IF(kOTEndpointProc == 0, kNetErrNoStack);
+    THROW_IF(gOTInitialized == 0 && InitOpenTransport() != 0, kNetErrNoStack);
+    gOTInitialized = 1;
 #endif
     if (wantInet != 0) {
-        if (InetInitOT() == 0) {
-            err = kNetErrStartup;
-            goto done;
-        }
-#if TARGET_API_MAC_CARBON
-        if (!_PlatformIsThreaded()) {
+        THROW_IF(_IsOpenTransportTCPIPEnabled() == 0, kNetErrNoStack);
+#if TARGET_API_MAC_CARBON && NOVA_VER > 10008
+        if (!SystemMacOSXOrLater()) {
 #endif
         config = OTCreateConfiguration("udp");
-        if (config == 0) {
-            err = kNetErrConfig;
-            goto done;
-        }
-        gOTInetEndpoint = OTOpenEndpoint(config, 0, 0, &status);
-        if (gOTInetEndpoint == 0) {
-            err = kNetErrStartup;
-            goto done;
-        }
-        if (OTBind(gOTInetEndpoint, 0, 0) != 0) {
-            err = kNetErrStartup;
-            goto done;
-        }
-#if TARGET_API_MAC_CARBON
+        THROW_IF(config == 0, kNetErrUnexpected);
+        gOTTCPIPEndpoint = OTOpenEndpoint(config, 0, 0, &status);
+        THROW_IF(gOTTCPIPEndpoint == 0, kNetErrNoStack);
+        THROW_ERR_AS(OTBind(gOTTCPIPEndpoint, 0, 0), kNetErrNoStack);
+#if TARGET_API_MAC_CARBON && NOVA_VER > 10008
         }
 #endif
-        gOTInetOpen = 1;
+        gOTTCPIPLoaded = 1;
     }
     if (wantAppleTalk != 0) {
-        if (AppleTalkInitOT() == 0) {
-            err = kNetErrStartup;
-            goto done;
-        }
-#if TARGET_API_MAC_CARBON
-        if (!_PlatformIsThreaded()) {
+        THROW_IF(_IsOpenTransportATalkEnabled() == 0, kNetErrNoStack);
+#if TARGET_API_MAC_CARBON && NOVA_VER > 10008
+        if (!SystemMacOSXOrLater()) {
 #endif
         config = OTCreateConfiguration("ddp");
-        if (config == 0) {
-            err = kNetErrConfig;
-            goto done;
-        }
-        gOTAppleTalkEndpoint = OTOpenEndpoint(config, 0, 0, &status);
-        if (gOTAppleTalkEndpoint == 0) {
-            err = kNetErrStartup;
-            goto done;
-        }
-        if (OTBind(gOTAppleTalkEndpoint, 0, 0) != 0) {
-            err = kNetErrStartup;
-            goto done;
-        }
-#if TARGET_API_MAC_CARBON
+        THROW_IF(config == 0, kNetErrUnexpected);
+        gOTATalkEndpoint = OTOpenEndpoint(config, 0, 0, &status);
+        THROW_IF(gOTATalkEndpoint == 0, kNetErrNoStack);
+        THROW_ERR_AS(OTBind(gOTATalkEndpoint, 0, 0), kNetErrNoStack);
+#if TARGET_API_MAC_CARBON && NOVA_VER > 10008
         }
 #endif
-        gOTAppleTalkOpen = 1;
+        gOTATalkLoaded = 1;
     }
 done:
     return err;
 }
 
-void StackCloseOT(void)
+void _NetworkStackUnloadOT(void)
 {
-    OSStatus status, e;
+    int32_t err;
 
-    status = 0;
-    if (gOTAppleTalkEndpoint != 0) {
-        e = OTSetSynchronous(gOTAppleTalkEndpoint);
-        if (e != 0)
-            status = e;
-        if (status != kBadSyncState) {
-            e = OTCloseProvider(gOTAppleTalkEndpoint);
-            if (e != 0)
-                status = e;
-        }
-        gOTAppleTalkEndpoint = 0;
+    err = 0;
+    if (gOTATalkEndpoint != 0) {
+        TRACE_ERR(OTSetSynchronous(gOTATalkEndpoint));
+        if (err != kOTOutStateErr)
+            TRACE_ERR(OTCloseProvider(gOTATalkEndpoint));
+        gOTATalkEndpoint = 0;
     }
-    gOTAppleTalkOpen = 0;
-    if (gOTInetEndpoint != 0) {
-        e = OTSetSynchronous(gOTInetEndpoint);
-        if (e != 0)
-            status = e;
-        if (status != kBadSyncState)
-            OTCloseProvider(gOTInetEndpoint);
-        gOTInetEndpoint = 0;
+    gOTATalkLoaded = 0;
+    if (gOTTCPIPEndpoint != 0) {
+        TRACE_ERR(OTSetSynchronous(gOTTCPIPEndpoint));
+        if (err != kOTOutStateErr)
+            OTCloseProvider(gOTTCPIPEndpoint);
+        gOTTCPIPEndpoint = 0;
     }
-    gOTInetOpen = 0;
+    gOTTCPIPLoaded = 0;
 #if TARGET_API_MAC_CARBON
-    if (!_PlatformIsThreaded()) {
-        if (gOTOpen != 0)
+    if (!SystemMacOSXOrLater()) {
+        if (gOTInitialized != 0)
             CloseOpenTransport();
         gOTContextOpen = 0;
     }
 #else
-    if (gOTOpen != 0)
+    if (gOTInitialized != 0)
         CloseOpenTransport();
 #endif
-    gOTOpen = 0;
+    gOTInitialized = 0;
 }
 
-void StackTickleOT(void)
+void _NetworkStackTickleOT(void)
 {
     _EndpointTickleAll();
 }
 
-unsigned char StackGetAvailOT(unsigned short mode)
+unsigned char _NetworkStackGetAvailOT(unsigned short mode)
 {
     unsigned char available;
 
@@ -246,14 +142,14 @@ unsigned char StackGetAvailOT(unsigned short mode)
     switch (mode) {
     case kStackInet: {
         int32_t ok = 0;
-        if (InetAvailableOT() && InetInitOT() && InetActiveOT())
+        if (_IsOpenTransportTCPIPAvail() && _IsOpenTransportTCPIPEnabled() && _IsOpenTransportTCPIPActive())
             ok = 1;
         available = ok;
         break;
     }
     case kStackAppleTalk: {
         int32_t ok = 0;
-        if (AppleTalkAvailableOT() && AppleTalkInitOT() && AppleTalkActiveOT())
+        if (_IsOpenTransportATalkAvail() && _IsOpenTransportATalkEnabled() && _IsOpenTransportATalkActive())
             ok = 1;
         available = ok;
         break;
@@ -262,13 +158,94 @@ unsigned char StackGetAvailOT(unsigned short mode)
     return available;
 }
 
-ULong StackGetAddressListOT(unsigned short kind, NetAddress *out, ULong max)
+#if NOVA_VER <= 10006
+#if NOVA_VER <= 10003
+#define kInterface  0
+#else
+#define kInterface  kDefaultInetInterface
+#endif
+ULong _NetworkStackGetAddressListOT(unsigned short kind, NetAddress *out, ULong max)
+{
+    ULong k;
+    ULong count;
+    ULong *secondary;
+    ATSvcRef services;
+    ULong i;
+
+    count = 0;
+    secondary = 0;
+    services = 0;
+    for (i = 0; i < max; i++)
+        AddressComposeEmpty(&out[i]);
+    switch (kind) {
+    case kStackInet: {
+        int32_t response;
+        unsigned char hasSecondary;
+        unsigned char hasLoopback;
+        InetInterfaceInfo info;
+
+        hasSecondary = 0;
+        hasLoopback = 0;
+        if (OTInetGetInterfaceInfo(&info, kInterface) == 0) {
+            if (max > count)
+                AddressComposeTCPIP(out++, 0, info.fAddress);
+            count++;
+            if (Gestalt(gestaltOpenTptVersions, &response) == 0 && response >= kOTVersion130 && OTInetGetSecondaryAddresses != 0)
+                hasSecondary = 1;
+        }
+        if (hasSecondary && info.fIPSecondaryCount != 0) {
+            if ((secondary = MemoryAllocate(info.fIPSecondaryCount * sizeof(InetHost))) == 0)
+                break;
+            if (OTInetGetSecondaryAddresses(secondary, &info.fIPSecondaryCount, kInterface) != 0)
+                break;
+            for (k = 0; k < info.fIPSecondaryCount; k++) {
+                if (secondary[k] == kLoopback)
+                    hasLoopback = 1;
+                if (max > count)
+                    AddressComposeTCPIP(out++, 0, secondary[k]);
+                count++;
+            }
+        }
+        if (!hasLoopback) {
+            if (max > count)
+                AddressComposeTCPIP(out, 0, kLoopback);
+            count++;
+        }
+        break;
+    }
+    case kStackAppleTalk: {
+        OSStatus status;
+        TNetbuf buffer;
+        AppleTalkInfo info;
+
+        status = 0;
+        if ((services = OTOpenAppleTalkServices(kDefaultAppleTalkServicesPath, 0, &status)) == 0)
+            break;
+        buffer.maxlen = sizeof(info);
+        buffer.len = sizeof(info);
+        buffer.buf = (UInt8 *)&info;
+        if (OTATalkGetInfo(services, &buffer) != 0)
+            break;
+        if (count < max)
+            AddressComposeATalk(out, info.fOurAddress.fNetwork, info.fOurAddress.fNodeID, 0, 0);
+        count = 1;
+        break;
+    }
+    }
+    if (secondary != 0)
+        MemoryDeallocate(secondary);
+    if (services != 0)
+        OTCloseProvider(services);
+    return count;
+}
+#else
+ULong _NetworkStackGetAddressListOT(unsigned short kind, NetAddress *out, ULong max)
 {
     ULong k;
     ULong count;
     void **list;
     ULong *secondary;
-    void *services;
+    ATSvcRef services;
     ULong i;
 
     count = 0;
@@ -291,30 +268,30 @@ ULong StackGetAddressListOT(unsigned short kind, NetAddress *out, ULong max)
         list = IndirectAllocate(0);
         if (list == 0)
             break;
-        interface = -1;
+        interface = kDefaultInetInterface;
         while (OTInetGetInterfaceInfo(&info, interface) == 0) {
             if (info.fAddress != 0) {
                 ULong n;
                 ULong j;
 
                 j = 0;
-                n = IndirectGetSize(list) >> 2;
+                n = IndirectGetSize(list) / sizeof(InetHost);
                 while (j < n && info.fAddress != ((ULong *)*list)[j])
                     j++;
-                if (j == n && IndirectAppendData(list, &info.fAddress, 4) != 0)
+                if (j == n && IndirectAppendData(list, &info.fAddress, sizeof(InetHost)) != 0)
                     goto done;
                 if (hasSecondary && info.fIPSecondaryCount != 0) {
-                    if ((secondary = MemoryAllocate(info.fIPSecondaryCount << 2)) == 0)
+                    if ((secondary = MemoryAllocate(info.fIPSecondaryCount * sizeof(InetHost))) == 0)
                         goto done;
                     if (OTInetGetSecondaryAddresses(secondary, &info.fIPSecondaryCount, interface) != 0)
                         goto done;
                     for (k = 0; k < info.fIPSecondaryCount; k++) {
                         if (secondary[k] != kLoopback) {
                             j = 0;
-                            n = IndirectGetSize(list) >> 2;
+                            n = IndirectGetSize(list) / sizeof(InetHost);
                             while (j < n && ((ULong *)*list)[j] != secondary[k])
                                 j++;
-                            if (j == n && IndirectAppendData(list, &secondary[k], 4) != 0)
+                            if (j == n && IndirectAppendData(list, &secondary[k], sizeof(InetHost)) != 0)
                                 goto done;
                         }
                     }
@@ -324,9 +301,9 @@ ULong StackGetAddressListOT(unsigned short kind, NetAddress *out, ULong max)
             }
             interface++;
         }
-        if (IndirectAppendData(list, &loopback, 4) != 0)
+        if (IndirectAppendData(list, &loopback, sizeof(InetHost)) != 0)
             goto done;
-        count = IndirectGetSize(list) >> 2;
+        count = IndirectGetSize(list) / sizeof(InetHost);
         if (count < max)
             max = count;
         for (i = 0; i < max; i++)
@@ -347,20 +324,21 @@ ULong StackGetAddressListOT(unsigned short kind, NetAddress *out, ULong max)
         if (OTATalkGetInfo(services, &buffer) != 0)
             break;
         if (count < max)
-            AddressComposeAppleTalk(out, info.fOurAddress.fNetwork, info.fOurAddress.fNodeID, 0, 0);
+            AddressComposeATalk(out, info.fOurAddress.fNetwork, info.fOurAddress.fNodeID, 0, 0);
         count = 1;
         break;
     }
     }
-done:
+done: /* BUG: list is never released */
     if (secondary != 0)
         MemoryDeallocate(secondary);
     if (services != 0)
         OTCloseProvider(services);
     return count;
 }
+#endif
 
-unsigned char InetAvailableOT(void)
+unsigned char _IsOpenTransportTCPIPAvail(void)
 {
     int32_t response;
     unsigned char ok;
@@ -379,21 +357,21 @@ unsigned char InetAvailableOT(void)
     return ok;
 }
 
-unsigned char InetInitOT(void)
+unsigned char _IsOpenTransportTCPIPEnabled(void)
 {
     unsigned char ok;
 
     ok = 1;
-    if (InetAvailableOT() == 0)
+    if (_IsOpenTransportTCPIPAvail() == 0)
         ok = 0;
-    if (ok && gOTOpen == 0 && InitOpenTransport() != 0)
+    if (ok && gOTInitialized == 0 && InitOpenTransport() != 0)
         ok = 0;
     else
-        gOTOpen = 1;
+        gOTInitialized = 1; /* BUG: also when Open Transport is not there */
     return ok;
 }
 
-unsigned char InetActiveOT(void)
+unsigned char _IsOpenTransportTCPIPActive(void)
 {
     InetInterfaceInfo info;
     int32_t response;
@@ -413,7 +391,7 @@ unsigned char InetActiveOT(void)
     return ok;
 }
 
-unsigned char AppleTalkAvailableOT(void)
+unsigned char _IsOpenTransportATalkAvail(void)
 {
     int32_t response;
     unsigned char ok;
@@ -430,23 +408,23 @@ unsigned char AppleTalkAvailableOT(void)
     if (ok && kOTATalkProc == 0)
         ok = 0;
 #if TARGET_API_MAC_CARBON
-    if (ok && _PlatformIsThreaded() && (response & gestaltOpenTptAppleTalkLoadedMask) == 0)
+    if (ok && SystemMacOSXOrLater() && (response & gestaltOpenTptAppleTalkLoadedMask) == 0)
         ok = 0;
 #endif
     return ok;
 }
 
-unsigned char AppleTalkInitOT(void)
+unsigned char _IsOpenTransportATalkEnabled(void)
 {
     unsigned char ok;
 
     ok = 1;
-    if (AppleTalkAvailableOT() == 0)
+    if (_IsOpenTransportATalkAvail() == 0)
         ok = 0;
     return ok;
 }
 
-unsigned char AppleTalkActiveOT(void)
+unsigned char _IsOpenTransportATalkActive(void)
 {
     int32_t response;
     unsigned char ok;
@@ -463,34 +441,18 @@ unsigned char AppleTalkActiveOT(void)
     return ok;
 }
 
-
-static const char *sHexDigitsOT = "0123456789ABCDEF";
-
-/* MSL's strlen, which the exe has inline */
-static inline int32_t MslLength(const char *s)
+void _GetOpenTransportATalkUniqueName(const char *name, char *out, ULong serial)
 {
-    const unsigned char *p;
-    int32_t n;
-
-    p = (const unsigned char *)s - 1;
-    n = -1;
-    do {
-        n++;
-    } while (*++p != 0);
-    return n;
-}
-
-void MakeUniqueNBPNameOT(const char *name, char *out, ULong serial)
-{
+    static const char *hex = kHexDigits;
     char *mark;
     ULong len;
     int32_t n;
 
 #if !TARGET_API_MAC_CARBON
-    IsMPPOpen();
+    ASSERT_STATE(IsMPPOpen());
 #endif
     mark = StringFindDelimiter(name, ":");
-    len = mark != 0 ? mark - name : MslLength(name);
+    len = mark != 0 ? mark - name : StringGetLength(name);
     n = len;
     if (len != 0)
         BlockMoveData(name, out, len);
@@ -499,75 +461,42 @@ void MakeUniqueNBPNameOT(const char *name, char *out, ULong serial)
 
         v = (serial * 2 + 1) * TickCount();
         out[n++] = '-';
-        out[n++] = sHexDigitsOT[(v >> 12) & 0xf];
-        out[n++] = sHexDigitsOT[(v >> 8) & 0xf];
-        out[n++] = sHexDigitsOT[(v >> 4) & 0xf];
-        out[n++] = sHexDigitsOT[v & 0xf];
+        out[n++] = hex[(v >> 12) & 0xf];
+        out[n++] = hex[(v >> 8) & 0xf];
+        out[n++] = hex[(v >> 4) & 0xf];
+        out[n++] = hex[v & 0xf];
     }
-    if (mark != 0) {
-        const unsigned char *p;
-        unsigned char *q;
-
-        q = (unsigned char *)(out + n - 1);
-        p = (const unsigned char *)mark - 1;
-        while ((*++q = *++p) != 0)
-            ;
-    } else {
+    if (mark != 0)
+        StringCopy(out + n, mark);
+    else
         out[n] = 0;
-    }
 }
 
-#define kNoHostName -7108
-#define kHostNameBytes 0x100
-
-extern void *_PlatformFindBundleSymbol(CFStringRef bundleName, CFStringRef symbolName);
-
-static inline void PascalToC(char *dst, const unsigned char *src)
-{
-    ULong n;
-
-    n = *src + 1;
-    dst--;
-    while (--n != 0)
-        *++dst = *++src;
-    dst[1] = 0;
-}
-
-int32_t GetNameResource(char *out)
+int32_t _GetOpenTransportFlagshipName(char *out)
 {
     int32_t err;
     StringHandle h;
 #if TARGET_API_MAC_CARBON
     static int32_t (*sGetHostName)(char *name, int32_t size);
-    char name[kHostNameBytes];
+    char name[kNameBytes];
 #endif
 
     err = 0;
 #if TARGET_API_MAC_CARBON
     h = 0;
     out[0] = 0;
-    if (_PlatformIsThreaded()) {
-        if (sGetHostName == 0 && (sGetHostName = _PlatformFindBundleSymbol(CFSTR("System.framework"), CFSTR("gethostname"))) == 0) {
-            err = kNoHostName;
-            goto done;
-        }
-        if (sGetHostName(name, kHostNameBytes) == -1) {
-            err = kNoHostName;
-            goto done;
-        }
-        StringCopySafe(out, name, kHostNameBytes);
+    if (SystemMacOSXOrLater()) {
+        THROW_IF(sGetHostName == 0 && (sGetHostName = _MacOSLoadMachOSymbol(CFSTR("System.framework"), CFSTR("gethostname"))) == 0, kNetErrNoAddress);
+        THROW_IF(sGetHostName(name, kNameBytes) == -1, kNetErrNoAddress);
+        StringCopySafe(out, name, kNameBytes);
         goto done;
     }
 #else
     out[0] = 0;
 #endif
-    h = GetString(kNameResource);
-    if (h == 0) {
-        ResError();
-        err = kOutOfMemory;
-    } else {
-        PascalToC(out, *h);
-    }
+    h = GetString(kMachineNameResource);
+    THROW_IF_AS(h == 0, ResError(), kATErrNoMemory);
+    P2CStringCopy(out, *h);
 done:
     if (h != 0)
         ReleaseResource((Handle)h);

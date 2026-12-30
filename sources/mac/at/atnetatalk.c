@@ -1,4 +1,4 @@
-/* atnetatalk.c -- 1.0.10: AppleTalk without Open Transport, the Preferred Pascal calls: DDP, the ADSP stubs, the 68K listener. Notes: Research/notes/maclibs.md */
+/* AppleTalk before Open Transport: DDP, its 68K listener, the ADSP stubs */
 #include <Devices.h>
 #include <AppleTalk.h>
 
@@ -7,76 +7,75 @@
 #include "ambrosia.h"
 #include "burgerplat.h"
 #include "atnetmac.h"
+#include "atfilestr.h"
 
 #if !TARGET_API_MAC_CARBON
 
-/* a socket on DDP: the packet being written, a 68K listener's packet handed to a deferred task */
-#define kEventNeedBuffers   14
-#define kDatagramBytes      0x37c
-#define kFlagHasName        1
-#define kFlagHasSocket      0
-#define kFlagPending        16
-#define kFlagNoBuffer       4
-#define kFlagUnique         18
-#define kFlagHoldOff        17
-#define kStateClosing       7
-#define kEventSent          10
-#define kEventReceived      12
-#define kOptionReportReset  0x6000
-#define kOptionNoAddress    0x6001
-#define kOptionName         0x22000
-#define kUnsupported        -7003
-#define kBadName            -7001
-#define kNoSocket2          -7103
-#define kOpenFailed         -7102
-#define kNoNode             -7100
-#define kNameFailed         -7104
-#define kNameTaken          -1027
-#define kNameRetries        4
-#define kMaxObject          0x21
-#define kMenuDivider        0xc5
-#define kListenerBytes      0x200
-#define kDDPHeaderBytes     0x11
-#define dtQType             7
-#define kNetworkNameResource -16413
-#define kFirstDynamicSocket 0x80
-#define kBadSocket          -7103
+#define kFlagPending         16
+#define kFlagReportReset     17
+#define kFlagUnique          18
+#define kNBPMaxNameLength    32 /* OpenTransportProviders.h's names */
+#define kNBPWildCard         '='
+#define kNBPImbeddedWildCard 0xc5
+#define kNBPDefaultZone      '*'
+#define kListenerBytes       512
+#define kFirstDynamicSocket  128
 
+typedef struct DDPHeader { /* what a write needs in front of its data, from `lap' on */
+    char odd;
+    unsigned char lap[3];
+    unsigned short length;
+    unsigned short checksum;
+    unsigned short toNet;
+    unsigned short fromNet;
+    unsigned char toNode;
+    unsigned char fromNode;
+    unsigned char toSocket;
+    unsigned char fromSocket;
+    unsigned char type;
+} DDPHeader;
+
+typedef struct DDPArrival { /* what the listener notes about a packet */
+    unsigned char socket;
+    unsigned char type;
+    AddrBlock from;
+    unsigned short hops;
+    unsigned short unused;
+    unsigned short length;
+} DDPArrival;
+
+/* a socket on DDP: the packet being written, a 68K listener's packet handed to a deferred task */
 typedef struct DDPSocket {
     struct DDPSocket *next;
     unsigned short kind;
     unsigned short stack;
     unsigned short state;
-    unsigned short padA;
-    ULong lock[4];
+    LockData lock;
     NetProc proc;
-    void *ref;
+    void *refcon;
     ULong flags;
     MutexList *sentList;
     MutexList *freeList;
     MutexList *recvList;
-    MutexList *recvList2;
+    MutexList *expeditedList;
     NetAddress local;
-    int32_t unk13c;
-    struct DDPSocket *self;
+    int32_t unk13c; /* stand-in: only cleared */
+    struct DDPSocket *self; /* the completion finds it in front of pb */
     MPPParamBlock pb;
-    char pad192;
-    unsigned char header[kDDPHeaderBytes];
+    DDPHeader header;
     WDSElement wds[3];
-    short pad1b6;
     Ptr listener;
     unsigned char socket;
-    char pad1bd[3];
     MutexList sendQueue;
     MutexList recvQueue;
     NetPacket *sending;
     NetPacket *receiving;
-    unsigned char rec[12];
+    DDPArrival arrival;
     char *recvData;
     DeferredTask task;
     int32_t sendBytes;
-    unsigned char nte[0x6c];
-    char name[0x100];
+    NamesTableEntry nte;
+    char name[256];
 } DDPSocket;
 
 void DatagramPostDDP(DDPSocket *s);
@@ -85,15 +84,16 @@ static void DatagramDeferredDDP(DDPSocket *s);
 extern Ptr ListenerCreate(void *upp, void *socket);
 extern void ListenerDispose(Ptr listener);
 Ptr DatagramListenerDDP(Ptr rec, DDPSocket *s);
-static RoutineDescriptor sDatagramSentDesc = BUILD_ROUTINE_DESCRIPTOR(uppMPPCompletionProcInfo, DatagramSentDDP);
+static RoutineDescriptor sDatagramSentDesc = BUILD_ROUTINE_DESCRIPTOR(uppMPPCompletionProcInfo,
+                                                                      DatagramSentDDP);
 static MPPCompletionUPP sDatagramSent = &sDatagramSentDesc;
 static RoutineDescriptor sDatagramListenerDesc = BUILD_ROUTINE_DESCRIPTOR(kPascalStackBased | RESULT_SIZE(kFourByteCode) | STACK_ROUTINE_PARAMETER(1, kFourByteCode) | STACK_ROUTINE_PARAMETER(2, kFourByteCode), DatagramListenerDDP);
 static UniversalProcPtr sDatagramListener = &sDatagramListenerDesc;
-static RoutineDescriptor sDatagramDeferredDesc = BUILD_ROUTINE_DESCRIPTOR(uppDeferredTaskProcInfo, DatagramDeferredDDP);
+static RoutineDescriptor sDatagramDeferredDesc = BUILD_ROUTINE_DESCRIPTOR(uppDeferredTaskProcInfo,
+                                                                          DatagramDeferredDDP);
 static DeferredTaskUPP sDatagramDeferred = &sDatagramDeferredDesc;
 
-
-/* the DDP socket listener, 68K: copied to the system heap, the UPP and the socket patched in at +2 and +6, the VM flag at +10 */
+/* the DDP socket listener, 68K, assembled from code68k/ddplistener.c: copied to the system heap, the UPP and the socket patched in at +2 and +6, the VM flag at +10 */
 static unsigned short sListenerCode[] = {
     0x600c, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x48e7, 0x40f8, 0x41fa, 0xfff6, 0x2010,
     0x4a80, 0x6708, 0x7005, 0xa08d, 0x4a00, 0x6620, 0x594f, 0x4878, 0x0000, 0x41fa, 0xffda, 0x2050,
@@ -108,50 +108,26 @@ static unsigned short sListenerCode[] = {
 };
 static Ptr sListener = (Ptr)sListenerCode;
 
-
-/* MSL's strcpy and strlen, which the exe has inline */
-static inline char *MslCopy(char *dst, const char *src)
-{
-    unsigned char *q = (unsigned char *)dst - 1;
-    const unsigned char *p = (const unsigned char *)src - 1;
-
-    while ((*++q = *++p) != 0)
-        ;
-    return dst;
-}
-
-static inline int32_t MslLength(const char *s)
-{
-    const unsigned char *p;
-    int32_t n;
-
-    p = (const unsigned char *)s - 1;
-    n = -1;
-    do {
-        n++;
-    } while (*++p != 0);
-    return n;
-}
-
-NetSocket *DatagramCreateDDP(NetStackID stack, void *ref, NetProc proc, MutexList *sentList, MutexList *freeList, MutexList *recvList, MutexList *recvList2)
+NetSocket *_DatagramCreateDDP(NetStackID stack, void *refcon, NetProc proc, MutexList *sentList,
+                              MutexList *freeList, MutexList *recvList, MutexList *expeditedList)
 {
     DDPSocket *s;
 
-    IsMPPOpen();
-    s = MemoryAllocate(kDatagramBytes);
+    ASSERT_STATE(IsMPPOpen());
+    s = MemoryAllocate(sizeof(DDPSocket));
     if (s == 0)
         goto done;
-    MemoryClear(s, kDatagramBytes);
-    s->kind = 2;
-    s->stack = 1;
-    s->state = 0;
+    MemoryClear(s, sizeof(DDPSocket));
+    s->kind = kListDatagram;
+    s->stack = kStackAppleTalk;
+    s->state = kStateClosed;
     s->proc = proc;
-    s->ref = ref;
+    s->refcon = refcon;
     s->flags = 0;
     s->freeList = freeList;
     s->sentList = sentList;
     s->recvList = recvList;
-    s->recvList2 = recvList2;
+    s->expeditedList = expeditedList;
     s->unk13c = 0;
     s->self = s;
     s->task.qType = dtQType;
@@ -159,35 +135,33 @@ NetSocket *DatagramCreateDDP(NetStackID stack, void *ref, NetProc proc, MutexLis
     s->task.dtParam = (int32_t)s;
     if (CriticalCreate(s->lock) != 0)
         goto done;
-    _EndpointRegister((NetSocket *)s, 2);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventCreated);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    _EndpointRegister((NetSocket *)s, kListDatagram);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventCreated);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 done:
     return (NetSocket *)s;
 }
 
-void DatagramTickleDDP(NetSocket *ref)
+void _DatagramTickleDDP(NetSocket *ref)
 {
     DDPSocket *s;
-    int32_t state;
 
     s = (DDPSocket *)ref;
-    IsMPPOpen();
-    state = s->state;
-    if (state != 0)
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventConnected);
+    ASSERT_STATE(IsMPPOpen());
+    if (s->state != kStateClosed)
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventTickle);
 }
 
-void DatagramDisposeDDP(DDPSocket *s)
+void _DatagramDisposeDDP(DDPSocket *s)
 {
     DatagramClose(s, 0);
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventDisposed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventDisposed);
     CriticalDispose(s->lock);
-    _EndpointUnregister((NetSocket *)s, 2);
+    _EndpointUnregister((NetSocket *)s, kListDatagram);
     MemoryDeallocate(s);
 }
 
-int32_t DatagramControlDDP(DDPSocket *s, void *out, ULong option, ULong value)
+int32_t _DatagramControlDDP(DDPSocket *s, void *out, ULong option, ULong value)
 {
     int32_t err;
     Str255 entity;
@@ -207,12 +181,8 @@ int32_t DatagramControlDDP(DDPSocket *s, void *out, ULong option, ULong value)
             break;
         if (text[0] == '=' && text[1] == ':') {
             AtomicMaskApply(&s->flags, kFlagUnique);
-            h = (Handle)GetString(kNetworkNameResource);
-            if (h == 0) {
-                ResError();
-                err = kOutOfMemory;
-                break;
-            }
+            h = (Handle)GetString(kMachineNameResource);
+            THROW_IF_AS(h == 0, ResError(), kATErrNoMemory);
             if ((n = (unsigned char)**h + 1) != 0)
                 BlockMoveData(*h, entity, n);
             text++;
@@ -223,122 +193,95 @@ int32_t DatagramControlDDP(DDPSocket *s, void *out, ULong option, ULong value)
             base = entity;
             object = base;
             object++;
-            /* BUG: kMenuDivider is over 127, so a signed char never equals it */
-            while ((n = object - base) <= kMaxObject && *text != 0 && *text != ':' && *text != '=' && *text != kMenuDivider && *text != '*')
+            /* BUG: kNBPImbeddedWildCard is over 127, so a signed char never equals it */
+            while ((n = object - base) <= kNBPMaxNameLength + 1 && *text != 0 && *text != ':' && *text != kNBPWildCard
+                   && *text != kNBPImbeddedWildCard && *text != kNBPDefaultZone)
                 *object++ = *text++;
-            if (n <= 1 || n > kMaxObject || *text != ':') {
-                err = kBadName;
-                break;
-            }
+            THROW_IF(n <= 1 || n > kNBPMaxNameLength + 1 || *text != ':', kATErrBadParameter);
             *base = (char *)object - (char *)base - 1;
         }
         type = object + 1;
         text++;
-        while ((n = type - object) <= kMaxObject && *text != 0 && *text != '@' && *text != '=' && *text != kMenuDivider && *text != '*')
+        while ((n = type - object) <= kNBPMaxNameLength + 1 && *text != 0 && *text != '@' && *text != kNBPWildCard
+               && *text != kNBPImbeddedWildCard && *text != kNBPDefaultZone)
             *type++ = *text++;
-        if (n <= 1 || n > kMaxObject || (*text != 0 && *text != '@')) {
-            err = kBadName;
-            break;
-        }
+        THROW_IF(n <= 1 || n > kNBPMaxNameLength + 1 || (*text != 0 && *text != '@'), kATErrBadParameter);
         object[0] = (char *)type - (char *)object - 1;
         type[0] = 1;
-        type[1] = '*';
+        type[1] = kNBPDefaultZone;
         type[2] = 0;
-        MslCopy(s->name, (char *)entity);
+        StringCopy(s->name, (char *)entity);
         break;
     case kOptionReportReset:
         if ((value & 1) != 0)
-            AtomicMaskApply(&s->flags, kFlagHoldOff);
+            AtomicMaskApply(&s->flags, kFlagReportReset);
         else
-            AtomicMaskClear(&s->flags, kFlagHoldOff);
+            AtomicMaskClear(&s->flags, kFlagReportReset);
         break;
-    case kOptionNoAddress:
-        AddressComposeAppleTalk(out, 0, 0xff, 0, 0);
+    case kOptionNetMask:
+        AddressComposeATalk(out, 0, 0xff, 0, 0);
         break;
     default:
-        err = kUnsupported;
-        break;
+        THROW(kATErrUnsupported);
     }
+done:
     return err;
 }
 
-int32_t DatagramOpenDDP(void *ref, NetAddress *address)
+int32_t _DatagramOpenDDP(void *ref, NetAddress *address)
 {
     DDPSocket *s;
     short net;
     short node;
-    int32_t err, e;
-    Str255 unique;
+    int32_t err;
+    char unique[256];
     ULong tries;
     ULong n;
 
     s = ref;
     err = 0;
-    IsMPPOpen();
+    ASSERT_STATE(IsMPPOpen());
     s->sendBytes = 0;
-    e = QueueCreate(&s->sendQueue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
-    e = QueueCreate(&s->recvQueue);
-    if (e != 0) {
-        err = e;
-        goto done;
-    }
+    THROW_ERR(QueueCreate(&s->sendQueue));
+    THROW_ERR(QueueCreate(&s->recvQueue));
     AtomicMaskClear(&s->flags, kFlagNoBuffer);
     if (address != 0) {
-        AddressDecomposeAppleTalk(address, 0, 0, &s->socket, 0);
-        if (s->socket >= kFirstDynamicSocket) {
-            err = kBadSocket;
-            goto done;
-        }
+        AddressDecomposeATalk(address, 0, 0, &s->socket, 0);
+        THROW_IF(s->socket >= kFirstDynamicSocket, kNetErrBindFailed);
     } else {
         s->socket = 0;
     }
-    if ((s->listener = ListenerCreate(sDatagramListener, s)) == 0) {
-        err = kOutOfMemory;
-        goto done;
-    }
+    THROW_IF((s->listener = ListenerCreate(sDatagramListener, s)) == 0, kATErrNoMemory);
     MemoryClear(&s->pb, sizeof(s->pb));
     s->pb.DDP.socket = s->socket;
     s->pb.DDP.u.listener = (DDPSocketListenerUPP)s->listener;
     s->socket = 0;
-    if (POpenSkt(&s->pb, false) != 0) {
-        err = kOpenFailed;
-        goto done;
-    }
+    THROW_ERR_AS(POpenSkt(&s->pb, false), kNetErrOpenFailed);
     s->socket = s->pb.DDP.socket;
-    s->state = 4;
-    if (GetNodeAddress(&node, &net) != 0) {
-        err = kNoNode;
-        goto done;
-    }
-    AtomicMaskApply(&s->flags, kFlagHasSocket);
-    AddressComposeAppleTalk(&s->local, net, node, s->socket, 0);
+    s->state = kStateOpen;
+    THROW_ERR_AS(GetNodeAddress(&node, &net), kNetErrUnexpected);
+    AtomicMaskApply(&s->flags, kFlagSocket);
+    AddressComposeATalk(&s->local, net, node, s->socket, 0);
     if (s->name[0] != 0) {
         for (tries = 0; tries < kNameRetries; tries++) {
             MakeUniqueNBPName(s->name, unique, tries);
-            *(short *)&s->nte[4] = net;
-            s->nte[6] = node;
-            s->nte[7] = s->socket;
-            s->nte[8] = 0;
-            n = MslLength((char *)unique);
+            s->nte.nt.nteAddress.aNet = net;
+            s->nte.nt.nteAddress.aNode = node;
+            s->nte.nt.nteAddress.aSocket = s->socket;
+            s->nte.nt.filler = 0;
+            n = StringGetLength(unique);
             if (n != 0)
-                BlockMoveData(unique, &s->nte[9], n);
+                BlockMoveData(unique, s->nte.nt.entityData, n);
             s->pb.NBP.interval = 5;
             s->pb.NBP.count = 5;
-            s->pb.NBP.nbpPtrs.ntQElPtr = (Ptr)s->nte;
+            s->pb.NBP.nbpPtrs.ntQElPtr = (Ptr)&s->nte;
             s->pb.NBP.parm.verifyFlag = 1;
             err = PRegisterName(&s->pb, false);
-            if (err != kNameTaken)
+            if (err != nbpDuplicate)
                 break;
         }
     }
-    if (err != 0) {
-        err = kNameFailed;
-        goto done;
-    }
+    THROW_ERR_AS(err, kNetErrNameFailed);
     AtomicMaskApply(&s->flags, kFlagHasName);
     if (address != 0)
         AddressDuplicate(address, &s->local);
@@ -348,35 +291,35 @@ done:
     return err;
 }
 
-int32_t DatagramSendDDP(void *ref, NetPacket *packet)
+int32_t _DatagramSendDDP(void *ref, NetPacket *packet)
 {
     DDPSocket *s;
 
     s = ref;
-    IsMPPOpen();
+    ASSERT_STATE(IsMPPOpen());
     QueueInsert(&s->sendQueue, &packet->link);
     AtomicIncrement(&s->sendBytes, packet->length);
     DatagramPostDDP(s);
     return 0;
 }
 
-void DatagramCloseDDP(DDPSocket *s, int32_t graceful)
+void _DatagramCloseDDP(DDPSocket *s, unsigned char graceful)
 {
     MPPParamBlock pb;
 
-    IsMPPOpen();
-    SystemCheckCallback();
-    if ((unsigned char)graceful != 0 && (int32_t)s->state != 0 && s->socket != 0) {
+    ASSERT_STATE(IsMPPOpen());
+    ASSERT_STATE_TEXT(!SystemCheckCallback(), "Unsafe operation from interrupt time");
+    if (graceful && s->state != kStateClosed && s->socket != 0) {
         s->state = kStateClosing;
         while (s->sending != 0 || !QueueIsEmpty(&s->sendQueue))
-            DatagramTickle((NetSocket *)s);
+            DatagramTickle(s);
     }
-    if ((char)s->nte[9] != 0 && AtomicMaskClear(&s->flags, kFlagHasName)) {
-        pb.NBP.nbpPtrs.entityPtr = (Ptr)&s->nte[9];
+    if (s->nte.nt.entityData[0] != 0 && AtomicMaskClear(&s->flags, kFlagHasName)) {
+        pb.NBP.nbpPtrs.entityPtr = (Ptr)s->nte.nt.entityData;
         PRemoveName(&pb, false);
-        s->nte[9] = 0;
+        s->nte.nt.entityData[0] = 0;
     }
-    if (s->socket != 0 && AtomicMaskClear(&s->flags, kFlagHasSocket)) {
+    if (s->socket != 0 && AtomicMaskClear(&s->flags, kFlagSocket)) {
         pb.DDP.socket = s->socket;
         PCloseSkt(&pb, false);
         s->socket = 0;
@@ -385,37 +328,38 @@ void DatagramCloseDDP(DDPSocket *s, int32_t graceful)
         ListenerDispose(s->listener);
         s->listener = 0;
     }
-    s->state = 0;
+    s->state = kStateClosed;
     AtomicMaskClear(&s->flags, kFlagNoBuffer);
     QueueTransfer(s->freeList, &s->sendQueue);
     QueueDispose(&s->sendQueue);
     QueueDispose(&s->recvQueue);
     s->sendBytes = 0;
-    NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventClosed);
+    NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventClosed);
 }
 
-int32_t DatagramGetAddressDDP(DDPSocket *s, NetAddress *out)
+int32_t _DatagramGetAddressDDP(DDPSocket *s, NetAddress *out)
 {
-    IsMPPOpen();
+    ASSERT_STATE(IsMPPOpen());
     AddressDuplicate(out, &s->local);
     return 0;
 }
 
 void DatagramPostDDP(DDPSocket *s)
 {
-    char token[16];
+    LockData token;
     unsigned char post;
 
     post = 0;
-    IsMPPOpen();
+    ASSERT_STATE(IsMPPOpen());
     AtomicEnterCritical(token);
-    if (s->sending == 0 && (s->sending = (NetPacket *)NetworkQueuePoll(&s->sendQueue)) != 0)
+    if (s->sending == 0 && (s->sending = NetworkQueuePoll(&s->sendQueue)) != 0)
         post = 1;
     AtomicLeaveCritical(token);
     if (post) {
-        AddressDecomposeAppleTalk(&s->sending->from, (unsigned short *)&s->header[7], &s->header[0xb], &s->header[0xd], &s->header[0xf]);
-        s->wds[0].entryLength = kDDPHeaderBytes;
-        s->wds[0].entryPtr = (Ptr)s->header;
+        AddressDecomposeATalk(&s->sending->address, &s->header.toNet, &s->header.toNode,
+                              &s->header.toSocket, &s->header.type);
+        s->wds[0].entryLength = sizeof(DDPHeader) - offsetof(DDPHeader, lap);
+        s->wds[0].entryPtr = (Ptr)s->header.lap;
         s->wds[1].entryLength = s->sending->length;
         s->wds[1].entryPtr = s->sending->data;
         s->wds[2].entryLength = 0;
@@ -430,24 +374,25 @@ void DatagramPostDDP(DDPSocket *s)
 
 Ptr DatagramListenerDDP(Ptr rec, DDPSocket *s)
 {
-    _AtomicEnter();
+    SLDisable();
     SystemEnterCallback(1);
     if (rec == 0) {
-        if ((s->receiving = (NetPacket *)NetworkQueuePoll(s->freeList)) != 0) {
-            rec = (Ptr)s->rec;
+        if ((s->receiving = NetworkQueuePoll(s->freeList)) != 0) {
+            rec = (Ptr)&s->arrival;
             s->recvData = s->receiving->data;
         } else {
             AtomicMaskApply(&s->flags, kFlagNoBuffer);
         }
     } else {
-        s->receiving->length = *(unsigned short *)&s->rec[10];
-        AddressComposeAppleTalk(&s->receiving->from, *(unsigned short *)&s->rec[2], s->rec[4], s->rec[5], s->rec[1]);
+        s->receiving->length = s->arrival.length;
+        AddressComposeATalk(&s->receiving->address, s->arrival.from.aNet, s->arrival.from.aNode,
+                            s->arrival.from.aSocket, s->arrival.type);
         QueueInsert(&s->recvQueue, &s->receiving->link);
         if (!AtomicMaskApply(&s->flags, kFlagPending))
             DTInstall(&s->task);
     }
     SystemLeaveCallback(1);
-    _AtomicLeave();
+    SLEnable();
     return rec;
 }
 
@@ -458,10 +403,10 @@ static void DatagramDeferredDDP(DDPSocket *s)
     SystemEnterCallback(1);
     AtomicMaskClear(&s->flags, kFlagPending);
     if (AtomicMaskClear(&s->flags, kFlagNoBuffer))
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventNeedBuffers);
-    while ((p = (NetPacket *)NetworkQueuePoll(&s->recvQueue)) != 0) {
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventNeedBuffers);
+    while ((p = NetworkQueuePoll(&s->recvQueue)) != 0) {
         QueueInsert(s->recvList, &p->link);
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventReceived);
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventReceived);
     }
     SystemLeaveCallback(1);
 }
@@ -472,50 +417,56 @@ static void DatagramSentDDP(MPPPBPtr pb)
 
     s = ((DDPSocket **)pb)[-1];
     if (s != 0) {
-        IsMPPOpen();
+        ASSERT_STATE(IsMPPOpen());
         SystemEnterCallback(1);
         AtomicIncrement(&s->sendBytes, -s->sending->length);
         QueueInsert(s->sentList, &s->sending->link);
         s->sending = 0;
         DatagramPostDDP(s);
-        NetworkMakeCallback(s->proc, s->ref, (NetSocket *)s, kEventSent);
+        NetworkMakeCallback(s->proc, s->refcon, (NetSocket *)s, kNetEventSent);
     }
     SystemLeaveCallback(1);
 }
 
-NetStream *StreamCreateADSP(NetStackID stack, void *ref, NetProc proc, MutexList *sentList, MutexList *freeList, MutexList *recvList, MutexList *recvList2)
+NetStream *_StreamCreateADSP(NetStackID stack, void *refcon, NetProc proc, MutexList *sentList,
+                             MutexList *freeList, MutexList *recvList, MutexList *expeditedList)
 {
     return 0;
 }
 
-void StreamTickleADSP(NetStream *s)
+void _StreamTickleADSP(NetStream *s)
 {
 }
 
-void StreamDisposeADSP(NetSocket *sock)
+void _StreamDisposeADSP(NetSocket *sock)
 {
 }
 
-int32_t StreamAcceptServerADSP(void *ref, void *other)
-{
-    return 0;
-}
-
-int32_t StreamOpenClientADSP(void *ref, NetAddress *local, const NetAddress *remote, ULong timeout)
+int32_t _StreamAcceptServerADSP(void *ref, void *other)
 {
     return 0;
 }
 
-int32_t StreamSendADSP(void *ref, NetChunk *chunk)
+int32_t _StreamOpenClientADSP(void *ref, NetAddress *local, const NetAddress *remote, ULong timeout)
 {
     return 0;
 }
 
-void StreamCloseADSP(NetSocket *sock, unsigned char graceful)
+int32_t _StreamSendADSP(void *ref, NetChunk *chunk)
+{
+    return 0;
+}
+
+int32_t _StreamFlushADSP(NetSocket *sock)
+{
+    return 0;
+}
+
+void _StreamCloseADSP(NetSocket *sock, unsigned char graceful)
 {
 }
 
-int32_t StreamGetAddressADSP(void *ref, NetAddress *local, NetAddress *remote)
+int32_t _StreamGetAddressADSP(void *ref, NetAddress *local, NetAddress *remote)
 {
     return 0;
 }
@@ -528,11 +479,11 @@ Ptr ListenerCreate(void *upp, void *socket)
     response = 0;
     p = NewPtrSys(kListenerBytes);
     if (p != 0) {
-        BlockMoveData(sListener, p, kListenerBytes);
+        BlockMoveData(sListener, p, kListenerBytes); /* BUG: reads past the table */
         BlockMoveData(&upp, p + 2, sizeof(upp));
         BlockMoveData(&socket, p + 6, sizeof(socket));
         if (Gestalt(gestaltVMAttr, &response) == 0) {
-            response &= 1;
+            response &= 1 << gestaltVMPresent;
             BlockMoveData(&response, p + 10, sizeof(response));
             if (response != 0)
                 HoldMemory(p, kListenerBytes);

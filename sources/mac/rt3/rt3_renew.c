@@ -1,13 +1,18 @@
-/* rt3_renew.c -- RT3, the license renewal over the network: a request to the registration server over TCP (through an HTTP proxy, as a GET with the license in the query string) or UDP; the mac 1.1.1 librt3_nonag.a(rt3_renew.o) (mac only). Notes: Research/notes/rt3mac.md */
-#include "rt3_lib.h"
+/* the license renewal: a request to the registration server over TCP, through an HTTP proxy, or over UDP */
+#include "burgertypes.h"
+#include "burger.h"
+#include "ambrosia.h"
+#include "burgerplat.h"
+#include "atassert.h"
+#include "rt3_mac.h"
 
-#define kMaxLine 0x400
+#define kMaxLine 1024
+#define kMaxValue 256
+#define kMaxCopies 32
+#define kMinCode 12
 #define kTimeoutMs 10000
 #define kTCPWait 10
 #define kUDPWait 5
-#define kOutOfMemory (-7004)
-#define kBadParameters (-7001)
-#define kTimedOut (-7008)
 
 // MAC: _EncodeParameterSafe i386 0x000d5537 ppc 0x000e07f0
 static void EncodeParameterSafe(char *dst, const char *src, ULong size)
@@ -17,12 +22,12 @@ static void EncodeParameterSafe(char *dst, const char *src, ULong size)
     ULong lo;
 
     while (size > 3 && (c = *src++) != 0) {
-        if ((unsigned char)(c - 0x21) > 0x5e || c == '&' || c == '%' || c == '/') {
+        if (c <= ' ' || (c & 0x80) != 0 || c == '&' || c == '%' || c == '/') {
             hi = (c >> 4) & 0xf;
             lo = c & 0xf;
             *dst++ = '%';
-            *dst++ = hi <= 9 ? hi + '0' : hi + '7';
-            *dst++ = lo <= 9 ? lo + '0' : lo + '7';
+            *dst++ = hi <= 9 ? hi + '0' : hi + 'A' - 10;
+            *dst++ = lo <= 9 ? lo + '0' : lo + 'A' - 10;
             size -= 3;
         } else {
             *dst++ = c;
@@ -33,104 +38,78 @@ static void EncodeParameterSafe(char *dst, const char *src, ULong size)
 }
 
 // MAC: _RenewLicenseTCP i386 0x000d55c8 ppc 0x000e08a0
-int32_t RenewLicenseTCP(const char *server, const char *proxy, const char *product, const char *name, const char *copies, const char *code, char *newCode, char *message)
+int32_t RenewLicenseTCP(char *server, char *proxy, char *product, char *name, char *copies, char *code,
+                        char *newCode, char *message)
 {
     int32_t err = 0;
-    int32_t e;
-    char *eol = 0;
-    MutexList recvQueue;
-    MutexList sentQueue;
-    char encCopies[0x20];
-    char encCode[0x100];
-    char encProduct[0x100];
-    char encName[0x100];
-    NetAddress address;
     char line[kMaxLine];
-    NetSocket *stream = 0;
-    const char *body;
-    NetChunk *chunk;
-    char *token;
-    int32_t len;
+    char *eol = 0;
+    char encProduct[kMaxValue];
+    char encName[kMaxValue];
+    char encCode[kMaxValue];
+    char encCopies[kMaxCopies];
+    NetAddress address;
+    MutexList sentQueue;
+    MutexList recvQueue;
+    NetStream *stream = 0;
+    char *p;
+    NetChunk *chunk = 0;
+    ULong length;
 
+    ASSERT(server != 0);
+    ASSERT(product != 0);
+    ASSERT(name != 0);
+    ASSERT(copies != 0);
+    ASSERT(code != 0);
+    ASSERT(newCode != 0);
+    ASSERT(message != 0);
+    ASSERT(code != newCode);
     *newCode = 0;
     *message = 0;
-    if (*product == 0 || *name == 0 || *copies == 0 || *code == 0 || StringGetLength(code) <= 11) {
-        err = kBadParameters;
-        goto cleanup;
-    }
-    body = copies;
-    while (*body != 0 && *body < '0' && *body > '9')
-        body++;
-    if (*body == 0) {
-        err = kBadParameters;
-        goto cleanup;
-    }
+    THROW_IF(*product == 0, kATErrBadParameter);
+    THROW_IF(*name == 0, kATErrBadParameter);
+    THROW_IF(*copies == 0, kATErrBadParameter);
+    THROW_IF(*code == 0, kATErrBadParameter);
+    THROW_IF(StringGetLength(code) < kMinCode, kATErrBadParameter);
+    p = copies;
+    /* BUG: a character cannot be below '0' and above '9', so a field without digits is accepted */
+    while (*p != 0 && *p < '0' && *p > '9')
+        p++;
+    THROW_IF(*p == 0, kATErrBadParameter);
     MemoryClear(&sentQueue, sizeof(sentQueue));
     MemoryClear(&recvQueue, sizeof(recvQueue));
-    if (proxy == 0 || *proxy == 0)
-        proxy = server;
-    e = SimpleResolve(0, proxy, &address);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    e = QueueCreate(&sentQueue);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    e = QueueCreate(&recvQueue);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    e = NetworkQueueFill(&sentQueue, 3, 4, kMaxLine);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    err = kOutOfMemory;
-    stream = (NetSocket *)StreamCreate(0, 0, 0, &sentQueue, &sentQueue, &recvQueue, &recvQueue);
-    if (stream == 0)
-        goto cleanup;
-    e = StreamOpenClient(stream, 0, &address, kTimeoutMs);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
+    THROW_ERR(SimpleResolve(0, proxy != 0 && *proxy != 0 ? proxy : server, &address));
+    THROW_ERR(QueueCreate(&sentQueue));
+    THROW_ERR(QueueCreate(&recvQueue));
+    THROW_ERR(NetworkQueueFill(&sentQueue, kListStream, 4, kMaxLine));
+    stream = StreamCreate(0, 0, 0, &sentQueue, &sentQueue, &recvQueue, &recvQueue);
+    THROW_IF(stream == 0, kATErrNoMemory);
+    THROW_ERR(StreamOpenClient(stream, 0, &address, kTimeoutMs));
     EncodeParameterSafe(encProduct, product, sizeof(encProduct));
     EncodeParameterSafe(encName, name, sizeof(encName));
     EncodeParameterSafe(encCopies, copies, sizeof(encCopies));
     EncodeParameterSafe(encCode, code, sizeof(encCode));
-    err = kOutOfMemory;
-    StringFormatSafe(line, kMaxLine, "GET http://%s/p=%s&n=%s&c=%s&l=%s HTTP/1.1\r\nConnection: Close\r\nPragma: no-cache\r\n\r\n", server, encProduct, encName, encCopies, encCode);
-    chunk = (NetChunk *)QueueRemove(&sentQueue);
-    if (chunk == 0)
-        goto cleanup;
+    StringFormatSafe(line, kMaxLine, "GET http://%s/p=%s&n=%s&c=%s&l=%s HTTP/1.1\r\n"
+                     "Connection: Close\r\nPragma: no-cache\r\n\r\n", server, encProduct, encName,
+                     encCopies, encCode);
+    THROW_IF((chunk = QueueRemove(&sentQueue)) == 0, kATErrNoMemory);
     StringCopy(chunk->data, line);
     chunk->length = StringGetLength(line);
-    e = StreamSend(stream, chunk);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
+    THROW_ERR(StreamSend(stream, chunk));
+    chunk = 0;
     line[0] = 0;
     eol = 0;
     while (StringGetLength(line) + 1 < kMaxLine) {
-        chunk = (NetChunk *)NetworkQueueWait(&recvQueue, kTCPWait);
-        if (chunk == 0) {
-            err = kTimedOut;
-            goto cleanup;
-        }
-        if (chunk->length >= chunk->capacity)
-            chunk->length = chunk->capacity - 1;
+        THROW_IF((chunk = NetworkQueueWait(&recvQueue, kTCPWait)) == 0, kATErrTimedOut);
+        if (chunk->length >= chunk->size)
+            chunk->length = chunk->size - 1;
         chunk->data[chunk->length] = 0;
         StringAppendSafe(line, chunk->data, kMaxLine);
         QueueInsert(&sentQueue, chunk);
-        body = StringFindString(line, "\r\n\r\n");
-        if (body != 0) {
-            body += 4;
-            eol = StringFindString(body, "\r\n");
+        chunk = 0;
+        p = StringFindString(line, "\r\n\r\n");
+        if (p != 0) {
+            eol = StringFindString(p += 4, "\r\n");
             if (eol != 0)
                 break;
         }
@@ -138,28 +117,26 @@ int32_t RenewLicenseTCP(const char *server, const char *proxy, const char *produ
     StreamClose(stream, 1);
     if (eol == 0) {
         StringCopy(message, "Server response invalid or incomplete");
-    } else if (*body == '<') {
+    } else if (*p == '<') {
         StringCopy(message, "Renewal blocked by web proxy or firewall");
     } else {
         *eol = 0;
-        MemoryCopy(line, body, eol - body + 1);
+        MemoryCopy(line, p, eol - p + 1);
         eol = 0;
-        token = StringTokenize(line, '\t', &eol);
-        if (token != 0)
-            StringCopySafe(newCode, token, 0x100);
-        token = StringTokenize(line, '\t', &eol);
-        err = 0;
-        if (token != 0) {
-            len = StringGetLength(token);
-            if (token[0] == '<' && token[len - 1] == '>') {
-                token[len - 1] = 0;
-                token++;
+        p = StringTokenize(line, '\t', &eol);
+        if (p != 0)
+            StringCopySafe(newCode, p, kMaxValue);
+        p = StringTokenize(line, '\t', &eol);
+        if (p != 0) {
+            length = StringGetLength(p);
+            if (*p == '<' && p[length - 1] == '>') {
+                p[length - 1] = 0;
+                p++;
             }
-            StringCopySafe(message, token, 0x100);
+            StringCopySafe(message, p, kMaxValue);
         }
     }
-    err = 0;
-cleanup:
+done:
     if (stream != 0)
         StreamDispose(stream);
     QueueEmpty(&recvQueue);
@@ -170,95 +147,69 @@ cleanup:
 }
 
 // MAC: _RenewLicenseUDP i386 0x000d5b23 ppc 0x000e0ce4
-int32_t RenewLicenseUDP(const char *server, const char *product, const char *name, const char *copies, const char *code, char *newCode, char *message)
+int32_t RenewLicenseUDP(char *server, char *product, char *name, char *copies, char *code, char *newCode,
+                        char *message)
 {
     int32_t err = 0;
-    int32_t e;
+    char line[kMaxLine];
     char *next;
+    NetAddress address;
     MutexList sentQueue;
     MutexList recvQueue;
-    NetAddress address;
-    char line[kMaxLine];
-    const char *p;
     NetSocket *dgram = 0;
-    NetPacket *packet;
-    char *token;
+    char *p;
+    NetPacket *packet = 0;
 
+    ASSERT(server != 0);
+    ASSERT(product != 0);
+    ASSERT(name != 0);
+    ASSERT(copies != 0);
+    ASSERT(code != 0);
+    ASSERT(newCode != 0);
+    ASSERT(message != 0);
+    ASSERT(code != newCode);
     *newCode = 0;
     *message = 0;
-    if (*product == 0 || *name == 0 || *copies == 0 || *code == 0 || StringGetLength(code) <= 11) {
-        err = kBadParameters;
-        goto cleanup;
-    }
+    THROW_IF(*product == 0, kATErrBadParameter);
+    THROW_IF(*name == 0, kATErrBadParameter);
+    THROW_IF(*copies == 0, kATErrBadParameter);
+    THROW_IF(*code == 0, kATErrBadParameter);
+    THROW_IF(StringGetLength(code) < kMinCode, kATErrBadParameter);
     p = copies;
+    /* BUG: a character cannot be below '0' and above '9', so a field without digits is accepted */
     while (*p != 0 && *p < '0' && *p > '9')
         p++;
-    if (*p == 0) {
-        err = kBadParameters;
-        goto cleanup;
-    }
+    THROW_IF(*p == 0, kATErrBadParameter);
     MemoryClear(&sentQueue, sizeof(sentQueue));
     MemoryClear(&recvQueue, sizeof(recvQueue));
-    e = SimpleResolve(0, server, &address);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    e = QueueCreate(&sentQueue);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    e = QueueCreate(&recvQueue);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    e = NetworkQueueFill(&sentQueue, 2, 4, kMaxLine);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    err = kOutOfMemory;
+    THROW_ERR(SimpleResolve(0, server, &address));
+    THROW_ERR(QueueCreate(&sentQueue));
+    THROW_ERR(QueueCreate(&recvQueue));
+    THROW_ERR(NetworkQueueFill(&sentQueue, kListDatagram, 4, kMaxLine));
     dgram = DatagramCreate(0, 0, 0, &sentQueue, &sentQueue, &recvQueue, &recvQueue);
-    if (dgram == 0)
-        goto cleanup;
-    e = DatagramOpen(dgram, 0);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    err = kOutOfMemory;
+    THROW_IF(dgram == 0, kATErrNoMemory);
+    THROW_ERR(DatagramOpen(dgram, 0));
     StringFormatSafe(line, kMaxLine, "%s\t%s\t%s\t%s", product, name, copies, code);
-    packet = (NetPacket *)QueueRemove(&sentQueue);
-    if (packet == 0)
-        goto cleanup;
+    THROW_IF((packet = QueueRemove(&sentQueue)) == 0, kATErrNoMemory);
     AddressDuplicate(&packet->address, &address);
     StringCopy(packet->data, line);
     packet->length = StringGetLength(line);
-    e = DatagramSend(dgram, packet);
-    if (e != 0) {
-        err = e;
-        goto cleanup;
-    }
-    err = kTimedOut;
-    packet = (NetPacket *)NetworkQueueWait(&recvQueue, kUDPWait);
-    if (packet == 0)
-        goto cleanup;
+    THROW_ERR(DatagramSend(dgram, packet));
+    packet = 0;
+    THROW_IF((packet = NetworkQueueWait(&recvQueue, kUDPWait)) == 0, kATErrTimedOut);
     if (packet->length >= packet->capacity)
         packet->length = packet->capacity - 1;
     packet->data[packet->length] = 0;
-    p = packet->data;
     next = 0;
-    token = StringTokenize((char *)p, '\t', &next);
-    if (token != 0)
-        StringCopySafe(newCode, token, 0x100);
-    token = StringTokenize((char *)p, '\t', &next);
-    if (token != 0)
-        StringCopySafe(message, token, 0x100);
-    err = 0;
+    p = StringTokenize(packet->data, '\t', &next);
+    if (p != 0)
+        StringCopySafe(newCode, p, kMaxValue);
+    p = StringTokenize(packet->data, '\t', &next);
+    if (p != 0)
+        StringCopySafe(message, p, kMaxValue);
     QueueInsert(&sentQueue, packet);
-cleanup:
+    packet = 0;
+done:
     if (dgram != 0)
         DatagramDispose(dgram);
     QueueEmpty(&recvQueue);

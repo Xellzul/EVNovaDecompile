@@ -1,7 +1,8 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: zlib 1.2.1 on libjpeg's line and compiler (-align 8 is object-inert on all ten zlib TUs, Research/flag-census.md); build 335 has no -proc switch, its default is generic x86; Research/runtime-compiler-ceiling.md
-/* zinffast.c -- zlib 1.2.1 inffast.c, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h; altered: comments, trace macros and the ASMINF/POSTINC variants removed. Notes: Research/notes/zdeflate.md */
+// COMPILE-WHY: zlib's line
+/* zlib 1.2.1 inffast.c, Copyright (C) 1995-2003 Mark Adler; zlib licence in zlib.h; altered: comments,
+   trace macros and the ASMINF/POSTINC variants removed */
 
 #include "zutil.h"
 #include "inftrees.h"
@@ -10,7 +11,6 @@
 #define OFF 1
 #define PUP(a) *++(a)
 
-/* inflate_fast. STATE: MATCH 100%, exe 406 / obj 406, byte-identical. OPEN: none. */
 // FUNCTION: EVNOVA 0x0054382f
 void inflate_fast(strm, start)
 z_streamp strm;

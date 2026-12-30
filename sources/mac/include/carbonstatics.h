@@ -1,8 +1,8 @@
-/* carbonstatics.h -- the Carbon event statics that Main Screen.o and EVEventLoop.o both define, in the order the image keeps them in __bss (gcc emits uninitialised statics in declaration order). Notes: Research/notes/eveventloop.md */
+/* mainscreen.c and eveventloop.c each define these; gcc lays them out in this order */
 #ifndef CARBONSTATICS_H
 #define CARBONSTATICS_H
 
-#if V111
+#if NOVA_VER > 10010
 static IBNibRef sNibRef;
 static AEEventHandlerUPP gOpenAppAEHandler;
 static AEEventHandlerUPP gQuitAppAEHandler;

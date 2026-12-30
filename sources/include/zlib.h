@@ -1,4 +1,4 @@
-/* zlib.h -- interface of the 'zlib' general purpose compression library
+/* interface of the 'zlib' general purpose compression library
   version 1.2.1, November 17th, 2003
 
   Copyright (C) 1995-2003 Jean-loup Gailly and Mark Adler
@@ -24,8 +24,7 @@
 
   ALTERED (EV Nova decompilation): comments removed, the interface reduced to the
   functions these sources define or call; the sources are zdeflate.c, ztrees.c, zinflate.c, zinffast.c,
-  zinftrees.c, zadler32.c, zutil.c, zcrc32.c, zlibcrt.c. Notes: Research/notes/zdeflate.md
-*/
+  zinftrees.c, zadler32.c, zutil.c, zcrc32.c, zlibcrt.c */
 
 #ifndef ZLIB_H
 #define ZLIB_H

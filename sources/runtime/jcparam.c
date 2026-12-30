@@ -1,8 +1,10 @@
 // COMPILE: -opt level=2,intrinsics,space -inline auto,deferred -enum min -align 8 -Cpp_exceptions off
 // COMPILER: mwccsym2 2.4.7 build 335 + MSL 2001
-// COMPILE-WHY: libjpeg 6b's one line and compiler, as every libjpeg TU (Research/notes/jpeg.md)
-// LINK: before pngerror; data EVNOVA 0x00580270
-/* jcparam.c -- IJG libjpeg 6b jcparam.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in jpeglib.h; not linked: dead-stripped in the exe; kept for the TU's data; altered: comments and the #if branches this build does not take removed. Notes: Research/notes/jpeg.md */
+// COMPILE-WHY: libjpeg's line
+// LINK: after jcapimin; data EVNOVA 0x00580270
+/* IJG libjpeg 6b jcparam.c, Copyright (C) 1991-1998, Thomas G. Lane; IJG licence in
+   jpeglib.h; the exe has only its data; altered: comments and other builds' #if branches
+   removed */
 
 #define JPEG_INTERNALS
 #include "jinclude.h"

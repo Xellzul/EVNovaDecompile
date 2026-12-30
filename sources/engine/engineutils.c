@@ -1,5 +1,5 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* engineutils.c -- the engine's utility object (tu-map O10, win 0x00462550..0x0046f3f0). Notes: Research/notes/engineutils.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the engine's utility functions */
 #include <stdlib.h>
 #include <math.h>
 #include <stddef.h>
@@ -10,6 +10,7 @@
 #include "shipobj.h"
 #include "resources.h"
 #include "gameconst.h"
+#include "piratedcodes.h"
 #include "ai.h"
 #include "game.h"
 #include "player.h"
@@ -19,129 +20,165 @@
 #include "gameutil.h"
 #include "space.h"
 #include "spriteworld.h"
-#include "prototypes.h"
 #include "dialogs.h"
 #include "stellar.h"
 #include "missions.h"
 #include "burger.h"
 #include "crashlog.h"
 #include "cefix.h"
-#ifndef MAC_FASTRANDOM_ONLY
-#ifdef MACBUILD
-#if V111
+#ifndef MAC_FASTRANDOM_ONLY /* 1.1.1 has FastRandom in an object of its own */
+#if TARGET_OS_MAC
+#if NOVA_VER > 10010
 #include <mach/mach.h>
 #endif
-/* Util.o's own globals and its mac-only functions (defined below at their places) */
-extern void PointToXYShort(Point pt, ShortPoint *xy);
-extern void XYShortToPoint(ShortPoint xy, Point *pt);
-extern short FindNextStellarInSystem(short cur, short system);
-extern void DrawCenteredText(StringPtr s, short left, short right, short y);
-extern StringPtr KeyCodeToString(short code);
-extern int32_t isPressed(unsigned char *keys, unsigned short k);
-extern void ShowHint(void);
-extern void InitCluts(void);
-extern void SetOrigClut(void);
-extern void FlushKeys(void);
-extern void InstantFighterRecall(void);
-extern void ShowFreeMem(void);
-extern void *LoadFrameFromCICN(short id);
-extern float FindDecayedShotPower(ShotObj *shot);
-extern void DebugInt(int32_t n);
-extern Boolean isPowerPC(void);
-extern Boolean isG3(void);
-extern Boolean isG4(void);
-extern Boolean meetsMinimumRequirements(void);
-extern short ScanForKeys(void);
-extern Boolean QuickKeyCheckPlusEscorts(short code);
-extern void DebugCStr(char *s);
-extern void DebugStrInt(StringPtr s, short n);
-extern void PlaySoundWait(void *snd);
-extern Boolean HasMaxFightersOnBoard(short shipType);
-extern void UnsplitTwoLineString(const unsigned char *src, unsigned char *dst);
-extern void FadeWhiteIn(void);
-extern void FadeWhiteOut(void);
-/* the AmbrosiaTools DrawTools calls DrawPicHandle makes that burger.h does not declare */
-#include "burgerplat.h"
-extern struct ITRect Sys2DT_Rect(const Rect *r);
-extern int32_t DT_DrawImage(struct ITImage *dst, const struct ITRect *dstRect, struct ITImage *image,
-                         struct ITImage *mask, const struct ITTransparent *trans, const struct ITRect *srcRect);
-extern void DateToShortString(DateTimeRec date, char *out);
-extern void GraphicsEmergencyBail(void);
+#include "drawtool.h"
+#include "../mac/include/macengine.h"
 #endif
 
-#define kRoidYieldBase   0x32
-#define kRoidYieldSpread 0x65
+#define kRoidYieldBase   50
+#define kRoidYieldSpread 101
 
 EXTERN_C_BEGIN
 
-/* DestroyAsteroid (mac _DestroyAsteroid). STATE: MATCH 100.0%, exe 223 / obj 223 instrs, relocregcheck 23/23 clean.
-   OPEN: byte-identity unchecked (bytediff only covers baseline-MATCH rows); the function
-   still carries its address name -- no mac twin looked up. see notes */
 // FUNCTION: EVNOVA 0x00462550
 // MAC: _DestroyAsteroid i386 0x0000adc9 ppc 0x0000d688
 void DestroyAsteroid(AsteroidObj *roid)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int spread, n, fragB, fragA;
+    short parts;
+    int i, yield;
+    RoidRecord *type;
 
-    short expl[2];
+    type = &asteroidType[roid->type];
+    spread = type->fragCount;
+    fragA = type->fragType[0];
+    fragB = type->fragType[1];
+
+    if (type->yieldQty > 0) {
+        yield = (Rand(kRoidYieldSpread) + kRoidYieldBase) * type->yieldQty / 100;
+        if (yield > 0) {
+            i = 0;
+            do {
+                SpawnScoopableBox(&roid->pos, type->yieldType, (roid->type >> 2) + 1);
+            } while (++i < yield);
+        }
+    }
+    parts = type->partCount;
+    if (parts > 0) {
+        SpawnParticles(roid->pos.x, roid->pos.y, 0.2f, 40, 240, 480, type->color, kHiliteFull,
+                       parts, GetSpriteXSize(roid->sprite) / 3);
+    }
+    if (type->explodType != -1)
+        CreateExplosion(roid->pos, type->explodType, 0, 1);
+    if (spread > 0) {
+        n = Rand(spread) + spread / 2;
+        if (n > 0) {
+            i = 0;
+            do {
+                if (fragA == -1) {
+                    if (fragB != -1)
+                        SpawnSubAsteroid(&roid->pos, fragB);
+                } else if (fragB == -1) {
+                    SpawnSubAsteroid(&roid->pos, fragA);
+                } else {
+                    SpawnSubAsteroid(&roid->pos, Rand(2) ? fragB : fragA);
+                }
+            } while (++i < n);
+        }
+    }
+    roid->active = 0;
+    SWSetSpriteVisible(roid->sprite, 0);
+#else
+    short frag[2];
     short i;
     short n;
     short spread;
 
     spread = asteroidType[roid->type].fragCount;
-    expl[0] = asteroidType[roid->type].fragType[0];
-    expl[1] = asteroidType[roid->type].fragType[1];
+    frag[0] = asteroidType[roid->type].fragType[0];
+    frag[1] = asteroidType[roid->type].fragType[1];
 
     if (asteroidType[roid->type].yieldQty > 0) {
-        n = (asteroidType[roid->type].yieldQty * (Rand(kRoidYieldSpread) + kRoidYieldBase) * 0.01);
+        n = asteroidType[roid->type].yieldQty * (Rand(kRoidYieldSpread) + kRoidYieldBase) * 0.01;
         if (n > 0) {
             for (i = 0; i < n; i++)
-                SpawnScoopableBox(&roid->pos,
-                                  asteroidType[roid->type].yieldType,
-                                  (roid->type >> 2) + 1);
+                SpawnScoopableBox(&roid->pos, asteroidType[roid->type].yieldType, (roid->type >> 2) + 1);
         }
     }
     if (asteroidType[roid->type].partCount > 0) {
-        SpawnParticles(roid->pos.x, roid->pos.y, 0.2f, 0x28, 0xf0,
-                     0x1e0, asteroidType[roid->type].color, 0x20,
+        SpawnParticles(roid->pos.x, roid->pos.y, 0.2f, 40, 240,
+                     480, asteroidType[roid->type].color, kHiliteFull,
                      asteroidType[roid->type].partCount, GetSpriteXSize(roid->sprite) / 3);
     }
     if (asteroidType[roid->type].explodType != -1) {
-        CreateExplosion(roid->pos,
-                        asteroidType[roid->type].explodType, 0, 1);
+        CreateExplosion(roid->pos, asteroidType[roid->type].explodType, 0, 1);
     }
     if (spread > 0) {
         n = Rand(spread) + spread / 2;
         if (n > 0) {
             for (i = 0; i < n; i++) {
-                if (expl[0] != -1 && expl[1] != -1)
-                    SpawnSubAsteroid(&roid->pos, expl[Rand(2)]);
-                else if (expl[0] != -1)
-                    SpawnSubAsteroid(&roid->pos, expl[0]);
-                else if (expl[1] != -1)
-                    SpawnSubAsteroid(&roid->pos, expl[1]);
+                if (frag[0] != -1 && frag[1] != -1)
+                    SpawnSubAsteroid(&roid->pos, frag[Rand(2)]);
+                else if (frag[0] != -1)
+                    SpawnSubAsteroid(&roid->pos, frag[0]);
+                else if (frag[1] != -1)
+                    SpawnSubAsteroid(&roid->pos, frag[1]);
             }
         }
     }
     roid->active = 0;
     SWSetSpriteVisible(roid->sprite, 0);
+#endif
 }
 
-/* FindNearestShipToPlayer (mac _FindNearestShipToPlayer). STATE: MATCH, byte-identical. OPEN: none */
+/* index in shipData[], his escorts left out; -1: none */
 // FUNCTION: EVNOVA 0x00462850
 // MAC: _FindNearestShipToPlayer i386 0x0000923f ppc 0x0000b3e8
 short FindNearestShipToPlayer(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    float bestDist;
+    int i, best, seesCloaked, seesUntargetable;
+    ShipObj *ship;
+
+    seesUntargetable = ShipCanTargetUntargetableShips(shipData);
+    seesCloaked = ShipCanTargetCloakedShips(shipData);
+    best = -1;
+    i = 1;
+    bestDist = -1.0f;
+    ship = &shipData[1];
+    do {
+        if (ship->active && ship->parentShip != 0 && !IsDying(ship)
+                && (!ShipIsCloaked(ship) || seesCloaked)
+                && ship->curSystem == shipData->curSystem
+                && !AIShipIsEmergingFromHypergate(ship)
+                && (seesUntargetable || (shipClass[ship->type].flags2 & kShipUntargetable) == 0)) {
+            float dx, dy, dist;
+
+            dx = shipData->pos.x - ship->pos.x;
+            dy = shipData->pos.y - ship->pos.y;
+            dist = dx * dx + dy * dy;
+            if (dist < bestDist || best < 0) {
+                bestDist = dist;
+                best = i;
+            }
+        }
+        ship++;
+    } while (++i < kMaxShips);
+    return best;
+#else
     short i;
     short best;
-    Boolean hasDetect2;
+    Boolean seesCloaked;
     float bestDist;
+    float dist;
     float dx;
     float dy;
-    float dist;
-    Boolean hasDetect1;
+    Boolean seesUntargetable;
 
-    hasDetect1 = ShipCanTargetUntargetableShips(shipData);
-    hasDetect2 = ShipCanTargetCloakedShips(shipData);
+    seesUntargetable = ShipCanTargetUntargetableShips(shipData);
+    seesCloaked = ShipCanTargetCloakedShips(shipData);
     best = -1;
     bestDist = -1.0f;
     for (i = 0; i < kMaxShips; i++) {
@@ -153,13 +190,13 @@ short FindNearestShipToPlayer(void)
             continue;
         if (IsDying(&shipData[i]))
             continue;
-        if (ShipIsCloaked(&shipData[i]) && !hasDetect2)
+        if (ShipIsCloaked(&shipData[i]) && !seesCloaked)
             continue;
         if (shipData[i].curSystem != shipData[0].curSystem)
             continue;
         if (AIShipIsEmergingFromHypergate(&shipData[i]))
             continue;
-        if (!hasDetect1 && (shipClass[shipData[i].type].flags2 & kShipUntargetable) != 0)
+        if (!seesUntargetable && (shipClass[shipData[i].type].flags2 & kShipUntargetable) != 0)
             continue;
 
         dx = FloatAbs(shipData[0].pos.x - shipData[i].pos.x);
@@ -171,96 +208,146 @@ short FindNearestShipToPlayer(void)
         }
     }
     return best;
+#endif
 }
 
-/* IsThreatToStellar (mac _IsThreatToStellar). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004629e0
 // MAC: _IsThreatToStellar i386 0x00009ef7 ppc 0x0000c488
-Boolean IsThreatToStellar(ShipObj *ship, SpobRecord *spob)
+Bool IsThreatToStellar(ShipObj *ship, SpobRecord *spob)
 {
-    short target;
-    Boolean found;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int govt, hostile;
+#else
+    short govt;
+    Boolean hostile;
+#endif
 
     if (spob->dominated != 0)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+        goto fail;
+#else
         return 0;
+#endif
 
+#if NOVA_VER > 10002
     if (ship->index != 0) {
-        if (AIIsShipJumpingIn(ship) != 0)
+        if (AIIsShipJumpingIn(ship))
             return 0;
     }
 
+#endif
     if (spob->flags2 & kSpobFiresWhenProvoked) {
         if (spob->defenseActive != 0) {
             if (ship->index == 0 || ship->parentShip == 0)
                 return 1;
         }
-        goto fail;
-    }
-
-    if (ship->index == 0 || ship->parentShip == 0) {
-        target = -1;
+    } else if (ship->index == 0 || ship->parentShip == 0) {
+        govt = -1;
         if (spob->govt != -1) {
-            target = spob->govt;
+            govt = spob->govt;
         } else {
             if (systemData[shipData->curSystem].govt != -1)
-                target = systemData[shipData->curSystem].govt;
+                govt = systemData[shipData->curSystem].govt;
         }
 
-        found = 0;
-        if (target != -1) {
-            if (playerRecord[shipData->curSystem] < -govtData[target].crimeTol)
-                found = 1;
-            if (!found) {
-                if (govtData[target].flags & kGovtXenophobic) {
+        hostile = 0;
+        if (govt != -1) {
+            if (playerRecord[shipData->curSystem] < -govtData[govt].crimeTol)
+                hostile = 1;
+            if (!hostile) {
+                if (govtData[govt].flags & kGovtXenophobic) {
                     if (playerRecord[shipData->curSystem] < 0)
-                        found = 1;
+                        hostile = 1;
                 } else {
                     if (GovtEnemies(shipClass[shipData->type].inherentGovt, spob->govt))
-                        found = 1;
+                        hostile = 1;
                 }
             }
-            if (found) {
-                if (PlayerBlessedByGovt(spob->govt, 0))
-                    found = 0;
-                if (govtData[target].iffScrambled != 0)
-                    found = 0;
+            if (hostile) {
+                if (PlayerBlessedByGovt(spob->govt, kBlessNotAttacked))
+                    hostile = 0;
+                if (govtData[govt].iffScrambled != 0)
+                    hostile = 0;
             }
         }
 
         if (dockTarget == spob->index)
-            found = 0;
+            hostile = 0;
 
-        if (found)
+        if (hostile)
             return 1;
-        goto fail;
-    }
-    if (GovtEnemies(spob->govt, ship->govt))
+    } else if (GovtEnemies(spob->govt, ship->govt)) {
         return 1;
+    }
 
 fail:
     return 0;
 }
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006 /* of type float in the old port */
+#define kGateRange2 250000.0f
+#else
 #define kGateRange2 250000.0
+#endif
 
-/* FindNearestThreatToPlayer (mac _FindNearestThreatToPlayer). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00462bd0
 // MAC: _FindNearestThreatToPlayer i386 0x000093f9 ppc 0x0000b5f8
 short FindNearestThreatToPlayer(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, best, valid;
+    float bestDist;
+    int seesUntargetable, seesCloaked;
+    ShipObj *target;
+    ShipObj *ship;
+
+    seesUntargetable = ShipCanTargetUntargetableShips(shipData);
+    seesCloaked = ShipCanTargetCloakedShips(shipData);
+    best = -1;
+    i = 1;
+    bestDist = -1.0f;
+    ship = &shipData[1];
+    do {
+        if (ship->active && !IsDying(ship) && !IsDisabled(ship)
+                && (!ShipIsCloaked(ship) || seesCloaked)
+                && ship->parentShip != 0 && ship->curSystem == shipData->curSystem
+                && (seesUntargetable || (shipClass[ship->type].flags2 & kShipUntargetable) == 0)) {
+            valid = 0;
+            if (IsThreatToPlayer(ship)) {
+                valid = 1;
+            } else if (ship->targetShip != -1) {
+                target = &shipData[ship->targetShip];
+                if (target->parentShip == 0 && target->active && IsShipFightingMe(ship, target))
+                    valid = 1;
+            }
+            if (valid) {
+                float dx, dy, dist;
+
+                dx = shipData->pos.x - ship->pos.x;
+                dy = shipData->pos.y - ship->pos.y;
+                dist = dx * dx + dy * dy;
+                if (dist < bestDist || best < 0) {
+                    bestDist = dist;
+                    best = i;
+                }
+            }
+        }
+        ship++;
+    } while (++i < kMaxShips);
+    return best;
+#else
     short i;
     short best;
-    short target;
-    Boolean hasDetect1;
-    Boolean hasDetect2;
+    Boolean seesUntargetable;
+    Boolean seesCloaked;
     Boolean valid;
     float bestDist;
+    float dist;
     float dx;
     float dy;
-    float dist;
 
-    hasDetect1 = ShipCanTargetUntargetableShips(shipData);
-    hasDetect2 = ShipCanTargetCloakedShips(shipData);
+    seesUntargetable = ShipCanTargetUntargetableShips(shipData);
+    seesCloaked = ShipCanTargetCloakedShips(shipData);
     best = -1;
     bestDist = -1.0f;
     for (i = 0; i < kMaxShips; i++) {
@@ -272,24 +359,22 @@ short FindNearestThreatToPlayer(void)
             continue;
         if (IsDisabled(&shipData[i]))
             continue;
-        if (ShipIsCloaked(&shipData[i]) && !hasDetect2)
+        if (ShipIsCloaked(&shipData[i]) && !seesCloaked)
             continue;
         if (shipData[i].parentShip == 0)
             continue;
         if (shipData[i].curSystem != shipData[0].curSystem)
             continue;
-        if (!hasDetect1 && (shipClass[shipData[i].type].flags2 & kShipUntargetable) != 0)
+        if (!seesUntargetable && (shipClass[shipData[i].type].flags2 & kShipUntargetable) != 0)
             continue;
 
         valid = 0;
         if (IsThreatToPlayer(&shipData[i])) {
             valid = 1;
-        } else {
-            target = shipData[i].targetShip;
-            if (target != -1 && shipData[target].parentShip == 0 && shipData[target].active
-                    && IsShipFightingMe(&shipData[i], &shipData[target])) {
-                valid = 1;
-            }
+        } else if (shipData[i].targetShip != -1 && shipData[shipData[i].targetShip].parentShip == 0
+                   && shipData[shipData[i].targetShip].active
+                   && IsShipFightingMe(&shipData[i], &shipData[shipData[i].targetShip])) {
+            valid = 1;
         }
         if (valid) {
             dx = FloatAbs(shipData[0].pos.x - shipData[i].pos.x);
@@ -302,13 +387,53 @@ short FindNearestThreatToPlayer(void)
         }
     }
     return best;
+#endif
 }
 
-/* FindNearestStellar (mac _FindNearestStellar). STATE: MATCH, byte-identical. OPEN: none */
+/* among those where one can land; -1: none */
 // FUNCTION: EVNOVA 0x00462db0
 // MAC: _FindNearestStellar i386 0x0000276c ppc 0x000031c8
 short FindNearestStellar(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, stellar, best;
+    short *nav;
+    float bestDist;
+
+    best = -1;
+    bestDist = -1.0f;
+    nav = systemData[ship->curSystem].navDefault;
+    i = kNavSlots;
+    do {
+        stellar = *nav;
+        if (stellar != -1) {
+            SpobRecord *spob = &stellarData[stellar];
+
+            if (spob->loaded != 0 && SpobCanLand(spob)) {
+                float dx, dy, dist;
+                int inRange;
+
+                dx = ship->pos.x - spob->pos.h;
+                dy = ship->pos.y - spob->pos.v;
+                dist = dx * dx + dy * dy;
+                if (SpobIsHyperOrWorm(spob)) {
+                    if (dist < kGateRange2)
+                        inRange = 1;
+                    else
+                        inRange = 0;
+                } else {
+                    inRange = 1;
+                }
+                if (inRange && (dist < bestDist || best < 0)) {
+                    bestDist = dist;
+                    best = stellar;
+                }
+            }
+        }
+        nav++;
+    } while (--i);
+    return best;
+#else
     short i;
     short stellar;
     short best;
@@ -322,8 +447,7 @@ short FindNearestStellar(ShipObj *ship)
     bestDist = -1.0f;
     for (i = 0; i < kNavSlots; i++) {
         stellar = systemData[ship->curSystem].navDefault[i];
-        if (stellar != -1 && stellarData[stellar].loaded != 0
-            && SpobCanLand(&stellarData[stellar])) {
+        if (stellar != -1 && stellarData[stellar].loaded != 0 && SpobCanLand(&stellarData[stellar])) {
             dx = FloatAbs(ship->pos.x - stellarData[stellar].pos.h);
             dy = FloatAbs(ship->pos.y - stellarData[stellar].pos.v);
             dist = dx * dx + dy * dy;
@@ -341,17 +465,99 @@ short FindNearestStellar(ShipObj *ship)
         }
     }
     return best;
+#endif
 }
 
-/* ShipStatsToSystemInfo. STATE: MATCH 100.0%, 195/195, byte-identical yes (927 bytes).
-   OPEN: none */
 // FUNCTION: EVNOVA 0x00462ec0
 // MAC: _ShipStatsToSystemInfo i386 0x0000caee ppc 0x0000fc04
 void ShipStatsToSystemInfo(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
     short countBuf[kMaxWeapTypes];
     short ammoBuf[kMaxWeapTypes];
-    short slot;
+    short *owned;
+    OutfRecord *outf;
+    short *qty;
+    OutfRecord *item;
+    int i, k;
+    WeapRecord *weapon;
+
+    weapon = shipData->weap;
+    i = 0;
+    do {
+        countBuf[i] = weapon->count;
+        ammoBuf[i] = weapon->ammo;
+        weapon++;
+    } while (++i < kMaxWeapTypes);
+
+    owned = shipSystems;
+    outf = outfitSystem;
+    i = kMaxOutfits;
+    do {
+        if (*owned > 0 && outf->techLevel < 0x8000) { /* BUG: 0x7fff, kOutfTechAbsent, is meant: always true */
+            if (outf->modType[0] == kOutfModWeapon && (Word32)outf->modVal[0] < kMaxWeapTypes) {
+                k = outf->modVal[0];
+                if (*owned >= countBuf[k]) {
+                    *owned = countBuf[k];
+                    countBuf[k] = 0;
+                } else {
+                    countBuf[k] -= *owned;
+                }
+            } else if (outf->modType[0] == kOutfModAmmo && (Word32)outf->modVal[0] < kMaxWeapTypes) {
+                k = outf->modVal[0];
+                if (*owned >= ammoBuf[k]) {
+                    *owned = ammoBuf[k];
+                    ammoBuf[k] = 0;
+                } else {
+                    ammoBuf[k] -= *owned;
+                }
+            }
+        }
+        owned++;
+        outf++;
+    } while (--i);
+
+    qty = shipSystems;
+    i = kMaxOutfits;
+    do {
+        if (*qty < 0)
+            *qty = 0;
+        qty++;
+    } while (--i);
+
+    for (k = 0; k < kMaxWeapTypes; k++) {
+        if (countBuf[k] > 0) {
+            i = 0;
+            item = outfitSystem;
+            do {
+                if (item->techLevel < 0x8000 && item->modType[0] == kOutfModWeapon
+                        && item->modVal[0] == k) {
+                    shipSystems[i] += countBuf[k];
+                    countBuf[k] = 0;
+                    break;
+                }
+                item++;
+            } while (++i < kMaxOutfits);
+        }
+        if (ammoBuf[k] > 0) {
+            i = 0;
+            item = outfitSystem;
+            do {
+                if (item->techLevel < 0x8000 && item->modType[0] == kOutfModAmmo
+                        && item->modVal[0] == k) {
+                    shipSystems[i] += ammoBuf[k];
+                    ammoBuf[k] = 0;
+                    break;
+                }
+                item++;
+            } while (++i < kMaxOutfits);
+        }
+    }
+
+    ResetPlayerPrecalcedValues();
+#else
+    short countBuf[kMaxWeapTypes];
+    short ammoBuf[kMaxWeapTypes];
     short i;
     short k;
 
@@ -363,25 +569,25 @@ void ShipStatsToSystemInfo(void)
     for (i = 0; i < kMaxOutfits; i++) {
         if (shipSystems[i] <= 0)
             continue;
-        if (outfitSystem[i].techLevel >= 0x8000)
+        if (outfitSystem[i].techLevel >= 32768) /* BUG: 0x7fff, kOutfTechAbsent, is meant: never true */
             continue;
         if (outfitSystem[i].modType[0] == kOutfModWeapon
                 && outfitSystem[i].modVal[0] >= 0 && outfitSystem[i].modVal[0] < kMaxWeapTypes) {
-            slot = outfitSystem[i].modVal[0];
-            if (shipSystems[i] >= countBuf[slot]) {
-                shipSystems[i] = countBuf[slot];
-                countBuf[slot] = 0;
+            k = outfitSystem[i].modVal[0];
+            if (shipSystems[i] >= countBuf[k]) {
+                shipSystems[i] = countBuf[k];
+                countBuf[k] = 0;
             } else {
-                countBuf[slot] -= shipSystems[i];
+                countBuf[k] -= shipSystems[i];
             }
         } else if (outfitSystem[i].modType[0] == kOutfModAmmo
                 && outfitSystem[i].modVal[0] >= 0 && outfitSystem[i].modVal[0] < kMaxWeapTypes) {
-            slot = outfitSystem[i].modVal[0];
-            if (shipSystems[i] >= ammoBuf[slot]) {
-                shipSystems[i] = ammoBuf[slot];
-                ammoBuf[slot] = 0;
+            k = outfitSystem[i].modVal[0];
+            if (shipSystems[i] >= ammoBuf[k]) {
+                shipSystems[i] = ammoBuf[k];
+                ammoBuf[k] = 0;
             } else {
-                ammoBuf[slot] -= shipSystems[i];
+                ammoBuf[k] -= shipSystems[i];
             }
         }
     }
@@ -394,7 +600,7 @@ void ShipStatsToSystemInfo(void)
     for (k = 0; k < kMaxWeapTypes; k++) {
         if (countBuf[k] > 0) {
             for (i = 0; i < kMaxOutfits; i++) {
-                if (outfitSystem[i].techLevel < 0x8000 && outfitSystem[i].modType[0] == kOutfModWeapon
+                if (outfitSystem[i].techLevel < 32768 && outfitSystem[i].modType[0] == kOutfModWeapon
                         && outfitSystem[i].modVal[0] == k) {
                     shipSystems[i] += countBuf[k];
                     countBuf[k] = 0;
@@ -404,7 +610,7 @@ void ShipStatsToSystemInfo(void)
         }
         if (ammoBuf[k] > 0) {
             for (i = 0; i < kMaxOutfits; i++) {
-                if (outfitSystem[i].techLevel < 0x8000 && outfitSystem[i].modType[0] == kOutfModAmmo
+                if (outfitSystem[i].techLevel < 32768 && outfitSystem[i].modType[0] == kOutfModAmmo
                         && outfitSystem[i].modVal[0] == k) {
                     shipSystems[i] += ammoBuf[k];
                     ammoBuf[k] = 0;
@@ -415,20 +621,43 @@ void ShipStatsToSystemInfo(void)
     }
 
     ResetPlayerPrecalcedValues();
+#endif
 }
 
-/*
- * modType[0] == 1 IS a weapon (modVal[0] names the slot - add the owned count
- * to weap[].count), modType[0] == 3 IS ammo for a weapon slot (add to
- * weap[].ammo). Same modType convention loaddata.c's def-outfit grant scan and
- * the shipyard's persistent-outfit check already use.
- */
-
-/* SystemInfoToShipStats. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00463260
 // MAC: _SystemInfoToShipStats i386 0x0000ca33 ppc 0x0000fb0c
 void SystemInfoToShipStats(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    short *owned;
+    OutfRecord *outf;
+    int i;
+    WeapRecord *weapon;
+
+    weapon = shipData->weap;
+    i = kMaxWeapTypes;
+    do {
+        weapon->count = 0;
+        weapon->ammo = 0;
+        weapon++;
+    } while (--i);
+
+    owned = shipSystems;
+    outf = outfitSystem;
+    i = kMaxOutfits;
+    do {
+        if (*owned > 0 && outf->techLevel < kOutfTechAbsent) {
+            if (outf->modType[0] == kOutfModWeapon)
+                shipData->weap[outf->modVal[0]].count += *owned;
+            if (outf->modType[0] == kOutfModAmmo)
+                shipData->weap[outf->modVal[0]].ammo += *owned;
+        }
+        owned++;
+        outf++;
+    } while (--i);
+
+    ResetPlayerPrecalcedValues();
+#else
     short i;
 
     for (i = 0; i < kMaxWeapTypes; i++) {
@@ -448,45 +677,75 @@ void SystemInfoToShipStats(void)
     }
 
     ResetPlayerPrecalcedValues();
+#endif
 }
 
-/* ShipFreeMass. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00463470
 // MAC: _ShipFreeMass i386 0x0000b462 ppc 0x0000dee4
 int32_t ShipFreeMass(void)
 {
-    short i;
-    short type;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    short *owned;
+    ShipRec *ship;
+    OutfRecord *outf;
     int32_t free;
+    short type;
     int32_t mass;
 
     type = shipData[0].type;
-    if (type < 0 || type >= kMaxShipTypes)
+    if ((Word32)type >= kMaxShipTypes)
         return 0;
-    free = shipClass[type].freeMass;
+    outf = outfitSystem;
+    owned = shipSystems;
+    ship = &shipClass[type];
+    free = ship->freeMass;
+    i = kMaxOutfits;
+    do {
+        if (*owned > 0) {
+            mass = AdjustedItemMass(outf, ship);
+            free -= mass * *owned;
+        }
+        owned++;
+        outf++;
+    } while (--i);
+    if (free < 0)
+        free = 0;
+    return free;
+#else
+    short i;
+    int32_t free;
+    int32_t mass;
+
+    if (shipData[0].type < 0 || shipData[0].type >= kMaxShipTypes)
+        return 0;
+    free = shipClass[shipData[0].type].freeMass;
     for (i = 0; i < kMaxOutfits; i++) {
         if (shipSystems[i] > 0) {
             mass = AdjustedItemMass(&outfitSystem[i], &shipClass[shipData[0].type]);
             free -= mass * shipSystems[i];
         }
     }
+#if NOVA_VER > 10000
     if (free < 0)
         free = 0;
+#endif
     return free;
+#endif
 }
 
-/*
- * Both walk the 512 outfit slots and check each owned outfit's four mod slots
- * (modType 4 = shield boost, 15 = afterburner); both results are cached in
- * player-scoped globals that other code invalidates.
- */
-
-#define kOutfModShieldBoost 4
-#define kOutfModAfterburner 15
-
-/* XYShortToFloat (mac _XYShortToFloat). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00463520
 // MAC: _XYShortToFloat i386 0x000028c3 ppc 0x000033ac
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+FloatPoint (XYShortToFloat)(ShortPoint *pt)
+{
+    FloatPoint f;
+
+    f.x = pt->h;
+    f.y = pt->v;
+    return f;
+}
+#else
 FloatPoint XYShortToFloat(ShortPoint pt)
 {
     FloatPoint f;
@@ -495,8 +754,9 @@ FloatPoint XYShortToFloat(ShortPoint pt)
     f.y = pt.v;
     return f;
 }
+#endif
 
-/* not linked, not verified against the exe (mac _XYFloatToShort, _VectorToAngle, _CalcShipStopDist) */
+/* unused on Windows */
 // MAC: _XYFloatToShort i386 0x000028ec ppc 0x00003400
 ShortPoint XYFloatToShort(FloatPoint f)
 {
@@ -507,6 +767,7 @@ ShortPoint XYFloatToShort(FloatPoint f)
     return pt;
 }
 
+/* unused */
 // MAC: _VectorToAngle i386 0x0000290b ppc 0x00003444
 short VectorToAngle(FloatPoint *v)
 {
@@ -521,20 +782,41 @@ short VectorToAngle(FloatPoint *v)
     return angle;
 }
 
+/* unused */
 // MAC: _CalcShipStopDist i386 0x0000298a ppc 0x000034dc
 float CalcShipStopDist(void)
 {
     return 20000.0f;
 }
 
-/* ShipShieldCapacity (mac _ShipShieldCapacity). STATE: MATCH, byte-identical. OPEN: none */
+/* of type float in the old port */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+#define kFighterStrength    1.333f
+#define kTractoredRate      0.333f
+#define kMaxIonization      0.7f
+#define kFullRate           1.0f
+#define kDoubleRate         2.0f
+#define kPlayerSideSpeed    1.5f
+#else
+#define kFighterStrength    1.333
+#define kTractoredRate      0.333
+#define kMaxIonization      0.7
+#define kFullRate           1.0
+#define kDoubleRate         2.0
+#define kPlayerSideSpeed    1.5
+#endif
+
 // FUNCTION: EVNOVA 0x00463550
 // MAC: _ShipShieldCapacity i386 0x00002995 ppc 0x000034e8
 float ShipShieldCapacity(ShipObj *ship)
 {
     int32_t i;
     float cap;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int j;
+#else
     short j;
+#endif
 
     cap = shipClass[ship->type].shield;
     if (ship->index == 0) {
@@ -544,7 +826,7 @@ float ShipShieldCapacity(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModShieldBoost)
+                        if (outfitSystem[i].modType[j] == kOutfModShield)
                             cap += outfitSystem[i].modVal[j] * shipSystems[i];
                     }
                 }
@@ -556,75 +838,96 @@ float ShipShieldCapacity(ShipObj *ship)
     } else {
         if (ship->persType != -1) {
             if (personData[ship->persType].shieldMod > 0.0f)
-                cap = cap * personData[ship->persType].shieldMod;
+                cap *= personData[ship->persType].shieldMod;
         }
     }
-    if (ship->index != 0 && ship->aiType == kShipTypeFighter)
-        cap *= 1.333;
+    if (ship->index != 0 && ship->aiType == kAITypeFighter)
+        cap *= kFighterStrength;
     return cap;
 }
 
-#define kOutfModShieldRech 5
-
-/* ShipShieldRechargeRate (mac _ShipShieldRechargeRate). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00463680
 // MAC: _ShipShieldRechargeRate i386 0x00002abb ppc 0x0000367c
 float ShipShieldRechargeRate(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    float rate;
+    int j;
+#else
     short i;
-    float cap;
+    float rate;
     short j;
-    int tmp;
+#endif
 
-    cap = shipClass[tmp = ship->type].shieldRech;
+    rate = shipClass[ship->type].shieldRech;
     if (ship->index == 0) {
         if (playerShieldRechargeRate >= 0.0f) {
-            cap = playerShieldRechargeRate;
+            rate = playerShieldRechargeRate;
         } else {
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
                         if (outfitSystem[i].modType[j] == kOutfModShieldRech)
-                            cap += (float)outfitSystem[i].modVal[j] * 0.001
-                                   * shipSystems[i];
+                            rate += (float)outfitSystem[i].modVal[j] * 0.001 * shipSystems[i];
                     }
                 }
             }
-            if (cap < 0.0f)
-                cap = 0.0f;
-            playerShieldRechargeRate = cap;
+            if (rate < 0.0f)
+                rate = 0.0f;
+            playerShieldRechargeRate = rate;
         }
     }
-    if (cap < 0.0f)
-        cap = 0.0f;
-    if (ship->index != 0 && ship->aiType == kShipTypeFighter)
-        cap *= 1.333;
-    return cap;
+    if (rate < 0.0f)
+        rate = 0.0f;
+    if (ship->index != 0 && ship->aiType == kAITypeFighter)
+        rate *= kFighterStrength;
+    return rate;
 }
 
-/*
- * The persType guard is a RANGE here (0 <= pers < 1024, the array's own size)
- * where the shield twin tests `pers != -1`, and the base is `fild`ed from a
- * long (`armor` at ShipRec+0x60) where shieldRech's was a float.
- */
-
-#define kOutfModArmor 6
-
-/* ShipArmorCapacity (mac _ShipArmorCapacity). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004637a0
 // MAC: _ShipArmorCapacity i386 0x00002bc0 ppc 0x000037e4
 float ShipArmorCapacity(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    float cap;
+    int j;
+#else
     short i;
     float cap;
     short j;
-    short pers;
+#endif
 
     cap = shipClass[ship->type].armor;
     if (ship->index == 0) {
         if (playerArmorCapacity >= 0.0f) {
             cap = playerArmorCapacity;
         } else {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+            OutfRecord *outf = outfitSystem;
+            short *owned = shipSystems;
+
+            i = kMaxOutfits;
+            do {
+                int count = *owned;
+
+                if (count > 0) {
+                    short *type = outf->modType;
+                    short *val = outf->modVal;
+
+                    j = kOutfMods;
+                    do {
+                        if (*type == kOutfModArmor)
+                            cap += *val * count;
+                        type++;
+                        val++;
+                    } while (--j);
+                }
+                outf++;
+                owned++;
+            } while (--i);
+#else
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
@@ -633,71 +936,75 @@ float ShipArmorCapacity(ShipObj *ship)
                     }
                 }
             }
+#endif
             if (cap < 0.0f)
                 cap = 0.0f;
             playerArmorCapacity = cap;
         }
     } else {
-        pers = ship->persType;
-        if (pers >= 0 && pers < kMaxPersons) {
-            if (personData[pers].shieldMod > 0.0f)
-                cap = cap * personData[pers].shieldMod;
+        if (ship->persType >= 0 && ship->persType < kMaxPersons) {
+            if (personData[ship->persType].shieldMod > 0.0f)
+                cap *= personData[ship->persType].shieldMod;
         }
     }
-    if (ship->index != 0 && ship->aiType == kShipTypeFighter)
-        cap *= 1.333;
+    if (ship->index != 0 && ship->aiType == kAITypeFighter)
+        cap *= kFighterStrength;
     return cap;
 }
 
-#define kOutfModArmorRech 0x1d
-
-/* ShipArmorRechargeRate (mac _ShipArmorRechargeRate). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004638e0
 // MAC: _ShipArmorRechargeRate i386 0x00002e0e ppc 0x00003acc
 float ShipArmorRechargeRate(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    float rate;
+    int j;
+#else
     short i;
-    float cap;
+    float rate;
     short j;
+#endif
 
     if (IsDisabled(ship))
         return 0.0f;
-    cap = shipClass[ship->type].armorRech;
+    rate = shipClass[ship->type].armorRech;
     if (ship->index == 0) {
         if (playerArmorRechargeRate >= 0.0f) {
-            cap = playerArmorRechargeRate;
+            rate = playerArmorRechargeRate;
         } else {
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
                         if (outfitSystem[i].modType[j] == kOutfModArmorRech)
-                            cap += (float)outfitSystem[i].modVal[j] * 0.001
-                                   * shipSystems[i];
+                            rate += (float)outfitSystem[i].modVal[j] * 0.001 * shipSystems[i];
                     }
                 }
             }
-            if (cap < 0.0f)
-                cap = 0.0f;
-            playerArmorRechargeRate = cap;
+            if (rate < 0.0f)
+                rate = 0.0f;
+            playerArmorRechargeRate = rate;
         }
     }
-    if (cap < 0.0f)
-        cap = 0.0f;
+    if (rate < 0.0f)
+        rate = 0.0f;
     if (ship->index == 0 && cheatsActive != 0)
-        cap *= 50.0f;
-    return cap;
+        rate *= 50.0f;
+    return rate;
 }
 
-#define kOutfModType12  0xc
 #define kMaxFuel        32000
 
-/* ShipFuelCapacity. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00463a20
 // MAC: _ShipFuelCapacity i386 0x00002f21 ppc 0x00003c74
 short ShipFuelCapacity(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
     int32_t total;
 
     total = shipClass[ship->type].fuel;
@@ -708,9 +1015,8 @@ short ShipFuelCapacity(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType12)
-                            total += outfitSystem[i].modVal[j]
-                                     * shipSystems[i];
+                        if (outfitSystem[i].modType[j] == kOutfModFuel)
+                            total += (int32_t)outfitSystem[i].modVal[j] * shipSystems[i];
                     }
                 }
             }
@@ -724,15 +1030,18 @@ short ShipFuelCapacity(ShipObj *ship)
     return total;
 }
 
-#define kOutfModType18  0x12
+#if NOVA_VER > 10000
 
-/* ShipFuelGenRate (mac _ShipFuelGenRate). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00463b30
 // MAC: _ShipFuelGenRate i386 0x00002ffb ppc 0x00003d88
 Boolean ShipFuelGenRate(ShipObj *ship, float *rate)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (ship->fuelRegenState < 0) {
         ship->fuelRegenState = 0;
@@ -741,15 +1050,16 @@ Boolean ShipFuelGenRate(ShipObj *ship, float *rate)
             ((shipClass[ship->type].flags & kShipFuelRegen) != 0 ||
              ship->index != 0)) {
             ship->fuelRegenState = 1;
-            ship->fuelRegenRate = 1.0 / (float)shipClass[ship->type].fuelRegen;
+            ship->fuelRegenRate = kFullRate / (float)shipClass[ship->type].fuelRegen;
         }
         if (ship->index == 0) {
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType18) {
+                        if (outfitSystem[i].modType[j] == kOutfModFuelScoop) {
                             ship->fuelRegenState = 1;
-                            ship->fuelRegenRate += (float)shipSystems[i] * (1.0 / (float)outfitSystem[i].modVal[j]);
+                            ship->fuelRegenRate += (float)shipSystems[i]
+                                    * (1.0 / (float)outfitSystem[i].modVal[j]);
                         }
                     }
                 }
@@ -757,14 +1067,18 @@ Boolean ShipFuelGenRate(ShipObj *ship, float *rate)
         } else {
             for (i = 0; i < kDefaultOutfitSlots; i++) {
                 if (shipClass[ship->type].defOutfCount[i] > 0) {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                    int id = shipClass[ship->type].defOutfID[i];
+#else
                     short id = shipClass[ship->type].defOutfID[i];
+#endif
 
                     if (id >= 0 && id < kMaxOutfits) {
                         for (j = 0; j < kOutfMods; j++) {
-                            if (outfitSystem[id].modType[j] == kOutfModType18) {
+                            if (outfitSystem[id].modType[j] == kOutfModFuelScoop) {
                                 ship->fuelRegenState = 1;
                                 ship->fuelRegenRate += (float)shipClass[ship->type].defOutfCount[i]
-                                    * (1.0 / (float)outfitSystem[id].modVal[j]);
+                                        * (1.0 / (float)outfitSystem[id].modVal[j]);
                             }
                         }
                     }
@@ -779,15 +1093,16 @@ Boolean ShipFuelGenRate(ShipObj *ship, float *rate)
     *rate = ship->fuelRegenRate;
     return 1;
 }
+#endif
 
-/* SuitableMissileType. STATE: MATCH, byte-identical. OPEN: none */
+/* false when the target turns too fast for this missile */
 // FUNCTION: EVNOVA 0x00463dc0
 // MAC: _SuitableMissileType i386 0x000034e1 ppc 0x00004400
-Boolean SuitableMissileType(short weap, ShipObj *ship)
+Boolean SuitableMissileType(short weap, ShipObj *target)
 {
     short turns;
 
-    turns = ShipTurnRate(ship);
+    turns = ShipTurnRate(target);
     if ((weaponStats[weap].flags & kWeapNoFastTargets) != 0)
         if (turns > 3)
             return 0;
@@ -797,18 +1112,19 @@ Boolean SuitableMissileType(short weap, ShipObj *ship)
     return 1;
 }
 
-#define kOutfModSpeed    8
-
-#define kOutfModTurn    9
-
-/* ShipTurnRate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00463e70
 // MAC: _ShipTurnRate i386 0x000032f7 ppc 0x000041b8
 float ShipTurnRate(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    float v;
+    int j;
+#else
     short i;
     float v;
     short j;
+#endif
     float ratio;
 
     v = shipClass[ship->type].turnRate;
@@ -820,8 +1136,7 @@ float ShipTurnRate(ShipObj *ship)
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
                         if (outfitSystem[i].modType[j] == kOutfModTurn)
-                            v += outfitSystem[i].modVal[j]
-                                 * shipSystems[i] * 0.01;
+                            v += outfitSystem[i].modVal[j] * shipSystems[i] * 0.01;
                     }
                 }
             }
@@ -831,7 +1146,7 @@ float ShipTurnRate(ShipObj *ship)
         }
     } else {
         if (ship->tractorShip != -1 && ship->tractorShip != ship->index)
-            v *= 0.333;
+            v *= kTractoredRate;
     }
     if (ship->persType == kPersCaptainHector) {
         if (v < 6.0f)
@@ -841,25 +1156,28 @@ float ShipTurnRate(ShipObj *ship)
         v = 1.0f;
     if (ship->ionization > 0.0f && ship->jumpTimer <= 0.0f) {
         ratio = ShipIonizationFactor(ship);
-        if (ratio > 0.7)
-            ratio = 0.7f;
-        v *= (1.0 - ratio);
+        if (ratio > kMaxIonization)
+            ratio = kMaxIonization;
+        v *= kFullRate - ratio;
     }
     if (v < 0.0f)
         v = 0.0f;
     return v;
 }
 
-#define kOutfModAccel   7
-
-/* ShipAccelRate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004640a0
 // MAC: _ShipAccelRate i386 0x0000353b ppc 0x00004490
 float ShipAccelRate(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    float v;
+    int j;
+#else
     short i;
     float v;
     short j;
+#endif
     float ratio;
 
     v = shipClass[ship->type].accel;
@@ -871,8 +1189,7 @@ float ShipAccelRate(ShipObj *ship)
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
                         if (outfitSystem[i].modType[j] == kOutfModAccel)
-                            v += (float)((float)(outfitSystem[i].modVal[j] / 10000.0)
-                                 * shipSystems[i]);
+                            v += (float)((float)(outfitSystem[i].modVal[j] / 10000.0) * (float)shipSystems[i]);
                     }
                 }
             }
@@ -880,7 +1197,7 @@ float ShipAccelRate(ShipObj *ship)
                 v = 0.0f;
             playerAccelRate = v;
         }
-        v *= 2.0;
+        v *= kDoubleRate;
     } else {
         if ((shipClass[ship->type].flags & kShipPlanetType) != 0)
             return 0.0f;
@@ -888,33 +1205,38 @@ float ShipAccelRate(ShipObj *ship)
         if (ship->govt != -1)
             v *= govtData[ship->govt].skillMult;
         if (ship->tractorShip != -1 && ship->tractorShip != ship->index)
-            v *= 0.333;
-        else if (ship->parentShip == 0)
-            v *= 2.0;
+            v *= kTractoredRate;
+        else if (ship->parentShip == 0) /* both arms double */
+            v *= kDoubleRate;
         else
-            v *= 2.0;
+            v *= kDoubleRate;
     }
     if (ship->persType == kPersCaptainHector)
-        v *= 2.0;
+        v *= kDoubleRate;
     if (ship->ionization > 0.0f) {
         ratio = ShipIonizationFactor(ship);
-        if (ratio > 0.7)
-            ratio = 0.7f;
-        v *= (1.0 - ratio);
+        if (ratio > kMaxIonization)
+            ratio = kMaxIonization;
+        v *= kFullRate - ratio;
     }
     if (v < 0.0f)
         v = 0.0f;
     return v;
 }
 
-/* ShipMaxSpeed. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004642e0
 // MAC: _ShipMaxSpeed i386 0x000036f2 ppc 0x000046c4
 float ShipMaxSpeed(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    float v;
+    int j;
+#else
     short i;
     float v;
     short j;
+#endif
 
     v = shipClass[ship->type].maxSpeed;
     if (ship->index == 0) {
@@ -925,8 +1247,7 @@ float ShipMaxSpeed(ShipObj *ship)
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
                         if (outfitSystem[i].modType[j] == kOutfModSpeed)
-                            v += (float)((float)(outfitSystem[i].modVal[j] / 100.0)
-                                 * shipSystems[i]);
+                            v += (float)((float)(outfitSystem[i].modVal[j] / 100.0) * (float)shipSystems[i]);
                     }
                 }
             }
@@ -941,36 +1262,35 @@ float ShipMaxSpeed(ShipObj *ship)
         if (ship->govt != -1)
             v *= govtData[ship->govt].skillMult;
         if (ship->tractorShip != -1 && ship->tractorShip != ship->index)
-            v *= 0.333;
+            v *= kTractoredRate;
     }
     if (ship->persType == kPersCaptainHector)
-        v *= 2.0;
+        v *= kDoubleRate;
     if (ship->index == 0 || ship->parentShip == 0) {
         if (strictPlay == 0)
-            v *= 1.5;
+            v *= kPlayerSideSpeed;
     }
     if (v < 0.0f)
         v = 0.0f;
     return v;
 }
 
-/* Guidance 99 is the carried-ship type. */
-
-#define kOutfModBay      11
-
-/* HasEscapePod (mac _HasEscapePod). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004644a0
 // MAC: _HasEscapePod i386 0x0000b83d ppc 0x0000e3e0
 Boolean HasEscapePod(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (ship->index == 0) {
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModBay)
+                    if (outfitSystem[i].modType[j] == kOutfModEscapePod)
                         return 1;
                 }
             }
@@ -981,8 +1301,12 @@ Boolean HasEscapePod(ShipObj *ship)
     return 0;
 }
 
-#ifdef MACBUILD
-/* GraphicsEmergencyBail (mac _GraphicsEmergencyBail, mac-only). STATE: see the mac gate. */
+/* kRuntimeErrorStrList */
+#define kAlertStartupMemory 48
+#define kAlertLowMemory     49
+
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _GraphicsEmergencyBail i386 0x0000b8f8 ppc 0x0000e4d0
 void GraphicsEmergencyBail(void)
 {
@@ -990,59 +1314,96 @@ void GraphicsEmergencyBail(void)
 
     ShowTheCursor();
     FadeScreenIn();
-    GetIndString(msg, kAlertStrList, 48);
-    EVNoteAlert(msg);
+    NoteRuntimeError(msg, kAlertStartupMemory);
     ShowTheMenuBar();
     ST_Close();
     ExitToShell();
 }
 #endif
 
-/* HasEscapeShip (mac _HasEscapeShip). STATE: MATCH, byte-identical. OPEN: none */
+/* a fighter is on board in which the crew can escape */
 // FUNCTION: EVNOVA 0x00464520
 // MAC: _HasEscapeShip i386 0x0000386e ppc 0x000048c4
-Boolean HasEscapeShip(ShipObj *ship)
+Bool HasEscapeShip(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, type;
+    WeapRecord *weapon;
+
+    weapon = weaponStats;
+    i = 0;
+    do {
+        if (weapon->guidance == kGuidanceBay && ship->weap[i].ammo > 0) {
+            type = weapon->ammoType - kFirstResourceID;
+            if ((shipClass[type].flags & kShipEscapeShip) != 0)
+                return 1;
+        }
+        weapon++;
+    } while (++i < kMaxWeapTypes);
+    return 0;
+#else
     short i;
     short type;
 
     for (i = 0; i < kMaxWeapTypes; i++) {
-        if (weaponStats[i].guidance == kGuidanceBay &&
-            ship->weap[i].ammo > 0) {
-            type = weaponStats[i].ammoType - 128;
+        if (weaponStats[i].guidance == kGuidanceBay && ship->weap[i].ammo > 0) {
+            type = weaponStats[i].ammoType - kFirstResourceID;
             if ((shipClass[type].flags & kShipEscapeShip) != 0)
                 return 1;
         }
     }
     return 0;
+#endif
 }
 
-/* EscapeShipType (mac _EscapeShipType). STATE: MATCH, byte-identical. OPEN: none */
+/* that fighter's ship type; -1: none */
 // FUNCTION: EVNOVA 0x00464590
 // MAC: _EscapeShipType i386 0x000038d0 ppc 0x00004938
 short EscapeShipType(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    WeapRecord *weapon;
+    int type;
+
+    weapon = weaponStats;
+    i = 0;
+    do {
+        if (weapon->guidance == kGuidanceBay && ship->weap[i].ammo > 0) {
+            type = weapon->ammoType - kFirstResourceID;
+            if ((shipClass[type].flags & kShipEscapeShip) != 0)
+                return type;
+        }
+        weapon++;
+    } while (++i < kMaxWeapTypes);
+    return -1;
+#else
     short i;
     short type;
 
     for (i = 0; i < kMaxWeapTypes; i++) {
-        if (weaponStats[i].guidance == kGuidanceBay &&
-            ship->weap[i].ammo > 0) {
-            type = weaponStats[i].ammoType - 128;
+        if (weaponStats[i].guidance == kGuidanceBay && ship->weap[i].ammo > 0) {
+            type = weaponStats[i].ammoType - kFirstResourceID;
             if ((shipClass[type].flags & kShipEscapeShip) != 0)
                 return type;
         }
     }
     return -1;
+#endif
 }
 
-/* EscapeShipWeapType. STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER > 10000
+/* the bay that fighter is in; -1: none */
 // FUNCTION: EVNOVA 0x00464600
 // MAC: _EscapeShipWeapType i386 0x00003936 ppc 0x000049ac
 short EscapeShipWeapType(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, type;
+#else
     short i;
     short type;
+#endif
 
     for (i = 0; i < kMaxWeapTypes; i++) {
         if (weaponStats[i].guidance == kGuidanceBay && ship->weap[i].ammo > 0) {
@@ -1053,11 +1414,31 @@ short EscapeShipWeapType(ShipObj *ship)
     }
     return -1;
 }
+#endif
 
-/* KeyCarriedShipTypeOnboard (mac _KeyCarriedShipTypeOnboard). STATE: MATCH, byte-identical. OPEN: none */
+/* the fighter that changes this ship's looks is in its bay */
 // FUNCTION: EVNOVA 0x00464670
 // MAC: _KeyCarriedShipTypeOnboard i386 0x0000399c ppc 0x00004a28
-Boolean KeyCarriedShipTypeOnboard(ShipObj *ship)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+Bool KeyCarriedShipTypeOnboard(ShipObj *ship)
+{
+    int i;
+    int escort;
+    WeapRecord *weapon;
+
+    escort = shipClass[ship->type].keyCarried;
+    if (escort != -1) {
+        for (i = 0; i < kMaxWeapTypes; i++) {
+            weapon = &weaponStats[i];
+            if (weapon->guidance == kGuidanceBay && ship->weap[i].count > 0
+                    && ship->weap[i].ammo > 0 && weapon->ammoType - kFirstResourceID == escort)
+                return 1;
+        }
+    }
+    return 0;
+}
+#else
+Bool KeyCarriedShipTypeOnboard(ShipObj *ship)
 {
     short i;
     short escort;
@@ -1069,32 +1450,32 @@ Boolean KeyCarriedShipTypeOnboard(ShipObj *ship)
     for (i = 0; i < kMaxWeapTypes; i++) {
         if (weaponStats[i].guidance == kGuidanceBay &&
             ship->weap[i].count > 0 && ship->weap[i].ammo > 0) {
-            bay = (weaponStats[i].ammoType - 128);
+            bay = weaponStats[i].ammoType - kFirstResourceID;
             if (bay == escort)
                 return 1;
         }
     }
     return 0;
 }
+#endif
 
-#define kOutfModType20 0x14
-#define kOutfModType15 0xf
-
-/* does the player own any outfit carrying modifier type 0x14 */
-
-/* HasAutoEject (mac _HasAutoEject). STATE: MATCH, byte-identical. OPEN: none */
+/* the player's ship alone can have it */
 // FUNCTION: EVNOVA 0x00464700
 // MAC: _HasAutoEject i386 0x00003a14 ppc 0x00004ab4
 Boolean HasAutoEject(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (ship->index == 0) {
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType20)
+                    if (outfitSystem[i].modType[j] == kOutfModAutoEject)
                         return 1;
                 }
             }
@@ -1103,13 +1484,16 @@ Boolean HasAutoEject(ShipObj *ship)
     return 0;
 }
 
-/* HasAfterburner (mac _HasAfterburner). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00464760
 // MAC: _HasAfterburner i386 0x00003a6d ppc 0x00004b24
 Boolean HasAfterburner(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (cheatsActive != 0)
         return 1;
@@ -1122,7 +1506,7 @@ Boolean HasAfterburner(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType15) {
+                        if (outfitSystem[i].modType[j] == kOutfModAfterburner) {
                             playerHasAfterburner = 1;
                             return 1;
                         }
@@ -1134,29 +1518,29 @@ Boolean HasAfterburner(ShipObj *ship)
     return 0;
 }
 
-#define kOutfModType33  0x21
-
-/* ShipECM (mac _ShipECM). STATE: MATCH, byte-identical. OPEN: none */
+/* 0 to 100: how well the ship jams this kind of missile */
 // FUNCTION: EVNOVA 0x00464810
 // MAC: _ShipECM i386 0x00003aff ppc 0x00004bdc
 short ShipECM(ShipObj *ship, short kind)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (ship == NULL)
         return 0;
-    if (kind < 0 || kind >= 4)
+    if (kind < 0 || kind >= kJamTypes)
         return 0;
     if (IsDisabled(ship))
         return 0;
     if (ship->jamming[kind] >= 0)
         return ship->jamming[kind];
 
-    if (shipClass[ship->type].inherentGovtB >= 0 &&
-        shipClass[ship->type].inherentGovtB < kMaxGovts)
-        ship->jamming[kind] =
-            govtData[shipClass[ship->type].inherentGovtB].inhJam[kind];
+    if (shipClass[ship->type].inherentGovtB >= 0 && shipClass[ship->type].inherentGovtB < kMaxGovts)
+        ship->jamming[kind] = govtData[shipClass[ship->type].inherentGovtB].inhJam[kind];
     else
         ship->jamming[kind] = 0;
 
@@ -1164,7 +1548,7 @@ short ShipECM(ShipObj *ship, short kind)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType33 + kind)
+                    if (outfitSystem[i].modType[j] == kOutfModJamming + kind)
                         ship->jamming[kind] += outfitSystem[i].modVal[j];
                 }
             }
@@ -1174,7 +1558,7 @@ short ShipECM(ShipObj *ship, short kind)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType33 + kind)
+                        kOutfModJamming + kind)
                         ship->jamming[kind] +=
                             outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j];
                 }
@@ -1192,70 +1576,49 @@ short ShipECM(ShipObj *ship, short kind)
     return ship->jamming[kind];
 }
 
-/*
- * `-opt level=4,intrinsics` is forced: the exe emits `fabs` and THEN
- * `fst st(1)`, the compiler intrinsic operating in place, where MSL's
- * inline-asm fabs binds its parameter first and emits `fstp st(1)`.
- */
+#define kDetectRange 200.0f
 
-
-#define kDetectRange    200.0f
-
-/* ShipVisibleToShip. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00464a90
 // MAC: _ShipVisibleToShip i386 0x0000971c ppc 0x0000ba14
 Boolean ShipVisibleToShip(ShipObj *ship, ShipObj *viewer)
 {
     if (AIShipIsEmergingFromHypergate(ship))
         return 0;
+#if NOVA_VER > 10000
     if (viewer->persType == kPersCaptainHector)
         return 1;
+#endif
     if (ShipIsCloaked(ship)) {
-        float d;
-
         if (viewer->parentShip == ship->index) {
             if (HasCloak(viewer))
                 return 1;
         }
         if (viewer->seesCloaked[0] == 1) {
-            d = FloatAbs(viewer->pos.x - ship->pos.x);
-            if (d <= kDetectRange) {
-                d = FloatAbs(viewer->pos.y - ship->pos.y);
-                if (d <= kDetectRange)
-                    return 1;
-            }
+            if (FloatAbs(viewer->pos.x - ship->pos.x) <= kDetectRange
+                    && FloatAbs(viewer->pos.y - ship->pos.y) <= kDetectRange)
+                return 1;
         }
         return 0;
     }
     return 1;
 }
 
-#define kOutfModType13 0xd
-#define kOutfModType14 0xe
-#define kOutfModType30 0x1e
-#define kOutfModVal30Bit2 4
-#define kOutfModVal30Bit3 8
-#define kOutfModNibblePair 0x11
-
-/*
- * Every one of those four guards falls back to the default scan rather than to
- * a no, which is why they are written as a chain of `if (!x) goto the scan`
- * rather than a single `&&`.
- */
-
-/* HasCloak (mac _HasCloak). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00464b50
 // MAC: _HasCloak i386 0x000095f2 ppc 0x0000b85c
 Boolean HasCloak(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (ship->index == 0) {
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType17)
+                    if (outfitSystem[i].modType[j] == kOutfModCloak)
                         return 1;
                 }
             }
@@ -1268,8 +1631,7 @@ Boolean HasCloak(ShipObj *ship)
         for (i = 0; i < kDefaultOutfitSlots; i++) {
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType17)
+                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] == kOutfModCloak)
                         return 1;
                 }
             }
@@ -1278,10 +1640,6 @@ Boolean HasCloak(ShipObj *ship)
     return 0;
 }
 
-/* the same question as HasCloak but only for values carrying bit 12 */
-#define kOutfModVal17Bit12 0x1000
-
-/* HasAreaCloak (mac _HasAreaCloak). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00464c80
 // MAC: _HasAreaCloak i386 0x00003d49 ppc 0x00004e84
 Boolean HasAreaCloak(ShipObj *ship)
@@ -1298,8 +1656,8 @@ Boolean HasAreaCloak(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType17 &&
-                            (outfitSystem[i].modVal[j] & kOutfModVal17Bit12) != 0) {
+                        if (outfitSystem[i].modType[j] == kOutfModCloak &&
+                            (outfitSystem[i].modVal[j] & kCloakArea) != 0) {
                             playerHasAreaCloak = 1;
                             return 1;
                         }
@@ -1312,9 +1670,9 @@ Boolean HasAreaCloak(ShipObj *ship)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                            kOutfModType17 &&
+                            kOutfModCloak &&
                         (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                            kOutfModVal17Bit12) != 0)
+                            kCloakArea) != 0)
                         return 1;
                 }
             }
@@ -1323,13 +1681,7 @@ Boolean HasAreaCloak(ShipObj *ship)
     return 0;
 }
 
-/*
- * The first owned mod-type-17 outfit's high nibble (win 0x00464db0). What
- * that mod type means is not established here — only that its modVal is read
- * as two nibbles and this returns the upper one, with 0 for anything but the
- * player's own ship.
- */
-/* CloakFuelUsage (mac _CloakFuelUsage). STATE: MATCH, byte-identical. OPEN: none */
+/* units of fuel a second, the player's ship only */
 // FUNCTION: EVNOVA 0x00464db0
 // MAC: _CloakFuelUsage i386 0x00003e25 ppc 0x00004fb8
 short CloakFuelUsage(ShipObj *ship)
@@ -1341,7 +1693,7 @@ short CloakFuelUsage(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModNibblePair)
+                    if (outfitSystem[i].modType[j] == kOutfModCloak)
                         return (outfitSystem[i].modVal[j] >> 4) & 0xf;
                 }
             }
@@ -1350,7 +1702,6 @@ short CloakFuelUsage(ShipObj *ship)
     return 0;
 }
 
-/* CloakZeroesShields (mac _CloakZeroesShields). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00464e30
 // MAC: _CloakZeroesShields i386 0x00003e9d ppc 0x00005040
 Boolean CloakZeroesShields(ShipObj *ship)
@@ -1362,8 +1713,8 @@ Boolean CloakZeroesShields(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType17) {
-                        if ((outfitSystem[i].modVal[j] & kOutfModVal30Bit2) != 0)
+                    if (outfitSystem[i].modType[j] == kOutfModCloak) {
+                        if ((outfitSystem[i].modVal[j] & kCloakDropsShields) != 0)
                             return 1;
                         return 0;
                     }
@@ -1374,10 +1725,9 @@ Boolean CloakZeroesShields(ShipObj *ship)
         for (i = 0; i < kDefaultOutfitSlots; i++) {
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType17) {
+                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] == kOutfModCloak) {
                         if ((outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                             kOutfModVal30Bit2) != 0)
+                             kCloakDropsShields) != 0)
                             return 1;
                         return 0;
                     }
@@ -1388,7 +1738,6 @@ Boolean CloakZeroesShields(ShipObj *ship)
     return 0;
 }
 
-/* ShipDecloaksWhenHit (mac _ShipDecloaksWhenHit). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00464f60
 // MAC: _ShipDecloaksWhenHit i386 0x00003f68 ppc 0x00005180
 Boolean ShipDecloaksWhenHit(ShipObj *ship)
@@ -1396,12 +1745,16 @@ Boolean ShipDecloaksWhenHit(ShipObj *ship)
     short i;
     short j;
 
+#if NOVA_VER <= 10001
+    return 1;
+#endif
+
     if (ship->index == 0) {
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType17) {
-                        if ((outfitSystem[i].modVal[j] & kOutfModVal30Bit3) != 0)
+                    if (outfitSystem[i].modType[j] == kOutfModCloak) {
+                        if ((outfitSystem[i].modVal[j] & kCloakEndsWhenHit) != 0)
                             return 1;
                         return 0;
                     }
@@ -1412,10 +1765,9 @@ Boolean ShipDecloaksWhenHit(ShipObj *ship)
         for (i = 0; i < kDefaultOutfitSlots; i++) {
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType17) {
+                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] == kOutfModCloak) {
                         if ((outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                             kOutfModVal30Bit3) != 0)
+                             kCloakEndsWhenHit) != 0)
                             return 1;
                         return 0;
                     }
@@ -1426,7 +1778,6 @@ Boolean ShipDecloaksWhenHit(ShipObj *ship)
     return 0;
 }
 
-/* CloakShieldUsage (mac _CloakShieldUsage). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00465090
 // MAC: _CloakShieldUsage i386 0x00004033 ppc 0x000052c0
 short CloakShieldUsage(ShipObj *ship)
@@ -1438,7 +1789,7 @@ short CloakShieldUsage(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType17)
+                    if (outfitSystem[i].modType[j] == kOutfModCloak)
                         return (outfitSystem[i].modVal[j] >> 8) & 0xf;
                 }
             }
@@ -1447,10 +1798,8 @@ short CloakShieldUsage(ShipObj *ship)
         for (i = 0; i < kDefaultOutfitSlots; i++) {
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType17)
-                        return (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] >>
-                                8) & 0xf;
+                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] == kOutfModCloak)
+                        return (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] >> 8) & 0xf;
                 }
             }
         }
@@ -1458,14 +1807,6 @@ short CloakShieldUsage(ShipObj *ship)
     return 0;
 }
 
-/*
- * A non-matching bit does NOT stop the scan - the walk keeps going, so the
- * test is one `&&` condition rather than a nested pair with their own
- * epilogues.
- */
-#define kOutfModVal17Bit1 2
-
-/* ShipCloakVisibleOnRadar. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004651a0
 // MAC: _ShipCloakVisibleOnRadar i386 0x000040f8 ppc 0x000053f8
 Boolean ShipCloakVisibleOnRadar(ShipObj *ship)
@@ -1477,8 +1818,8 @@ Boolean ShipCloakVisibleOnRadar(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType17 &&
-                        (outfitSystem[i].modVal[j] & kOutfModVal17Bit1) != 0)
+                    if (outfitSystem[i].modType[j] == kOutfModCloak &&
+                        (outfitSystem[i].modVal[j] & kCloakOnRadar) != 0)
                         return 1;
                 }
             }
@@ -1488,9 +1829,9 @@ Boolean ShipCloakVisibleOnRadar(ShipObj *ship)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                            kOutfModType17 &&
+                            kOutfModCloak &&
                         (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                            kOutfModVal17Bit1) != 0)
+                            kCloakOnRadar) != 0)
                         return 1;
                 }
             }
@@ -1499,11 +1840,7 @@ Boolean ShipCloakVisibleOnRadar(ShipObj *ship)
     return 0;
 }
 
-#define kPersTypeAlways 0x3ff
-#define kOutfModVal30Bit0 1
-#define kOutfModVal30Bit1 2
-
-/* ShipCanSeeCloakedShips (mac _ShipCanSeeCloakedShips). STATE: MATCH, byte-identical. OPEN: none */
+/* which: 0 on the screen, 1 on the radar */
 // FUNCTION: EVNOVA 0x004652a0
 // MAC: _ShipCanSeeCloakedShips i386 0x000041a9 ppc 0x000054f4
 Boolean ShipCanSeeCloakedShips(ShipObj *ship, short which)
@@ -1511,18 +1848,18 @@ Boolean ShipCanSeeCloakedShips(ShipObj *ship, short which)
     short i;
     short j;
 
-    if (ship->persType == kPersTypeAlways)
+#if NOVA_VER > 10000
+    if (ship->persType == kPersCaptainHector)
         return 1;
+#endif
     if (ship->index == 0) {
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType30) {
-                        if ((outfitSystem[i].modVal[j] & kOutfModVal30Bit1) != 0 &&
-                            which == 0)
+                    if (outfitSystem[i].modType[j] == kOutfModCloakScanner) {
+                        if ((outfitSystem[i].modVal[j] & kCloakScanScreen) != 0 && which == 0)
                             return 1;
-                        if ((outfitSystem[i].modVal[j] & kOutfModVal30Bit0) != 0 &&
-                            which == 1)
+                        if ((outfitSystem[i].modVal[j] & kCloakScanRadar) != 0 && which == 1)
                             return 1;
                     }
                 }
@@ -1533,14 +1870,14 @@ Boolean ShipCanSeeCloakedShips(ShipObj *ship, short which)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType30) {
+                        kOutfModCloakScanner) {
                         if (which == 0 &&
                             (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                                kOutfModVal30Bit1) != 0)
+                                kCloakScanScreen) != 0)
                             return 1;
                         if (which == 1 &&
                             (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                                kOutfModVal30Bit0) != 0)
+                                kCloakScanRadar) != 0)
                             return 1;
                     }
                 }
@@ -1550,7 +1887,6 @@ Boolean ShipCanSeeCloakedShips(ShipObj *ship, short which)
     return 0;
 }
 
-/* HasDensityScanner. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00465410
 // MAC: _HasDensityScanner i386 0x000042c0 ppc 0x00005634
 Boolean HasDensityScanner(ShipObj *ship)
@@ -1567,7 +1903,7 @@ Boolean HasDensityScanner(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType13) {
+                        if (outfitSystem[i].modType[j] == kOutfModDensityScanner) {
                             playerHasDensityScanner = 1;
                             return 1;
                         }
@@ -1579,8 +1915,6 @@ Boolean HasDensityScanner(ShipObj *ship)
     return 0;
 }
 
-/* the literal twin of the above, one modifier type along and its own cache */
-/* HasIFF (mac _HasIFF). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004654b0
 // MAC: _HasIFF i386 0x00004348 ppc 0x000056d4
 Boolean HasIFF(ShipObj *ship)
@@ -1597,7 +1931,7 @@ Boolean HasIFF(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType14) {
+                        if (outfitSystem[i].modType[j] == kOutfModIFF) {
                             playerHasIFF = 1;
                             return 1;
                         }
@@ -1609,9 +1943,7 @@ Boolean HasIFF(ShipObj *ship)
     return 0;
 }
 
-#define kOutfModType22 0x16
-
-/* ShipHyperTransitTime (mac _ShipHyperTransitTime). STATE: MATCH, byte-identical. OPEN: none */
+/* days that a jump takes */
 // FUNCTION: EVNOVA 0x00465550
 // MAC: _ShipHyperTransitTime i386 0x000043d0 ppc 0x00005774
 short ShipHyperTransitTime(ShipObj *ship)
@@ -1621,15 +1953,15 @@ short ShipHyperTransitTime(ShipObj *ship)
     short count;
 
     count = 1;
-    if (shipClass[ship->type].mass >= 100)
+    if (shipClass[ship->type].mass >= kMediumShipMass)
         count++;
-    if (shipClass[ship->type].mass >= 200)
+    if (shipClass[ship->type].mass >= kLargeShipMass)
         count++;
     if (ship->index == 0) {
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType22)
+                    if (outfitSystem[i].modType[j] == kOutfModJumpDays)
                         count += outfitSystem[i].modVal[j] * shipSystems[i];
                 }
             }
@@ -1640,13 +1972,9 @@ short ShipHyperTransitTime(ShipObj *ship)
     return count;
 }
 
-/*
- * A squared range: floored at zero and then squared, so the caller can compare
- * against a squared distance without a square root.
- */
-#define kOutfModType23 0x17
+/* the square of the no-jump zone's radius */
 
-/* ShipHyperSafeDist. STATE: MATCH, byte-identical. OPEN: none */
+/* how far from the centre one must be to jump, in pixels, squared */
 // FUNCTION: EVNOVA 0x00465610
 // MAC: _ShipHyperSafeDist i386 0x00004485 ppc 0x00005830
 int32_t ShipHyperSafeDist(ShipObj *ship)
@@ -1660,7 +1988,7 @@ int32_t ShipHyperSafeDist(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType23)
+                    if (outfitSystem[i].modType[j] == kOutfModNoJumpZone)
                         range += outfitSystem[i].modVal[j] * shipSystems[i];
                 }
             }
@@ -1671,41 +1999,54 @@ int32_t ShipHyperSafeDist(ShipObj *ship)
     return range * range;
 }
 
-#define kModTypeMaxOwned   0x1b
-#define kModTypeGunLimit   0x2d
-#define kModTypeTurretLimit 0x2e
-
-/* HasMaxOfItem. STATE: MATCH, 299/299; byte check pending the next regate (bytediff reads
-   the baseline). OPEN: none */
+/* true: the player has all he may own; outBound: how many that is */
 // FUNCTION: EVNOVA 0x004656a0
 // MAC: _HasMaxOfItem i386 0x00004512 ppc 0x000058b4
+#if NOVA_VER <= 10003
+Boolean HasMaxOfItem(short index, short *outBound)
+#elif !TARGET_OS_MAC && NOVA_VER <= 10006
+Boolean HasMaxOfItem(int index, int *outBound, short *outCap)
+#else
 Boolean HasMaxOfItem(short index, short *outBound, short *outCap)
+#endif
 {
-    short sumFlag1;
-    short sumFlag2;
+    short guns;
+    short turrets;
     short j;
     short k;
+#if NOVA_VER <= 10001
     short sumOwned;
-    short limit;
     short ammo;
+#else
+    short ammo;
+    short sumOwned;
+#endif
+    short limit;
 
     if (index < 0 || index >= kMaxOutfits) {
         if (outBound)
             *outBound = 0;
+#if NOVA_VER > 10003
         if (outCap)
             *outCap = 0;
+#endif
         return 1;
     }
 
     limit = outfitSystem[index].maxCount;
+#if NOVA_VER > 10003
     if (outCap)
         *outCap = limit;
+#endif
 
     if (outfitSystem[index].modType[0] == kOutfModAmmo) {
         if (weaponStats[outfitSystem[index].modVal[0]].maxAmmo > 0) {
-            ammo = weaponStats[outfitSystem[index].modVal[0]].maxAmmo * shipData->weap[outfitSystem[index].modVal[0]].count;
+            ammo = weaponStats[outfitSystem[index].modVal[0]].maxAmmo
+                    * shipData->weap[outfitSystem[index].modVal[0]].count;
+#if NOVA_VER > 10003
             if (outCap && ammo < *outCap)
                 *outCap = ammo;
+#endif
             if (shipSystems[index] >= ammo) {
                 if (outBound)
                     *outBound = ammo;
@@ -1718,30 +2059,50 @@ Boolean HasMaxOfItem(short index, short *outBound, short *outCap)
     for (j = 0; j < kMaxOutfits; j++) {
         if (shipSystems[j] > 0) {
             for (k = 0; k < kOutfMods; k++) {
-                if (outfitSystem[j].modType[k] == kModTypeMaxOwned &&
-                    outfitSystem[j].modVal[k] == index + 128)
+                if (outfitSystem[j].modType[k] == kOutfModRaiseMax &&
+                    outfitSystem[j].modVal[k] == index + kFirstResourceID)
+#if NOVA_VER <= 10004
+                    sumOwned++;
+#else
                     sumOwned += shipSystems[j];
+#endif
             }
         }
     }
+#if NOVA_VER <= 10001
+    if (sumOwned > 0)
+        limit *= sumOwned;
+    if (shipSystems[index] >= outfitSystem[index].maxCount) { /* BUG: limit is meant */
+        if (outBound)
+            *outBound = outfitSystem[index].maxCount;
+        return 1;
+    }
+#else
     if (sumOwned < 1)
         sumOwned = 1;
     limit = sumOwned * outfitSystem[index].maxCount;
+#if NOVA_VER > 10003
+#if NOVA_VER <= 10004
+    if (outCap && limit < *outCap)
+#else
     if (outCap && (limit < *outCap || sumOwned > 1))
+#endif
         *outCap = limit;
+#endif
     if (shipSystems[index] >= limit) {
         if (outBound)
             *outBound = limit;
         return 1;
     }
+#endif
 
-    sumFlag1 = sumFlag2 = 0;
+    guns = turrets = 0;
     for (j = 0; j < kMaxOutfits; j++) {
         if (shipSystems[j] > 0) {
             if (outfitSystem[j].flags & kOutfFixedGun)
-                sumFlag1 += shipSystems[j];
+                guns += shipSystems[j];
             if (outfitSystem[j].flags & kOutfTurret)
-                sumFlag2 += shipSystems[j];
+                turrets += shipSystems[j];
         }
     }
 
@@ -1750,21 +2111,23 @@ Boolean HasMaxOfItem(short index, short *outBound, short *outCap)
         for (j = 0; j < kMaxOutfits; j++) {
             if (shipSystems[j] > 0) {
                 for (k = 0; k < kOutfMods; k++) {
-                    if (outfitSystem[j].modType[k] == kModTypeGunLimit) {
+                    if (outfitSystem[j].modType[k] == kOutfModMaxGuns) {
                         limit += outfitSystem[j].modVal[k];
                         break;
                     }
                 }
             }
         }
+#if NOVA_VER > 10003
         if (outCap && limit < *outCap)
             *outCap = limit;
+#endif
         if (limit <= 0) {
             if (outBound)
                 *outBound = 0;
             return 1;
         }
-        if (sumFlag1 >= limit) {
+        if (guns >= limit) {
             if (outBound)
                 *outBound = limit;
             return 1;
@@ -1776,21 +2139,23 @@ Boolean HasMaxOfItem(short index, short *outBound, short *outCap)
         for (j = 0; j < kMaxOutfits; j++) {
             if (shipSystems[j] > 0) {
                 for (k = 0; k < kOutfMods; k++) {
-                    if (outfitSystem[j].modType[k] == kModTypeTurretLimit) {
+                    if (outfitSystem[j].modType[k] == kOutfModMaxTurrets) {
                         limit += outfitSystem[j].modVal[k];
                         break;
                     }
                 }
             }
         }
+#if NOVA_VER > 10003
         if (outCap && limit < *outCap)
             *outCap = limit;
+#endif
         if (limit <= 0) {
             if (outBound)
                 *outBound = 0;
             return 1;
         }
-        if (sumFlag2 >= limit) {
+        if (turrets >= limit) {
             if (outBound)
                 *outBound = limit;
             return 1;
@@ -1802,12 +2167,10 @@ Boolean HasMaxOfItem(short index, short *outBound, short *outCap)
     return 0;
 }
 
-/* DrawCommaNumber. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00465af0
 // MAC: _DrawCommaNumber i386 0x00004895 ppc 0x00005cb0
 void DrawCommaNumber(int32_t value)
 {
-    int32_t group;
     unsigned char str[256];
 
     if (value < 1000) {
@@ -1816,32 +2179,29 @@ void DrawCommaNumber(int32_t value)
     } else if (value < 1000000) {
         NumToString(value / 1000, str);
         DrawString(str);
-        DrawString("\p,");
+        DrawLiteral(",");
         if (value % 1000 < 100)
-            DrawString("\p0");
+            DrawLiteral("0");
         if (value % 1000 < 10)
-            DrawString("\p0");
+            DrawLiteral("0");
         NumToString(value % 1000, str);
         DrawString(str);
     } else {
         NumToString(value / 1000000, str);
         DrawString(str);
-        DrawString("\p.");
-        group = value % 1000000;
-        NumToString(group / 10000, str);
-        if (group / 10000 < 10)
-            DrawString("\p0");
+        DrawLiteral(".");
+        NumToString(value % 1000000 / 10000, str);
+        if (value % 1000000 / 10000 < 10)
+            DrawLiteral("0");
         DrawString(str);
-        DrawString("\pM");
+        DrawLiteral("M");
     }
 }
 
-/* StrcatCommaNumber. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00465c10
 // MAC: _StrcatCommaNumber i386 0x00008820 ppc 0x0000a8e0
 void StrcatCommaNumber(int32_t value, char *dst)
 {
-    int32_t group;
     unsigned char str[256];
 
     if (value < 1000) {
@@ -1865,9 +2225,8 @@ void StrcatCommaNumber(int32_t value, char *dst)
         PtoCstr(str);
         strcat(dst, (char *)str);
         strcat(dst, ".");
-        group = value % 1000000;
-        NumToString(group / 10000, str);
-        if (group / 10000 < 10)
+        NumToString(value % 1000000 / 10000, str);
+        if (value % 1000000 / 10000 < 10)
             strcat(dst, "0");
         PtoCstr(str);
         strcat(dst, (char *)str);
@@ -1875,13 +2234,7 @@ void StrcatCommaNumber(int32_t value, char *dst)
     }
 }
 
-/*
- * Append an ordinal to a C string: first through tenth come out of STR# 137
- * (its entries 29..38), anything else is spelled in digits. The word is built
- * in its own buffer so the leading letter can be capitalised before it is
- * appended.
- */
-/* StrcatOrdinalNumber. STATE: MATCH, byte-identical. OPEN: none */
+/* the first to the tenth in words */
 // FUNCTION: EVNOVA 0x00465d90
 // MAC: _StrcatOrdinalNumber i386 0x00008ab4 ppc 0x0000ab98
 void StrcatOrdinalNumber(short n, char *dst, Boolean capitalize)
@@ -1891,19 +2244,19 @@ void StrcatOrdinalNumber(short n, char *dst, Boolean capitalize)
 
     if (n >= 1 && n <= 10) {
         strcpy((char *)word, "");
-        StrcatIndCString((char *)word, kOrdinalsSTR, n + kOrdinalsBase);
+        StrcatNumberWord((char *)word, n);
     } else {
         NumToString(n, numStr);
         PtoCstr(numStr);
         strcpy((char *)word, (char *)numStr);
     }
-    if (capitalize != 0)
+    if (capitalize)
         word[0] = toupper(word[0]);
     strcat(dst, (char *)word);
 }
 
-#ifdef MACBUILD
-/* DateToShortString (mac _DateToShortString, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _DateToShortString i386 0x00008b79 ppc 0x0000ac68
 void DateToShortString(DateTimeRec date, char *out)
 {
@@ -1925,7 +2278,6 @@ void DateToShortString(DateTimeRec date, char *out)
 }
 #endif
 
-/* CanBuyGoods (mac _CanBuyGoods). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00465e50
 // MAC: _CanBuyGoods i386 0x0000ccec ppc 0x0000fe3c
 Boolean CanBuyGoods(short item)
@@ -1937,66 +2289,47 @@ Boolean CanBuyGoods(short item)
     return 1;
 }
 
-/* CanSellGoods (mac _CanSellGoods). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00465ea0
 // MAC: _CanSellGoods i386 0x00004a94 ppc 0x00005efc
 Boolean CanSellGoods(short item)
 {
-    short junk;
-
-    if (item <= 5) {
+    if (item <= kLastCommodity) {
         if (shipData->cargo[item] > 0)
             return 1;
     } else {
-        junk = junkType[item - kFirstJunkItem];
-        if (junk != -1 && junkData[junk].held > 0)
+        if (junkType[item - kFirstJunkItem] != -1 && junkData[junkType[item - kFirstJunkItem]].held > 0)
             return 1;
     }
     return 0;
 }
 
-/* the player's standing in each system, inside the pilot record */
-
-/* ColorCodeShip (mac _ColorCodeShip). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00465f00
 // MAC: _ColorCodeShip i386 0x00004ae8 ppc 0x00005f6c
 void ColorCodeShip(ShipObj *ship, RGBColor *color)
 {
-    short parent;
-
     if (ship->index == 0) {
-        color->red = 0;
-        color->green = 0xffff;
-        color->blue = 0xffff;
+        SetRGB(*color, 0, 0xffff, 0xffff);
         return;
     }
     if (IsDisabled(ship)) {
         *color = rgbDarkGrey;
     } else if (IsThreatToPlayer(ship)) {
-        color->red = 0xffff;
-        color->green = 0;
-        color->blue = 0;
+        SetRGB(*color, 0xffff, 0, 0);
     } else {
-        parent = ship->parentShip;
-        if (parent == 0 && ship->defenseStellar == -1) {
+        if (ship->parentShip == 0 && ship->defenseStellar == -1) {
             *color = brightGreen;
-        } else if (parent != -1) {
-            if (shipData[parent].parentShip == 0) {
+        } else if (ship->parentShip != -1) {
+            if (shipData[ship->parentShip].parentShip == 0) {
                 *color = brightGreen;
             } else {
-                color->red = 0;
-                color->green = 0;
-                color->blue = 0xffff;
+                SetRGB(*color, 0, 0, 0xffff);
             }
         } else {
-            color->red = 0;
-            color->green = 0;
-            color->blue = 0xffff;
+            SetRGB(*color, 0, 0, 0xffff);
         }
     }
 }
 
-/* ColorCodeStellar (mac _ColorCodeStellar). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00466030
 // MAC: _ColorCodeStellar i386 0x0000aa26 ppc 0x0000d1ac
 void ColorCodeStellar(SpobRecord *spob, RGBColor *color)
@@ -2004,70 +2337,53 @@ void ColorCodeStellar(SpobRecord *spob, RGBColor *color)
     Boolean uninhabited;
 
     uninhabited = SpobUninhabited(spob);
+#if NOVA_VER <= 10000
+    if (!StellarIsNormalLandable(spob)) {
+#else
     if (!StellarIsLandable(spob)) {
+#endif
         *color = rgbMedGrey;
     } else if (uninhabited) {
         *color = rgbMedGrey;
     } else if (spob->flags2 & kSpobHypergate) {
-        if (spob->govt != -1 && PlayerBlessedByGovt(spob->govt, 1)) {
-            color->red = 0xffff;
-            color->green = 0xffff;
-            color->blue = 0;
+        if (spob->govt != -1 && PlayerBlessedByGovt(spob->govt, kBlessCanLand)) {
+            SetRGB(*color, 0xffff, 0xffff, 0);
         } else {
-            if (spob->minStatus == 0x7fff
+            if (spob->minStatus == kMinStatusNever
                     || (playerRecord[spob->system] < spob->minStatus
-                        && spob->minStatus > -0x7fff)) {
+                        && spob->minStatus > kMinStatusAlways)) {
                 if (playerRecord[spob->system] >= 0) {
-                    color->red = 0xffff;
-                    color->green = 0x6666;
-                    color->blue = 0;
+                    SetRGB(*color, 0xffff, 0x6666, 0);
                 } else {
-                    color->red = 0xffff;
-                    color->green = 0;
-                    color->blue = 0;
+                    SetRGB(*color, 0xffff, 0, 0);
                 }
             } else {
-                color->red = 0xffff;
-                color->green = 0xffff;
-                color->blue = 0;
+                SetRGB(*color, 0xffff, 0xffff, 0);
             }
         }
     } else if (spob->flags2 & kSpobWormhole) {
-        color->red = 0;
-        color->green = 0x55f0;
-        color->blue = 0x55f0;
+        SetRGB(*color, 0, 0x55f0, 0x55f0);
     } else if (spob->dominated == 0) {
-        if (spob->govt != -1 && PlayerBlessedByGovt(spob->govt, 1)) {
-            color->red = 0xffff;
-            color->green = 0xffff;
-            color->blue = 0;
+        if (spob->govt != -1 && PlayerBlessedByGovt(spob->govt, kBlessCanLand)) {
+            SetRGB(*color, 0xffff, 0xffff, 0);
         } else {
-            if (spob->minStatus == 0x7fff
+            if (spob->minStatus == kMinStatusNever
                     || (playerRecord[spob->system] < spob->minStatus
-                        && spob->minStatus > -0x7fff)) {
+                        && spob->minStatus > kMinStatusAlways)) {
                 if (playerRecord[spob->system] >= 0) {
-                    color->red = 0xffff;
-                    color->green = 0x6666;
-                    color->blue = 0;
+                    SetRGB(*color, 0xffff, 0x6666, 0);
                 } else {
-                    color->red = 0xffff;
-                    color->green = 0;
-                    color->blue = 0;
+                    SetRGB(*color, 0xffff, 0, 0);
                 }
             } else {
-                color->red = 0xffff;
-                color->green = 0xffff;
-                color->blue = 0;
+                SetRGB(*color, 0xffff, 0xffff, 0);
             }
         }
     } else {
-        color->red = 0;
-        color->green = 0xffff;
-        color->blue = 0;
+        SetRGB(*color, 0, 0xffff, 0);
     }
 }
 
-/* ColorCodeSystem (mac _ColorCodeSystem). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00466260
 // MAC: _ColorCodeSystem i386 0x0000d672 ppc 0x00010b04
 void ColorCodeSystem(short sys, RGBColor *color)
@@ -2085,7 +2401,7 @@ void ColorCodeSystem(short sys, RGBColor *color)
     *color = rgbDarkGrey;
     if (sys < 0 || sys >= kMaxSystems || first < 0 || first >= kMaxSystems)
         return;
-    if (systemData[first].exploreLevel > 0) {
+    if (systemData[first].exploreLevel > kSystemUnexplored) {
         if (SystemIsInhabited(sys)) {
             special = 0;
             friendly = 0;
@@ -2096,15 +2412,21 @@ void ColorCodeSystem(short sys, RGBColor *color)
                 if (spob != -1 && stellarData[spob].loaded != 0 &&
                     !SpobIsHyperOrWorm(&stellarData[spob]) &&
                     !SpobUninhabited(&stellarData[spob]) &&
+#if NOVA_VER <= 10000
+                    StellarIsNormalLandable(&stellarData[spob])) {
+#else
                     StellarIsLandable(&stellarData[spob])) {
+#endif
                     if (stellarData[spob].dominated != 0) {
                         special++;
+#if NOVA_VER > 10000
                     } else if (stellarData[spob].govt != -1 &&
-                               PlayerBlessedByGovt(stellarData[spob].govt, 1)) {
+                               PlayerBlessedByGovt(stellarData[spob].govt, kBlessCanLand)) {
                         friendly++;
-                    } else if (stellarData[spob].minStatus == 0x7fff ||
+#endif
+                    } else if (stellarData[spob].minStatus == kMinStatusNever ||
                                (playerRecord[first] < stellarData[spob].minStatus &&
-                                stellarData[spob].minStatus > -0x7fff)) {
+                                stellarData[spob].minStatus > kMinStatusAlways)) {
                         if (playerRecord[first] >= 0)
                             warned++;
                         else
@@ -2117,17 +2439,11 @@ void ColorCodeSystem(short sys, RGBColor *color)
             if (special > 0) {
                 *color = brightGreen;
             } else if (friendly > 0) {
-                color->red = 0;
-                color->green = 0;
-                color->blue = 0xffff;
+                SetRGB(*color, 0, 0, 0xffff);
             } else if (warned > 0) {
-                color->red = 0xffff;
-                color->green = 0x6666;
-                color->blue = 0;
+                SetRGB(*color, 0xffff, 0x6666, 0);
             } else if (hostile > 0) {
-                color->red = 0xffff;
-                color->green = 0;
-                color->blue = 0;
+                SetRGB(*color, 0xffff, 0, 0);
             } else {
                 *color = rgbLightGrey;
             }
@@ -2139,18 +2455,14 @@ void ColorCodeSystem(short sys, RGBColor *color)
     }
 }
 
-/* fills `frame` with the picture's bounds (name invented) */
-
-/* CenterPict. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00466540
 // MAC: _CenterPict i386 0x00008652 ppc 0x0000a6c8
-#if !defined(MACBUILD) || !V111
-void CenterPict(void *pict, Rect *bounds)
+#if NOVA_VER <= 10010
+void CenterPict(PicHandle pict, Rect *bounds)
 #include "../engine/centerpict.inc"
 #endif
 
-#ifdef MACBUILD
-/* KeyCodeToString (mac _KeyCodeToString, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _KeyCodeToString i386 0x00004ca0 ppc 0x00006190
 StringPtr KeyCodeToString(short code)
 {
@@ -2162,18 +2474,15 @@ StringPtr KeyCodeToString(short code)
 }
 #endif
 
-/* MSL <ctype.h> inlines tolower's table lookup; the exe calls the library
-   function (0x004d6230), so declare it without the header. */
-
-/* CullNameString (mac _CullNameString). STATE: MATCH, byte-identical. OPEN: none */
+/* takes a "The " off the beginning */
 // FUNCTION: EVNOVA 0x004665f0
 // MAC: _CullNameString i386 0x0000dbe2 ppc 0x00011150
 void CullNameString(unsigned char *name)
 {
-    short skip;
-    short len;
     short i;
     short count;
+    short skip;
+    short len;
     unsigned char work[256];
     unsigned char culled[256];
 
@@ -2182,8 +2491,7 @@ void CullNameString(unsigned char *name)
     skip = 0;
     len = strlen((char *)work);
     count = len;
-    if (tolower(work[0]) == 't' && tolower(work[1]) == 'h'
-            && tolower(work[2]) == 'e') {
+    if (tolower(work[0]) == 't' && tolower(work[1]) == 'h' && tolower(work[2]) == 'e') {
         if (work[3] == ' ') {
             skip += 4;
             count -= 4;
@@ -2196,8 +2504,8 @@ void CullNameString(unsigned char *name)
     pstrcpy(name, culled);
 }
 
-#ifdef MACBUILD
-/* DebugCStr (mac _DebugCStr, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _DebugCStr i386 0x0000dd2d ppc 0x000112f4
 void DebugCStr(char *s)
 {
@@ -2208,7 +2516,7 @@ void DebugCStr(char *s)
     DebugStr(p);
 }
 
-/* DebugStrInt (mac _DebugStrInt, mac-only). STATE: see the mac gate. */
+/* unused */
 // MAC: _DebugStrInt i386 0x0000dd82 ppc 0x00011368
 void DebugStrInt(StringPtr s, short n)
 {
@@ -2225,9 +2533,7 @@ void DebugStrInt(StringPtr s, short n)
 }
 #endif
 
-#ifdef MAC1010
-/* ScanForKeys (mac _ScanForKeys, mac-only): 1.0.10 defines it where win has FirstKeyDown.
-   STATE: see the mac gate. */
+#if TARGET_OS_MAC && NOVA_VER <= 10010
 short ScanForKeys(void)
 {
     KeyMap keys;
@@ -2239,8 +2545,8 @@ short ScanForKeys(void)
     for (i = 0; i <= 127; i++) {
         word = (i >> 4) & 0xf;
         bit = i & 0xf;
-        if (i != 0x1a && i != 0x1b && i != 0x1c && i != 0x1d && i != 0x77 && i != 0x31
-            && i != 0x72 && i != 0x70 && i != 0x7e && i != 0x6b && i != 0x68 && i != 0x32
+        if (i != SC_1 && i != SC_2 && i != SC_3 && i != SC_4 && i != SC_NONE && i != SC_CAPSLOCK
+            && i != SC_F1 && i != SC_F2 && i != SC_F4 && i != SC_F3 && i != SC_F5 && i != SC_RIGHTOPTION
             && (((unsigned short *)keys)[word] & (1 << bit)))
             return i;
     }
@@ -2248,10 +2554,9 @@ short ScanForKeys(void)
 }
 #endif
 
-#ifndef MACBUILD
-/* FirstKeyDown. STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC
 // FUNCTION: EVNOVA 0x00466810
-short FirstKeyDown(void)
+short ScanForKeys(void)
 {
     int32_t code;
 
@@ -2259,25 +2564,24 @@ short FirstKeyDown(void)
     code = 0;
     do {
         switch (code) {
-        case 2: case 3: case 4: case 5:
-        case 0x3a: case 0x3b: case 0x3c: case 0x3d: case 0x3e: case 0x3f:
-        case 0x70: case 0x71:
+        case SC_1: case SC_2: case SC_3: case SC_4:
+        case SC_CAPSLOCK: case SC_F1: case SC_F2: case SC_F3: case SC_F4: case SC_F5:
+        case SC_RIGHTOPTION: case SC_LEFTOPTION:
             break;
         default:
-            if (KeyIsDown(code) != 0)
+            if (KeyboardIsPressed(code) != 0)
                 return code;
             break;
         }
-        code = code + 1;
+        code++;
     } while (code <= 0x7f);
     return -1;
 }
 #endif
 
-#if !defined(MACBUILD) || !V111
-/* KeyPrefsToSlotTable. STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER <= 10010
 // FUNCTION: EVNOVA 0x00466850
-void KeyPrefsToSlotTable(void)
+void PopKeyPrefs(void)
 {
     newKeyPrefs[0] = keyPrefs.accelerate;
     newKeyPrefs[1] = keyPrefs.reverse;
@@ -2315,9 +2619,8 @@ void KeyPrefsToSlotTable(void)
     newKeyPrefs[33] = keyPrefs.toggleFPS;
 }
 
-/* SlotTableToKeyPrefs. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00466a30
-void SlotTableToKeyPrefs(void)
+void PushKeyPrefs(void)
 {
     keyPrefs.accelerate = newKeyPrefs[0];
     keyPrefs.reverse = newKeyPrefs[1];
@@ -2356,8 +2659,7 @@ void SlotTableToKeyPrefs(void)
 }
 #endif
 
-#ifdef MACBUILD
-/* isPressed (mac _isPressed, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
 // MAC: _isPressed i386 0x00004d48 ppc 0x0000626c
 int32_t isPressed(unsigned char *keys, unsigned short k)
 {
@@ -2368,27 +2670,67 @@ int32_t isPressed(unsigned char *keys, unsigned short k)
 }
 #endif
 
-/* DupKeyCheck. STATE: MATCH, byte-identical. OPEN: none */
+/* another command has this key; skip: the command that asks */
 // FUNCTION: EVNOVA 0x00466c10
 // MAC: _DupKeyCheck i386 0x00004d69 ppc 0x00006284
 Boolean DupKeyCheck(short value, short skip)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
-    for (i = 0; i < 0x22; i++) {
+    for (i = 0; i < kBindingCount; i++) {
         if (value == newKeyPrefs[i] && i != skip)
             return 1;
     }
     return 0;
 }
 
-/* IncrementDate. STATE: MATCH, byte-identical. OPEN: none */
+/* always one day; daysToAdd is ignored */
 // FUNCTION: EVNOVA 0x00466c40
 // MAC: _IncrementDate i386 0x00004da6 ppc 0x000062cc
-void IncrementDate(DateTimeRec *date, int32_t daysToAdd)
+void IncrementDate(GameDate *date, Boolean unused)
 {
+#if NOVA_VER <= 10000
+    DateTimeRec lastDay; /* only its day is used */
+#elif !TARGET_OS_MAC && NOVA_VER <= 10006
+    int days;
+#else
     short days;
+#endif
 
+#if NOVA_VER <= 10000
+    if (date->month == 1)
+        lastDay.day = 31;
+    if (date->month == 3)
+        lastDay.day = 31;
+    if (date->month == 4)
+        lastDay.day = 30;
+    if (date->month == 5)
+        lastDay.day = 31;
+    if (date->month == 6)
+        lastDay.day = 30;
+    if (date->month == 7)
+        lastDay.day = 31;
+    if (date->month == 8)
+        lastDay.day = 31;
+    if (date->month == 9)
+        lastDay.day = 30;
+    if (date->month == 10)
+        lastDay.day = 31;
+    if (date->month == 11)
+        lastDay.day = 30;
+    if (date->month == 12)
+        lastDay.day = 31;
+    if (date->month == 2) {
+        if (date->year % 4 == 0)
+            lastDay.day = 29;
+        else
+            lastDay.day = 28;
+    }
+#else
     switch (date->month) {
     case 4:
     case 6:
@@ -2406,8 +2748,13 @@ void IncrementDate(DateTimeRec *date, int32_t daysToAdd)
         days = 31;
         break;
     }
+#endif
     date->day++;
+#if NOVA_VER <= 10000
+    if (date->day > lastDay.day) {
+#else
     if (date->day > days) {
+#endif
         date->day = 1;
         date->month++;
         if (date->month > 12) {
@@ -2417,23 +2764,27 @@ void IncrementDate(DateTimeRec *date, int32_t daysToAdd)
     }
 }
 
-#define kDefWaveEncoded   0x3e8
-#define kDefGrowOdds      0x1c2
+#define kDefGrowOdds      450
 
-/* IncrementGameTime (mac _IncrementGameTime). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00466cb0
 // MAC: _IncrementGameTime i386 0x0000b516 ppc 0x0000dfdc
 void IncrementGameTime(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    int j;
+    int limit;
+#else
     short i;
     short j;
-    short wave;
+    short limit;
+#endif
     IncrementDate(&gameTime, 0);
     CronEventHandler();
 
     for (i = 0; i < kMaxActiveMissions; i++) {
-        if (currentMissions[i].timeLimit > 0)
-            currentMissions[i].timeLimit--;
+        if (currentMissions[i].timeLeft > 0)
+            currentMissions[i].timeLeft--;
     }
 
     DoStellarTimePassage();
@@ -2445,34 +2796,33 @@ void IncrementGameTime(void)
             stellarData[j].burstShots = 0;
             if (stellarData[j].dominated != 0) {
                 if (stellarData[j].defCount > kDefWaveEncoded)
-                    wave = stellarData[j].defCount % kDefWaveEncoded;
+                    limit = stellarData[j].defCount % kDefWaveEncoded;
                 else
-                    wave = stellarData[j].defCount;
-                if (stellarData[j].defWaveSize < wave && Rand(kDefGrowOdds) == 0)
-                    stellarData[j].defWaveSize++;
+                    limit = stellarData[j].defCount;
+                if (stellarData[j].defShipsLeft < limit && Rand(kDefGrowOdds) == 0)
+                    stellarData[j].defShipsLeft++;
             }
             if (StellarIsDestroyed(&stellarData[j])) {
                 if (stellarData[j].deadDays >= 0) {
                     stellarData[j].deadDaysLeft--;
                     if (stellarData[j].deadDaysLeft <= 0) {
                         stellarData[j].deadDaysLeft = -1;
-                        stellarData[j].deadCounter = stellarData[j].strength;
-                        crashlog_mission_bit_set("regenerating stellar",
-                                                 (char *)stellarData[j].name, 1,
-                                                 j + 128, stellarData[j].onRegen);
+                        stellarData[j].strengthLeft = stellarData[j].strength;
+                        crashlog_mission_bit_set("regenerating stellar", stellarData[j].name, 1,
+                                                 j + kFirstResourceID, stellarData[j].onRegen);
                         EvalMissionBitSetString(stellarData[j].onRegen);
                     }
                 } else {
                     stellarData[j].deadDaysLeft = 1;
                 }
             } else {
-                stellarData[j].deadCounter = stellarData[j].strength;
+                stellarData[j].strengthLeft = stellarData[j].strength;
                 stellarData[j].deadDaysLeft = -1;
             }
         }
     }
 
-    for (j = 0; j < kMaxStellars; j++) {
+    for (j = 0; j < kMaxSystems; j++) {
         if (systemData[j].loaded != 0 && systemData[j].reinforceDaysLeft > 0)
             systemData[j].reinforceDaysLeft--;
     }
@@ -2495,13 +2845,16 @@ void IncrementGameTime(void)
         outfitSystem[j].dailyRoll = Rand(kDailyRollRange) + 1;
 }
 
-/* SlapWithPenalty (mac _SlapWithPenalty). STATE: MATCH 100.0%, exe 112 / obj 112
-   instrs, byte-identical yes. OPEN: none */
+/* a crime lowers the player's record here and, less and less, in the systems around; mission must be -1 */
 // FUNCTION: EVNOVA 0x00466fc0
 // MAC: _SlapWithPenalty i386 0x00009bbc ppc 0x0000c108
-void SlapWithPenalty(short sys, short govt, short type, short mode)
+void SlapWithPenalty(short sys, short govt, short crime, short mission)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     if (govt != -1) {
         if ((govtData[govt].flags & kGovtAlwaysDisabled) != 0)
@@ -2510,32 +2863,119 @@ void SlapWithPenalty(short sys, short govt, short type, short mode)
     for (i = 0; i < kMaxSystems; i++)
         systemFlag[i] = 0;
 
-    if (mode == -1) {
-        RecursivePenaltySlap(sys, govt, type, 1.0);
+    if (mission == -1) {
+        RecursivePenaltySlap(sys, govt, crime, 1.0);
 
         for (i = 0; i < kMaxRanks; i++) {
             if (rankData[i].active != 0 && rankData[i].loaded != 0
                     && (rankData[i].flags & kRankNeverDropped) == 0
-                    && GovtAllies(govt, rankData[i].govt) != 0) {
+                    && GovtAllies(govt, rankData[i].govt)) {
                 if ((rankData[i].flags & kRankLostOnCrime) != 0)
-                    DeactivateRank((char *)&rankData[i]);
+                    DeactivateRank(&rankData[i]);
                 else if ((rankData[i].flags & kRankLostOnAttack) != 0
-                        && (type == 1 || type == 3))
-                    DeactivateRank((char *)&rankData[i]);
+                         && (crime == kCrimeDisabling || crime == kCrimeKilling))
+                    DeactivateRank(&rankData[i]);
             }
         }
     }
 }
 
-/* RecursivePenaltySlap (mac _RecursivePenaltySlap). STATE: MATCH 100.0%, exe 387 / obj 387
-   instrs, byte-identical yes. OPEN: none */
+#define kMaxRecord      32000   /* playerRecord goes from -kMaxRecord to kMaxRecord */
+
 // FUNCTION: EVNOVA 0x00467140
 // MAC: _RecursivePenaltySlap i386 0x0000980a ppc 0x0000bb40
 void RecursivePenaltySlap(short sys, short govt, short type, double amount)
 {
+#if NOVA_VER <= 10000
+    short coloc, i;
+    short xenophobic;
+    short sysXenophobic, sysEnforces;
+    float penalty;
+
+    if (systemFlag[sys])
+        return;
+    systemFlag[sys] = 1;
+
+    penalty = 0;
+    xenophobic = 0;
+    sysXenophobic = 0;
+    sysEnforces = 0;
+    if (govt != -1)
+        xenophobic = govtData[govt].flags & kGovtXenophobic;
+    else
+        xenophobic = 0;
+
+    if (systemData[sys].govt != -1) {
+        sysXenophobic = govtData[systemData[sys].govt].flags & kGovtXenophobic;
+        sysEnforces = govtData[systemData[sys].govt].flags & kGovtEnforcesAbroad;
+    }
+
+    if (systemData[sys].govt == -1) {
+        if (govt == -1) {
+            penalty = govtData[0].penalties[type] * 0.5;
+        } else if (xenophobic) {
+            penalty = -govtData[govt].penalties[type] * 0.5;
+        } else {
+            penalty = govtData[govt].penalties[type] * 0.25;
+        }
+    } else if (govt == systemData[sys].govt) {
+        penalty = govtData[govt].penalties[type];
+    } else if (govt == -1) {
+        if (sysXenophobic)
+            penalty = -govtData[systemData[sys].govt].penalties[type] * 0.5;
+        else if (sysEnforces)
+            penalty = govtData[systemData[sys].govt].penalties[type] * 0.5;
+    } else if (!GovtAllies(govt, systemData[sys].govt)) {
+        /* BUG: neutral governments come here too: a crime pleases all that are not allied to its victim */
+        penalty = -govtData[systemData[sys].govt].penalties[type] * 0.5;
+    } else if (!GovtEnemies(govt, systemData[sys].govt)) {
+        if (GovtAllies(govt, systemData[sys].govt))
+            penalty = govtData[govt].penalties[type];
+        else
+            penalty = govtData[govt].penalties[type] * 0.5;
+    } else {
+        penalty = -govtData[systemData[sys].govt].penalties[type] * 0.5;
+    }
+
+    penalty *= amount;
+    if (penalty < 1.0 && penalty > -1.0)
+        return;
+
+    coloc = systemData[sys].colocGroup;
+    if (coloc == -1)
+        coloc = sys;
+    while (coloc != -1) {
+        if (penalty > 0.0) {
+            if ((int32_t)playerRecord[coloc] - penalty < -kMaxRecord)
+                playerRecord[coloc] = -kMaxRecord;
+            else
+                playerRecord[coloc] -= penalty;
+        } else {
+            if ((int32_t)playerRecord[coloc] - penalty > kMaxRecord)
+                playerRecord[coloc] = kMaxRecord;
+            else
+                playerRecord[coloc] -= penalty;
+        }
+        if (playerRecord[coloc] > kMaxRecord)
+            playerRecord[coloc] = kMaxRecord;
+        if (playerRecord[coloc] < -kMaxRecord)
+            playerRecord[coloc] = -kMaxRecord;
+        coloc = systemData[coloc].colocNext;
+    }
+
+    amount *= 0.65;
+    for (i = 0; i < kMaxSystemLinks; i++) {
+        if (systemData[sys].links[i] != -1)
+            RecursivePenaltySlap(systemData[sys].links[i], govt, type, amount);
+    }
+#else
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int startSys, xenophobic, sysXenophobic, sysEnforces, i;
+#else
     short startSys, i;
-    short govtFlag1;
-    short sysFlag1, sysFlag2;
+    short xenophobic;
+    short sysXenophobic, sysEnforces;
+#endif
     Boolean dirty;
     float penalty;
 
@@ -2546,29 +2986,29 @@ void RecursivePenaltySlap(short sys, short govt, short type, double amount)
     systemFlag[sys] = 1;
 
     if (govt != -1)
-        govtFlag1 = govtData[govt].flags & kGovtXenophobic;
+        xenophobic = govtData[govt].flags & kGovtXenophobic;
     else
-        govtFlag1 = 0;
+        xenophobic = 0;
 
     startSys = sys;
     dirty = 0;
-    if (systemData[sys].colocGroup != -1)
-        sys = systemData[sys].colocGroup;
+    if (systemData[startSys].colocGroup != -1)
+        sys = systemData[startSys].colocGroup;
     while (sys != -1) {
         systemFlag[sys] = 1;
         if (systemData[sys].loaded) {
             penalty = 0;
-            sysFlag1 = 0;
-            sysFlag2 = 0;
+            sysXenophobic = 0;
+            sysEnforces = 0;
             if (systemData[sys].govt != -1) {
-                sysFlag1 = govtData[systemData[sys].govt].flags & kGovtXenophobic;
-                sysFlag2 = govtData[systemData[sys].govt].flags & kGovtEnforcesAbroad;
+                sysXenophobic = govtData[systemData[sys].govt].flags & kGovtXenophobic;
+                sysEnforces = govtData[systemData[sys].govt].flags & kGovtEnforcesAbroad;
             }
 
             if (systemData[sys].govt == -1) {
                 if (govt == -1) {
                     penalty = govtData[0].penalties[type] * 0.5;
-                } else if (govtFlag1) {
+                } else if (xenophobic) {
                     penalty = -govtData[govt].penalties[type] * 0.5;
                 } else {
                     penalty = govtData[govt].penalties[type] * 0.25;
@@ -2576,11 +3016,12 @@ void RecursivePenaltySlap(short sys, short govt, short type, double amount)
             } else if (govt == systemData[sys].govt) {
                 penalty = govtData[govt].penalties[type];
             } else if (govt == -1) {
-                if (sysFlag1)
+                if (sysXenophobic)
                     penalty = -govtData[systemData[sys].govt].penalties[type] * 0.5;
-                else if (sysFlag2)
+                else if (sysEnforces)
                     penalty = govtData[systemData[sys].govt].penalties[type] * 0.5;
             } else if (!GovtAllies(govt, systemData[sys].govt)) {
+                /* BUG: neutral governments come here too: a crime pleases all that are not allied to its victim */
                 penalty = -govtData[systemData[sys].govt].penalties[type] * 0.5;
             } else if (!GovtEnemies(govt, systemData[sys].govt)) {
                 if (GovtAllies(govt, systemData[sys].govt))
@@ -2595,20 +3036,20 @@ void RecursivePenaltySlap(short sys, short govt, short type, double amount)
             if (penalty >= 1.0 || penalty <= -1.0) {
                 dirty = 1;
                 if (penalty > 0.0) {
-                    if (playerRecord[sys] - penalty < -32000.0f)
-                        playerRecord[sys] = -32000;
+                    if ((int32_t)playerRecord[sys] - penalty < -kMaxRecord)
+                        playerRecord[sys] = -kMaxRecord;
                     else
                         playerRecord[sys] -= penalty;
                 } else {
-                    if (playerRecord[sys] - penalty > 32000.0f)
-                        playerRecord[sys] = 32000;
+                    if ((int32_t)playerRecord[sys] - penalty > kMaxRecord)
+                        playerRecord[sys] = kMaxRecord;
                     else
                         playerRecord[sys] -= penalty;
                 }
-                if (playerRecord[sys] > 32000)
-                    playerRecord[sys] = 32000;
-                if (playerRecord[sys] < -32000)
-                    playerRecord[sys] = -32000;
+                if (playerRecord[sys] > kMaxRecord)
+                    playerRecord[sys] = kMaxRecord;
+                if (playerRecord[sys] < -kMaxRecord)
+                    playerRecord[sys] = -kMaxRecord;
             }
         }
         sys = systemData[sys].colocNext;
@@ -2622,49 +3063,61 @@ void RecursivePenaltySlap(short sys, short govt, short type, double amount)
                                      govt, type, amount);
         }
     }
+#endif
 }
 
 #define kFadeMillis 500
-#define kMessageStrings 1000    /* STR# holding the numbered player messages */
-
+#define kMessageBuoyStrList 1000 /* STR# holding the numbered player messages */
 
 EXTERN_C_END
 
-/* scratch recursion marks, one per system (name invented) */
+/* the systems a recursive search has been to; name is a guess */
 Boolean systemFlag[kMaxSystems];
 Boolean speechMgrPresent;
+Boolean mBarHiddenFlag;
 short maxAutoExploreJumps;
-#ifdef MAC1010
-unsigned short keyMap[8];
-#elif defined(MACBUILD)
+short oldMBarHeight;
+#if NOVA_VER > 10010
 KeyMapByteArray keyMap;
-#else
-unsigned char DAT_007ccd94[68];
+#elif TARGET_OS_MAC || NOVA_VER > 10006
+unsigned short keyMap[8];
 #endif
-#ifndef MACBUILD
+DialogPtr warningDialog;
+#if NOVA_VER > 10006
+CTabHandle pureWhiteClut;
+CTabHandle origClut;
+CTabHandle colorCluts[7];
+RgnHandle oldGrayRgn = NULL;
+RgnHandle screensRgn = NULL;
+#else
+RgnHandle screensRgn;
+#endif
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+static uint32_t randomSeed = 0;
+#elif !TARGET_OS_MAC
 uint32_t randomSeed;
 #endif
 
 EXTERN_C_BEGIN
 
-/* screen fade state (names invented; the mac fades via CGDisplayFade instead) */
-#ifndef MACBUILD
-int32_t screenGamma = 0x00010000;           /* 0x00575878 — 16.16, 1.0 = full brightness */
+/* name is a guess */
+#if !TARGET_OS_MAC
+NOVA_STATIC int32_t screenGamma = 0x00010000; /* 0x00575878 — 16.16, 1.0 = full brightness */
 #endif
 
-/*
- * The windows port drives the palette from the DirectDraw side, so the mac
- * gamma write is compiled out here. The ramp is still walked at the original
- * rate, which is what paces the fade.
- */
-#define SetScreenGamma(level)  ((void)(level))
+/* the port sets no gamma: the fade only takes its time */
+#define SetScreenGamma(level) ((void)(level))
 
-/* EscapeStellarSearch. STATE: MATCH, byte-identical. OPEN: none */
+/* where an escape pod comes down: a known stellar with a shipyard; -1: none */
 // FUNCTION: EVNOVA 0x00467710
 // MAC: _EscapeStellarSearch i386 0x0000d28f ppc 0x00010648
 short EscapeStellarSearch(short sys)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     for (i = 0; i < kMaxSystems; i++)
         systemFlag[i] = 0;
@@ -2672,28 +3125,30 @@ short EscapeStellarSearch(short sys)
     return RecursiveEscapeStellarSearch(sys);
 }
 
-/* RecursiveEscapeStellarSearch. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004677a0
 // MAC: _RecursiveEscapeStellarSearch i386 0x0000d0fe ppc 0x00010464
 short RecursiveEscapeStellarSearch(short sys)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j, link, stellar;
+#else
     short i;
     short j;
     short link;
-    short link2;
     short stellar;
+#endif
 
     systemFlag[sys] = 1;
 
-    for (i = 0; i < kNavSlots; i++) {
-        link = systemData[sys].links[i];
-        if (link == -1)
+    for (i = 0; i < kMaxSystemLinks; i++) {
+        if (systemData[sys].links[i] == -1)
             continue;
+        link = systemData[sys].links[i];
         if (systemData[link].loaded == 0)
             continue;
         if (systemData[link].known == 0)
             continue;
-        if (systemData[link].exploreLevel <= 0)
+        if (systemData[link].exploreLevel <= kSystemUnexplored)
             continue;
         if (systemFlag[link] != 0)
             continue;
@@ -2707,40 +3162,44 @@ short RecursiveEscapeStellarSearch(short sys)
                 continue;
             if ((stellarData[stellar].flags & kSpobHasShipyard) == 0)
                 continue;
-            if (stellarData[stellar].minStatus != 0x7fff &&
+            if (stellarData[stellar].minStatus != kMinStatusNever &&
                     (playerRecord[link] >= stellarData[stellar].minStatus
-                     || stellarData[stellar].minStatus == -0x7fff))
+                     || stellarData[stellar].minStatus == kMinStatusAlways))
                 return stellar;
         }
     }
 
-    for (i = 0; i < kNavSlots; i++) {
-        link2 = systemData[sys].links[i];
-        if (link2 == -1)
+    for (i = 0; i < kMaxSystemLinks; i++) {
+        if (systemData[sys].links[i] == -1)
             continue;
-        if (systemData[link2].loaded == 0)
+        link = systemData[sys].links[i];
+        if (systemData[link].loaded == 0)
             continue;
-        if (systemData[link2].known == 0)
+        if (systemData[link].known == 0)
             continue;
-        if (systemData[link2].exploreLevel <= 0)
+        if (systemData[link].exploreLevel <= kSystemUnexplored)
             continue;
-        if (systemFlag[link2] != 0)
+        if (systemFlag[link] != 0)
             continue;
-        stellar = RecursiveEscapeStellarSearch(link2);
+        stellar = RecursiveEscapeStellarSearch(link);
         if (stellar != -1)
             return stellar;
     }
     return -1;
 }
 
-/* AutoSetExploration (mac _AutoSetExploration). STATE: MATCH, byte-identical. OPEN: none */
+/* the systems up to maxDepth jumps around sys become explored to this level */
 // FUNCTION: EVNOVA 0x00467970
 // MAC: _AutoSetExploration i386 0x0000daba ppc 0x00010ff4
 void AutoSetExploration(short sys, short maxDepth, short level)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j, link;
+#else
     short i;
     short j;
     short link;
+#endif
 
     for (i = 0; i < kMaxSystems; i++)
         systemFlag[i] = 0;
@@ -2750,12 +3209,11 @@ void AutoSetExploration(short sys, short maxDepth, short level)
 
     for (i = 0; i < kMaxSystems; i++) {
         if (systemData[i].loaded != 0 && systemData[i].prepared != 0 &&
-            systemData[i].exploreLevel > 0) {
+            systemData[i].exploreLevel > kSystemUnexplored) {
             systemData[i].known = 1;
-            for (j = 0; j < kNavSlots; j++) {
-                link = systemData[i].links[j];
-                if (link != -1) {
-                    link = FindActiveCoLocatedSystem(link);
+            for (j = 0; j < kMaxSystemLinks; j++) {
+                if (systemData[i].links[j] != -1) {
+                    link = FindActiveCoLocatedSystem(systemData[i].links[j]);
                     if (link != -1)
                         systemData[link].known = 1;
                 }
@@ -2764,14 +3222,16 @@ void AutoSetExploration(short sys, short maxDepth, short level)
     }
 }
 
-/* RecursiveAutoExplore (mac _RecursiveAutoExplore). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00467ab0
 // MAC: _RecursiveAutoExplore i386 0x0000d942 ppc 0x00010e4c
 void RecursiveAutoExplore(short sys, short depth, short level)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, coloc;
+#else
     short i;
     short coloc;
-    short link;
+#endif
 
     if (depth > maxAutoExploreJumps)
         return;
@@ -2790,39 +3250,47 @@ void RecursiveAutoExplore(short sys, short depth, short level)
             systemData[coloc].exploreLevel = level;
     }
 
-    for (i = 0; i < kNavSlots; i++) {
-        link = systemData[sys].links[i];
-        if (link != -1) {
-            link = FindActiveCoLocatedSystem(link);
-            if (link != -1)
-                RecursiveAutoExplore(link, depth + 1, level);
+    for (i = 0; i < kMaxSystemLinks; i++) {
+        if (systemData[sys].links[i] != -1) {
+            coloc = FindActiveCoLocatedSystem(systemData[sys].links[i]);
+#if NOVA_VER <= 10003
+            if (coloc != -1) {
+                /* the listed system, active or gone */
+                if (systemData[systemData[sys].links[i]].loaded)
+                    RecursiveAutoExplore(systemData[sys].links[i], depth + 1, level);
+            }
+#else
+            if (coloc != -1)
+                RecursiveAutoExplore(coloc, depth + 1, level);
+#endif
         }
     }
 }
 
-/* Any nebula whose (inset) map rectangle contains this system counts as visited. */
-/* ExploreNebulaeFromSystem (mac _ExploreNebulaeFromSystem). STATE: MATCH, byte-identical. OPEN: none */
+/* the nebulae that sys lies in become explored */
 // FUNCTION: EVNOVA 0x00467bd0
 // MAC: _ExploreNebulaeFromSystem i386 0x0000508f ppc 0x00006600
 void ExploreNebulaeFromSystem(short sys)
 {
     Rect box;
     Point pt;
-    short top;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     for (i = 0; i < kMaxNebulae; i++) {
         if (nebulaData[i].loaded != 0 && nebulaData[i].explored == 0) {
-            top = nebulaData[i].yPos;
-            SetRect(&box, nebulaData[i].xPos, top,
+            SetRect(&box, nebulaData[i].xPos, nebulaData[i].yPos,
                     nebulaData[i].xPos + nebulaData[i].width,
-                    top + nebulaData[i].height);
+                    nebulaData[i].yPos + nebulaData[i].height);
             InsetRect(&box, 8, 8);
             pt.h = systemData[sys].pos.h;
             pt.v = systemData[sys].pos.v;
             if (PtInRectPoint(pt, &box) != 0) {
                 nebulaData[i].explored = 1;
-                crashlog_mission_bit_set("exploring nebula", 0, i + 128, -1,
+                crashlog_mission_bit_set("exploring nebula", 0, i + kFirstResourceID, -1,
                                          nebulaData[i].onExplore);
                 EvalMissionBitSetString(nebulaData[i].onExplore);
             }
@@ -2830,8 +3298,8 @@ void ExploreNebulaeFromSystem(short sys)
     }
 }
 
-#ifdef MACBUILD
-/* ShowHint (mac _ShowHint, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _ShowHint i386 0x000051be ppc 0x00006724
 void ShowHint(void)
 {
@@ -2848,26 +3316,23 @@ void ShowHint(void)
     HPurge(h);
     ReleaseResource(h);
     GetIndString(hint, kHintStrList, Rand(count) + 1);
-    DisplayComm((PStrChar *)hint, 250, 0, kCommTextSize, &rgbWhite, 0, 0);
+    DisplayComm((char *)hint, kCommFramesNotice, 0, kCommTextSize, &rgbWhite, 0, 0);
 }
 #endif
 
-/* Show numbered message `index`, letting a plug-in override the built-in text. */
-/* DisplayMessage (mac _DisplayMessage). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00467cf0
 // MAC: _DisplayMessage i386 0x00005289 ppc 0x000067d0
 void DisplayMessage(short index)
 {
-    char text[256];
+    unsigned char text[256];
 
-    if (LoadPluginString(index + kMessageStrings - 1, (StringPtr)text) == 0)
-        GetIndString((StringPtr)text, kMessageStrings, index);
-    DisplayComm((PStrChar *)text, 480, 0, kCommTextSize, &rgbWhite, 0, 0);
+    if (!LoadPluginString(index + kMessageBuoyStrList - 1, (char *)text))
+        GetIndString(text, kMessageBuoyStrList, index);
+    DisplayComm((char *)text, kCommFramesBuoy, 0, kCommTextSize, &rgbWhite, 0, 0);
 }
 
-/* Walk the gamma ramp to `percent` brightness over `duration` milliseconds. */
-#ifndef MACBUILD
-/* FadeGammaTo. STATE: MATCH, byte-identical. OPEN: none */
+/* percent of the full brightness; duration in ms */
+#if !TARGET_OS_MAC
 // FUNCTION: EVNOVA 0x00467d60
 void FadeGammaTo(uint32_t percent, uint32_t duration)
 {
@@ -2884,17 +3349,16 @@ void FadeGammaTo(uint32_t percent, uint32_t duration)
             elapsed = ReadTickMilliseconds() - start;
             if (elapsed > duration)
                 elapsed = duration;
-            SetScreenGamma(FixedMultiply((elapsed << 16) / duration, delta));
+            SetScreenGamma(IMFixMul((elapsed << 16) / duration, delta));
         } while (elapsed < duration);
     }
     screenGamma = target;
 }
 #endif
 
-/* FadeScreenOut (mac _FadeScreenOut). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00467de0
 // MAC: _FadeScreenOut i386 0x0000530f ppc 0x00006848
-#ifdef V111 /* V111: the Quartz display fade; mac 1.0.10 imports no CGDisplayFade */
+#if NOVA_VER > 10010 /* the Quartz display fade; mac 1.0.10 imports no CGDisplayFade */
 /* the fade reservation FadeScreenIn/Out and FadeWhiteIn/Out share (a file static on mac) */
 static CGDisplayFadeReservationToken token;
 
@@ -2902,7 +3366,7 @@ void FadeScreenOut(void)
 {
     if (screenFaded || inBackground)
         return;
-    if (!settings.windowed) { /* POTENTIAL BUG (win V111): windowed skips the present 1.0.10's ScreenEndScene() gave */
+    if (!settings.windowed) {
         if (gWind != NULL)
             QDFlushPortBuffer(GetWindowPort(gWind), NULL);
         if (CGAcquireDisplayFadeReservation(15.0, &token) == kCGErrorSuccess)
@@ -2911,7 +3375,7 @@ void FadeScreenOut(void)
     }
     screenFaded = true;
 }
-#elif defined(MAC1010)
+#elif TARGET_OS_MAC
 void FadeScreenOut(void)
 {
 #if TARGET_API_MAC_CARBON
@@ -2921,7 +3385,7 @@ void FadeScreenOut(void)
     if (screenFaded != 0 || inBackground != 0)
         return;
 #if TARGET_API_MAC_CARBON
-    if (gScreenRef != 0 && settings.windowed == 0) {
+    if (gScreenRef != kNoScreen && settings.windowed == 0) {
         if (gWind != NULL)
             QDFlushPortBuffer(GetWindowPort(gWind), NULL);
         black.red = black.green = black.blue = 0;
@@ -2929,7 +3393,7 @@ void FadeScreenOut(void)
     }
 #else
     if (settings.windowed == 0)
-        GammaFadeTo(1, 0, kFadeMillis);
+        GammaFadeTo(kMainScreen, 0, kFadeMillis);
 #endif
     screenFaded = 1;
 }
@@ -2945,15 +3409,14 @@ void FadeScreenOut(void)
 }
 #endif
 
-/* FadeScreenIn (mac _FadeScreenIn). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00467e20
 // MAC: _FadeScreenIn i386 0x000053b2 ppc 0x00006924
-#ifdef V111 /* V111: the Quartz display fade */
+#if NOVA_VER > 10010 /* the Quartz display fade */
 void FadeScreenIn(void)
 {
     if (!screenFaded)
         return;
-    if (!settings.windowed) { /* POTENTIAL BUG (win V111): windowed skips the present 1.0.10's ScreenEndScene() gave */
+    if (!settings.windowed) {
         if (gWind != NULL)
             QDFlushPortBuffer(GetWindowPort(gWind), NULL);
         if (token != 0 || CGAcquireDisplayFadeReservation(15.0, &token) == kCGErrorSuccess) {
@@ -2965,42 +3428,37 @@ void FadeScreenIn(void)
     }
     screenFaded = false;
 }
-#ifdef MACBUILD
-/* FadeWhiteIn (mac _FadeWhiteIn, mac-only). STATE: see the mac gate. */
+
 // MAC: _FadeWhiteIn i386 0x0000546f ppc 0x00006a04
 void FadeWhiteIn(void)
 {
     screenFaded = true;
     if (CGAcquireDisplayFadeReservation(15.0, &token) == kCGErrorSuccess)
-        CGDisplayFade(token, 1.5, kCGDisplayBlendNormal, kCGDisplayBlendSolidColor,
-                      1.0, 1.0, 1.0, false);
+        CGDisplayFade(token, 1.5, kCGDisplayBlendNormal, kCGDisplayBlendSolidColor, 1.0, 1.0, 1.0, false);
 }
 
-/* FadeWhiteOut (mac _FadeWhiteOut, mac-only). STATE: see the mac gate. */
 // MAC: _FadeWhiteOut i386 0x000054d1 ppc 0x00006a98
 void FadeWhiteOut(void)
 {
-    CGDisplayFade(token, 1.5, kCGDisplayBlendSolidColor, kCGDisplayBlendNormal,
-                  1.0, 1.0, 1.0, false);
+    CGDisplayFade(token, 1.5, kCGDisplayBlendSolidColor, kCGDisplayBlendNormal, 1.0, 1.0, 1.0, false);
     CGReleaseDisplayFadeReservation(token);
     screenFaded = false;
 }
-#endif
 
-#elif defined(MAC1010)
+#elif TARGET_OS_MAC
 void FadeScreenIn(void)
 {
     if (screenFaded == 0)
         return;
 #if TARGET_API_MAC_CARBON
-    if (gScreenRef != 0 && settings.windowed == 0) {
+    if (gScreenRef != kNoScreen && settings.windowed == 0) {
         if (gWind != NULL)
             QDFlushPortBuffer(GetWindowPort(gWind), NULL);
         FadeToGamma(gScreenRef, &gOrigGamma, 0.5f);
     }
 #else
     if (settings.windowed == 0)
-        GammaFadeTo(1, 100, kFadeMillis);
+        GammaFadeTo(kMainScreen, 100, kFadeMillis);
 #endif
     screenFaded = 0;
 }
@@ -3016,14 +3474,13 @@ void FadeScreenIn(void)
 }
 #endif
 
-/* OnTheFlyWhiteFade (mac _OnTheFlyWhiteFade). STATE: MATCH, byte-identical.
-   OPEN: none. `pct' is pushed by the caller and never read here. */
+/* makes the screen pct percent white in a jump; empty on Windows */
 // FUNCTION: EVNOVA 0x00467e60
 // MAC: _OnTheFlyWhiteFade i386 0x00005528 ppc 0x00006b18
 void OnTheFlyWhiteFade(short pct)
 {
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
-    ScreenGamma gamma;
+#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
+    RLGammaTable gamma;
     float scale;
     float white;
     short i;
@@ -3037,7 +3494,7 @@ void OnTheFlyWhiteFade(short pct)
     scale = (100 - pct) * 0.01;
     white = pct * 0.01;
     for (i = 0; i < 256; i++) {
-        gamma.red[i] = scale * gOrigGamma.red[i] + white;
+        gamma.red[i] = gOrigGamma.red[i] * scale + white;
         gamma.green[i] = gOrigGamma.green[i] * scale + white;
         gamma.blue[i] = gOrigGamma.blue[i] * scale + white;
         if (gamma.red[i] > 1.0)
@@ -3048,8 +3505,8 @@ void OnTheFlyWhiteFade(short pct)
             gamma.blue[i] = 1.0f;
     }
     SetGamma(gScreenRef, &gamma);
-#elif defined(MAC1010)
-    int32_t white[3];
+#elif TARGET_OS_MAC && !TARGET_API_MAC_CARBON
+    VTColor white;
 
     if (settings.windowed != 0)
         return;
@@ -3057,59 +3514,62 @@ void OnTheFlyWhiteFade(short pct)
         pct = 0;
     if (pct > 100)
         pct = 100;
-    white[0] = white[1] = white[2] = -1;
-    GammaFadeToColor(1, white, pct, 1, 1);
+    white.red = white.green = white.blue = 0xffffffff;
+    GammaFadeToColor(kMainScreen, &white, pct, 1, 1);
+#elif NOVA_VER <= 10006
+    if (settings.windowed != 0)
+        return;
 #endif
 }
 
-#ifdef MACBUILD
-/* InitCluts (mac _InitCluts, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* empty */
 // MAC: _InitCluts i386 0x0000552d ppc 0x00006b1c
 void InitCluts(void)
 {
 }
 
-/* SetOrigClut (mac _SetOrigClut, mac-only). STATE: see the mac gate. */
+/* empty, unused */
 // MAC: _SetOrigClut i386 0x00005532 ppc 0x00006b20
 void SetOrigClut(void)
 {
 }
 #endif
 
-/* RestoreOrigClut (mac _RestoreOrigClut). STATE: MATCH, byte-identical. OPEN: none */
+/* empty */
 // FUNCTION: EVNOVA 0x00467e70
 // MAC: _RestoreOrigClut i386 0x00005537 ppc 0x00006b24
 void RestoreOrigClut(void)
 {
 }
 
-/* ShipCanCloak (no mac symbol). STATE: MATCH 100.0%, exe 174 / obj 174 instrs,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x00467e80
 // MAC: _ShipCanCloak i386 0x0000553c ppc 0x00006b28
 Boolean ShipCanCloak(ShipObj *ship)
 {
-    short idx;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
     Boolean found;
-    Boolean nibbleLo;
-    Boolean nibbleHi;
+    Boolean usesFuel;
+    Boolean usesShield;
 
     if (IsDisabled(ship))
         return 0;
 
     found = 0;
-    idx = ship->index;
-    if (idx == 0) {
+    if (ship->index == 0) {
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType17) {
+                    if (outfitSystem[i].modType[j] == kOutfModCloak) {
                         found = 1;
-                        /* BUG: both branches read modType[j] for modVal[j], so the nibbles are always 1 and 0 */
-                        nibbleLo = (outfitSystem[i].modType[j] >> 4) & 0xf;
-                        nibbleHi = (outfitSystem[i].modType[j] >> 8) & 0xf;
+                        /* BUG: modType for modVal: every cloaking device needs fuel, none ever shields */
+                        usesFuel = (outfitSystem[i].modType[j] >> 4) & 0xf;
+                        usesShield = (outfitSystem[i].modType[j] >> 8) & 0xf;
                         break;
                     }
                 }
@@ -3119,11 +3579,10 @@ Boolean ShipCanCloak(ShipObj *ship)
         for (i = 0; i < kDefaultOutfitSlots; i++) {
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                            kOutfModType17) {
+                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] == kOutfModCloak) {
                         found = 1;
-                        nibbleLo = (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] >> 4) & 0xf;
-                        nibbleHi = (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] >> 8) & 0xf;
+                        usesFuel = (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] >> 4) & 0xf;
+                        usesShield = (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] >> 8) & 0xf;
                         break;
                     }
                 }
@@ -3132,16 +3591,16 @@ Boolean ShipCanCloak(ShipObj *ship)
     }
 
     if (found) {
-        if (nibbleLo != 0) {
+        if (usesFuel) {
             if (ship->fuel <= 0.0f)
                 return 0;
         }
-        if (nibbleHi != 0) {
+        if (usesShield) {
             if (ship->shield <= 0.0f)
                 return 0;
         }
 
-        if (idx == 0 && ship->jumpTimer > 0.0f
+        if (ship->index == 0 && ship->jumpTimer > 0.0f
             && (shipClass[ship->type].flags2 & kShipCloaksToJump) == 0)
             return 0;
         return 1;
@@ -3149,7 +3608,6 @@ Boolean ShipCanCloak(ShipObj *ship)
     return 0;
 }
 
-/* DoShipCloak. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004680d0
 // MAC: _DoShipCloak i386 0x0000de73 ppc 0x00011490
 void DoShipCloak(ShipObj *ship)
@@ -3171,7 +3629,6 @@ void DoShipCloak(ShipObj *ship)
     }
 }
 
-/* DoShipUncloak. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00468190
 // MAC: _DoShipUncloak i386 0x0000df55 ppc 0x000115f0
 void DoShipUncloak(ShipObj *ship)
@@ -3188,37 +3645,39 @@ void DoShipUncloak(ShipObj *ship)
     }
 }
 
-/* SystemTradesGoods. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00468210
 // MAC: _SystemTradesGoods i386 0x0000d2c4 ppc 0x0001069c
 Boolean SystemTradesGoods(short sysID, short commodity)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     for (i = 0; i < kNavSlots; i++) {
         if (systemData[sysID].navDefault[i] != -1
                 && stellarData[systemData[sysID].navDefault[i]].loaded != 0
                 && (stellarData[systemData[sysID].navDefault[i]].flags
                     & kSpobUninhabited) == 0
-                && StellarIsNormalLandable(
-                       &stellarData[systemData[sysID].navDefault[i]])
+                && StellarIsNormalLandable(&stellarData[systemData[sysID].navDefault[i]])
                 && (stellarData[systemData[sysID].navDefault[i]].flags
                     & kSpobTradeCenter) != 0
-                && CalcPortDemand(commodity,
-                       stellarData[systemData[sysID].navDefault[i]].flags) != 0)
+                && CalcPortDemand(commodity, stellarData[systemData[sysID].navDefault[i]].flags) != 0)
             return 1;
     }
     return 0;
 }
 
-/* the same scan asking for one of three services by index; a `kind` outside
-   0..2 leaves the mask unset, which the original does not guard */
-/* SystemHasService. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004682d0
 // MAC: _SystemHasService i386 0x0000d373 ppc 0x0001077c
 Boolean SystemHasService(short sysID, short kind)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
     int32_t mask;
 
     for (i = 0; i < kNavSlots; i++) {
@@ -3226,13 +3685,12 @@ Boolean SystemHasService(short sysID, short kind)
                 && stellarData[systemData[sysID].navDefault[i]].loaded != 0
                 && (stellarData[systemData[sysID].navDefault[i]].flags
                     & kSpobUninhabited) == 0
-                && StellarIsNormalLandable(
-                       &stellarData[systemData[sysID].navDefault[i]])) {
-            if (kind == 0)
+                && StellarIsNormalLandable(&stellarData[systemData[sysID].navDefault[i]])) {
+            if (kind == kServiceTrade)
                 mask = kSpobTradeCenter;
-            if (kind == 1)
+            if (kind == kServiceOutfitter)
                 mask = kSpobHasOutfitter;
-            if (kind == 2)
+            if (kind == kServiceShipyard)
                 mask = kSpobHasShipyard;
             if ((stellarData[systemData[sysID].navDefault[i]].flags & mask) != 0)
                 return 1;
@@ -3241,24 +3699,20 @@ Boolean SystemHasService(short sysID, short kind)
     return 0;
 }
 
-#endif /* MAC_FASTRANDOM_ONLY */
+#endif
 #ifndef MAC_NO_FASTRANDOM
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
 static uint32_t randomSeed;
-#elif defined(MACBUILD)
+#elif TARGET_OS_MAC
 uint32_t randomSeed;
 #endif
 
 #define kRandMultiplier 16807
 
-/* The 68k `swap` idiom: the >> 16 half is always zero for a value already
-   masked to 15 bits and mwcc folds it away, but the PPC build emits it
-   literally and mac 1.1.1 emits a `ror`, so it is in the source. */
+/* the 68000's SWAP */
 #define SwapHalves(x) (((x) << 16) + ((x) >> 16))
 
-/* Rand (mac _Rand). STATE: MATCH 100.0%, 45/45, byte-identical; mac MATCH on both slices.
-   OPEN: none. Park-Miller 16807 in 16-bit halves, transliterated register by register
-   from the 68k Random(). */
+/* Park and Miller's generator in 16-bit halves, after the 68k Random() */
 // FUNCTION: EVNOVA 0x004683b0
 // MAC: _Rand i386 0x000a4c76 ppc 0x000b08b4
 short Rand(short range)
@@ -3268,12 +3722,12 @@ short Rand(short range)
     uint32_t hi;
     uint32_t seed;
     short result;
-#ifdef V111
+#if NOVA_VER > 10010
     uint32_t secs;
 #endif
 
     if (range == 0) {
-#ifdef V111
+#if NOVA_VER > 10010
         GetDateTime(&secs);
         result = randomSeed = secs + ReadTick();
 #else
@@ -3299,11 +3753,12 @@ short Rand(short range)
         hi = SwapHalves(hi);
         hi += temp;
         lo += hi;
-#ifdef MACBUILD
-        if (lo < 0) /* BUG: lo is unsigned, so the carry fold never runs */
-            lo += 0x7fffffff;
+#if !TARGET_OS_MAC /* no carry fold on the mac */
+#if NOVA_VER <= 10006
+        if ((int32_t)lo < 0)
 #else
         if ((lo & 0x80000000) != 0)
+#endif
             lo += 0x7fffffff;
 #endif
         randomSeed = lo;
@@ -3317,53 +3772,78 @@ short Rand(short range)
     return result;
 }
 
-/* SetRandSeed (mac _SetRandSeed; dead on win, stripped). STATE: mac MATCH on both slices. OPEN: none */
+/* unused on Windows */
 // MAC: _SetRandSeed i386 0x000a4d08 ppc 0x000b0968
 void SetRandSeed(uint32_t seed)
 {
     randomSeed = seed;
 }
 
-/* GetRandSeed (mac _GetRandSeed; dead on win, stripped). STATE: mac MATCH on both slices. OPEN: none */
+/* unused on Windows */
 // MAC: _GetRandSeed i386 0x000a4d17 ppc 0x000b0978
 uint32_t GetRandSeed(void)
 {
     return randomSeed;
 }
-#endif /* MAC_NO_FASTRANDOM */
+#endif
 #ifndef MAC_FASTRANDOM_ONLY
 
-#define kDateStrings   137  /* STR# holding the month names and ordinals */
 #define kFirstMonthStr  12  /* month 1 is index 13 */
 #define kOrdinalSt      25
 #define kOrdinalNd      26
 #define kOrdinalRd      27
 #define kOrdinalTh      28
 
-/* DateToMedString (mac _DateToMedString). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00468450
 // MAC: _DateToMedString i386 0x00008cb6 ppc 0x0000adcc
-void DateToMedString(DateTimeRec date, char *out)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+void (DateToMedString)(GameDate *date, char *out)
+{
+    char str[256];
+
+    strcpy(out, datePrefix);
+    GetIniIndString(str, kDateNumberStrList, date->month + kFirstMonthStr);
+    strcat(out, str);
+    strcat(out, " ");
+    longToAscii(date->day, str);
+    strcat(out, str);
+    GetIniIndString(str, kDateNumberStrList, kOrdinalTh);
+    if (date->day % 10 == 1)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalSt);
+    if (date->day % 10 == 2)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalNd);
+    if (date->day % 10 == 3)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalRd);
+    if (date->day >= 11 && date->day <= 13)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalTh);
+    strcat(out, str);
+    strcat(out, ", ");
+    longToAscii(date->year, str);
+    strcat(out, str);
+    strcat(out, dateSuffix);
+}
+#else
+void DateToMedString(GameDate date, char *out)
 {
     Str255 str;
 
     strcpy(out, datePrefix);
-    GetIndString(str, kDateStrings, date.month + kFirstMonthStr);
+    GetIndString(str, kDateNumberStrList, date.month + kFirstMonthStr);
     PtoCstr(str);
     strcat(out, (char *)str);
     strcat(out, " ");
     NumToString(date.day, str);
     PtoCstr(str);
     strcat(out, (char *)str);
-    GetIndString(str, kDateStrings, kOrdinalTh);
+    GetIndString(str, kDateNumberStrList, kOrdinalTh);
     if (date.day % 10 == 1)
-        GetIndString(str, kDateStrings, kOrdinalSt);
+        GetIndString(str, kDateNumberStrList, kOrdinalSt);
     if (date.day % 10 == 2)
-        GetIndString(str, kDateStrings, kOrdinalNd);
+        GetIndString(str, kDateNumberStrList, kOrdinalNd);
     if (date.day % 10 == 3)
-        GetIndString(str, kDateStrings, kOrdinalRd);
+        GetIndString(str, kDateNumberStrList, kOrdinalRd);
     if (date.day >= 11 && date.day <= 13)
-        GetIndString(str, kDateStrings, kOrdinalTh);
+        GetIndString(str, kDateNumberStrList, kOrdinalTh);
     PtoCstr(str);
     strcat(out, (char *)str);
     strcat(out, ", ");
@@ -3372,31 +3852,88 @@ void DateToMedString(DateTimeRec date, char *out)
     strcat(out, (char *)str);
     strcat(out, dateSuffix);
 }
+#endif
 
-/* DateToLongString (mac _DateToLongString). STATE: MATCH, byte-identical. OPEN: none */
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+/* DateToLongString for a DateTimeRec; name is a guess */
+// WIN106: 0x004af170
+void (DueDateToLongString)(DateTimeRec *date, char *out)
+{
+    char str[256];
+
+    strcpy(out, datePrefix);
+    GetIniIndString(str, kDateNumberStrList, date->month);
+    strcat(out, str);
+    strcat(out, " ");
+    longToAscii(date->day, str);
+    strcat(out, str);
+    GetIniIndString(str, kDateNumberStrList, kOrdinalTh);
+    if (date->day % 10 == 1)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalSt);
+    if (date->day % 10 == 2)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalNd);
+    if (date->day % 10 == 3)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalRd);
+    if (date->day >= 11 && date->day <= 13)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalTh);
+    strcat(out, str);
+    strcat(out, ", ");
+    longToAscii(date->year, str);
+    strcat(out, str);
+    strcat(out, dateSuffix);
+}
+#endif
+
 // FUNCTION: EVNOVA 0x00468600
 // MAC: _DateToLongString i386 0x00008ef8 ppc 0x0000b014
-void DateToLongString(DateTimeRec date, char *out)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+void (DateToLongString)(GameDate *date, char *out)
+{
+    char str[256];
+
+    strcpy(out, datePrefix);
+    GetIniIndString(str, kDateNumberStrList, date->month);
+    strcat(out, str);
+    strcat(out, " ");
+    longToAscii(date->day, str);
+    strcat(out, str);
+    GetIniIndString(str, kDateNumberStrList, kOrdinalTh);
+    if (date->day % 10 == 1)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalSt);
+    if (date->day % 10 == 2)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalNd);
+    if (date->day % 10 == 3)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalRd);
+    if (date->day >= 11 && date->day <= 13)
+        GetIniIndString(str, kDateNumberStrList, kOrdinalTh);
+    strcat(out, str);
+    strcat(out, ", ");
+    longToAscii(date->year, str);
+    strcat(out, str);
+    strcat(out, dateSuffix);
+}
+#else
+void DateToLongString(GameDate date, char *out)
 {
     Str255 str;
 
     strcpy(out, datePrefix);
-    GetIndString(str, kDateStrings, date.month);
+    GetIndString(str, kDateNumberStrList, kStrJanuary + date.month - 1);
     PtoCstr(str);
     strcat(out, (char *)str);
     strcat(out, " ");
     NumToString(date.day, str);
     PtoCstr(str);
     strcat(out, (char *)str);
-    GetIndString(str, kDateStrings, kOrdinalTh);
+    GetIndString(str, kDateNumberStrList, kOrdinalTh);
     if (date.day % 10 == 1)
-        GetIndString(str, kDateStrings, kOrdinalSt);
+        GetIndString(str, kDateNumberStrList, kOrdinalSt);
     if (date.day % 10 == 2)
-        GetIndString(str, kDateStrings, kOrdinalNd);
+        GetIndString(str, kDateNumberStrList, kOrdinalNd);
     if (date.day % 10 == 3)
-        GetIndString(str, kDateStrings, kOrdinalRd);
+        GetIndString(str, kDateNumberStrList, kOrdinalRd);
     if (date.day >= 11 && date.day <= 13)
-        GetIndString(str, kDateStrings, kOrdinalTh);
+        GetIndString(str, kDateNumberStrList, kOrdinalTh);
     PtoCstr(str);
     strcat(out, (char *)str);
     strcat(out, ", ");
@@ -3405,87 +3942,134 @@ void DateToLongString(DateTimeRec date, char *out)
     strcat(out, (char *)str);
     strcat(out, dateSuffix);
 }
+#endif
 
-/*
- * Disabled is three unrelated things at once: the government marks all its
- * ships that way, a rescue mission holds this ship disabled, or the armour
- * has fallen below the threshold - a tenth for ship types carrying flag 0x10,
- * otherwise a third.
- */
-
-/* IsDisabled (mac _IsDisabled). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004687b0
 // MAC: _IsDisabled i386 0x00002ce6 ppc 0x0000397c
-Boolean IsDisabled(ShipObj *ship)
+Bool IsDisabled(ShipObj *ship)
 {
-    short govt;
-    short mission;
-
-    govt = ship->govt;
-    if (govt != -1 && (govtData[govt].flags & kGovtAlwaysDisabled) != 0)
+    if (ship->govt != -1 && (govtData[ship->govt].flags & kGovtAlwaysDisabled) != 0)
         return 1;
     if (ship->index > 0) {
-        mission = ship->specialMission;
-        if (mission != -1 && currentMissionObjectives[mission].active != '\0'
-                && currentMissions[mission].shipGoal == kMissionGoalRescue
-                && currentMissionObjectives[mission].objectivesDone == '\0'
-                && ship->boarded == '\0')
+        if (ship->specialMission != -1 && currentMissionObjectives[ship->specialMission].active != 0
+                && currentMissions[ship->specialMission].specialShipGoal == kMissionGoalRescue
+                && currentMissionObjectives[ship->specialMission].shipObjComplete == 0
+                && ship->boarded == 0)
             return 1;
     }
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    if (ship->index <= 0 || ship->defenseStellar == -1) {
+        if ((shipClass[ship->type].flags & kShipArmorDisableTenth) != 0) {
+            if (ship->armor * 100.0f < ShipArmorCapacity(ship) * kTenthArmorPercent)
+                return 1;
+        } else {
+            if (ship->armor * 100.0f < ShipArmorCapacity(ship) * 33.333333f) /* kDisableArmorPercent is 33.333 */
+                return 1;
+        }
+#else
     if (ship->index > 0 && ship->defenseStellar != -1)
         return 0;
     if ((shipClass[ship->type].flags & kShipArmorDisableTenth) != 0) {
-        if (ship->armor * 100.0f < ShipArmorCapacity(ship) * 10.0)
+        if (ship->armor * 100.0f < ShipArmorCapacity(ship) * kTenthArmorPercent)
             return 1;
     } else {
-        if (ship->armor * 100.0f < ShipArmorCapacity(ship) * 33.333)
+        if (ship->armor * 100.0f < ShipArmorCapacity(ship) * kDisableArmorPercent)
             return 1;
+#endif
     }
     return 0;
 }
 
-/* IsDying (mac _IsDying). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004688e0
 // MAC: _IsDying i386 0x0000253d ppc 0x00002ef0
-unsigned char IsDying(ShipObj *ship)
+Bool IsDying(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    if (ship->deathTimer > 0.0f || ship->armor <= 0.0f)
+#else
     if (ship->deathTimer > 0.0f)
         return 1;
     if (ship->armor <= 0.0f)
+#endif
         return 1;
     return 0;
 }
 
 #define kMaxHiredEscorts 6
 
-/* CanHireEscorts (mac _CanHireEscorts). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00468920
 // MAC: _CanHireEscorts i386 0x00005795 ppc 0x00006df0
-Boolean CanHireEscorts(void)
+Bool CanHireEscorts(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+    unsigned int escorts;
+    ShipObj *ship;
+
+    escorts = 0;
+    ship = &shipData[1];
+    i = kMaxShips - 1;
+    do {
+        if (ship->active != 0 && ship->parentShip == 0 &&
+            ship->aiType == kAITypeEscort && ship->specialMission == -1)
+            escorts++;
+        ship++;
+    } while (--i);
+    if (escorts < kMaxHiredEscorts)
+        return 1;
+    return 0;
+#else
     short i;
     short escorts;
 
     escorts = 0;
     for (i = 1; i < kMaxShips; i++) {
         if (shipData[i].active != 0 && shipData[i].parentShip == 0 &&
-            shipData[i].aiType == kShipTypeEscort && shipData[i].specialMission == -1)
+            shipData[i].aiType == kAITypeEscort && shipData[i].specialMission == -1)
             escorts++;
     }
     if (escorts < kMaxHiredEscorts)
         return 1;
     return 0;
+#endif
 }
 
-/* WeaponHasAmmo. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00468990
 // MAC: _WeaponHasAmmo i386 0x0000b95a ppc 0x0000e53c
-Boolean WeaponHasAmmo(ShipObj *ship, short weaponIndex)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+Bool WeaponHasAmmo(ShipObj *ship, int weaponIndex)
 {
-    short ammoType;
+    WeapRecord *weapon;
 
-    if (ship->index != 0
-            && (weaponStats[weaponIndex].flags2 & kWeapFlagAIRestricted) != 0)
+    if ((unsigned int)weaponIndex >= kMaxWeapTypes)
+        return 0;
+    weapon = &weaponStats[weaponIndex];
+    if (ship->index != 0 && (weapon->flags2 & kWeapFlagAIRestricted))
+        return 0;
+    if (ShipIsCloaked(ship) && !(weapon->flags2 & kWeapFireWhileCloaked))
+        return 0;
+    if ((weapon->flags2 & kWeapNeedsKeyCarried) && !KeyCarriedShipTypeOnboard(ship))
+        return 0;
+    if (weapon->guidance == kGuidanceBay) {
+        if (ship->weap[weaponIndex].ammo <= 0)
+            return 0;
+    } else {
+        if (weapon->ammoType >= 0 && weapon->ammoType < kMaxWeapTypes) {
+            if (ship->index == 0) {
+                if (ship->weap[weapon->ammoType].ammo <= 0)
+                    return 0;
+            } else if (ship->weap[weaponIndex].ammo <= 0)
+                return 0;
+        } else if (weapon->ammoType <= -kWeapAmmoFuelBase
+                   && (abs(weapon->ammoType) - kWeapAmmoFuelBase) / 10 > ship->fuel)
+            return 0;
+    }
+    return 1;
+}
+#else
+Bool WeaponHasAmmo(ShipObj *ship, short weaponIndex)
+{
+    if (ship->index != 0 && (weaponStats[weaponIndex].flags2 & kWeapFlagAIRestricted) != 0)
         return 0;
     if (ShipIsCloaked(ship) && (weaponStats[weaponIndex].flags2 & kWeapFireWhileCloaked) == 0)
         return 0;
@@ -3495,49 +4079,74 @@ Boolean WeaponHasAmmo(ShipObj *ship, short weaponIndex)
         if (ship->weap[weaponIndex].ammo <= 0)
             return 0;
     } else {
-        ammoType = weaponStats[weaponIndex].ammoType;
-        if (ammoType >= 0 && ammoType < kMaxWeapTypes) {
+        if (weaponStats[weaponIndex].ammoType >= 0 && weaponStats[weaponIndex].ammoType < kMaxWeapTypes) {
             if (ship->index == 0) {
-                if (ship->weap[ammoType].ammo <= 0)
+                if (ship->weap[weaponStats[weaponIndex].ammoType].ammo <= 0)
                     return 0;
             } else if (ship->weap[weaponIndex].ammo <= 0)
                 return 0;
-        } else if (ammoType <= -kWeapAmmoFuelBase
-                   && ship->fuel < (abs(ammoType) - kWeapAmmoFuelBase) * 0.1)
+#if NOVA_VER <= 10000
+        }
+    }
+    if (weaponStats[weaponIndex].ammoType <= -kWeapAmmoFuelBase
+            && ship->fuel < abs(weaponStats[weaponIndex].ammoType) - kWeapAmmoFuelBase)
+        return 0;
+#else
+        } else if (weaponStats[weaponIndex].ammoType <= -kWeapAmmoFuelBase
+                   && ship->fuel < (abs(weaponStats[weaponIndex].ammoType) - kWeapAmmoFuelBase) * kFuelPerAmmoUnit)
             return 0;
     }
+#endif
     return 1;
 }
+#endif
 
-/* inhabited = at least one stellar that is populated and not a hypergate or wormhole */
-
-/* SystemIsInhabited (mac _SystemIsInhabited). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00468af0
 // MAC: _SystemIsInhabited i386 0x00004c4a ppc 0x00006124
-Boolean SystemIsInhabited(short sys)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+Bool SystemIsInhabited(int sys)
+{
+    unsigned int i;
+    int spob;
+    short *nav;
+
+    for (i = 0, nav = systemData[sys].navDefault; i < 4; nav++, i++) { /* BUG: 4 of the 16 stellars */
+        spob = *nav;
+        if (spob != -1 && (stellarData[spob].flags & kSpobUninhabited) == 0
+                && !SpobIsHyperOrWorm(&stellarData[spob]))
+            return 1;
+    }
+    return 0;
+}
+#else
+Bool SystemIsInhabited(short sys)
 {
     short i;
-    short spob;
 
-    for (i = 0; i <= 3; i++) {
-        spob = systemData[sys].navDefault[i];
-        if (spob != -1) {
-            if ((stellarData[spob].flags & kSpobUninhabited) == 0) {
-                if (!SpobIsHyperOrWorm(&stellarData[spob]))
+    for (i = 0; i <= 3; i++) { /* BUG: 4 of the 16 stellars */
+        if (systemData[sys].navDefault[i] != -1) {
+            if ((stellarData[systemData[sys].navDefault[i]].flags & kSpobUninhabited) == 0) {
+                if (!SpobIsHyperOrWorm(&stellarData[systemData[sys].navDefault[i]]))
                     return 1;
             }
         }
     }
     return 0;
 }
+#endif
 
-/* StellarsAreDistant. STATE: MATCH 100%, exe 191 / obj 191; relocregcheck 0 of 12 differ;
-   byte identity awaits the next regate (bytediff reads the baseline).
-   OPEN: none. The nav scan counts on the link loop's `i', and `link' was invented. */
+/* more than one jump apart; a must be in every system at its place on the map */
 // FUNCTION: EVNOVA 0x00468b50
 // MAC: _StellarsAreDistant i386 0x00009cb9 ppc 0x0000c23c
 Boolean StellarsAreDistant(short a, short b)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, found, sysB;
+    SpobRecord *pb;
+    int sysA;
+    SpobRecord *pa;
+    int count;
+#else
     short i;
     short found;
     short count;
@@ -3545,6 +4154,7 @@ Boolean StellarsAreDistant(short a, short b)
     short sysA;
     short sysB;
     SpobRecord *pa;
+#endif
 
     if (a < 0 || a >= kMaxStellars)
         return 1;
@@ -3554,8 +4164,7 @@ Boolean StellarsAreDistant(short a, short b)
 
     if (b >= 0 && b < kMaxStellars) {
         pb = &stellarData[b];
-        if (pa->system < 0 || pa->system >= kMaxSystems ||
-                pb->system < 0 || pb->system >= kMaxSystems)
+        if (pa->system < 0 || pa->system >= kMaxSystems || pb->system < 0 || pb->system >= kMaxSystems)
             return 0;
         if (pa->system == pb->system)
             return 0;
@@ -3565,7 +4174,7 @@ Boolean StellarsAreDistant(short a, short b)
         if (sysA == sysB)
             return 0;
 
-        for (i = 0; i < kNavSlots; i++) {
+        for (i = 0; i < kMaxSystemLinks; i++) {
             if (systemData[pa->system].links[i] != -1 &&
                     FindFirstCoLocatedSystem(systemData[pa->system].links[i]) == sysB)
                 return 0;
@@ -3598,7 +4207,6 @@ Boolean StellarsAreDistant(short a, short b)
     return 1;
 }
 
-/* DrawLegalStatusString. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00468d90
 // MAC: _DrawLegalStatusString i386 0x0000d43f ppc 0x00010888
 void DrawLegalStatusString(short sys)
@@ -3636,20 +4244,20 @@ void DrawLegalStatusString(short sys)
     if (status == 0)
         rating = 1;
     if (status > 0)
-        rating = 0xa;
+        rating = 10;
     if (status > base * 4)
-        rating = 0xb;
+        rating = 11;
     if (status > base * 16)
-        rating = 0xc;
+        rating = 12;
     if (status > base * 64)
-        rating = 0xd;
+        rating = 13;
     if (status > base * 256)
-        rating = 0xe;
+        rating = 14;
     if (status > base * 1024)
-        rating = 0xf;
+        rating = 15;
 
     haven = clean = 0;
-    for (j = 0; j < 3; j++) {
+    for (j = 0; j < 3; j++) { /* BUG: 3 of the 16 stellars */
         if (systemData[sys].navDefault[j] != -1 && stellarData[systemData[sys].navDefault[j]].loaded &&
                 !SpobUninhabited(&stellarData[systemData[sys].navDefault[j]]) &&
                 StellarIsNormalLandable(&stellarData[systemData[sys].navDefault[j]])) {
@@ -3661,28 +4269,57 @@ void DrawLegalStatusString(short sys)
     }
     if (haven > 0) {
         if (clean > 0)
-            rating = 0x10;
+            rating = 16;
         else
-            rating = 0x11;
+            rating = 17;
     }
 
     if (systemData[sys].govt >= 0 && (govtData[systemData[sys].govt].flags & kGovtXenophobic) != 0)
         rating = 0;
 
     if (rating == 0)
-        DrawIndString(kGameStrList, 0x18c);
+        DrawIndString(kGameStrList, kStrNA);
     else
         DrawString(legalStatusStrings[rating]);
 }
 
-/* DrawCombatRatingString. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00469030
 // MAC: _DrawCombatRatingString i386 0x000057e5 ppc 0x00006e68
 void DrawCombatRatingString(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int rating;
+#else
     short rating;
+#endif
+#if NOVA_VER <= 10000
+    int32_t scale;
+#endif
 
     rating = 0;
+#if NOVA_VER <= 10000
+    scale = 2;
+    if (playerKills > 0)
+        rating = 1;
+    if (playerKills >= 100 * scale)
+        rating = 2;
+    if (playerKills >= 200 * scale)
+        rating = 3;
+    if (playerKills >= 400 * scale)
+        rating = 4;
+    if (playerKills >= 800 * scale)
+        rating = 5;
+    if (playerKills >= 1600 * scale)
+        rating = 6;
+    if (playerKills >= 3200 * scale)
+        rating = 7;
+    if (playerKills >= 6400 * scale)
+        rating = 8;
+    if (playerKills >= 12800 * scale)
+        rating = 9;
+    if (playerKills >= 25600 * scale)
+        rating = 10;
+#else
     if (playerKills > 0)
         rating = 1;
     if (playerKills >= 100)
@@ -3703,23 +4340,27 @@ void DrawCombatRatingString(void)
         rating = 9;
     if (playerKills >= 25600)
         rating = 10;
+#endif
     DrawString(ratingStrings[rating]);
 }
 
-/* PlayerShipTradeInPrice. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00469100
 // MAC: _PlayerShipTradeInPrice i386 0x0000b079 ppc 0x0000d9cc
 int32_t PlayerShipTradeInPrice(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
     int32_t value;
     int32_t cost;
 
-    value = (shipClass[shipData->type].cost * 0.25);
+    value = shipClass[shipData->type].cost * 0.25;
     for (i = 0; i < kMaxOutfits; i++) {
         if (shipSystems[i] > 0 && outfitSystem[i].persistent == 0) {
             cost = AdjustedItemCost(&outfitSystem[i], &shipClass[shipData->type]);
-            value = value + cost * shipSystems[i] * 0.5;
+            value += cost * shipSystems[i] * 0.5;
         }
     }
     if (value < 0)
@@ -3727,85 +4368,77 @@ int32_t PlayerShipTradeInPrice(void)
     return value;
 }
 
-/* PlayerCanUseAmmoType. STATE: MATCH, byte-identical. OPEN: none */
+/* a weapon on board fires what weapon weapIndex fires */
 // FUNCTION: EVNOVA 0x00469230
 // MAC: _PlayerCanUseAmmoType i386 0x00005896 ppc 0x00006f40
-#ifdef MAC1010 /* returns long here; its one caller, commdlg.c, reads a Boolean */
-int32_t PlayerCanUseAmmoType(short weapIndex)
-#else
 Boolean PlayerCanUseAmmoType(short weapIndex)
-#endif
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     for (i = 0; i < kMaxWeapTypes; i++) {
-        if (shipData->weap[i].count > 0) {
-#ifdef MAC1010
-            int32_t w;
-
-            if (weaponStats[i].guidance == kGuidanceBay) {
-                w = weaponStats[i].ammoType != weaponStats[weapIndex].ammoType;
-                return w == 0;
-            }
-            if (weapIndex == weaponStats[i].ammoType)
-                return 1;
-            w = weaponStats[weapIndex].ammoType;
+#if NOVA_VER <= 10004
+        if (weapIndex == weaponStats[i].ammoType && shipData->weap[i].count > 0)
+            return 1;
 #else
-#ifdef V111 /* V111 spelling */
+        if (shipData->weap[i].count > 0) { /* BUG: the first bay ends the search: ammunition of later launchers is refused */
             if (weaponStats[i].guidance == kGuidanceBay) {
                 if (weaponStats[i].ammoType == weaponStats[weapIndex].ammoType)
-#else
-            int32_t w = weapIndex;
-
-            if (weaponStats[i].guidance == kGuidanceBay) {
-                if (weaponStats[i].ammoType == weaponStats[w].ammoType)
-#endif
                     return 1;
                 return 0;
             }
             if (weapIndex == weaponStats[i].ammoType)
                 return 1;
-#endif
+            /* BUG: finds a launcher that shares the ammunition and does nothing about it */
+            if (weaponStats[weapIndex].ammoType >= 0 && weaponStats[weapIndex].ammoType < kMaxWeapTypes
+                    && weaponStats[i].ammoType == weaponStats[weapIndex].ammoType)
+                ;
         }
+#endif
     }
     return 0;
 }
 
-#define kPanCutoffSq   40000
-#define kPanNear      722500
-#define kPanHalfWidth    200
+#define kPanCutoff    200
+#define kPanNear      850
+#define kPanHalfWidth 200
 
-/* PlaySoundDistance. STATE: MATCH, byte-identical. OPEN: none */
+/* channel: EV's mixer voice, -1 any; ignored */
 // FUNCTION: EVNOVA 0x004692e0
 // MAC: _PlaySoundDistance i386 0x0000e007 ppc 0x000116f4
-Boolean PlaySoundDistance(int32_t unused, void *sound, short flags, FloatPoint *pos,
-                     FloatPoint *listener)
+Boolean PlaySoundDistance(short channel, SoundRef sound, short priority, FloatPoint *pos, FloatPoint *listener)
 {
-    int dy;
-    int dx;
-    int dist;
+    int32_t dy;
+    int32_t dx;
+    int32_t distSq;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int floorVol, leftVol, rightVol;
+#else
     short floorVol;
     short leftVol;
     short rightVol;
+#endif
 
     leftVol = rightVol = gSoundVolume;
     if (gSoundVolume > 0) {
-        dx = (pos->x - listener->x);
-        dy = (pos->y - listener->y);
-        dist = dx * dx + dy * dy;
-        if (dist > 0) {
-            if (dist > kPanCutoffSq) {
+        dx = pos->x - listener->x;
+        dy = pos->y - listener->y;
+        distSq = dx * dx + dy * dy;
+        if (distSq > 0) {
+            if (distSq > kPanCutoff * kPanCutoff) {
                 if (dx > kPanHalfWidth) {
-                    leftVol = (gSoundVolume * kPanNear / dist);
-                    rightVol = (gSoundVolume * kPanCutoffSq / dist);
+                    leftVol = gSoundVolume * kPanNear * kPanNear / distSq;
+                    rightVol = gSoundVolume * kPanCutoff * kPanCutoff / distSq;
                 } else if (dx < -kPanHalfWidth) {
-                    leftVol = (gSoundVolume * kPanCutoffSq / dist);
-                    rightVol = (gSoundVolume * kPanNear / dist);
+                    leftVol = gSoundVolume * kPanCutoff * kPanCutoff / distSq;
+                    rightVol = gSoundVolume * kPanNear * kPanNear / distSq;
                 } else {
-                    rightVol = (gSoundVolume * kPanNear / dist);
-                    leftVol = rightVol;
+                    leftVol = rightVol = gSoundVolume * kPanNear * kPanNear / distSq;
                 }
-                floorVol = (gSoundVolume / 8);
+                floorVol = gSoundVolume / 8;
                 if (floorVol < 1)
                     floorVol = 1;
                 if (leftVol < floorVol)
@@ -3819,14 +4452,14 @@ Boolean PlaySoundDistance(int32_t unused, void *sound, short flags, FloatPoint *
             }
         }
     }
-    PlaySound(sound, flags, leftVol, rightVol);
+    PlaySound(sound, priority, leftVol, rightVol);
     return 1;
 }
 
-#ifdef MACBUILD
-/* PlaySoundWait (mac _PlaySoundWait, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _PlaySoundWait i386 0x0000e131 ppc 0x0001185c
-void PlaySoundWait(void *snd)
+void PlaySoundWait(SoundRef snd)
 {
     PlaySound(snd, 9999, gSoundVolume, gSoundVolume);
     while (ST_IsSoundPlaying(snd))
@@ -3834,31 +4467,27 @@ void PlaySoundWait(void *snd)
 }
 #endif
 
-/* CheckSpeechMgr (mac _CheckSpeechMgr). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00469480
 // MAC: _CheckSpeechMgr i386 0x00005906 ppc 0x00006fd0
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 void CheckSpeechMgr(void)
 {
     int32_t response;
     short voices;
-    Boolean hasSpeech;
-    Boolean ok;
     OSErr err;
+    Boolean ok;
+    Boolean hasSpeech;
 
     speechMgrPresent = false;
-#ifdef MAC1010
-    ok = Gestalt('vers', &response) == noErr;
+    ok = Gestalt(gestaltVersion, &response) == noErr;
     if (ok) {
         err = Gestalt(gestaltSpeechAttr, &response);
         hasSpeech = err == noErr && BitTst(&response, 31 - gestaltSpeechMgrPresent);
-        if (hasSpeech ? BitTst(&response, 31 - gestaltSpeechHasPPCGlue) : hasSpeech) {
-#else
-    if (Gestalt('vers', &response) == noErr) {
-        hasSpeech = Gestalt(gestaltSpeechAttr, &response) == noErr
-                    && BitTst(&response, 31 - gestaltSpeechMgrPresent);
-        if (hasSpeech) {
+#if NOVA_VER <= 10010 && TARGET_CPU_PPC
+        if (hasSpeech)
+            hasSpeech = BitTst(&response, 31 - gestaltSpeechHasPPCGlue);
 #endif
+        if (hasSpeech) {
             CountVoices(&voices);
             if (voices > 0)
                 speechMgrPresent = true;
@@ -3866,15 +4495,15 @@ void CheckSpeechMgr(void)
     }
 }
 #else
+/* empty on Windows */
 void CheckSpeechMgr(void)
 {
 }
 #endif
 
-/* SpeakIt (mac _SpeakIt). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00469490
 // MAC: _SpeakIt i386 0x0000b029 ppc 0x0000d948
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 void SpeakIt(char *msg, short flag)
 {
     static SpeechChannel speechChannel;
@@ -3884,7 +4513,7 @@ void SpeakIt(char *msg, short flag)
             DisposeSpeechChannel(speechChannel);
             speechChannel = NULL;
         }
-#ifdef MAC1010
+#if NOVA_VER <= 10010
         CtoPstr(msg);
 #endif
         SpeakString((StringPtr)msg);
@@ -3894,13 +4523,14 @@ void SpeakIt(char *msg, short flag)
     }
 }
 #else
+/* empty on Windows */
 void SpeakIt(char *msg, short flag)
 {
 }
 #endif
 
-#ifdef MACBUILD
-/* HasMaxFightersOnBoard (mac _HasMaxFightersOnBoard, mac-only). STATE: MATCH both slices. OPEN: none */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _HasMaxFightersOnBoard i386 0x00005986 ppc 0x00007080
 Boolean HasMaxFightersOnBoard(short shipType)
 {
@@ -3923,7 +4553,7 @@ Boolean HasMaxFightersOnBoard(short shipType)
     if (bay != -1) {
         for (i = 0; i < kMaxOutfits; i++) {
             for (k = 0; k < kOutfMods; k++) {
-                if (outfitSystem[i].techLevel != kOutfTechAbsent && outfitSystem[i].modType[k] == 3
+                if (outfitSystem[i].techLevel != kOutfTechAbsent && outfitSystem[i].modType[k] == kOutfModAmmo
                         && outfitSystem[i].modVal[k] == bay) {
                     outf = i;
                     break;
@@ -3939,36 +4569,44 @@ Boolean HasMaxFightersOnBoard(short shipType)
 }
 #endif
 
-/* CanBuyFighter (mac _CanBuyFighter). STATE: MATCH, byte-identical. OPEN: none */
+/* the player has room for one more; outfitIndex and weapIndex may be -1 */
 // FUNCTION: EVNOVA 0x004694a0
 // MAC: _CanBuyFighter i386 0x00005a82 ppc 0x00007190
 Boolean CanBuyFighter(short shipType, short outfitIndex, short weapIndex)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int limit, count, i, m;
+#else
     short limit;
     short count;
     short i;
     short m;
+#endif
 
     if (outfitIndex == -1 && weapIndex == -1) {
+#if NOVA_VER > 10001
         for (i = 0; i < kMaxWeapTypes; i++) {
             if (shipData->weap[i].count > 0 &&
                 weaponStats[i].guidance == kGuidanceBay &&
-                weaponStats[i].ammoType - 128 == shipType) {
+                weaponStats[i].ammoType - kFirstResourceID == shipType) {
                 weapIndex = i;
                 break;
             }
         }
         if (weapIndex == -1) {
+#endif
             for (i = 0; i < kMaxWeapTypes; i++) {
                 if (shipData->weap[i].count > 0 &&
                     weaponStats[i].guidance == kGuidanceBay &&
-                    shipClass[weaponStats[i].ammoType - 128].spriteIndex ==
+                    shipClass[weaponStats[i].ammoType - kFirstResourceID].spriteIndex ==
                         shipClass[shipType].spriteIndex) {
                     weapIndex = i;
                     break;
                 }
             }
+#if NOVA_VER > 10001
         }
+#endif
         if (weapIndex == -1)
             return 0;
         for (i = 0; i < kMaxOutfits; i++) {
@@ -3999,7 +4637,7 @@ Boolean CanBuyFighter(short shipType, short outfitIndex, short weapIndex)
         if (shipData[m].active != 0 &&
             shipType == shipData[m].type &&
             shipData[m].parentShip == 0 &&
-            shipData[m].aiType == kShipTypeFighter &&
+            shipData[m].aiType == kAITypeFighter &&
             shipData[m].specialMission == -1)
             count++;
     }
@@ -4010,20 +4648,24 @@ Boolean CanBuyFighter(short shipType, short outfitIndex, short weapIndex)
 
 #define kMaxHolds 32000
 
-/* TotalFleetHolds (mac _TotalFleetHolds). STATE: MATCH, byte-identical. OPEN: none */
+/* the player's ship and the traders that escort him */
 // FUNCTION: EVNOVA 0x00469760
 // MAC: _TotalFleetHolds i386 0x0000c24d ppc 0x0000ef88
 short TotalFleetHolds(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
     int32_t total;
 
     total = ShipTotalHolds();
     for (i = 1; i < kMaxShips; i++) {
         if (shipData[i].active != 0 && !IsDying(&shipData[i])
-                && shipData[i].parentShip == 0 && shipData[i].aiType == kShipTypeEscort
+                && shipData[i].parentShip == 0 && shipData[i].aiType == kAITypeEscort
                 && shipData[i].specialMission == -1
-                && shipClass[shipData[i].type].inherentAI <= 2)
+                && shipClass[shipData[i].type].inherentAI <= kAITypeBraveTrader)
             total += shipClass[shipData[i].type].cargo;
     }
     if (total > kMaxHolds)
@@ -4031,61 +4673,64 @@ short TotalFleetHolds(void)
     return total;
 }
 
-/* DestroyPartialFleetCargo (mac _DestroyPartialFleetCargo). STATE: MATCH 100.0%, exe 287 /
-   obj 287, byte-identical yes (bytediff after the 2026-09-15 regate). OPEN: none.
-   The dead cargo sum survives DSE because its one reader is itself a dead assignment; notes. */
+/* the cargo that is lost with this ship: its part of the fleet's holds */
 // FUNCTION: EVNOVA 0x00469810
 // MAC: _DestroyPartialFleetCargo i386 0x0000cd32 ppc 0x0000feb0
 void DestroyPartialFleetCargo(short shipIndex)
 {
-    double newShipHolds;
+    double shipHolds;
     double fleetHolds;
     double totalCargo;
     double ratio;
-    int32_t rounded;
+    double lostCargo;
+    int32_t share;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     if (shipIndex == 0) {
-        newShipHolds = ShipTotalHolds();
+        shipHolds = ShipTotalHolds();
     } else {
-        newShipHolds = shipClass[shipData[shipIndex].type].cargo;
+        shipHolds = shipClass[shipData[shipIndex].type].cargo;
     }
     fleetHolds = ShipTotalHolds();
     for (i = 1; i < kMaxShips; i++) {
         if (shipData[i].active != 0 && (!IsDying(&shipData[i]) || i == shipIndex)
                 && shipData[i].curSystem == shipData->curSystem
-                && shipData[i].parentShip == 0 && shipData[i].aiType == kShipTypeEscort
+                && shipData[i].parentShip == 0 && shipData[i].aiType == kAITypeEscort
                 && shipData[i].specialMission == -1
-                && shipClass[shipData[i].type].inherentAI <= 2)
-            fleetHolds = shipClass[shipData[i].type].cargo + fleetHolds;
+                && shipClass[shipData[i].type].inherentAI <= kAITypeBraveTrader)
+            fleetHolds += shipClass[shipData[i].type].cargo;
     }
     totalCargo = 0.0;
     for (i = 0; i <= kLastCommodity; i++)
         totalCargo += shipData->cargo[i];
     for (i = 0; i < kMaxJunks; i++)
         totalCargo += junkData[i].held;
-    ratio = newShipHolds / totalCargo;
-    ratio = newShipHolds / fleetHolds;
+    ratio = shipHolds / fleetHolds;
     if (ratio > 1.0)
         ratio = 1.0;
+    lostCargo = ratio * totalCargo;
 
     for (i = 0; i <= kLastCommodity; i++) {
-        rounded = (shipData->cargo[i] * ratio);
-        if (shipData->cargo[i] <= rounded) {
+        share = shipData->cargo[i] * ratio;
+        if (shipData->cargo[i] <= share) {
             shipData->cargo[i] = 0;
         } else {
-            shipData->cargo[i] -= rounded;
+            shipData->cargo[i] -= share;
         }
-        shipData[shipIndex].cargo[i] = rounded;
+        shipData[shipIndex].cargo[i] = share;
         if (shipData->cargo[i] < 0)
             shipData->cargo[i] = 0;
     }
     for (i = 0; i < kMaxJunks; i++) {
-        rounded = (junkData[i].held * ratio);
-        if (junkData[i].held < rounded) {
+        share = junkData[i].held * ratio;
+        if (junkData[i].held < share) {
             junkData[i].held = 0;
         } else {
-            junkData[i].held -= rounded;
+            junkData[i].held -= share;
         }
         if (junkData[i].held < 0)
             junkData[i].held = 0;
@@ -4094,8 +4739,8 @@ void DestroyPartialFleetCargo(short shipIndex)
     ResetPlayerPrecalcedValues();
 }
 
-#ifdef MACBUILD
-/* FlushKeys (mac _FlushKeys, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _FlushKeys i386 0x00005d35 ppc 0x00007498
 void FlushKeys(void)
 {
@@ -4108,22 +4753,25 @@ void FlushKeys(void)
 }
 #endif
 
-/* The flag is tested (with its companion at 0x007354b2) right before the
-   shift/control/alt scancodes are scanned, so clearing it re-arms those. */
-
-/* QuickKeyCheckHandler. STATE: MATCH, byte-identical. OPEN: none */
+/* reads the keyboard once for all calls of QuickKeyCheck in this frame */
 // FUNCTION: EVNOVA 0x00469c90
 // MAC: _QuickKeyCheckHandler i386 0x00005d5a ppc 0x000074b8
 void QuickKeyCheckHandler(void)
 {
-#ifdef MACBUILD
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    KeyboardGet();
+    quickKeyCheckResult = 0;
+#else
+#if TARGET_OS_MAC
     GetKeys((void *)keyMap);
 #endif
+#if NOVA_VER > 10000
     quickKeyCheckResult = 0;
+#endif
+#endif
 }
 
-#if defined(MACBUILD) && !defined(MAC1010)
-/* ScanForKeys (mac _ScanForKeys, mac-only). STATE: see the mac gate. */
+#if NOVA_VER > 10010
 // MAC: _ScanForKeys i386 0x0000a0af ppc 0x0000c684
 short ScanForKeys(void)
 {
@@ -4138,14 +4786,19 @@ short ScanForKeys(void)
 }
 #endif
 
-/* QuickKeyCheck (mac _QuickKeyCheck). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00469ca0
 // MAC: _QuickKeyCheck i386 0x0000a0f5 ppc 0x0000c6e4
+#if NOVA_VER <= 10000
+short QuickKeyCheck(short scanCode)
+#else
 unsigned char QuickKeyCheck(short scanCode)
+#endif
 {
-#ifndef MACBUILD
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#elif !TARGET_OS_MAC
     short i;
-#elif defined(MAC1010) /* 1.0.10 real: 0x100af67c word and bit split from the scan code, no isPressed */
+#elif NOVA_VER <= 10010
     short i;
     short word;
     short bit;
@@ -4157,21 +4810,25 @@ unsigned char QuickKeyCheck(short scanCode)
     if (ignoreKeys)
         return 0;
     if (escortMenuOnscreen > 0) {
-        for (i = 0; i < 5; i++) {
+        for (i = 0; i < kEscortTypes + 1; i++) {
             if (scanCode == keyPrefs.quickKey[i])
                 return 0;
         }
     }
-#ifndef MACBUILD
-    return KeyIsDown(scanCode);
-#elif defined(MAC1010)
+#if !TARGET_OS_MAC
+    return KeyboardIsPressed(scanCode);
+#elif NOVA_VER <= 10010
     word = (scanCode >> 4) & 0xf;
     bit = scanCode & 0xf;
+#if NOVA_VER <= 10000
+    return keyMap[word] & (1 << bit);
+#else
     if (keyMap[word] & (1 << bit)) {
         quickKeyCheckResult = true;
         return 1;
     }
     return 0;
+#endif
 #else
     result = isPressed(keyMap, scanCode);
     if (result)
@@ -4180,70 +4837,73 @@ unsigned char QuickKeyCheck(short scanCode)
 #endif
 }
 
-#ifdef MACBUILD
-/* QuickKeyCheckPlusEscorts (mac _QuickKeyCheckPlusEscorts, mac-only). STATE: see the mac gate. */
+// FUNCTION: EVNOVA 0x00469cf0
 // MAC: _QuickKeyCheckPlusEscorts i386 0x0000a158 ppc 0x0000c774
-Boolean QuickKeyCheckPlusEscorts(short code)
+#if NOVA_VER <= 10000
+short QuickKeyCheckPlusEscorts(short scanCode)
+#else
+unsigned char QuickKeyCheckPlusEscorts(short scanCode)
+#endif
 {
-#ifdef MAC1010
+#if TARGET_OS_MAC && NOVA_VER <= 10010
     short word;
     short bit;
-#else
-    Boolean result;
+#elif TARGET_OS_MAC
+    unsigned char result;
 #endif
 
     if (ignoreKeys)
         return 0;
-#ifdef MAC1010
-    word = (code >> 4) & 0xf;
-    bit = code & 0xf;
+#if !TARGET_OS_MAC
+    return KeyboardIsPressed(scanCode);
+#elif NOVA_VER <= 10010
+    word = (scanCode >> 4) & 0xf;
+    bit = scanCode & 0xf;
+#if NOVA_VER <= 10000
+    return keyMap[word] & (1 << bit);
+#else
     if (keyMap[word] & (1 << bit)) {
         quickKeyCheckResult = true;
         return 1;
     }
     return 0;
+#endif
 #else
-    result = isPressed(keyMap, code);
+    result = isPressed(keyMap, scanCode);
     if (result)
         quickKeyCheckResult = true;
     return result;
 #endif
 }
-#endif
 
-/*
- * The 1.0.10 body carries no escort logic, so the name stays descriptive rather
- * than adopting the mac's _QuickKeyCheckPlusEscorts.
- */
-#ifndef MACBUILD
-/* RawKeyCheck. STATE: MATCH, byte-identical. OPEN: none */
-// FUNCTION: EVNOVA 0x00469cf0
-unsigned char RawKeyCheck(short scanCode)
-{
-    if (ignoreKeys)
-        return 0;
-    return KeyIsDown(scanCode);
-}
-#endif
-
-/* KeyCheck (mac _KeyCheck). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x00469d10
 // MAC: _KeyCheck i386 0x0000a19b ppc 0x0000c7c8
-#ifdef MACBUILD
+#if TARGET_OS_MAC
+#if NOVA_VER <= 10000
+short KeyCheck(short scanCode)
+#else
 unsigned char KeyCheck(short scanCode)
+#endif
 {
     KeyMap keys;
+#if NOVA_VER <= 10010
+    short word;
+    short bit;
+#endif
 
     if (ignoreKeys)
         return 0;
     GetKeys(keys);
-#ifdef MAC1010
-    {
-        short word = (scanCode >> 4) & 0xf;
-        short bit = scanCode & 0xf;
-
-        return (((unsigned short *)keys)[word] & (1 << bit)) != 0;
-    }
+#if NOVA_VER <= 10010
+    word = (scanCode >> 4) & 0xf;
+    bit = scanCode & 0xf;
+#if NOVA_VER <= 10000
+    return ((unsigned short *)keys)[word] & (1 << bit);
+#else
+    if (((unsigned short *)keys)[word] & (1 << bit))
+        return 1;
+    return 0;
+#endif
 #else
     return isPressed((unsigned char *)keys, scanCode);
 #endif
@@ -4252,13 +4912,11 @@ unsigned char KeyCheck(short scanCode)
 unsigned char KeyCheck(short scanCode)
 {
     KeyboardKbhit();
-    return KeyIsDown(scanCode);
+    return KeyboardIsPressed(scanCode);
 }
 #endif
 
-#define kDemandMedium 2
-
-/* CalcPortDemand. STATE: MATCH, byte-identical. OPEN: none */
+/* kDemand...; 0: goods the port leaves out */
 // FUNCTION: EVNOVA 0x00469d30
 // MAC: _CalcPortDemand i386 0x000056b1 ppc 0x00006d04
 short CalcPortDemand(short commodity, uint32_t flags)
@@ -4316,16 +4974,12 @@ short CalcPortDemand(short commodity, uint32_t flags)
     return 0;
 }
 
-#define kPortSpecialTech    8
 
-/* SetupPortAvailableShipTypes (mac _SetupPortAvailableShipTypes). STATE: MATCH, byte-identical. OPEN: none */
+/* fills dockedPortShipTypes[], the greatest dispWeight first */
 // FUNCTION: EVNOVA 0x00469e90
 // MAC: _SetupPortAvailableShipTypes i386 0x0000bbe3 ppc 0x0000e880
 void SetupPortAvailableShipTypes(SpobRecord *port)
 {
-#if V111 /* V111 spelling */
-    short count;
-#endif
     short i;
     short j;
     short k;
@@ -4336,24 +4990,17 @@ void SetupPortAvailableShipTypes(SpobRecord *port)
     if (port == 0)
         return;
 
-#if V111 /* V111 spelling */
-    for (k = 0; k < kMaxShipTypes; k++)
-        dockedPortShipTypes[k] = -1;
-
-    count = 0;
-#else
     for (i = 0; i < kMaxShipTypes; i++)
         dockedPortShipTypes[i] = -1;
 
     k = 0;
-#endif
     for (i = 0; i < kMaxShipTypes; i++) {
         avail[i] = 0;
         if (shipClass[i].techLevel >= 0) {
             if (shipClass[i].techLevel <= port->techLevel)
                 avail[i] = 1;
             else {
-                for (j = 0; j < kPortSpecialTech; j++) {
+                for (j = 0; j < kSpecialTechs; j++) {
                     if (port->specialTech[j] == shipClass[i].techLevel) {
                         avail[i] = 1;
                         break;
@@ -4363,14 +5010,12 @@ void SetupPortAvailableShipTypes(SpobRecord *port)
         }
 
         if (avail[i]) {
-            if (shipBuyMode == 0) {
-                if (shipClass[i].buyRandom == 0
-                        || shipClass[i].dailySaleRoll > shipClass[i].buyRandom)
+            if (shipBuyMode == kModeBuyShip) {
+                if (shipClass[i].buyRandom == 0 || shipClass[i].dailySaleRoll > shipClass[i].buyRandom)
                     avail[i] = 0;
             } else {
                 if (shipClass[i].hireRandom == 0
-                        || shipClass[i].dailyHireRoll
-                                * (shipClass[gameIsRegisteredIndex].registered != 0 ? 1 : 0)
+                        || shipClass[i].dailyHireRoll * IS_REGISTERED()
                                 > shipClass[i].hireRandom)
                     avail[i] = 0;
             }
@@ -4378,8 +5023,7 @@ void SetupPortAvailableShipTypes(SpobRecord *port)
 
         if (avail[i]) {
             if (shipClass[i].flags3 & kShipHideIfRequireUnmet) {
-                if (!PlayerMeetsRequirements(shipClass[i].requires[0],
-                        shipClass[i].requires[1]))
+                if (!PlayerMeetsRequirements(shipClass[i].requires[0], shipClass[i].requires[1]))
                     avail[i] = 0;
             }
         }
@@ -4392,15 +5036,9 @@ void SetupPortAvailableShipTypes(SpobRecord *port)
         }
 
         if (avail[i]) {
-#if V111 /* V111 spelling */
-            if (shipClass[i].dispWeight > threshold || count == 0)
-                threshold = shipClass[i].dispWeight;
-            count++;
-#else
             if (shipClass[i].dispWeight > threshold || k == 0)
                 threshold = shipClass[i].dispWeight;
             k++;
-#endif
         }
     }
 
@@ -4433,21 +5071,18 @@ void SetupPortAvailableShipTypes(SpobRecord *port)
     } while (j > 0);
 }
 
-
-/* SetupPortAvailableItems (mac _SetupPortAvailableItems). STATE: MATCH, 208/208,
-   byte-identical. OPEN: none */
+/* true when the list has changed */
 // FUNCTION: EVNOVA 0x0046a220
 // MAC: _SetupPortAvailableItems i386 0x0000bedb ppc 0x0000ebd0
 Boolean SetupPortAvailableItems(SpobRecord *port)
 {
     short i;
     short j;
-    short count;
+    short count; /* then a second outfit, then the next slot */
     short threshold;
     short best;
     short saved[kMaxOutfits];
     Boolean avail[kMaxOutfits];
-    short n;
 
     if (port == 0)
         return 1;
@@ -4460,12 +5095,11 @@ Boolean SetupPortAvailableItems(SpobRecord *port)
         if ((port->flags2 & kSpobBuysAnyOutfit) && shipSystems[i] > 0
                 && !(outfitSystem[i].flags & kOutfCantSell))
             avail[i] = 1;
-        if (outfitSystem[i].techLevel >= 0
-                && outfitSystem[i].techLevel < kOutfTechAbsent) {
+        if (outfitSystem[i].techLevel >= 0 && outfitSystem[i].techLevel < kOutfTechAbsent) {
             if (outfitSystem[i].techLevel <= port->techLevel)
                 avail[i] = 1;
             else {
-                for (j = 0; j < kPortSpecialTech; j++) {
+                for (j = 0; j < kSpecialTechs; j++) {
                     if (port->specialTech[j] == outfitSystem[i].techLevel) {
                         avail[i] = 1;
                         break;
@@ -4475,16 +5109,13 @@ Boolean SetupPortAvailableItems(SpobRecord *port)
         }
 
         if (avail[i]) {
-            if ((outfitSystem[i].flags & kOutfTestAvailability)
-                    && shipSystems[i] <= 0)
+            if ((outfitSystem[i].flags & kOutfTestAvailability) && shipSystems[i] <= 0)
                 avail[i] = EvalMissionBitTestString(outfitSystem[i].availability);
         }
 
         if (avail[i]) {
-            if ((outfitSystem[i].flags & kOutfCheckRequire)
-                    && shipSystems[i] <= 0)
-                avail[i] = PlayerMeetsRequirements(outfitSystem[i].requires[0],
-                        outfitSystem[i].requires[1]);
+            if ((outfitSystem[i].flags & kOutfCheckRequire) && shipSystems[i] <= 0)
+                avail[i] = PlayerMeetsRequirements(outfitSystem[i].requires[0], outfitSystem[i].requires[1]);
         }
 
         if (avail[i]) {
@@ -4511,17 +5142,10 @@ Boolean SetupPortAvailableItems(SpobRecord *port)
 
     for (i = 0; i < kMaxOutfits; i++) {
         if (avail[i] && (outfitSystem[i].flags & kOutfSupersedes)) {
-#if V111 /* V111 spelling */
-            for (j = i + 1; j < kMaxOutfits; j++) {
-                if (outfitSystem[j].dispWeight == outfitSystem[i].dispWeight)
-                    avail[j] = 0;
-            }
-#else
             for (count = i + 1; count < kMaxOutfits; count++) {
                 if (outfitSystem[count].dispWeight == outfitSystem[i].dispWeight)
                     avail[count] = 0;
             }
-#endif
         }
     }
 
@@ -4535,10 +5159,8 @@ Boolean SetupPortAvailableItems(SpobRecord *port)
                     dockedPortItems[count] = i;
                     count++;
                     avail[i] = 0;
-                } else {
-                    n = outfitSystem[i].dispWeight;
-                    if (n > best || j == 0)
-                        best = n;
+                } else if (outfitSystem[i].dispWeight > best || j == 0) {
+                    best = outfitSystem[i].dispWeight;
                 }
                 j++;
             }
@@ -4553,7 +5175,6 @@ Boolean SetupPortAvailableItems(SpobRecord *port)
     return 0;
 }
 
-/* TotalCargo (mac _TotalCargo). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046a5d0
 // MAC: _TotalCargo i386 0x00004a0b ppc 0x00005e3c
 short TotalCargo(ShipObj *ship)
@@ -4566,7 +5187,7 @@ short TotalCargo(ShipObj *ship)
         total += ship->cargo[i];
     if (ship->index == 0) {
         for (i = 0; i < kMaxActiveMissions; i++) {
-            if (currentMissionObjectives[i].active != 0 && currentMissions[i].hasCargo != 0
+            if (currentMissionObjectives[i].active != 0 && currentMissions[i].cargoLoaded != 0
                     && currentMissions[i].cargoQty >= 0)
                 total += currentMissions[i].cargoQty;
         }
@@ -4578,7 +5199,6 @@ short TotalCargo(ShipObj *ship)
     return total;
 }
 
-/* PlayerHasAnyCargo (mac _PlayerHasAnyCargo). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046a680
 // MAC: _PlayerHasAnyCargo i386 0x00005d77 ppc 0x000074f0
 Boolean PlayerHasAnyCargo(void)
@@ -4590,7 +5210,7 @@ Boolean PlayerHasAnyCargo(void)
             return 1;
     }
     for (i = 0; i < kMaxActiveMissions; i++) {
-        if (currentMissionObjectives[i].active != 0 && currentMissions[i].hasCargo != 0
+        if (currentMissionObjectives[i].active != 0 && currentMissions[i].cargoLoaded != 0
                 && currentMissions[i].cargoType != -1 && currentMissions[i].cargoQty >= 0)
             return 1;
     }
@@ -4601,8 +5221,8 @@ Boolean PlayerHasAnyCargo(void)
     return 0;
 }
 
-#ifdef MACBUILD
-/* InstantFighterRecall (mac _InstantFighterRecall, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _InstantFighterRecall i386 0x00005df3 ppc 0x000075ac
 void InstantFighterRecall(void)
 {
@@ -4610,10 +5230,11 @@ void InstantFighterRecall(void)
     short j;
 
     for (i = 1; i < kMaxShips; i++) {
-        if (shipData[i].active && shipData[i].parentShip == 0 && shipData[i].aiType == kShipTypeFighter
+        if (shipData[i].active && shipData[i].parentShip == 0 && shipData[i].aiType == kAITypeFighter
                 && shipData[i].specialMission == -1) {
             for (j = 0; j < kMaxWeapTypes; j++) {
-                if (weaponStats[j].ammoType == shipData[i].type + kFirstResourceID && weaponStats[j].guidance == kGuidanceBay) {
+                if (weaponStats[j].ammoType == shipData[i].type + kFirstResourceID
+                    && weaponStats[j].guidance == kGuidanceBay) {
                     shipData[0].weap[j].ammo++;
                     statusRedraw[kRedrawWeap] = 1;
                     break;
@@ -4624,15 +5245,18 @@ void InstantFighterRecall(void)
 }
 #endif
 
-/* the player's own hold capacity, outfit modifiers included */
-/* ShipTotalHolds. STATE: MATCH, byte-identical. OPEN: none */
+/* the player's ship alone */
 // FUNCTION: EVNOVA 0x0046a730
 // MAC: _ShipTotalHolds i386 0x00005cb3 ppc 0x0000740c
 short ShipTotalHolds(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int holds, i, j;
+#else
     short holds;
     short i;
     short j;
+#endif
 
     holds = shipClass[shipData->type].cargo;
     for (i = 0; i < kMaxOutfits; i++) {
@@ -4646,7 +5270,6 @@ short ShipTotalHolds(void)
     return holds;
 }
 
-/* TotalMissionCargoSpace. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046a7c0
 // MAC: _TotalMissionCargoSpace i386 0x0000cffb ppc 0x00010310
 short TotalMissionCargoSpace(void)
@@ -4664,7 +5287,7 @@ short TotalMissionCargoSpace(void)
     cargo = TotalCargo(shipData);
     missionUnits = 0;
     for (i = 0; i < kMaxActiveMissions; i++) {
-        if (currentMissionObjectives[i].active != 0 && currentMissions[i].hasCargo != 0
+        if (currentMissionObjectives[i].active != 0 && currentMissions[i].cargoLoaded != 0
                 && currentMissions[i].cargoQty >= 0)
             missionUnits += currentMissions[i].cargoQty;
     }
@@ -4680,14 +5303,11 @@ short TotalMissionCargoSpace(void)
     return result;
 }
 
-#define kStatusStripWidth 194
-
-/* RefreshSAT (mac _RefreshSAT). STATE: MATCH, byte-identical. OPEN: none */
+/* draws the whole game window anew */
 // FUNCTION: EVNOVA 0x0046a870
 // MAC: _RefreshSAT i386 0x00006b59 ppc 0x000085e0
 void RefreshSAT(void)
 {
-    Rect *r;
     Rect box;
     Rect strip;
 
@@ -4712,33 +5332,24 @@ void RefreshSAT(void)
     if (commCount >= 0) {
         RedrawComm(1);
         SWSetPortToWindow(gSpriteWorld);
-#ifdef V111
+#if NOVA_VER > 10010
         if (useLegacyRenderingPipeline)
 #endif
             BlitPixieFloatingRectDrawProc(gSpriteWorld->backFrameP, gSpriteWorld->workFrameP,
                          &commRect, &commRect, 0, gSpriteWorld->backgroundValue);
     }
 
-#ifdef MACBUILD
     CopyBits(GetPortPixMapBits(gSpriteWorld->workFrameP->framePort),
              GetPortPixMapBits(GetWindowPort(gWind)),
              &gSpriteWorld->workFrameP->frameRect,
              &gSpriteWorld->windowFrameP->frameRect,
-             0, 0);
-#else
-    CopyBits(GetPortBitMapForCopyBits(*(CGrafPtr *)gSpriteWorld->workFrameP),
-             GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
-             &gSpriteWorld->workFrameP->frameRect,
-             &gSpriteWorld->windowFrameP->frameRect,
-             0, 0);
-#endif
+             srcCopy, NULL);
 
-    r = GetCWindowPortRect((WindowRef)gWind);
-    box = *r;
+    CopyRect(&box, GetCWindowPortRect((WindowRef)gWind));
 #ifdef CEFIX /* F14.14 */
     box.left = box.right - ceStatusBarWidth;
 #else
-    box.left = box.right - kStatusStripWidth;
+    box.left = box.right - kStatusBarWidth;
 #endif
     strip = box;
     OffsetRect(&strip, -strip.left, -strip.top);
@@ -4746,15 +5357,8 @@ void RefreshSAT(void)
     RedrawStatus(0);
     DrawStatusRadar(0);
     SWSetPortToWindow(gSpriteWorld);
-#ifdef MACBUILD
-    CopyBits(GWorldContainerBits(&loadPort),
-             GetPortPixMapBits(GetWindowPort(gWind)),
-             &box, &box, 0, 0);
-#else
-    CopyBits((BitMapPtr)GetGWCPixMap(&loadPort),
-             GetPortBitMapForCopyBits(GetCWindowGrafPort(gWind)),
-             &box, &box, 0, 0);
-#endif
+    CopyBits(GWorldContainerBits(&loadPort), GetPortPixMapBits(GetWindowPort(gWind)),
+             &box, &box, srcCopy, NULL);
 
     if (playerIsLanded == 0) {
         RedrawComm(0);
@@ -4764,16 +5368,15 @@ void RefreshSAT(void)
     QDFlushPortBuffer(GetWindowPort(gWind), NULL);
 }
 
-/* PlaySound (mac _PlaySound). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046aad0
 // MAC: _PlaySound i386 0x00005e9a ppc 0x0000768c
-void PlaySound(void *a, short b, short lo, short hi)
+void PlaySound(SoundRef snd, short priority, short leftVol, short rightVol)
 {
-    ST_PlaySound(a, b, (lo + hi) / 2);
+    ST_PlaySound(snd, priority, (leftVol + rightVol) / 2);
 }
 
-#ifdef MACBUILD
-/* ShowFreeMem (mac _ShowFreeMem, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _ShowFreeMem i386 0x00005ec3 ppc 0x000076a4
 void ShowFreeMem(void)
 {
@@ -4781,39 +5384,26 @@ void ShowFreeMem(void)
 }
 #endif
 
-/* AdjustWarpSoundSpeed. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ab00
 // MAC: _AdjustWarpSoundSpeed i386 0x00005ecc ppc 0x000076a8
 void AdjustWarpSoundSpeed(double rate)
 {
-    unsigned short vol;
-
-    warpUpSoundSpec.rate = (65536.0 / rate);
-    vol = gSoundVolume;
-    warpUpSoundSpec.leftLevel = vol;
-    warpUpSoundSpec.rightLevel = vol;
+    warpUpSoundSpec.rate = 65536.0 / rate;
+    warpUpSoundSpec.leftLevel = gSoundVolume;
+    warpUpSoundSpec.rightLevel = gSoundVolume;
 }
 
-/* eight steps per unit, clamped to a byte's worth */
-/* AdjustSoundVolume. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ab60
 // MAC: _AdjustSoundVolume i386 0x00005efb ppc 0x000076e4
 void AdjustSoundVolume(void)
 {
     gSoundVolume = settings.volume * 8;
-    if (gSoundVolume > 0x100)
-        gSoundVolume = 0x100;
-    if (gSoundVolume < 0)
-        gSoundVolume = 0;
+    if (gSoundVolume > kFullVolume)
+        gSoundVolume = kFullVolume;
+    if (gSoundVolume < kNoVolume)
+        gSoundVolume = kNoVolume;
 }
 
-/*
- * Cached in a short that is below -100 until computed and clamped to -100..100
- * once it is.
- */
-#define kOutfModType24 0x18
-
-/* ShipAntiInterference. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046abb0
 // MAC: _ShipAntiInterference i386 0x00005f2c ppc 0x0000772c
 short ShipAntiInterference(void)
@@ -4822,36 +5412,55 @@ short ShipAntiInterference(void)
     short j;
     short total;
 
-    if (playerAntiInterference < -100) {
-        total = 0;
-        for (i = 0; i < kMaxOutfits; i++) {
-            if (shipSystems[i] > 0) {
-                for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType24)
-                        total += outfitSystem[i].modVal[j] * shipSystems[i];
-                }
+#if NOVA_VER <= 10001
+    if (playerAntiInterference >= 0)
+#else
+    if (playerAntiInterference >= -100)
+#endif
+        return playerAntiInterference;
+    total = 0;
+    for (i = 0; i < kMaxOutfits; i++) {
+        if (shipSystems[i] > 0) {
+            for (j = 0; j < kOutfMods; j++) {
+                if (outfitSystem[i].modType[j] == kOutfModInterference)
+                    total += outfitSystem[i].modVal[j] * shipSystems[i];
             }
         }
-        if (total > 100)
-            total = 100;
-        if (total < -100)
-            total = -100;
-        playerAntiInterference = total;
-        return total;
     }
-    return playerAntiInterference;
+#if NOVA_VER <= 10001
+    if (total < 0)
+        total = 0;
+#else
+    if (total > 100)
+        total = 100;
+    if (total < -100)
+        total = -100;
+#endif
+    playerAntiInterference = total;
+    return total;
 }
 
-/* SpawnNagShip. STATE: MATCH, 327/327; byte check pending the next regate. OPEN: the
-   `(short)' on the Hector scan's bound is an unexplained device -- the exe compares that
-   counter at 16 bits and indexes the weapon loop with the same long `w'. see notes */
+#if NOVA_VER <= 10001
+#define GameIsHacked() gameIsHacked
+#elif NOVA_VER <= 10002
+#define GameIsHacked() (shipClass[gameIsHackedIndex].hacked != 0)
+#else
+#define GameIsHacked() (shipClass[gameIsHackedIndex].hacked != 0 ? 1 : 0)
+#endif
+
+/* Captain Hector, who asks for the licence fee */
 // FUNCTION: EVNOVA 0x0046ac50
 // MAC: _SpawnNagShip i386 0x00005fdb ppc 0x000077d8
 void SpawnNagShip(void)
 {
-    int32_t chance;
+    int32_t j;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int slot;
+    int w;
+#else
     short slot;
-    int32_t w;
+    short w;
+#endif
     short heading;
     float step;
     float total;
@@ -4862,65 +5471,61 @@ void SpawnNagShip(void)
         return;
 
     if (totalDaysPlayed <= 14)
-        chance = 25000;
-    else if (totalDaysPlayed < 30)
-        chance = 10000;
+        j = 25000;
+    else if (totalDaysPlayed < kSharewareGraceDays)
+        j = 10000;
     else if (totalDaysPlayed < 60)
-        chance = 4000;
+        j = 4000;
     else
-        chance = 500;
+        j = 500;
 
-    chance = chance * (1 - ((shipClass[gameIsRegisteredIndex].registered != 0) ? 1 : 0));
+    j *= 1 - IS_REGISTERED();
 
-    if (chance == 0) {
-        if (((shipClass[gameIsHackedIndex].hacked != 0) ? 1 : 0) == 0)
+    if (j == 0) {
+        if (!GameIsHacked())
             return;
     }
 
-#ifdef MACBUILD
-    for (slot = 1; slot < kMaxShips; slot++) {
-        if (shipData[slot].active != 0 && shipData[slot].persType == kPersCaptainHector)
-            return;
-    }
-#else
-    for (w = 1; (short)w < kMaxShips; w++) {
+    for (w = 1; w < kMaxShips; w++) {
         if (shipData[w].active != 0 && shipData[w].persType == kPersCaptainHector)
             return;
     }
-#endif
 
-    if ((chance > 0 && Rand(chance) == 0) ||
-        ((shipClass[gameIsHackedIndex].hacked != 0) ? 1 : 0)) {
+#if NOVA_VER <= 10002
+    if (Rand(j) == 0 || GameIsHacked()) {
+#else
+    if ((j > 0 && Rand(j) == 0) || GameIsHacked()) {
+#endif
         slot = GenericRandomShipSpawn(shipData->curSystem, 2);
         if (slot != -1) {
-            if (totalDaysPlayed > 30) {
-            ST_PlaySound(beepSnd[4], 1, gSoundVolume);
-            GetIndString(msg, kHackedStrList, Rand(3) + 5);
-            DisplayComm((PStrChar *)msg, 0x168, 0, kCommTextSize, &rgbWhite, 0, 0);
+            if (totalDaysPlayed > kSharewareGraceDays) {
+                ST_PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume);
+                GetIndString(msg, kNagStrList, Rand(3) + kHectorAttackFirst);
+                DisplayComm((char *)msg, kCommFramesLong, 0, kCommTextSize, &rgbWhite, 0, 0);
             }
 
             shipData[slot].persType = kPersCaptainHector;
             shipData[slot].type = personData[kPersCaptainHector].shipType;
-            shipData[slot].aiType = kShipTypeInterceptor;
+            shipData[slot].aiType = kAITypeInterceptor;
 
             total = 0.0f;
             if (totalDaysPlayed >= 60)
                 step = 31.0f;
             else
-                step = 50.0f;
+                step = kJumpInSpeed;
             while (step > 0.0f) {
                 total += step;
-                step -= 1.165;
+                step -= kJumpInBrake;
             }
 
             shipData[slot].pos.x = shipData->pos.x;
             shipData[slot].pos.y = shipData->pos.y;
 
             if (totalDaysPlayed >= 60) {
-            heading = shipData->heading;
+                heading = shipData->heading;
             } else {
-            origin.x = origin.y = 0.0f;
-            heading = CalcInterceptAngle(&shipData->pos, &origin);
+                origin.x = origin.y = 0.0f;
+                heading = CalcInterceptAngle(&shipData->pos, &origin);
             }
             Accel(heading, -(total + 500.0), &shipData[slot].pos);
 
@@ -4929,18 +5534,18 @@ void SpawnNagShip(void)
             shipData[slot].aggression = 4;
             shipData[slot].govt = -1;
 
-            for (chance = 0; chance < kMaxWeapTypes; chance++) {
-                shipData[slot].weap[chance].count = shipClass[shipData[slot].type].weapCount[chance];
-                shipData[slot].weap[chance].ammo = shipClass[shipData[slot].type].weapAmmo[chance];
-                shipData[slot].weap[chance].count += personData[kPersCaptainHector].weapCount[chance];
-                shipData[slot].weap[chance].ammo += personData[kPersCaptainHector].weapAmmo[chance];
+            for (j = 0; j < kMaxWeapTypes; j++) {
+                shipData[slot].weap[j].count = shipClass[shipData[slot].type].weapCount[j];
+                shipData[slot].weap[j].ammo = shipClass[shipData[slot].type].weapAmmo[j];
+                shipData[slot].weap[j].count += personData[kPersCaptainHector].weapCount[j];
+                shipData[slot].weap[j].ammo += personData[kPersCaptainHector].weapAmmo[j];
             }
 
             shipData[slot].shield = shipClass[shipData[slot].type].shield;
             shipData[slot].armor = shipClass[shipData[slot].type].armor;
             if (personData[kPersCaptainHector].shieldMod > 0.0f) {
-            shipData[slot].shield *= personData[kPersCaptainHector].shieldMod;
-            shipData[slot].armor *= personData[kPersCaptainHector].shieldMod;
+                shipData[slot].shield *= personData[kPersCaptainHector].shieldMod;
+                shipData[slot].armor *= personData[kPersCaptainHector].shieldMod;
             }
 
             AISetup(&shipData[slot]);
@@ -4951,8 +5556,8 @@ void SpawnNagShip(void)
     }
 }
 
-#ifdef MACBUILD
-/* LoadFrameFromCICN (mac _LoadFrameFromCICN, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _LoadFrameFromCICN i386 0x00006497 ppc 0x00007d38
 void *LoadFrameFromCICN(short id)
 {
@@ -4960,9 +5565,6 @@ void *LoadFrameFromCICN(short id)
 }
 #endif
 
-/* the shorter way round a 360-unit circle */
-
-/* AngularDifference. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046b210
 // MAC: _AngularDifference i386 0x0000649e ppc 0x00007d40
 short AngularDifference(short a, short b)
@@ -4970,52 +5572,53 @@ short AngularDifference(short a, short b)
     short diff;
 
     diff = abs(a - b);
-    if ((a >= 0xb4) != (b >= 0xb4))
-        diff = 0x168 - diff;
-    if (diff > 0xb4)
-        diff = 0x168 - diff;
+    if ((a >= kHalfCircle) != (b >= kHalfCircle))
+        diff = kFullCircle - diff;
+#if NOVA_VER > 10004
+    if (diff > kHalfCircle)
+        diff = kFullCircle - diff;
+#endif
     return diff;
 }
 
-/* AIHasAfterburner. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046b260
 // MAC: _AIHasAfterburner i386 0x000064f5 ppc 0x00007d80
 Boolean AIHasAfterburner(ShipObj *ship)
 {
+#if NOVA_VER > 10008
     short i;
-    short flags;
+#endif
 
+#if NOVA_VER > 10008
     if (ship->index != 0) {
         for (i = 1; i < kMaxShips; i++) {
-            if (i != ship->index && shipData[i].active != 0
-                    && ship->index == shipData[i].swarmLeader)
+            if (i != ship->index && shipData[i].active != 0 && ship->index == shipData[i].swarmLeader)
                 return 0;
         }
     }
-    flags = shipClass[ship->type].flags;
-    if ((flags & kShipPlanetType) != 0)
+#endif
+    if ((shipClass[ship->type].flags & kShipPlanetType) != 0)
         return 0;
-    if ((flags & kShipAlwaysAfterburner) != 0)
+    if ((shipClass[ship->type].flags & kShipAlwaysAfterburner) != 0)
         return 1;
-    if ((flags & kShipAfterburnerIfRated) != 0
+    if ((shipClass[ship->type].flags & kShipAfterburnerIfRated) != 0
             && playerKills / shipClass[0].strength
-               >= Rand(0x540) + 0x100)
+               >= Rand(1344) + 256)
         return 1;
     return 0;
 }
 
-/* true for all but the top few hundred of the 0x540 range */
-/* AIPerformsComplexManeuvers (mac _AIPerformsComplexManeuvers). STATE: MATCH, byte-identical. OPEN: none */
+/* by chance from 256 kills on, always from 1599 on */
 // FUNCTION: EVNOVA 0x0046b330
 // MAC: _AIPerformsComplexManeuvers i386 0x0000659a ppc 0x00007e78
 Boolean AIPerformsComplexManeuvers(ShipObj *ship)
 {
-    if (playerKills >= Rand(0x540) + 0x100)
+    if (playerKills >= Rand(1344) + 256)
         return 1;
     return 0;
 }
 
-/* TurretBlindSpot. STATE: MATCH, byte-identical. OPEN: none */
+/* heading lies in the turret's blind spot */
 // FUNCTION: EVNOVA 0x0046b360
 // MAC: _TurretBlindSpot i386 0x0000b325 ppc 0x0000ddb8
 unsigned char TurretBlindSpot(ShipObj *ship, short heading, short weap)
@@ -5026,13 +5629,17 @@ unsigned char TurretBlindSpot(ShipObj *ship, short heading, short weap)
 
     blocked = 0;
     facing = ship->heading;
+#if NOVA_VER <= 10004
+    diff = AngularDifference(facing, heading) % kHalfCircle;
+#else
     diff = AngularDifference(facing, heading);
-    if (diff <= 0x2d) {
+#endif
+    if (diff <= 45) {
         if (weaponStats[weap].flags & kWeapTurretBlindFront)
             blocked = 1;
         if (shipClass[ship->type].flags & kShipTurretBlindFront)
             blocked = 1;
-    } else if (diff <= 0x87) {
+    } else if (diff <= 135) {
         if (weaponStats[weap].flags & kWeapTurretBlindSide)
             blocked = 1;
         if (shipClass[ship->type].flags & kShipTurretBlindSide)
@@ -5046,14 +5653,12 @@ unsigned char TurretBlindSpot(ShipObj *ship, short heading, short weap)
     return blocked;
 }
 
-#define kDudeSlots 16
-
-/* SelectShipFieldFromDude. STATE: MATCH, byte-identical. OPEN: none */
+/* one of the dude's ship slots, drawn by shipProbs[]; -1: none */
 // FUNCTION: EVNOVA 0x0046b4b0
 // MAC: _SelectShipFieldFromDude i386 0x000065c2 ppc 0x00007ebc
 short SelectShipFieldFromDude(DudeRecord *dude, unsigned char allowAll)
 {
-    short cum[kDudeSlots];
+    short cum[kDudeShipSlots];
     short pick;
     short i;
     short count;
@@ -5064,7 +5669,7 @@ short SelectShipFieldFromDude(DudeRecord *dude, unsigned char allowAll)
     total = 0;
     pick = -1;
     count = 0;
-    for (i = 0; i < kDudeSlots; i++) {
+    for (i = 0; i < kDudeShipSlots; i++) {
         cum[i] = 0;
         if (dude->shipTypes[i] != -1
             && (shipClass[dude->shipTypes[i]].canAppear != 0 || allowAll != 0)) {
@@ -5083,7 +5688,7 @@ short SelectShipFieldFromDude(DudeRecord *dude, unsigned char allowAll)
         return -1;
     while (pick == -1) {
         roll = Rand(total) + 1;
-        for (i = kDudeSlots - 1; i >= 0; i--) {
+        for (i = kDudeShipSlots - 1; i >= 0; i--) {
             if (roll <= cum[i] && dude->shipTypes[i] != -1
                 && (shipClass[dude->shipTypes[i]].canAppear != 0
                     || allowAll != 0))
@@ -5093,14 +5698,12 @@ short SelectShipFieldFromDude(DudeRecord *dude, unsigned char allowAll)
     return pick;
 }
 
-#define kSystDudeSlots 8
-
-/* SelectDudeFieldFromSystem. STATE: MATCH, byte-identical. OPEN: none */
+/* one of the system's dude slots, drawn by dudeProbs[]; -1: none */
 // FUNCTION: EVNOVA 0x0046b600
 // MAC: _SelectDudeFieldFromSystem i386 0x0000674d ppc 0x00008070
-short SelectDudeFieldFromSystem(SystRecord *sys)
+short SelectDudeFieldFromSystem(SystRecord *syst)
 {
-    short cum[kSystDudeSlots];
+    short cum[kSystemDudes];
     short pick;
     short i;
     short roll;
@@ -5109,13 +5712,13 @@ short SelectDudeFieldFromSystem(SystRecord *sys)
 
     total = 0;
     pick = -1;
-    for (i = 0; i < kSystDudeSlots; i++) {
+    for (i = 0; i < kSystemDudes; i++) {
         cum[i] = 0;
-        if (sys->dudeTypes[i] >= 0 && sys->dudeTypes[i] < kMaxDudes) {
-            total += sys->dudeProbs[i];
+        if (syst->dudeTypes[i] >= 0 && syst->dudeTypes[i] < kMaxDudes) {
+            total += syst->dudeProbs[i];
             for (j = 0; j <= i; j++) {
-                if (sys->dudeTypes[j] >= 0 && sys->dudeTypes[j] < kMaxDudes)
-                    cum[i] += sys->dudeProbs[j];
+                if (syst->dudeTypes[j] >= 0 && syst->dudeTypes[j] < kMaxDudes)
+                    cum[i] += syst->dudeProbs[j];
             }
         }
     }
@@ -5123,23 +5726,21 @@ short SelectDudeFieldFromSystem(SystRecord *sys)
         return -1;
     while (pick == -1) {
         roll = Rand(total) + 1;
-        for (i = kSystDudeSlots - 1; i >= 0; i--) {
-            if (roll <= cum[i] && sys->dudeTypes[i] >= 0
-                && sys->dudeTypes[i] < kMaxDudes)
+        for (i = kSystemDudes - 1; i >= 0; i--) {
+            if (roll <= cum[i] && syst->dudeTypes[i] >= 0 && syst->dudeTypes[i] < kMaxDudes)
                 pick = i;
         }
     }
     return pick;
 }
 
-/* SelectFleetFromSystem. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046b6d0
 // MAC: _SelectFleetFromSystem i386 0x0000682c ppc 0x00008198
 short SelectFleetFromSystem(SystRecord *syst)
 {
     short i;
-    short picks[8];
-    short probs[8];
+    short picks[kSystemDudes];
+    short cum[kSystemDudes];
     short g;
     short total;
     short k;
@@ -5152,10 +5753,10 @@ short SelectFleetFromSystem(SystRecord *syst)
     for (i = 0; i < syst->fleetCount; i++) {
         if (fleetData[syst->fleets[i]].leadShipType != -1 && fleetData[syst->fleets[i]].usable != 0) {
             picks[g] = syst->fleets[i];
-            probs[g] = syst->fleetProbs[i];
+            cum[g] = syst->fleetProbs[i];
             total += syst->fleetProbs[i];
             for (k = 0; k < g; k++)
-                probs[g] += probs[k];
+                cum[g] += cum[k];
             g++;
         }
     }
@@ -5165,14 +5766,14 @@ short SelectFleetFromSystem(SystRecord *syst)
 
     k = Rand(total) + 1;
     for (i = 0; i < g; i++) {
-        if (k <= probs[i])
+        if (k <= cum[i])
             return picks[i];
     }
     return -1;
 }
 
-#ifdef MACBUILD
-/* FindDecayedShotPower (mac _FindDecayedShotPower, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _FindDecayedShotPower i386 0x0000691b ppc 0x000082d4
 float FindDecayedShotPower(ShotObj *shot)
 {
@@ -5180,37 +5781,31 @@ float FindDecayedShotPower(ShotObj *shot)
 }
 #endif
 
-/* the shipyard's asking-price jitter, as a fraction around 1.00 */
+/* 1.00, give or take the ship type's skillVar in percent */
 
-/* RandomSkillLevel. STATE: MATCH, byte-identical. OPEN: none */
+/* around 1, up to the type's skillVar percent away */
 // FUNCTION: EVNOVA 0x0046b870
 // MAC: _RandomSkillLevel i386 0x00006922 ppc 0x000082e0
 float RandomSkillLevel(short type)
 {
-    return (Rand(shipClass[type].skillVar * 2 + 1)
-            + (100 - shipClass[type].skillVar)) * 0.01;
+    return (Rand(shipClass[type].skillVar * 2 + 1) + (100 - shipClass[type].skillVar)) * 0.01;
 }
 
-/* the player, or something escorting the player directly or one level down */
-/* AlliedWithPlayer. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046b8d0
 // MAC: _AlliedWithPlayer i386 0x00006985 ppc 0x00008378
 Boolean AlliedWithPlayer(ShipObj *ship)
 {
-    short parent;
-
     if (ship->index == 0)
         return 1;
-    parent = ship->parentShip;
-    if (parent == 0)
+    if (ship->parentShip == 0)
         return 1;
-    if (parent > 0 && parent < kMaxShips && shipData[parent].parentShip == 0)
+    if (ship->parentShip > 0 && ship->parentShip < kMaxShips && shipData[ship->parentShip].parentShip == 0)
         return 1;
     return 0;
 }
 
-#ifdef MACBUILD
-/* DebugInt (mac _DebugInt, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _DebugInt i386 0x000069d1 ppc 0x000083d8
 void DebugInt(int32_t n)
 {
@@ -5221,8 +5816,7 @@ void DebugInt(int32_t n)
 }
 #endif
 
-/* the first system of the group that has actually been loaded */
-/* FindActiveCoLocatedSystem (mac _FindActiveCoLocatedSystem). STATE: MATCH, byte-identical. OPEN: none */
+/* the system that exists now at the place of sys on the map; -1: none */
 // FUNCTION: EVNOVA 0x0046b920
 // MAC: _FindActiveCoLocatedSystem i386 0x00004be0 ppc 0x000060b8
 short FindActiveCoLocatedSystem(short sys)
@@ -5245,7 +5839,7 @@ short FindActiveCoLocatedSystem(short sys)
     return -1;
 }
 
-/* FindFirstCoLocatedSystem (mac _FindFirstCoLocatedSystem). STATE: MATCH, byte-identical. OPEN: none */
+/* the one that stands for all systems at the place of sys on the map */
 // FUNCTION: EVNOVA 0x0046b9b0
 // MAC: _FindFirstCoLocatedSystem i386 0x00004baa ppc 0x0000607c
 short FindFirstCoLocatedSystem(short sys)
@@ -5257,14 +5851,15 @@ short FindFirstCoLocatedSystem(short sys)
     return systemData[sys].colocGroup;
 }
 
-/* HideTheCursor (mac _HideTheCursor). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046b9f0
 // MAC: _HideTheCursor i386 0x00006a01 ppc 0x00008404
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 void HideTheCursor(void)
 {
 #if !TARGET_API_MAC_CARBON
-    if (CrsrVis)
+    unsigned char *visible = CrsrVis;
+
+    if (*visible)
         cursorHidden = 0;
 #endif
     if (cursorHidden < 10) {
@@ -5280,10 +5875,9 @@ void HideTheCursor(void)
 }
 #endif
 
-/* ShowTheCursor (mac _ShowTheCursor). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ba10
 // MAC: _ShowTheCursor i386 0x00006a1f ppc 0x00008424
-#ifdef MACBUILD
+#if TARGET_OS_MAC
 void ShowTheCursor(void)
 {
     if (cursorHidden > 0) {
@@ -5299,7 +5893,6 @@ void ShowTheCursor(void)
 }
 #endif
 
-/* FindNearestValidShotTarget. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ba30
 // MAC: _FindNearestValidShotTarget i386 0x00006a3a ppc 0x00008444
 short FindNearestValidShotTarget(ShotObj *shot)
@@ -5318,7 +5911,7 @@ short FindNearestValidShotTarget(ShotObj *shot)
             ShotCanHitShip(shot, &shipData[i])) {
             dx = abs((int32_t)shipData[i].pos.x - (int32_t)shot->pos.x);
             dy = abs((int32_t)shipData[i].pos.y - (int32_t)shot->pos.y);
-            dist = dx * dx + dy * dy;
+            dist = dx * dx + dy * dy; /* BUG: overflows the short beyond 181 pixels */
             if (dist < bestDist || best == -1) {
                 best = i;
                 bestDist = dist;
@@ -5328,9 +5921,6 @@ short FindNearestValidShotTarget(ShotObj *shot)
     return best;
 }
 
-/* paint in the current system's colour, and tell SpriteWorld about it too */
-
-/* SetSystemBackgroundColor. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046bbf0
 // MAC: _SetSystemBackgroundColor i386 0x00006af4 ppc 0x00008568
 void SetSystemBackgroundColor(void)
@@ -5345,7 +5935,6 @@ void SetSystemBackgroundColor(void)
     SWSetBackgroundColor(gSpriteWorld, &systemData[sys].rgb);
 }
 
-/* SetSystemBackgroundBackColor. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046bc50
 // MAC: _SetSystemBackgroundBackColor i386 0x00006e06 ppc 0x00008850
 void SetSystemBackgroundBackColor(void)
@@ -5357,15 +5946,16 @@ void SetSystemBackgroundBackColor(void)
     RGBBackColor(&systemData[shipData[0].curSystem].rgb);
 }
 
-/* GovtAllies (mac _GovtAllies). STATE: MATCH, exe 113 / obj 113, byte-identical yes
-   (relocs masked). OPEN: none. Guard order `a,a,b,b' is the exe's -- do not normalise it
-   to the twin's. see notes */
 // FUNCTION: EVNOVA 0x0046bc90
 // MAC: _GovtAllies i386 0x00004e3d ppc 0x00006390
 Boolean GovtAllies(short a, short b)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (a == b)
         return 1;
@@ -5377,15 +5967,13 @@ Boolean GovtAllies(short a, short b)
         for (i = 0; i < kGovtClasses; i++) {
             if (govtData[a].classes[i] >= 0) {
                 for (j = 0; j < kGovtClasses; j++) {
-                    if (govtData[b].allies[j] >= 0
-                            && govtData[b].allies[j] == govtData[a].classes[i])
+                    if (govtData[b].allies[j] >= 0 && govtData[b].allies[j] == govtData[a].classes[i])
                         return 1;
                 }
             }
             if (govtData[b].classes[i] >= 0) {
                 for (j = 0; j < kGovtClasses; j++) {
-                    if (govtData[a].allies[j] >= 0
-                            && govtData[a].allies[j] == govtData[b].classes[i])
+                    if (govtData[a].allies[j] >= 0 && govtData[a].allies[j] == govtData[b].classes[i])
                         return 1;
                 }
             }
@@ -5394,15 +5982,16 @@ Boolean GovtAllies(short a, short b)
     return 0;
 }
 
-/* GovtEnemies (mac _GovtEnemies). STATE: MATCH, exe 159 / obj 159, byte-identical yes
-   (relocs masked). OPEN: none. Guard order `a,b,a,b' is the exe's -- do not normalise it
-   to the twin's. see notes */
 // FUNCTION: EVNOVA 0x0046bdf0
 // MAC: _GovtEnemies i386 0x00004f22 ppc 0x0000647c
 Boolean GovtEnemies(short a, short b)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
 
     if (a == b)
         return 0;
@@ -5414,15 +6003,13 @@ Boolean GovtEnemies(short a, short b)
         for (i = 0; i < kGovtClasses; i++) {
             if (govtData[a].classes[i] >= 0) {
                 for (j = 0; j < kGovtClasses; j++) {
-                    if (govtData[b].enemies[j] >= 0
-                            && govtData[b].enemies[j] == govtData[a].classes[i])
+                    if (govtData[b].enemies[j] >= 0 && govtData[b].enemies[j] == govtData[a].classes[i])
                         return 1;
                 }
             }
             if (govtData[b].classes[i] >= 0) {
                 for (j = 0; j < kGovtClasses; j++) {
-                    if (govtData[a].enemies[j] >= 0
-                            && govtData[a].enemies[j] == govtData[b].classes[i])
+                    if (govtData[a].enemies[j] >= 0 && govtData[a].enemies[j] == govtData[b].classes[i])
                         return 1;
                 }
             }
@@ -5438,34 +6025,38 @@ Boolean GovtEnemies(short a, short b)
     return 0;
 }
 
-/* GovtSharedClass. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046bff0
 // MAC: _GovtSharedClass i386 0x00006e48 ppc 0x0000888c
 Boolean GovtSharedClass(short a, short b)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i;
+#else
     short i;
+#endif
 
     if (a == b)
         return 1;
     if (a >= 0 && a < kMaxGovts && b >= 0 && b < kMaxGovts) {
         for (i = 0; i < kGovtClasses; i++) {
-            if (govtData[a].classes[i] >= 0 &&
-                govtData[a].classes[i] == govtData[b].classes[i])
+            /* BUG: a shared class counts only in the same slot of both lists */
+            if (govtData[a].classes[i] >= 0 && govtData[a].classes[i] == govtData[b].classes[i])
                 return 1;
         }
     }
     return 0;
 }
 
-#define kOutfModType39 0x27
-
-/* ShipDeionizationRate (mac _ShipDeionizationRate). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046c080
 // MAC: _ShipDeionizationRate i386 0x00006ec3 ppc 0x00008908
 float ShipDeionizationRate(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
     float value;
 
     value = shipClass[ship->type].deionize;
@@ -5476,9 +6067,8 @@ float ShipDeionizationRate(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType39)
-                            value = value + outfitSystem[i].modVal[j] * 0.01 *
-                                    shipSystems[i];
+                        if (outfitSystem[i].modType[j] == kOutfModDeionizer)
+                            value += outfitSystem[i].modVal[j] * 0.01 * shipSystems[i];
                     }
                 }
             }
@@ -5488,15 +6078,16 @@ float ShipDeionizationRate(ShipObj *ship)
     return value;
 }
 
-#define kOutfModType40 0x28
-
-/* ShipIonizationFactor. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046c160
 // MAC: _ShipIonizationFactor i386 0x00003225 ppc 0x00004094
 float ShipIonizationFactor(ShipObj *ship)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j;
+#else
     short i;
     short j;
+#endif
     float total;
 
     total = shipClass[ship->type].ionizeMax;
@@ -5507,9 +6098,8 @@ float ShipIonizationFactor(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType40)
-                            total = total + outfitSystem[i].modVal[j] *
-                                    shipSystems[i];
+                        if (outfitSystem[i].modType[j] == kOutfModIonAbsorber)
+                            total += (float)(outfitSystem[i].modVal[j] * shipSystems[i]);
                     }
                 }
             }
@@ -5521,16 +6111,18 @@ float ShipIonizationFactor(ShipObj *ship)
     return 0.0f;
 }
 
-#define kOutfModType28 0x1c
-
-/* PlayerEffectiveMurk (mac _PlayerEffectiveMurk). STATE: MATCH, byte-identical. OPEN: none */
+/* the system's murk as the player's outfits change it, 0 to 100 */
 // FUNCTION: EVNOVA 0x0046c250
 // MAC: _PlayerEffectiveMurk i386 0x00006f8f ppc 0x00008a18
 short PlayerEffectiveMurk(void)
 {
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    int i, j, level;
+#else
     short i;
     short j;
     short level;
+#endif
 
     level = systemData[shipData[0].curSystem].murk;
     if (level < 0)
@@ -5538,7 +6130,7 @@ short PlayerEffectiveMurk(void)
     for (i = 0; i < kMaxOutfits; i++) {
         if (shipSystems[i] > 0) {
             for (j = 0; j < kOutfMods; j++) {
-                if (outfitSystem[i].modType[j] == kOutfModType28)
+                if (outfitSystem[i].modType[j] == kOutfModMurk)
                     level += outfitSystem[i].modVal[j] * shipSystems[i];
             }
         }
@@ -5550,7 +6142,6 @@ short PlayerEffectiveMurk(void)
     return level;
 }
 
-/* WeaponDisableOnly. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046c2f0
 // MAC: _WeaponDisableOnly i386 0x0000704c ppc 0x00008ad0
 Boolean WeaponDisableOnly(short weap)
@@ -5560,23 +6151,31 @@ Boolean WeaponDisableOnly(short weap)
     return 0;
 }
 
-/* ModifyShotStartPosition (mac _ModifyShotStartPosition). STATE: MATCH 100%, exe 130 / obj 130,
-   byte-identical yes (relocs masked). OPEN: none. */
+/* moves base from the ship's centre to the barrel that fires next */
 // FUNCTION: EVNOVA 0x0046c320
 // MAC: _ModifyShotStartPosition i386 0x00007348 ppc 0x00008df0
+#if NOVA_VER <= 10004
+void ModifyShotStartPosition(ShipObj *ship, FloatPoint *base, short weapType, FloatPoint *target)
+#else
 short ModifyShotStartPosition(ShipObj *ship, FloatPoint *base, short weapType, FloatPoint *target)
+#endif
 {
     short group;
-    short divisor;
     short angle;
+#if NOVA_VER > 10004
     short result;
+#endif
 
     if (ship == 0 || base == 0)
+#if NOVA_VER <= 10004
+        return;
+#else
         return -1;
 
     result = -1;
+#endif
     group = weaponStats[weapType].exitType;
-    if (group >= 0 && group <= 3) {
+    if (group >= 0 && group <= kWeapExits - 1) {
         angle = ship->sprite->curFrameIndex % shipClass[ship->type].framesPer;
         angle *= 360.0 / (float)shipClass[ship->type].framesPer;
 
@@ -5585,26 +6184,30 @@ short ModifyShotStartPosition(ShipObj *ship, FloatPoint *base, short weapType, F
                 ship, base, weapType, angle, group, target);
         }
 
-        if (ship->weapGroupLane[group] < 0 || ship->weapGroupLane[group] > 3)
-            ship->weapGroupLane[group] = Rand(4);
+        if (ship->weapGroupLane[group] < 0 || ship->weapGroupLane[group] > kExitLanes - 1)
+            ship->weapGroupLane[group] = Rand(kExitLanes);
 
         ModifyShotStartPosition2(ship, base, angle, group, ship->weapGroupLane[group]);
 
+#if NOVA_VER > 10004
         result = ship->weapGroupLane[group];
-        ship->weapGroupLane[group] = (ship->weapGroupLane[group] + 1) % 4;
+#endif
+        ship->weapGroupLane[group] = (ship->weapGroupLane[group] + 1) % kExitLanes;
 
-        if (ship->weapGroupLane[group] < 0 || ship->weapGroupLane[group] > 3)
-            ship->weapGroupLane[group] = Rand(4);
+        if (ship->weapGroupLane[group] < 0 || ship->weapGroupLane[group] > kExitLanes - 1)
+            ship->weapGroupLane[group] = Rand(kExitLanes);
     }
 
+#if NOVA_VER > 10004
     return result;
+#endif
 }
 
-/* SelectClosestShotStartPosition (mac _SelectClosestShotStartPosition). STATE: MATCH, byte-identical. OPEN: none */
+/* the barrel nearest to target */
 // FUNCTION: EVNOVA 0x0046c4e0
 // MAC: _SelectClosestShotStartPosition i386 0x00007254 ppc 0x00008d10
 short SelectClosestShotStartPosition(ShipObj *ship, FloatPoint *base, short unused,
-                                    short weapType, short mount,
+                                    short angle, short mount,
                                     FloatPoint *target)
 {
     short best;
@@ -5614,15 +6217,15 @@ short SelectClosestShotStartPosition(ShipObj *ship, FloatPoint *base, short unus
     float d;
     float bestDist;
 
-    if (ship == 0 || base == 0 || target == 0 || mount < 0 || mount > 3)
+    if (ship == 0 || base == 0 || target == 0 || mount < 0 || mount > kWeapExits - 1)
         return 0;
     start.x = base->x;
     start.y = base->y;
     best = -1;
-    for (i = 0; i <= 3; i++) {
+    for (i = 0; i <= kExitLanes - 1; i++) {
         pos.x = start.x;
         pos.y = start.y;
-        ModifyShotStartPosition2(ship, &pos, weapType, mount, i);
+        ModifyShotStartPosition2(ship, &pos, angle, mount, i);
         d = XYFloatSquaredDist(&pos, target);
         if (d < bestDist || best == -1) {
             best = i;
@@ -5632,110 +6235,89 @@ short SelectClosestShotStartPosition(ShipObj *ship, FloatPoint *base, short unus
     return best;
 }
 
-/*
- * Added to the caller's point rather than replacing it, which is what lets the
- * caller run all four lanes from one base.
- */
-/* ModifyShotStartPosition2 (mac _ModifyShotStartPosition2). STATE: MATCH, byte-identical. OPEN: none */
+/* moves pos from the ship's centre to this barrel */
 // FUNCTION: EVNOVA 0x0046c5c0
 // MAC: _ModifyShotStartPosition2 i386 0x0000706e ppc 0x00008af0
-void ModifyShotStartPosition2(ShipObj *ship, FloatPoint *pos, short angle,
-                              short mount, short lane)
+void ModifyShotStartPosition2(ShipObj *ship, FloatPoint *pos, short angle, short mount, short lane)
 {
     FloatPoint d;
 
-    if (ship == 0 || pos == 0 || mount < 0 || mount > 3 || lane < 0 || lane > 3)
+    if (ship == 0 || pos == 0 || mount < 0 || mount > kWeapExits - 1 || lane < 0 || lane > kExitLanes - 1)
         return;
 
     d.x = d.y = 0;
     Accel(angle, shipClass[ship->type].weapPos[mount][lane].v, &d);
-    Accel(((angle + 90) % 360),
-          shipClass[ship->type].weapPos[mount][lane].h, &d);
+    Accel((angle + kQuarterCircle) % kFullCircle, shipClass[ship->type].weapPos[mount][lane].h, &d);
 
     if (d.y < 0.0) {
-        d.x = d.x * shipClass[ship->type].compress[0].x;
-        d.y = d.y * shipClass[ship->type].compress[0].y;
+        d.x *= shipClass[ship->type].compress[0].x;
+        d.y *= shipClass[ship->type].compress[0].y;
     } else {
-        d.x = d.x * shipClass[ship->type].compress[1].x;
-        d.y = d.y * shipClass[ship->type].compress[1].y;
+        d.x *= shipClass[ship->type].compress[1].x;
+        d.y *= shipClass[ship->type].compress[1].y;
     }
-    d.y = d.y - shipClass[ship->type].weapPosZ[mount][lane];
+    d.y -= shipClass[ship->type].weapPosZ[mount][lane];
 
-    pos->x = pos->x + d.x;
-    pos->y = pos->y + d.y;
+    pos->x += d.x;
+    pos->y += d.y;
 }
 
-/* ShipIsCloaked (mac _ShipIsCloaked). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046c7a0
 // MAC: _ShipIsCloaked i386 0x0000255f ppc 0x00002f20
-Boolean ShipIsCloaked(ShipObj *ship)
+Bool ShipIsCloaked(ShipObj *ship)
 {
-    float cloak;
-
-    cloak = ship->cloak;
-    if (cloak > 24.0f && ship->cloakDir >= 0)
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+    if ((ship->cloak > 24.0f && ship->cloakDir >= 0) || (ship->cloak > 8.0f && ship->cloakDir < 0) || ship->cloak > 16.0f)
+#else
+    if (ship->cloak > 24.0f && ship->cloakDir >= 0)
         return 1;
-    if (cloak > 8.0f && ship->cloakDir < 0)
+    if (ship->cloak > 8.0f && ship->cloakDir < 0)
         return 1;
-    if (cloak > 16.0f)
+    if (ship->cloak > 16.0f)
+#endif
         return 1;
     return 0;
 }
 
-/* the running game date (invented names) */
-
-/* (invented name — no mac symbol; likely static in the mac build) */
-
-/* CronDateInRange. STATE: MATCH, byte-identical. OPEN: none */
+/* today is between firstDate and lastDate; 0 in a field of them: any */
 // FUNCTION: EVNOVA 0x0046c800
 // MAC: _CronDateInRange i386 0x000074d3 ppc 0x00008fa0
 Boolean CronDateInRange(CronRecord *cron)
 {
-    if (cron->firstYear > 0 && gameTime.year < cron->firstYear)
+    if (cron->firstDate.year > 0 && gameTime.year < cron->firstDate.year)
         return 0;
-    if (cron->firstMonth == 0) {
-        if (cron->firstDay <= 0)
-            goto firstShared;
-        if (gameTime.day < cron->firstDay)
+    if (cron->firstDate.month == 0 && cron->firstDate.day > 0) {
+        if (gameTime.day < cron->firstDate.day)
             return 0;
-    } else {
-firstShared:
-        if (cron->firstMonth > 0 && cron->firstDay == 0) {
-            if (gameTime.month < cron->firstMonth)
+    } else if (cron->firstDate.month > 0 && cron->firstDate.day == 0) {
+        if (gameTime.month < cron->firstDate.month)
+            return 0;
+    } else if (cron->firstDate.month > 0) {
+        if (cron->firstDate.day > 0) {
+            if (gameTime.month * 32 + gameTime.day < cron->firstDate.month * 32 + cron->firstDate.day)
                 return 0;
-        } else if (cron->firstMonth > 0) {
-            if (cron->firstDay > 0) {
-                if (gameTime.month * 32 + gameTime.day < cron->firstMonth * 32 + cron->firstDay)
-                    return 0;
-            }
         }
     }
-    if (cron->lastYear > 0 && gameTime.year > cron->lastYear)
+    if (cron->lastDate.year > 0 && gameTime.year > cron->lastDate.year)
         return 0;
-    if (cron->lastMonth == 0) {
-        if (cron->lastDay <= 0)
-            goto lastShared;
-        if (gameTime.day > cron->lastDay)
+    if (cron->lastDate.month == 0 && cron->lastDate.day > 0) {
+        if (gameTime.day > cron->lastDate.day)
             return 0;
-    } else {
-lastShared:
-        if (cron->lastMonth > 0 && cron->lastDay == 0) {
-            if (gameTime.month > cron->lastMonth)
+    } else if (cron->lastDate.month > 0 && cron->lastDate.day == 0) {
+        if (gameTime.month > cron->lastDate.month)
+            return 0;
+    } else if (cron->lastDate.month > 0) {
+        if (cron->lastDate.day > 0) {
+            if (gameTime.month * 32 + gameTime.day > cron->lastDate.month * 32 + cron->lastDate.day)
                 return 0;
-        } else if (cron->lastMonth > 0) {
-            if (cron->lastDay > 0) {
-                if (gameTime.month * 32 + gameTime.day > cron->lastMonth * 32 + cron->lastDay)
-                    return 0;
-            }
         }
     }
     return 1;
 }
 
-/* ShipCanTargetUntargetableShips. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046c930
 // MAC: _ShipCanTargetUntargetableShips i386 0x0000238f ppc 0x00002c90
-Boolean ShipCanTargetUntargetableShips(ShipObj *ship)
+unsigned char ShipCanTargetUntargetableShips(ShipObj *ship)
 {
     short i;
     short j;
@@ -5749,8 +6331,8 @@ Boolean ShipCanTargetUntargetableShips(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType30 &&
-                            (outfitSystem[i].modVal[j] & kOutfModVal30Bit2) != 0) {
+                        if (outfitSystem[i].modType[j] == kOutfModCloakScanner &&
+                            (outfitSystem[i].modVal[j] & kCloakScanUntargetable) != 0) {
                             playerCanTargetUntargetableShips = 1;
                             return 1;
                         }
@@ -5763,9 +6345,9 @@ Boolean ShipCanTargetUntargetableShips(ShipObj *ship)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                            kOutfModType30 &&
+                            kOutfModCloakScanner &&
                         (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                            kOutfModVal30Bit2) != 0)
+                            kCloakScanUntargetable) != 0)
                         return 1;
                 }
             }
@@ -5774,12 +6356,9 @@ Boolean ShipCanTargetUntargetableShips(ShipObj *ship)
     return 0;
 }
 
-/* the twin of the above: bit 3 of the value rather than bit 2, its own cache */
-
-/* ShipCanTargetCloakedShips. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ca60
 // MAC: _ShipCanTargetCloakedShips i386 0x00002466 ppc 0x00002dc0
-Boolean ShipCanTargetCloakedShips(ShipObj *ship)
+unsigned char ShipCanTargetCloakedShips(ShipObj *ship)
 {
     short i;
     short j;
@@ -5793,8 +6372,8 @@ Boolean ShipCanTargetCloakedShips(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType30 &&
-                            (outfitSystem[i].modVal[j] & kOutfModVal30Bit3) != 0) {
+                        if (outfitSystem[i].modType[j] == kOutfModCloakScanner &&
+                            (outfitSystem[i].modVal[j] & kCloakScanTargets) != 0) {
                             playerCanTargetCloakedShips = 1;
                             return 1;
                         }
@@ -5807,9 +6386,9 @@ Boolean ShipCanTargetCloakedShips(ShipObj *ship)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                            kOutfModType30 &&
+                            kOutfModCloakScanner &&
                         (outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j] &
-                            kOutfModVal30Bit3) != 0)
+                            kCloakScanTargets) != 0)
                         return 1;
                 }
             }
@@ -5818,9 +6397,6 @@ Boolean ShipCanTargetCloakedShips(ShipObj *ship)
     return 0;
 }
 
-#define kOutfModType31 0x1f
-
-/* ShipCanScoop. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046cb90
 // MAC: _ShipCanScoop i386 0x000075c7 ppc 0x000090dc
 Boolean ShipCanScoop(ShipObj *ship)
@@ -5832,7 +6408,7 @@ Boolean ShipCanScoop(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType31)
+                    if (outfitSystem[i].modType[j] == kOutfModMiningScoop)
                         return 1;
                 }
             }
@@ -5842,7 +6418,7 @@ Boolean ShipCanScoop(ShipObj *ship)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType31)
+                        kOutfModMiningScoop)
                         return 1;
                 }
             }
@@ -5851,7 +6427,6 @@ Boolean ShipCanScoop(ShipObj *ship)
     return 0;
 }
 
-/* PutSpriteInLayer. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046cc60
 // MAC: _PutSpriteInLayer i386 0x0000766c ppc 0x000091c0
 void PutSpriteInLayer(SpriteRec *sprite, SpriteLayerRec *layer)
@@ -5864,11 +6439,17 @@ void PutSpriteInLayer(SpriteRec *sprite, SpriteLayerRec *layer)
     SWAddSprite(layer, sprite);
 }
 
-/* GetPlayerContributeBits (mac _GetPlayerContributeBits). STATE: MATCH, byte-identical. OPEN: none */
+#if NOVA_VER <= 10008 /* the sum became a function of its own later */
+// WIN106: 0x004b3db0
+Boolean PlayerMeetsRequirements(uint32_t reqLo, uint32_t reqHi)
+{
+    uint32_t got[2];
+#else
 // FUNCTION: EVNOVA 0x0046cca0
 // MAC: _GetPlayerContributeBits i386 0x000076b2 ppc 0x00009224
 void GetPlayerContributeBits(uint32_t *lo, uint32_t *hi)
 {
+#endif
     uint32_t bits[2];
     short i;
 
@@ -5882,7 +6463,7 @@ void GetPlayerContributeBits(uint32_t *lo, uint32_t *hi)
     }
     for (i = 0; i < kMaxCrons; i++) {
         if (cronEvent[i].active != '\0' && cronEvent[i].loaded != '\0'
-                && cronEvent[i].holdoffLeft <= 0) {
+                && cronEvent[i].holdoffCounter <= 0) {
             bits[0] |= cronEvent[i].contributes[0];
             bits[1] |= cronEvent[i].contributes[1];
         }
@@ -5893,31 +6474,28 @@ void GetPlayerContributeBits(uint32_t *lo, uint32_t *hi)
             bits[1] |= outfitSystem[i].contributes[1];
         }
     }
+#if NOVA_VER > 10008
     *lo = bits[0];
     *hi = bits[1];
 }
 
-/* PlayerMeetsRequirements (mac _PlayerMeetsRequirements). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046cd80
 // MAC: _PlayerMeetsRequirements i386 0x0000776f ppc 0x00009334
 Boolean PlayerMeetsRequirements(uint32_t reqLo, uint32_t reqHi)
 {
     uint32_t bits[2];
-    uint32_t gotLo;
-    uint32_t gotHi;
+    uint32_t got[2];
 
     GetPlayerContributeBits(&bits[0], &bits[1]);
-    gotLo = bits[0] & reqLo;
-    gotHi = bits[1] & reqHi;
-    if (gotLo == reqLo)
-        if (gotHi == reqHi)
-            return 1;
+#endif
+    got[0] = bits[0] & reqLo;
+    got[1] = bits[1] & reqHi;
+    if (got[0] == reqLo && got[1] == reqHi)
+        return 1;
     return 0;
 }
 
-#define kOutfModType32 0x20
-
-/* ShipJumpsPerJump (mac _ShipJumpsPerJump). STATE: MATCH, byte-identical. OPEN: none */
+/* systems that one jump crosses */
 // FUNCTION: EVNOVA 0x0046cdd0
 // MAC: _ShipJumpsPerJump i386 0x000077b4 ppc 0x00009394
 short ShipJumpsPerJump(ShipObj *ship)
@@ -5931,7 +6509,7 @@ short ShipJumpsPerJump(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType32)
+                    if (outfitSystem[i].modType[j] == kOutfModMultiJump)
                         total += outfitSystem[i].modVal[j];
                 }
             }
@@ -5941,7 +6519,7 @@ short ShipJumpsPerJump(ShipObj *ship)
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
                     if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType32)
+                        kOutfModMultiJump)
                         total += outfitSystem[shipClass[ship->type].defOutfID[i]].modVal[j];
                 }
             }
@@ -5952,7 +6530,6 @@ short ShipJumpsPerJump(ShipObj *ship)
     return total;
 }
 
-/* ShipMaxWeaponRange. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046cec0
 // MAC: _ShipMaxWeaponRange i386 0x0000bafd ppc 0x0000e734
 short ShipMaxWeaponRange(ShipObj *ship)
@@ -5963,19 +6540,32 @@ short ShipMaxWeaponRange(ShipObj *ship)
 
     best = 0;
     for (i = 0; i < kMaxWeapTypes; i++) {
-        if (ship->weap[i].count > 0 && WeaponHasAmmo(ship, i) != 0) {
+        if (ship->weap[i].count > 0 && WeaponHasAmmo(ship, i)) {
             if (weaponStats[i].guidance == kGuidanceBeam
                     || weaponStats[i].guidance == kGuidanceTurretBeam) {
                 range = weaponStats[i].beamLength;
             } else if (weaponStats[i].guidance == kGuidanceUnguided
                        || weaponStats[i].guidance == kGuidanceTurret
                        || weaponStats[i].guidance == kGuidanceFrontQuad
+                       /* BUG: kGuidanceRearQuad is meant: rear turrets have no range */
                        || weaponStats[i].guidance == kGuidanceFrontQuad) {
+#if NOVA_VER <= 10004
+                range = weaponStats[i].lifetime * weaponStats[i].speed100;
+#else
                 range = weaponStats[i].totalRange;
+#endif
             } else if (weaponStats[i].guidance == kGuidanceHoming) {
-                range = (weaponStats[i].totalRange * 0.85);
+#if NOVA_VER <= 10004
+                range = weaponStats[i].lifetime * weaponStats[i].speed100 * 0.85;
+#else
+                range = weaponStats[i].totalRange * 0.85;
+#endif
             } else if (weaponStats[i].guidance == kGuidanceRocket) {
-                range = (weaponStats[i].totalRange * 0.5);
+#if NOVA_VER <= 10004
+                range = weaponStats[i].lifetime * weaponStats[i].speed100 * 0.5;
+#else
+                range = weaponStats[i].totalRange * 0.5;
+#endif
             } else {
                 range = 0;
             }
@@ -5983,12 +6573,10 @@ short ShipMaxWeaponRange(ShipObj *ship)
                 best = range;
         }
     }
-    return (best >= 0x7fff) ? 0x7fff : best;
+    return (best < 0x7fff) ? best : 0x7fff;
 }
 
-#define kOutfModType37 0x25
-
-/* ShipCanExpiditeJumps (mac _ShipCanExpiditeJumps). STATE: MATCH, byte-identical. OPEN: none */
+/* it jumps at full speed */
 // FUNCTION: EVNOVA 0x0046d080
 // MAC: _ShipCanExpiditeJumps i386 0x00007872 ppc 0x00009498
 Boolean ShipCanExpiditeJumps(ShipObj *ship)
@@ -6002,7 +6590,7 @@ Boolean ShipCanExpiditeJumps(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType37)
+                    if (outfitSystem[i].modType[j] == kOutfModFastJump)
                         return 1;
                 }
             }
@@ -6011,8 +6599,7 @@ Boolean ShipCanExpiditeJumps(ShipObj *ship)
         for (i = 0; i < kDefaultOutfitSlots; i++) {
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] ==
-                        kOutfModType37)
+                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] == kOutfModFastJump)
                         return 1;
                 }
             }
@@ -6021,75 +6608,37 @@ Boolean ShipCanExpiditeJumps(ShipObj *ship)
     return 0;
 }
 
-/* ShipsShareParent (mac _ShipsShareParent). STATE: MATCH, byte-identical. OPEN: none */
+/* the same ship leads both, directly or through others */
 // FUNCTION: EVNOVA 0x0046d190
 // MAC: _ShipsShareParent i386 0x00007926 ppc 0x00009588
 Boolean ShipsShareParent(ShipObj *a, ShipObj *b)
 {
     short rootA;
     short rootB;
-    short next;
 
     if (a == 0 || b == 0)
         return 0;
-#ifdef MAC1010
     rootA = a->index;
-    while (shipData[rootA].active != 0 && (next = shipData[rootA].parentShip) >= 0
-           && next < kMaxShips && rootA != next)
-        rootA = next;
+    while (shipData[rootA].active != 0 && shipData[rootA].parentShip >= 0
+           && shipData[rootA].parentShip < kMaxShips && rootA != shipData[rootA].parentShip)
+        rootA = shipData[rootA].parentShip;
     rootB = b->index;
-    while (shipData[rootB].active != 0 && (next = shipData[rootB].parentShip) >= 0
-           && next < kMaxShips && rootB != next)
-        rootB = next;
-#else
-    rootA = a->index;
-    while (1) {
-        if (shipData[rootA].active == '\0')
-            break;
-        next = shipData[rootA].parentShip;
-        if (next < 0)
-            break;
-        if (next >= kMaxShips)
-            break;
-        if (rootA == next)
-            break;
-        rootA = next;
-    }
-    rootB = b->index;
-    while (1) {
-        if (shipData[rootB].active == '\0')
-            break;
-        next = shipData[rootB].parentShip;
-        if (next < 0)
-            break;
-        if (next >= kMaxShips)
-            break;
-        if (rootB == next)
-            break;
-        rootB = next;
-    }
-#endif
+    while (shipData[rootB].active != 0 && shipData[rootB].parentShip >= 0
+           && shipData[rootB].parentShip < kMaxShips && rootB != shipData[rootB].parentShip)
+        rootB = shipData[rootB].parentShip;
     if (rootA == rootB)
         return 1;
     return 0;
 }
 
-/* PtoCstr (mac _PtoCstr). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046d250
 // MAC: _PtoCstr i386 0x000049e2 ppc 0x00005e04
-#ifdef V111 /* V111: 1.1.1 defines it void */
-void PtoCstr(unsigned char *str)
-{
-    short len = *str;
-    short i;
-
-    for (i = 0; i < len; i++)
-        str[i] = str[i + 1];
-    str[len] = 0;
-}
-#else
-#if !defined(MAC1010) || TARGET_API_MAC_CARBON /* 1.0.10 Classic imports InterfaceLib's */
+#if !TARGET_OS_MAC || TARGET_API_MAC_CARBON /* Classic imports InterfaceLib's */
+#if !TARGET_OS_MAC && NOVA_VER > 10006
 char *PtoCstr(unsigned char *str)
+#else
+void PtoCstr(unsigned char *str)
+#endif
 {
     short len = *str;
     short i;
@@ -6097,38 +6646,20 @@ char *PtoCstr(unsigned char *str)
     for (i = 0; i < len; i++)
         str[i] = str[i + 1];
     str[len] = 0;
+#if !TARGET_OS_MAC && NOVA_VER > 10006
     return (char *)str;
+#endif
 }
 #endif
-#endif
 
-/* CtoPstr (mac _CtoPstr). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046d380
 // MAC: _CtoPstr i386 0x00004d13 ppc 0x00006210
-#ifdef V111 /* V111: 1.1.1 defines it void */
-void CtoPstr(char *str)
-{
-    short len = strlen(str);
-    short i;
-
-    for (i = len; i >= 1; i--)
-        str[i] = str[i - 1];
-    *str = len;
-}
-#else
-#ifndef MAC1010
+#if !TARGET_OS_MAC || TARGET_API_MAC_CARBON /* Classic imports InterfaceLib's */
+#if !TARGET_OS_MAC && NOVA_VER > 10006
 unsigned char *CtoPstr(char *str)
-{
-    short len = strlen(str);
-    short i;
-
-    for (i = len; i >= 1; i--)
-        str[i] = str[i - 1];
-    *str = len;
-    return (unsigned char *)str;
-}
-#elif TARGET_API_MAC_CARBON /* 1.0.10 Classic imports InterfaceLib's; Carbon's tail returns nothing */
+#else
 void CtoPstr(char *str)
+#endif
 {
     short len = strlen(str);
     short i;
@@ -6136,36 +6667,24 @@ void CtoPstr(char *str)
     for (i = len; i >= 1; i--)
         str[i] = str[i - 1];
     *str = len;
+#if !TARGET_OS_MAC && NOVA_VER > 10006
+    return (unsigned char *)str;
+#endif
 }
 #endif
-#endif
 
-/* junkData's record, padded to its true 0x526 stride */
-
-/* the rank record, padded to its true 0x120 stride */
-
-/* the modType values this routine reacts to */
-#define kModCloak  0x1f
-#define kModJam2C  0x2c
-#define kModJam30  0x30
-#define kModScan2F 0x2f
-#define kModScan32 0x32
-
-
-/* ResetPlayerPrecalcedValues. STATE: MATCH 100%, exe 587 / obj 587; relocregcheck 0 of 114
-   differ; mac MATCH on both slices. OPEN: none. The licence code is read at each
-   of the three checks; a `key' copy local was invented (2026-09-24). */
+/* after a change of ship, outfits, ranks or cargo: what follows from them is worked out anew */
 // FUNCTION: EVNOVA 0x0046d4b0
 // MAC: _ResetPlayerPrecalcedValues i386 0x0000c357 ppc 0x0000f0c8
 void ResetPlayerPrecalcedValues(void)
 {
-    short holds;
     short cargo;
+    short holds;
     short i;
     short j;
     short m;
     short k;
-    KeyCheckFlag keyed[3];
+    CodeCheckFlag mismatch[kPlayerCodes];
 
     playerShieldCapacity = -1.0f;
     playerShieldRechargeRate = -1.0f;
@@ -6181,7 +6700,11 @@ void ResetPlayerPrecalcedValues(void)
     playerHasDensityScanner = -1;
     playerHasIFF = -1;
     playerHasInertialDamper = -1;
-    playerAntiInterference = 0x8300;
+#if NOVA_VER <= 10001
+    playerAntiInterference = -1;
+#else
+    playerAntiInterference = -32000;
+#endif
     playerEffectiveMurk = -1;
     playerCanTargetUntargetableShips = -1;
     playerCanTargetCloakedShips = -1;
@@ -6189,19 +6712,22 @@ void ResetPlayerPrecalcedValues(void)
     playerResistsGravity = -1;
     playerResistsDeadlyStellars = -1;
     playerHasAreaCloak = -1;
+#if NOVA_VER <= 10000
+    playerFuelGenRate = 0.0f;
+#endif
     playerHasIllegalJunk = 0;
     playerHasIllegalOutfits = 0;
     playerSabotaged = 0;
     playerHasTribbles = 0;
     playerHasPerishableJunk = 0;
+#if NOVA_VER > 10000
     shipData->fuelRegenState = -1;
+#endif
     shipData->canScoop = 0;
 
-    KeyMismatch(keyed[0], shipData[5].licenseCode, shipData[5].licenseCode, 0x6e1bbb2b46dfcc17ULL, 0x0c9f3b380ff9e811LL);
-    KeyMismatch(keyed[1], shipData[5].licenseCode, shipData[5].licenseCode, 0x1f1e62f77679a8c9ULL, 0x0e1f82a0c71946cbLL);
-    KeyMismatch(keyed[2], shipData[5].licenseCode, shipData[5].licenseCode, 0xa63b2518c45f7e5bULL, 0x010d795bcf7c9f6aLL);
-    for (i = 0; i < 3; i++) {
-        if (keyed[i] == 0) {
+    CHECK_PLAYER_CODES(mismatch, shipData[kLicenseCodeShip].licenseCode);
+    for (i = 0; i < kPlayerCodes; i++) {
+        if (mismatch[i] == 0) {
             playerShieldCapacity = 1.0f;
             playerArmorCapacity = 1.0f;
         }
@@ -6228,16 +6754,16 @@ void ResetPlayerPrecalcedValues(void)
     for (i = 0; i < kMaxOutfits; i++) {
         if (shipSystems[i] > 0) {
             for (j = 0; j < kOutfMods; j++) {
-                if (outfitSystem[i].modType[j] == kModScan2F) {
+                if (outfitSystem[i].modType[j] == kOutfModBomb) {
                     playerSabotaged = 1;
                     sabotageCounter = 0.0f;
                 }
-                if (outfitSystem[i].modType[j] == kModScan32) {
+                if (outfitSystem[i].modType[j] == kOutfModNonlethalBomb) {
                     if (playerSabotaged < 1)
                         playerSabotaged = 2;
                     sabotageCounter = 0.0f;
                 }
-                if (outfitSystem[i].modType[j] == kModJam2C) {
+                if (outfitSystem[i].modType[j] == kOutfModNoReinforcements) {
                     if (outfitSystem[i].modVal[j] == -1) {
                         allReinforcementsInhibited = 1;
                     } else {
@@ -6253,7 +6779,7 @@ void ResetPlayerPrecalcedValues(void)
                         }
                     }
                 }
-                if (outfitSystem[i].modType[j] == kModJam30) {
+                if (outfitSystem[i].modType[j] == kOutfModIFFScrambler) {
                     for (k = 0; k < kMaxGovts; k++) {
                         for (m = 0; m < kGovtClasses; m++) {
                             if (govtData[k].classes[m] ==
@@ -6265,25 +6791,33 @@ void ResetPlayerPrecalcedValues(void)
                         }
                     }
                 }
-                if (outfitSystem[i].modType[j] == kModCloak)
+                if (outfitSystem[i].modType[j] == kOutfModMiningScoop)
                     shipData->canScoop = 1;
+#if NOVA_VER <= 10000
+                if (outfitSystem[i].modType[j] == kOutfModFuelScoop && outfitSystem[i].modVal[j] != 0)
+                    playerFuelGenRate += shipSystems[i] * (1.0 / (float)outfitSystem[i].modVal[j]);
+#endif
             }
         }
     }
 
+#if NOVA_VER <= 10000
+    if (playerFuelGenRate < 0.0)
+        playerFuelGenRate = 0.0f;
+#endif
     if (playerSabotaged != 0 && sabotageCounter <= 0.0f)
         sabotageCounter = Rand(100);
     if (shipData->canScoop != 0) {
         if (TotalFleetHolds() - TotalCargo(shipData) <= 0)
             shipData->canScoop = 0;
     }
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < kJamTypes; i++)
         shipData->jamming[i] = -1;
     holds = TotalFleetHolds();
     cargo = TotalCargo(shipData);
     if (cargo > holds) {
         for (i = 0; i <= kLastCommodity; i++)
-            shipData->cargo[i] *= holds / (float)cargo;
+            shipData->cargo[i] *= (float)holds / (float)cargo;
         statusRedraw[kRedrawCargo] = 1;
     }
     for (i = 0; i <= kLastCommodity; i++) {
@@ -6303,19 +6837,19 @@ void ResetPlayerPrecalcedValues(void)
     shipData->decloaksWhenHit = -1;
 
     for (j = 0; j < kMaxGovts; j++) {
-        govtData[j].blessesPlayer[0] = 0;
-        govtData[j].blessesPlayer[1] = 0;
+        govtData[j].blessesPlayer[kBlessNotAttacked] = 0;
+        govtData[j].blessesPlayer[kBlessCanLand] = 0;
     }
     for (i = 0; i < kMaxRanks; i++) {
         if (rankData[i].active != 0 && rankData[i].loaded != 0 &&
             (rankData[i].flags & (kRankNotAttacked | kRankCanAlwaysLand)) != 0 &&
             rankData[i].govt != -1) {
             for (j = 0; j < kMaxGovts; j++) {
-                if (GovtAllies(j, rankData[i].govt) != 0) {
+                if (GovtAllies(j, rankData[i].govt)) {
                     if ((rankData[i].flags & kRankNotAttacked) != 0)
-                        govtData[j].blessesPlayer[0] = 1;
+                        govtData[j].blessesPlayer[kBlessNotAttacked] = 1;
                     if ((rankData[i].flags & kRankCanAlwaysLand) != 0)
-                        govtData[j].blessesPlayer[1] = 1;
+                        govtData[j].blessesPlayer[kBlessCanLand] = 1;
                 }
             }
         }
@@ -6324,9 +6858,6 @@ void ResetPlayerPrecalcedValues(void)
     playerEffectiveMurk = PlayerEffectiveMurk();
 }
 
-#define kOutfModType38 0x26
-
-/* ShipIsInertialess. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046df70
 // MAC: _ShipIsInertialess i386 0x000079c2 ppc 0x00009640
 Boolean ShipIsInertialess(ShipObj *ship)
@@ -6347,7 +6878,7 @@ Boolean ShipIsInertialess(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType38) {
+                        if (outfitSystem[i].modType[j] == kOutfModInertialDamper) {
                             playerHasInertialDamper = 1;
                             return 1;
                         }
@@ -6359,12 +6890,8 @@ Boolean ShipIsInertialess(ShipObj *ship)
     return 0;
 }
 
-/*
- * Memoised in a float that is negative until computed, and the modifier's
- * value is scaled by 0.0333, which is one thirtieth to four figures.
- */
+/* the ModVal is units of fuel a second */
 
-/* ShipAfterburnerFuelUsage (mac _ShipAfterburnerFuelUsage). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e060
 // MAC: _ShipAfterburnerFuelUsage i386 0x00007a82 ppc 0x00009758
 float ShipAfterburnerFuelUsage(ShipObj *ship)
@@ -6378,7 +6905,7 @@ float ShipAfterburnerFuelUsage(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType15) {
+                        if (outfitSystem[i].modType[j] == kOutfModAfterburner) {
                             playerABFuelUsage = outfitSystem[i].modVal[j] * 0.0333;
                             break;
                         }
@@ -6391,9 +6918,6 @@ float ShipAfterburnerFuelUsage(ShipObj *ship)
     return 0.0f;
 }
 
-#define kOutfModType41 0x29
-
-/* ShipResistsGravity. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e120
 // MAC: _ShipResistsGravity i386 0x00007b10 ppc 0x00009850
 short ShipResistsGravity(ShipObj *ship)
@@ -6414,7 +6938,7 @@ short ShipResistsGravity(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType41) {
+                        if (outfitSystem[i].modType[j] == kOutfModGravityResist) {
                             playerResistsGravity = 1;
                             break;
                         }
@@ -6427,9 +6951,6 @@ short ShipResistsGravity(ShipObj *ship)
     return 0;
 }
 
-#define kOutfModType42 0x2a
-
-/* ShipResistsDeadlyStellars. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e210
 // MAC: _ShipResistsDeadlyStellars i386 0x00007bbe ppc 0x00009950
 short ShipResistsDeadlyStellars(ShipObj *ship)
@@ -6448,7 +6969,7 @@ short ShipResistsDeadlyStellars(ShipObj *ship)
             for (i = 0; i < kMaxOutfits; i++) {
                 if (shipSystems[i] > 0) {
                     for (j = 0; j < kOutfMods; j++) {
-                        if (outfitSystem[i].modType[j] == kOutfModType42) {
+                        if (outfitSystem[i].modType[j] == kOutfModDeadlyResist) {
                             playerResistsDeadlyStellars = 1;
                             break;
                         }
@@ -6461,45 +6982,40 @@ short ShipResistsDeadlyStellars(ShipObj *ship)
     return 0;
 }
 
-/*
- * The distances are taken in hundredths and folded to positive by multiplying
- * by -1 rather than negating, and the squared distance is floored at 30 so a
- * near-coincident pair cannot produce an unbounded push.
- */
+/* falls with the square of the distance, counted in hundreds of pixels */
 
-/* ApplyGravity. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e2f0
 // MAC: _ApplyGravity i386 0x00007c5a ppc 0x00009a24
-void ApplyGravity(FloatPoint *a, FloatPoint *b, float force, FloatPoint *out)
+void ApplyGravity(FloatPoint *from, FloatPoint *to, float force, FloatPoint *out)
 {
     float dx;
     float dy;
-    float dist;
-    dx = (a->x - b->x) * 0.01;
-    dy = (a->y - b->y) * 0.01;
+    float distSq;
+
+    dx = (from->x - to->x) * 0.01;
+    dy = (from->y - to->y) * 0.01;
     if (dx < 0)
         dx *= -1.0;
     if (dy < 0)
         dy *= -1.0;
-    dist = dx * dx + dy * dy;
-    if (dist < 30)
-        dist = 30;
-    Accel(CalcInterceptAngle(a, b), force / dist, out);
+    distSq = dx * dx + dy * dy;
+    if (distSq < 30)
+        distSq = 30;
+    Accel(CalcInterceptAngle(from, to), force / distSq, out);
 }
 
-/* StellarIsDestroyed (mac _StellarIsDestroyed). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e3c0
 // MAC: _StellarIsDestroyed i386 0x00004e14 ppc 0x0000635c
 Boolean StellarIsDestroyed(SpobRecord *spob)
 {
-    if (spob->strength > 0 && (spob->deadCounter < 0 || spob->deadDaysLeft > 0))
+    if (spob->strength > 0 && (spob->strengthLeft < 0 || spob->deadDaysLeft > 0))
         return 1;
     return 0;
 }
 
-/* StellarIsLandable (mac _StellarIsLandable). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e3f0
 // MAC: _StellarIsLandable i386 0x0000a989 ppc 0x0000d0d0
+#if NOVA_VER > 10000 /* StellarIsNormalLandable is the only one before */
 Boolean StellarIsLandable(SpobRecord *spob)
 {
     if (SpobCanLand(spob) &&
@@ -6508,26 +7024,29 @@ Boolean StellarIsLandable(SpobRecord *spob)
         return 1;
     return 0;
 }
+#endif
 
-/* landable and an actual place, i.e. not a hypergate or a wormhole */
-/* StellarIsNormalLandable (mac _StellarIsNormalLandable). STATE: MATCH, byte-identical. OPEN: none */
+/* a planet or station */
 // FUNCTION: EVNOVA 0x0046e440
 // MAC: _StellarIsNormalLandable i386 0x0000a9f8 ppc 0x0000d164
 Boolean StellarIsNormalLandable(SpobRecord *spob)
 {
+#if NOVA_VER <= 10000
+    if (SpobCanLand(spob) &&
+        ((StellarIsDestroyed(spob) && SpobLandOnlyWhenDestroyed(spob)) ||
+         (!StellarIsDestroyed(spob) && !SpobLandOnlyWhenDestroyed(spob))))
+#else
     if (StellarIsLandable(spob) && !SpobIsHyperOrWorm(spob))
+#endif
         return 1;
     return 0;
 }
 
 #define kNeutralComponent 0x20
 
-/* GetShipPaintColor (mac _GetShipPaintColor). STATE: win MATCH, byte-identical; mac MATCH on both slices;
-   1.0.10 MATCH on both fragments; one body. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e470
 // MAC: _GetShipPaintColor i386 0x00007d0c ppc 0x00009adc
-void GetShipPaintColor(ShipObj *ship, unsigned short *red, unsigned short *green,
-                  unsigned short *blue)
+void GetShipPaintColor(ShipObj *ship, unsigned short *red, unsigned short *green, unsigned short *blue)
 {
     RGBColor c;
 
@@ -6546,11 +7065,6 @@ void GetShipPaintColor(ShipObj *ship, unsigned short *red, unsigned short *green
     *blue = c.blue;
 }
 
-#define kOutfModType49 0x31
-
-#define kShipDefOutfits 8
-
-/* ShipCanSelfRepair (mac _ShipCanSelfRepair). STATE: MATCH 100.0%, exe 132 / obj 132, byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e540
 // MAC: _ShipCanSelfRepair i386 0x00009134 ppc 0x0000b258
 Boolean ShipCanSelfRepair(ShipObj *ship)
@@ -6572,17 +7086,16 @@ Boolean ShipCanSelfRepair(ShipObj *ship)
         for (i = 0; i < kMaxOutfits; i++) {
             if (shipSystems[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[i].modType[j] == kOutfModType49)
+                    if (outfitSystem[i].modType[j] == kOutfModRepair)
                         return 1;
                 }
             }
         }
     } else {
-        for (i = 0; i < kShipDefOutfits; i++) {
+        for (i = 0; i < kDefaultOutfitSlots; i++) {
             if (shipClass[ship->type].defOutfCount[i] > 0) {
                 for (j = 0; j < kOutfMods; j++) {
-                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j]
-                            == kOutfModType49)
+                    if (outfitSystem[shipClass[ship->type].defOutfID[i]].modType[j] == kOutfModRepair)
                         return 1;
                 }
             }
@@ -6591,11 +7104,10 @@ Boolean ShipCanSelfRepair(ShipObj *ship)
     return 0;
 }
 
-/* SplitTwoLineString. STATE: MATCH, byte-identical. OPEN: none */
+/* divides a Pascal string at its first \n; false: it has none */
 // FUNCTION: EVNOVA 0x0046e6d0
 // MAC: _SplitTwoLineString i386 0x00007dc1 ppc 0x00009b98
-unsigned char SplitTwoLineString(const unsigned char *src, unsigned char *first,
-                  unsigned char *second)
+unsigned char SplitTwoLineString(const unsigned char *src, unsigned char *first, unsigned char *second)
 {
     Boolean afterBreak;
     Boolean skipped;
@@ -6611,9 +7123,9 @@ unsigned char SplitTwoLineString(const unsigned char *src, unsigned char *first,
     for (i = 1; i <= len; i++) {
         skipped = 0;
         if (i < len && src[i] == '\\' && (src[i + 1] == 'n' || src[i + 1] == 'N')) {
-            i++;
             skipped = 1;
             afterBreak = 1;
+            i++;
         }
         if (!skipped) {
             if (afterBreak) {
@@ -6629,8 +7141,8 @@ unsigned char SplitTwoLineString(const unsigned char *src, unsigned char *first,
     return afterBreak;
 }
 
-#ifdef MACBUILD
-/* UnsplitTwoLineString (mac _UnsplitTwoLineString, mac-only). STATE: see the mac gate. */
+#if TARGET_OS_MAC
+/* unused */
 // MAC: _UnsplitTwoLineString i386 0x00007e4f ppc 0x00009c50
 void UnsplitTwoLineString(const unsigned char *src, unsigned char *dst)
 {
@@ -6655,10 +7167,10 @@ void UnsplitTwoLineString(const unsigned char *src, unsigned char *dst)
 }
 #endif
 
-/* FindSystemFromStellar (mac _FindSystemFromStellar). STATE: MATCH, byte-identical. OPEN: none */
+/* if several have the stellar, the one that exists now */
 // FUNCTION: EVNOVA 0x0046e790
 // MAC: _FindSystemFromStellar i386 0x00007ec1 ppc 0x00009cd4
-short FindSystemFromStellar(short stellarID)
+short FindSystemFromStellar(short stellar)
 {
     short i;
     short j;
@@ -6666,52 +7178,51 @@ short FindSystemFromStellar(short stellarID)
     for (i = 0; i < kMaxSystems; i++) {
         if (systemData[i].loaded != 0) {
             for (j = 0; j < kNavSlots; j++) {
-                if (systemData[i].navDefault[j] != -1
-                        && stellarID == systemData[i].navDefault[j])
+                if (systemData[i].navDefault[j] != -1 && stellar == systemData[i].navDefault[j])
                     return i;
             }
         }
     }
     for (i = 0; i < kMaxSystems; i++) {
         for (j = 0; j < kNavSlots; j++) {
-            if (systemData[i].navDefault[j] != -1
-                    && stellarID == systemData[i].navDefault[j])
+            if (systemData[i].navDefault[j] != -1 && stellar == systemData[i].navDefault[j])
                 return i;
         }
     }
     return -1;
 }
 
-/* BusyIdle. STATE: MATCH, byte-identical. OPEN: none */
+/* lets other programs run, under Carbon alone */
 // FUNCTION: EVNOVA 0x0046e840
 // MAC: _BusyIdle i386 0x00005981 ppc 0x0000707c
 void BusyIdle(void)
 {
-#if defined(MAC1010) && TARGET_API_MAC_CARBON
+#if TARGET_API_MAC_CARBON && NOVA_VER <= 10010
     EventRecord ev;
 
-    WaitNextEvent(0, &ev, (gameLoaded && inBackground) ? 30 : 0, NULL);
+    WaitNextEvent(0, &ev, (gameLoaded && inBackground) ? kBackgroundSleep : 0, NULL);
 #endif
 }
 
-/* CheckLoMem. STATE: MATCH, byte-identical. OPEN: none */
+/* warns when memory runs short, in the Classic program alone */
 // FUNCTION: EVNOVA 0x0046e850
 // MAC: _CheckLoMem i386 0x00007f65 ppc 0x00009d7c
 void CheckLoMem(void)
 {
 #if TARGET_API_MAC_OS8
     Size grow;
+    Size largest;
     Str255 text;
 
     grow = 0x7fffffff;
-    if (MaxMem(&grow) < 3000UL * 1024
-        && (lastLoMemWarningTime == 0 || TickCount() > lastLoMemWarningTime + 3 * 60 * 60)) {
+    largest = MaxMem(&grow);
+    if (largest < 3000UL * 1024
+        && (lastLoMemWarningTime == 0 || TickCount() > lastLoMemWarningTime + 3 * 60 * kTicksPerSecond)) {
         if (cursorHidden > 0) {
             cursorHidden = 0;
             InitCursor();
         }
-        GetIndString(text, kAlertStrList, 49);
-        EVNoteAlert(text);
+        NoteRuntimeError(text, kAlertLowMemory);
         if (gameInProgress && !gPause) {
             RefreshSAT();
             RedrawStatus(1);
@@ -6721,7 +7232,6 @@ void CheckLoMem(void)
 #endif
 }
 
-/* PlayerBlessedByGovt (mac _PlayerBlessedByGovt). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e860
 // MAC: _PlayerBlessedByGovt i386 0x00002732 ppc 0x00003188
 unsigned char PlayerBlessedByGovt(short govt, short which)
@@ -6733,44 +7243,45 @@ unsigned char PlayerBlessedByGovt(short govt, short which)
     return govtData[govt].blessesPlayer[which];
 }
 
-/* ShowWindowNoFlash (mac _ShowWindowNoFlash). STATE: MATCH, byte-identical. OPEN: none */
+/* spares the user the white that the system paints first */
 // FUNCTION: EVNOVA 0x0046e8b0
 // MAC: _ShowWindowNoFlash i386 0x00007f6a ppc 0x00009d80
-#ifdef MACBUILD
-void ShowWindowNoFlash(void *arg)
+#if TARGET_OS_MAC
+void ShowWindowNoFlash(WindowRef window)
 {
 #if TARGET_API_MAC_OS8
-    int32_t saved;
+    short saved;
 
     saved = LMGetPaintWhite();
     LMSetPaintWhite(0);
-    ShowWindow(arg);
+    ShowWindow(window);
     LMSetPaintWhite(saved);
 #else
-    SendBehind(arg, NULL);
-    ShowWindow(arg);
+    SendBehind(window, NULL);
+    ShowWindow(window);
 #endif
 }
 #else
-void ShowWindowNoFlash(void *arg)
+#undef ShowWindowNoFlash
+#undef ShowMacWindow
+void ShowWindowNoFlash(WindowRef window)
 {
     int saved;
 
     saved = gDisableUpdatesMode;
     gDisableUpdatesMode = 1;
-    ShowMacWindow(arg);
+    ShowMacWindow(window);
     gDisableUpdatesMode = saved;
 }
 #endif
 
-/* DisposeDialogNoFlash (mac _DisposeDialogNoFlash). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e8e0
 // MAC: _DisposeDialogNoFlash i386 0x00007f91 ppc 0x00009db4
-#ifdef MACBUILD
-void DisposeDialogNoFlash(void *dlg)
+#if TARGET_OS_MAC
+void DisposeDialogNoFlash(DialogPtr dlg)
 {
 #if TARGET_API_MAC_OS8
-    int32_t saved;
+    short saved;
 
     saved = LMGetPaintWhite();
     LMSetPaintWhite(0);
@@ -6781,18 +7292,17 @@ void DisposeDialogNoFlash(void *dlg)
 #endif
 }
 #else
-void DisposeDialogNoFlash(void *dlg)
+void DisposeDialogNoFlash(DialogPtr dlg)
 {
     int saved;
 
     saved = gDisableUpdatesMode;
     gDisableUpdatesMode = 1;
-    DisposeDialog((DialogRecord *)dlg);
+    DisposeDialog(dlg);
     gDisableUpdatesMode = saved;
 }
 #endif
 
-/* AdjustedItemCost (mac _AdjustedItemCost). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e910
 // MAC: _AdjustedItemCost i386 0x00005869 ppc 0x00006f04
 int32_t AdjustedItemCost(OutfRecord *outf, ShipRec *ship)
@@ -6800,8 +7310,10 @@ int32_t AdjustedItemCost(OutfRecord *outf, ShipRec *ship)
     int32_t cost;
 
     cost = outf->cost;
+#if NOVA_VER > 10000
     if (cost <= 0)
         return 0;
+#endif
     if (OutfCostScaled(outf)) {
         cost *= ship->mass;
         if (cost < outf->cost)
@@ -6810,30 +7322,27 @@ int32_t AdjustedItemCost(OutfRecord *outf, ShipRec *ship)
     return cost;
 }
 
-/* AdjustedItemMass (mac _AdjustedItemMass). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046e950
 // MAC: _AdjustedItemMass i386 0x00002889 ppc 0x00003330
 int32_t AdjustedItemMass(OutfRecord *outf, ShipRec *ship)
 {
-    short mass;
     int32_t adjusted;
 
-    mass = outf->mass;
-    adjusted = mass;
+    adjusted = outf->mass;
+#if NOVA_VER > 10000
     if (adjusted <= 0)
         return adjusted;
+#endif
     if (OutfMassScaled(outf)) {
         adjusted = adjusted * ship->mass;
         adjusted *= 0.01;
-        if (adjusted < mass)
-            adjusted = mass;
+        if (adjusted < outf->mass)
+            adjusted = outf->mass;
     }
     return adjusted;
 }
 
-/* mac _PickEmergeStellar. */
-
-/* PickEmergeStellar. STATE: MATCH, byte-identical. OPEN: none */
+/* a hypergate or wormhole to arrive by; -1: arrive by a jump */
 // FUNCTION: EVNOVA 0x0046e9e0
 // MAC: _PickEmergeStellar i386 0x00007f9a ppc 0x00009db8
 short PickEmergeStellar(ShipObj *ship)
@@ -6846,10 +7355,13 @@ short PickEmergeStellar(ShipObj *ship)
     return -1;
 }
 
-/* PlayerHasFightersOfOutfitType. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ea40
 // MAC: _PlayerHasFightersOfOutfitType i386 0x00007ff7 ppc 0x00009e2c
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+int PlayerHasFightersOfOutfitType(int outfitIndex)
+#else
 short PlayerHasFightersOfOutfitType(short outfitIndex)
+#endif
 {
     short i;
     short k;
@@ -6862,7 +7374,7 @@ short PlayerHasFightersOfOutfitType(short outfitIndex)
             weapon = outfitSystem[outfitIndex].modVal[i];
             if (weapon >= 0 && weapon < kMaxWeapTypes) {
                 if (weaponStats[weapon].guidance == kGuidanceBay)
-                    bayType = weaponStats[weapon].ammoType - 128;
+                    bayType = weaponStats[weapon].ammoType - kFirstResourceID;
             }
         }
         if (bayType != -1)
@@ -6877,7 +7389,7 @@ short PlayerHasFightersOfOutfitType(short outfitIndex)
             continue;
         if (shipData[k].parentShip != 0)
             continue;
-        if (shipData[k].aiType != kShipTypeFighter)
+        if (shipData[k].aiType != kAITypeFighter)
             continue;
         if (bayType != shipData[k].type)
             continue;
@@ -6885,6 +7397,9 @@ short PlayerHasFightersOfOutfitType(short outfitIndex)
             continue;
         count++;
     }
+#if NOVA_VER <= 10000
+    return count;
+#else
     if (count > 0)
         return count;
 
@@ -6893,15 +7408,15 @@ short PlayerHasFightersOfOutfitType(short outfitIndex)
             continue;
         if (shipData[0].weap[k].count <= 0)
             continue;
-        if (weaponStats[k].ammoType - 128 != bayType)
+        if (weaponStats[k].ammoType - kFirstResourceID != bayType)
             continue;
         if (shipData[0].weap[k].ammo > 0)
             return shipData[0].weap[k].ammo;
     }
     return 0;
+#endif
 }
 
-/* StellarNumHyperLinks. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ebb0
 // MAC: _StellarNumHyperLinks i386 0x0000812a ppc 0x00009fc8
 short StellarNumHyperLinks(SpobRecord *spob)
@@ -6914,18 +7429,11 @@ short StellarNumHyperLinks(SpobRecord *spob)
     count = 0;
     for (i = 0; i < kSpobHyperLinks; i++) {
         if (spob->hyperLinks[i] >= 0 && spob->hyperLinks[i] < kMaxStellars)
-            count = count + 1;
+            count++;
     }
     return count;
 }
 
-#define kStarLayers kMaxStars
-
-
-/* RandomizeStars. STATE: MATCH 100.0%, exe 134 / obj 134, relocregcheck 23 of 23; byte-identical
-   pending (bytediff reads the adopted baseline; re-run after regate --update).
-   OPEN: none. The unfolded short twenty is `count = kStarLayers; count *= height / 600.0;' --
-   the compound assignment reads its own lvalue, which the front end does not substitute. */
 // FUNCTION: EVNOVA 0x0046ebf0
 // MAC: _RandomizeStars i386 0x0000b145 ppc 0x0000db10
 void RandomizeStars(void)
@@ -6940,46 +7448,46 @@ void RandomizeStars(void)
     } else if (gSpriteWorld != NULL) {
         width = gSpriteWorld->windRect.right - gSpriteWorld->windRect.left;
         height = gSpriteWorld->windRect.bottom - gSpriteWorld->windRect.top;
-        count = kStarLayers;
+        count = kMaxStars;
         count *= height / 600.0;
-        for (i = 0; i < kStarLayers; i++) {
+        for (i = 0; i < kMaxStars; i++) {
             if (i < count) {
                 starData[i].live = 1;
                 starData[i].frame = Rand(masterStarSprite->numFrames);
                 starData[i].pos.x = shipData->pos.x + Rand(width) - width / 2;
                 starData[i].pos.y = shipData->pos.y + Rand(height) - height / 2;
                 if (settings.parallaxStars)
-                    starData[i].depth = Rand(0x23) * 0.01;
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+                    starData[i].depth = Rand(35) * 0.01f;
+#else
+                    starData[i].depth = Rand(35) * 0.01;
+#endif
                 else
                     starData[i].depth = 0;
             } else {
-                starData[i].live = 1;
+                starData[i].live = 1; /* BUG: 0 is meant: a low window gets as many stars as a high one */
             }
         }
     }
 }
 
-/* clears every record's active flag (mac symtab has no name here — likely
-   a static in the mac build; keep the address name) */
-/* ClearStarfield (mac _ClearStarfield). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ede0
 // MAC: _ClearStarfield i386 0x00008152 ppc 0x0000a008
 void ClearStarfield(void)
 {
     short i;
 
-    for (i = 0; i < kStarLayers; i++)
+    for (i = 0; i < kMaxStars; i++)
         starData[i].live = 0;
 }
 
-/* ScrollStarfield. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ee50
 // MAC: _ScrollStarfield i386 0x00008171 ppc 0x0000a038
 void ScrollStarfield(float dx, float dy)
 {
     short i;
 
-    for (i = 0; i < kStarLayers; i++) {
+    for (i = 0; i < kMaxStars; i++) {
         if (starData[i].live != 0) {
             if (starData[i].depth > 0.0) {
                 starData[i].pos.x -= dx * starData[i].depth;
@@ -6989,7 +7497,6 @@ void ScrollStarfield(float dx, float dy)
     }
 }
 
-/* pstrcpy (mac _pstrcpy). STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046eeb0
 // MAC: _pstrcpy i386 0x00004ce2 ppc 0x000061d8
 void pstrcpy(unsigned char *dst, unsigned char *src)
@@ -7002,21 +7509,13 @@ void pstrcpy(unsigned char *dst, unsigned char *src)
     dst[i] = 0;
 }
 
-/*
- * The comparison next to it at 0x0046ef00, and it is odd on purpose: the loop
- * bound is a logical AND of the two length bytes, so it is 1 for any non-empty
- * pair and the body only ever re-checks index 0. The length equality test in
- * front of it already decided the answer.
- */
-/* pstrcmp. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ef00
 // MAC: _pstrcmp i386 0x000084d2 ppc 0x0000a554
-#if !defined(MACBUILD) || !V111
+#if NOVA_VER <= 10010
 short pstrcmp(const unsigned char *a, const unsigned char *b)
 #include "../engine/pstrcmp.inc"
 #endif
 
-/* HideCursorSprite. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046ef80
 // MAC: _HideCursorSprite i386 0x000081d6 ppc 0x0000a0a4
 void HideCursorSprite(void)
@@ -7027,7 +7526,7 @@ void HideCursorSprite(void)
     }
 }
 
-/* WarpSoundDuration. STATE: MATCH, byte-identical. OPEN: none */
+/* ticks */
 // FUNCTION: EVNOVA 0x0046efb0
 // MAC: _WarpSoundDuration i386 0x00008203 ppc 0x0000a0f4
 short WarpSoundDuration(void)
@@ -7037,7 +7536,7 @@ short WarpSoundDuration(void)
     return jumpSoundLength[0];
 }
 
-/* StellarsAreIdentical (mac _StellarsAreIdentical). STATE: MATCH, byte-identical. OPEN: none */
+/* one stellar in two entries: same place and name */
 // FUNCTION: EVNOVA 0x0046efd0
 // MAC: _StellarsAreIdentical i386 0x0000ab35 ppc 0x0000d334
 Boolean StellarsAreIdentical(short a, short b)
@@ -7050,13 +7549,9 @@ Boolean StellarsAreIdentical(short a, short b)
             return 1;
         if (stellarData[a].pos.h == stellarData[b].pos.h &&
             stellarData[a].pos.v == stellarData[b].pos.v &&
-#ifdef V111 /* V111 spelling */
-            *(char *)stellarData[a].name == *(char *)stellarData[b].name) {
-#else
-            (char)stellarData[a].name[0] == (char)stellarData[b].name[0]) {
-#endif
-            pstrcpy(nameA, stellarData[a].name);
-            pstrcpy(nameB, stellarData[b].name);
+            stellarData[a].name[0] == stellarData[b].name[0]) {
+            pstrcpy(nameA, (StringPtr)stellarData[a].name);
+            pstrcpy(nameB, (StringPtr)stellarData[b].name);
             PtoCstr(nameA);
             PtoCstr(nameB);
             if (strcmp((char *)nameA, (char *)nameB) == 0)
@@ -7066,22 +7561,16 @@ Boolean StellarsAreIdentical(short a, short b)
     return 0;
 }
 
-/* the ships of some governments always read as disabled */
-
-/* ShipIsDerelict. STATE: MATCH, byte-identical. OPEN: none */
+/* of a government whose ships are always disabled */
 // FUNCTION: EVNOVA 0x0046f100
 // MAC: _ShipIsDerelict i386 0x00008225 ppc 0x0000a128
 Boolean ShipIsDerelict(ShipObj *ship)
 {
-    short govt;
-
-    govt = ship->govt;
-    if (govt >= 0 && govt < kMaxGovts && (govtData[govt].flags & kGovtAlwaysDisabled) != 0)
+    if (ship->govt >= 0 && ship->govt < kMaxGovts && (govtData[ship->govt].flags & kGovtAlwaysDisabled) != 0)
         return 1;
     return 0;
 }
 
-/* PlayerHasJettisonableCargo. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046f140
 // MAC: _PlayerHasJettisonableCargo i386 0x0000825a ppc 0x0000a164
 Boolean PlayerHasJettisonableCargo(void)
@@ -7097,7 +7586,7 @@ Boolean PlayerHasJettisonableCargo(void)
             return 1;
     }
     for (i = 0; i < kMaxActiveMissions; i++) {
-        if (currentMissionObjectives[i].active != 0 && currentMissions[i].hasCargo != 0
+        if (currentMissionObjectives[i].active != 0 && currentMissions[i].cargoLoaded != 0
                 && currentMissions[i].cargoType != -1 && currentMissions[i].cargoQty >= 0
                 && currentMissions[i].canAbort != 0)
             return 1;
@@ -7105,22 +7594,24 @@ Boolean PlayerHasJettisonableCargo(void)
     return 0;
 }
 
-/* AddToPlayerKills (mac _AddToPlayerKills). STATE: MATCH, byte-identical. OPEN: none */
+/* amount: strength of the ship destroyed; every 5 count as one kill */
 // FUNCTION: EVNOVA 0x0046f1e0
 // MAC: _AddToPlayerKills i386 0x000082dc ppc 0x0000a22c
-void AddToPlayerKills(int amount)
+void AddToPlayerKills(int32_t amount)
 {
-    if (playerKills < 10000000) {
+    if (playerKills < kMaxPlayerKills) {
+#if NOVA_VER > 10002
         if (amount < 5)
-            playerKills += 1;
+            playerKills++;
         else
+#endif
             playerKills += amount * 0.2;
     } else {
-        playerKills = 10000000;
+        playerKills = kMaxPlayerKills;
     }
 }
 
-/* WeaponBurstInterval. STATE: MATCH, byte-identical. OPEN: none */
+/* shots in a burst of count such weapons */
 // FUNCTION: EVNOVA 0x0046f270
 // MAC: _WeaponBurstInterval i386 0x0000831c ppc 0x0000a2bc
 short WeaponBurstInterval(short weap, short count)
@@ -7130,40 +7621,31 @@ short WeaponBurstInterval(short weap, short count)
     return count * weaponStats[weap].burstCount;
 }
 
-/* WeaponMaxSimultShots. STATE: MATCH, byte-identical. OPEN: none */
+/* how many of these weapons fire at once, as far as the ammunition goes */
 // FUNCTION: EVNOVA 0x0046f2c0
 // MAC: _WeaponMaxSimultShots i386 0x00008350 ppc 0x0000a2f4
 short WeaponMaxSimultShots(ShipObj *ship, short w)
 {
     short count;
     short ammo;
-    short type;
-    float fuel;
 
     if ((weaponStats[w].flags & kWeapFireSimultaneously) != 0) {
         count = ship->weap[w].count;
-        if ((weaponStats[w].flags & kWeapFireSimultaneously) != 0
+        if ((weaponStats[w].flags & kWeapFireSimultaneously) != 0 /* always */
             && (weaponStats[w].flags3 & kWeapAmmoAtBurstEnd) != 0) {
             if (weaponStats[w].guidance == kGuidanceBay) {
-                ammo = ship->weap[w].ammo;
-                if (ammo < count)
-                    count = ammo;
-            } else {
-                type = weaponStats[w].ammoType;
-                if (type >= 0 && type < kMaxWeapTypes) {
-                    ammo = ship->weap[type].ammo;
+                if (ship->weap[w].ammo < count)
+                    count = ship->weap[w].ammo;
+            } else if (weaponStats[w].ammoType >= 0 && weaponStats[w].ammoType < kMaxWeapTypes) {
+                if (ship->weap[weaponStats[w].ammoType].ammo < count)
+                    count = ship->weap[weaponStats[w].ammoType].ammo;
+            } else if (weaponStats[w].ammoType < -kWeapAmmoFuelBase) {
+                if (ship->fuel > 0.0f) {
+                    ammo = ship->fuel / ((abs(weaponStats[w].ammoType) - kWeapAmmoFuelBase) * kFuelPerAmmoUnit);
                     if (ammo < count)
                         count = ammo;
-                } else if (type < -kWeapAmmoFuelBase) {
-                    fuel = ship->fuel;
-                    if (fuel > 0.0f) {
-                        ammo = (fuel
-                               / ((abs(type) - kWeapAmmoFuelBase) * 0.1));
-                        if (ammo < count)
-                            count = ammo;
-                    } else {
-                        count = 0;
-                    }
+                } else {
+                    count = 0;
                 }
             }
         }
@@ -7173,27 +7655,26 @@ short WeaponMaxSimultShots(ShipObj *ship, short w)
     return count;
 }
 
-/* IonizeShip. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x0046f3f0
 // MAC: _IonizeShip i386 0x00008409 ppc 0x0000a408
 void IonizeShip(ShipObj *ship, WeapRecord *weap, FloatPoint *pos)
 {
-    short falloff;
+    short amount;
     float dist2;
     float rangeSq;
 
-    falloff = weap->ionization;
+    amount = weap->ionization;
     if (pos != 0) {
         dist2 = XYFloatSquaredDist(&ship->pos, pos);
-        rangeSq = (weap->blastRadius * weap->blastRadius);
+        rangeSq = weap->blastRadius * weap->blastRadius;
         if (dist2 > rangeSq) {
-            falloff = 0;
+            amount = 0;
         } else if (dist2 > 0.0) {
-            falloff = (falloff * (1.0 - dist2 / rangeSq));
+            amount *= 1.0 - dist2 / rangeSq;
         }
     }
-    if (falloff > 0) {
-        ship->ionization += falloff;
+    if (amount > 0) {
+        ship->ionization += amount;
         if (gSpriteWorld->pixelDepth == 8) {
             if (ship->ionColor == 0)
                 ship->ionColor = weap->ionizeColor;
@@ -7203,52 +7684,54 @@ void IonizeShip(ShipObj *ship, WeapRecord *weap, FloatPoint *pos)
     }
 }
 
-#ifdef MACBUILD
-#if V111
+#if TARGET_OS_MAC
+#if NOVA_VER > 10010
 short pstrcmp(const unsigned char *a, const unsigned char *b)
 #include "../engine/pstrcmp.inc"
 #endif
 
-/* DrawPicHandle (mac _DrawPicHandle, mac-only). STATE: see the mac gate. */
+#if NOVA_VER > 10008
 // MAC: _DrawPicHandle i386 0x0000850d ppc 0x0000a5a8
 short DrawPicHandle(PicHandle pic, Rect *dstRect)
 {
     short err = noErr;
+    struct ITImage *ctx = NULL;
     struct ITImage *image = NULL;
     struct ITImage *mask = NULL;
-    GrafPtr port;
-    struct ITImage *ctx;
     ITTransparent trans;
+    GrafPtr port;
     struct ITRect dstR;
 
     if (pic != NULL && dstRect != NULL) {
         GetPort(&port);
-        ctx = DT_ContextCreateRaw(port, 0);
-        if (ctx != NULL) {
+        if ((ctx = DT_ContextCreateRaw((CGrafPtr)port, 0)) != NULL) {
             err = DT_ImageFileLoad((void **)pic, &image, &mask, &trans, 0);
             if (err == noErr) {
                 dstR = Sys2DT_Rect(dstRect);
-                err = DT_DrawImage(ctx, CopySys2DT_Rect(&dstR, (DTSysRect *)dstRect), image,
-                                   mask, &trans, 0);
+                err = DT_DrawImage(ctx, CopySys2DT_Rect(&dstR, dstRect), image, mask, &trans, 0);
                 DT_ImageDispose(image);
                 if (mask != NULL)
                     DT_ImageDispose(mask);
-            } else
+            }
+#if NOVA_VER > 10009
+            else
                 DrawPicture(pic, dstRect);
+#endif
             DT_ContextDispose(ctx);
+            ctx = NULL;
         } else
             err = memFullErr;
     }
     return err;
 }
+#endif
 
-#if V111
-void CenterPict(void *pict, Rect *bounds)
+#if NOVA_VER > 10010
+void CenterPict(PicHandle pict, Rect *bounds)
 #include "../engine/centerpict.inc"
 #endif
 
-#if V111
-/* isPowerPC (mac _isPowerPC, mac-only). STATE: see the mac gate. */
+#if NOVA_VER > 10010
 // MAC: _isPowerPC i386 0x00008710 ppc 0x0000a788
 Boolean isPowerPC(void)
 {
@@ -7259,7 +7742,6 @@ Boolean isPowerPC(void)
            && info.cpu_type == CPU_TYPE_POWERPC;
 }
 
-/* isG3 (mac _isG3, mac-only). STATE: see the mac gate. */
 // MAC: _isG3 i386 0x00008758 ppc 0x0000a7dc
 Boolean isG3(void)
 {
@@ -7271,7 +7753,6 @@ Boolean isG3(void)
            && info.cpu_subtype == CPU_SUBTYPE_POWERPC_750;
 }
 
-/* isG4 (mac _isG4, mac-only). STATE: see the mac gate. */
 // MAC: _isG4 i386 0x000087a6 ppc 0x0000a83c
 Boolean isG4(void)
 {
@@ -7284,7 +7765,6 @@ Boolean isG4(void)
                || info.cpu_subtype == CPU_SUBTYPE_POWERPC_7450);
 }
 
-/* meetsMinimumRequirements (mac _meetsMinimumRequirements, mac-only). STATE: see the mac gate. */
 // MAC: _meetsMinimumRequirements i386 0x000087fc ppc 0x0000a8a0
 Boolean meetsMinimumRequirements(void)
 {
@@ -7293,5 +7773,17 @@ Boolean meetsMinimumRequirements(void)
 #endif
 #endif
 
+#if !TARGET_OS_MAC && NOVA_VER <= 10006
+/* the result is good until the next call; name is a guess */
+// WIN106: 0x004b6890
+unsigned char *MakePStr(const char *str)
+{
+    static unsigned char text[256];
+
+    CStr2PStr((char *)text, str);
+    return text;
+}
+#endif
+
 EXTERN_C_END
-#endif /* MAC_FASTRANDOM_ONLY */
+#endif

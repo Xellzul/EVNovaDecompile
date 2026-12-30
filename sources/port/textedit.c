@@ -1,56 +1,35 @@
-// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -lang c++ -bool off
-/* textedit.c -- the port's TextEdit, over Win32 DrawText (win TU region 0x004bcd30-0x004bcf80). Notes: Research/notes/textedit.md */
+// COMPILE: -opt level=4,intrinsics -enum min -Cpp_exceptions off -D_MSL_USE_INLINE=0 -lang c++ -bool off
+/* the port's TextEdit, over DrawTextRun */
 #include <stddef.h>
 #include <string.h>
 
 #include "macport.h"
 #include "burger.h"
 
-
-
-/* DrawText with DT_CALCRECT|DT_WORDBREAK: the wrapped height for a width */
-
-
-
-
-/* the one-shot text drawer: erase, position, draw wrapped, done */
-/* TETextBox. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bcd30
-void TETextBox(const void *text, int32_t length, Rect *box, short just)
+void TETextBox(const void *text, int32_t length, const Rect *box, short just)
 {
     if (CurrentGrafPort == NULL)
         return;
     EraseRect(box);
-    MoveTo(box->left, (box->top + CurrentGrafPort->txSize));
+    MoveTo(box->left, box->top + CurrentGrafPort->txSize);
     DrawTextRun(text, length, box, 1, 0);
 }
 
-/* TENew. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bcd90
 TEHandle TENew(const Rect *destRect, const Rect *viewRect)
 {
     TEHandle te;
-    Rect *r;
 
     te = (TEHandle)AllocAHandle2(sizeof(TERec), 0);
     LockAHandle((Handle)te);
     memset(*te, 0, sizeof(TERec));
 
-    r = &(*te)->destRect;
-    r->top = destRect->top;
-    r->left = destRect->left;
-    r->bottom = destRect->bottom;
-    r->right = destRect->right;
-
-    r = &(*te)->viewRect;
-    r->top = viewRect->top;
-    r->left = viewRect->left;
-    r->bottom = viewRect->bottom;
-    r->right = viewRect->right;
+    (*te)->destRect = *destRect;
+    (*te)->viewRect = *viewRect;
     return te;
 }
 
-/* TECalText. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bce10
 void TECalText(TEHandle hTE)
 {
@@ -58,7 +37,6 @@ void TECalText(TEHandle hTE)
                                         (*hTE)->viewRect.right - (*hTE)->viewRect.left);
 }
 
-/* TESetText. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bce40
 void TESetText(const void *text, int32_t length, TEHandle hTE)
 {
@@ -70,11 +48,7 @@ void TESetText(const void *text, int32_t length, TEHandle hTE)
     TECalText(hTE);
 }
 
-/*
- * Scrolls the text within its view, clamped so the last line cannot rise
- * above the bottom of the view nor the first fall below its top.
- */
-/* TEPinScroll. STATE: MATCH, byte-identical. OPEN: none */
+/* stops at the first and the last line */
 // FUNCTION: EVNOVA 0x004bce90
 void TEPinScroll(int dh, int dv, TEHandle hTE)
 {
@@ -103,13 +77,12 @@ void TEPinScroll(int dh, int dv, TEHandle hTE)
         SetPort((*hTE)->inPort);
         TEUpdate(&(*hTE)->viewRect, hTE);
         SetPort(savePort);
-        nv_UpdateDialogWindow(0);
+        UpdateDialogWindow(0);
     }
 }
 
-/* TEUpdate. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bcf30
-void TEUpdate(Rect *rUpdate, TEHandle hTE)
+void TEUpdate(const Rect *rUpdate, TEHandle hTE)
 {
     EraseRect(rUpdate);
     MoveTo(rUpdate->left, rUpdate->top);
@@ -118,7 +91,6 @@ void TEUpdate(Rect *rUpdate, TEHandle hTE)
     ScreenEndScene();
 }
 
-/* TEDispose. STATE: MATCH, byte-identical. OPEN: none */
 // FUNCTION: EVNOVA 0x004bcf80
 void TEDispose(TEHandle hTE)
 {

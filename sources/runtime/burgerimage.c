@@ -1,6 +1,6 @@
 // COMPILE: -opt level=4,intrinsics,noieeefp -inline auto -align 4 -Cpp_exceptions off -proc pentium4 -lang c++ -bool off -str pool
-// COMPILE-WHY: -str pool, the band's string literals are one packed pool per TU (exe .rdata, Burger archive members);runtime P band, the one line for BurgerLib (user ruling 2026-09-27; Research/runtime-compiler-ceiling.md)
-/* burgerimage.c -- BurgerLib ImImageManager: freeing an image and remapping its indexed pixels. Notes: Research/notes/burgerimage.md */
+// COMPILE-WHY: BurgerLib's line
+/* BurgerLib ImImageManager */
 
 #include "burgertypes.h"
 #include "burger.h"
@@ -10,8 +10,6 @@
 extern "C" {
 #endif
 
-/* ImageDelete (BurgerLib ImImageManager). STATE: MATCH 100.0%, exe 13 / obj 13,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004fdb60
 void ImageDelete(struct Image_t *ImagePtr)
 {
@@ -21,8 +19,6 @@ void ImageDelete(struct Image_t *ImagePtr)
     }
 }
 
-/* ImageDestroy (BurgerLib ImImageManager). STATE: MATCH 100.0%, exe 23 / obj 23,
-   byte-identical yes. OPEN: none */
 // FUNCTION: EVNOVA 0x004fdb90
 void ImageDestroy(struct Image_t *ImagePtr)
 {
@@ -34,8 +30,36 @@ void ImageDestroy(struct Image_t *ImagePtr)
     }
 }
 
-/* ImageRemapIndexed (BurgerLib ImImageManager). STATE: MATCH 100.0%, exe 41 / obj 41,
-   byte-identical yes (the jump table is data, not read by the gate). OPEN: none */
+#if NOVA_VER <= 10006
+/* 1 if the write fails */
+Word ImageValidateToSave(const struct Image_t *ImagePtr)
+{
+    if (ImagePtr->DataType != IMAGE8_PAL && ImagePtr->DataType != IMAGE555 &&
+        ImagePtr->DataType != IMAGE565 && ImagePtr->DataType != IMAGE888 &&
+        ImagePtr->DataType != IMAGE8888) {
+        NonFatal("Image is %u, not 8, 15, 16, 24 or 32 bits deep!\n", ImagePtr->DataType);
+        return 1;
+    }
+    if (!ImagePtr->Width) {
+        NonFatal("Can't save a zero width image!\n");
+        return 1;
+    }
+    if (!ImagePtr->Height) {
+        NonFatal("Can't save a zero height image!\n");
+        return 1;
+    }
+    if (!ImagePtr->ImagePtr) {
+        NonFatal("No pixel data in image structure!\n");
+        return 1;
+    }
+    if (ImagePtr->DataType == IMAGE8_PAL && !ImagePtr->PalettePtr) {
+        NonFatal("Palette required for 8 bit images\n");
+        return 1;
+    }
+    return 0;
+}
+#endif
+
 // FUNCTION: EVNOVA 0x004fdbf0
 void ImageRemapIndexed(struct Image_t *ImagePtr, const Word8 *RemapPtr)
 {

@@ -1,4 +1,3 @@
-/* evprefsdialogcontroller.m -- the preferences window controller (volume, graphics options, the key assignments through ShortcutRecorder); the mac 1.1.1 EVPrefsDialogController.o (mac only). Notes: Research/notes/evprefsdialog.md */
 #import <Cocoa/Cocoa.h>
 #include "player.h"
 #include "sound.h"
@@ -8,27 +7,23 @@
 
 @implementation EVPrefsDialogController
 
-/* +[EVPrefsDialogController initialize] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: +[EVPrefsDialogController initialize] i386 0x000cf268 ppc 0x000daaa0
 + (void)initialize
 {
 }
 
-/* -[EVPrefsDialogController dealloc] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController dealloc] i386 0x000cf26d ppc 0x000daaa4
 - (void)dealloc
 {
     [super dealloc];
 }
 
-/* -[EVPrefsDialogController initWithWindowNibName:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController initWithWindowNibName i386 0x000cf297 ppc 0x000daae8
 - (id)initWithWindowNibName:(NSString *)windowNibName
 {
     return [super initWithWindowNibName:windowNibName];
 }
 
-/* -[EVPrefsDialogController windowDidLoad] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController windowDidLoad] i386 0x000cf2c8 ppc 0x000dab2c
 - (void)windowDidLoad
 {
@@ -40,7 +35,6 @@
     [self assignKeys];
 }
 
-/* -[EVPrefsDialogController bump:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController bump i386 0x000cf350 ppc 0x000dabd0
 - (void)bump:(id)sender
 {
@@ -48,7 +42,6 @@
         [[self window] setLevel:CGShieldingWindowLevel()];
 }
 
-/* -[EVPrefsDialogController assignKeys] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController assignKeys] i386 0x000cf3a1 ppc 0x000dac48
 - (void)assignKeys
 {
@@ -95,7 +88,6 @@
     ASSIGNKEY(_showFramerate, toggleFPS)
 }
 
-/* -[EVPrefsDialogController loadKeys] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController loadKeys] i386 0x000cfaa8 ppc 0x000db1d4
 - (void)loadKeys
 {
@@ -141,7 +133,6 @@
     LOADKEY(_showFramerate, toggleFPS)
 }
 
-/* -[EVPrefsDialogController accept:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController accept i386 0x000cfe3a ppc 0x000db868
 - (void)accept:(id)sender
 {
@@ -150,7 +141,7 @@
     [[NSUserDefaultsController sharedUserDefaultsController] save:self];
     settings.introMusic = [_introMusic state];
     settings.noMovies = [_quicktimeMovies state] == 0;
-    settings.noDebris = [_smokeTrails state] == 0;
+    settings.noSmokeTrails = [_smokeTrails state] == 0;
     settings.parallaxStars = [_parallaxStarfield state];
     settings.yieldEvents = 0;
     settings.ambientSounds = [_ambientSounds state];
@@ -160,7 +151,6 @@
     [self loadKeys];
 }
 
-/* -[EVPrefsDialogController cancel:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController cancel i386 0x000cff7c ppc 0x000db99c
 - (void)cancel:(id)sender
 {
@@ -170,12 +160,11 @@
     if (settings.volume != gSoundVolume / 8) {
         HandleIntroMusic(1);
         AdjustSoundVolume();
-        PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
         [self setStatusForVolume:settings.volume];
     }
 }
 
-/* -[EVPrefsDialogController setStatusForVolume:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController setStatusForVolume i386 0x000d0059 ppc 0x000dba8c
 - (void)setStatusForVolume:(int)volume
 {
@@ -216,7 +205,6 @@
     [_volumeText setStringValue:text];
 }
 
-/* -[EVPrefsDialogController changeVolume:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController changeVolume i386 0x000d00c7 ppc 0x000dbb58
 - (void)changeVolume:(id)sender
 {
@@ -227,11 +215,10 @@
         settings.volume = volume;
         HandleIntroMusic(1);
         AdjustSoundVolume();
-        PlaySound(beepSnd[4], 1, gSoundVolume, gSoundVolume);
+        PlaySound(beepSnd[kBeepMessage], 1, gSoundVolume, gSoundVolume);
     }
 }
 
-/* -[EVPrefsDialogController shortcutRecorder:isKeyCode:andFlagsTaken:reason:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController shortcutRecorder i386 0x000d0162 ppc 0x000dbc14
 - (BOOL)shortcutRecorder:(SRRecorderControl *)aRecorder isKeyCode:(signed short)keyCode andFlagsTaken:(unsigned int)flags reason:(NSString **)aReason
 {
@@ -273,7 +260,7 @@
     CHECKKEY(_galaxyMap, "Galaxy Map")
     CHECKKEY(_playerInfo, "Player Info")
     CHECKKEY(_missionInfo, "Mission Info")
-    CHECKKEY(_showFramerate, "Show Framerate")
+    CHECKKEY(_showFramerate, "Show Framerate") /* BUG: _navSystemOff is not asked */
     if (keyCode == keyPrefs.navPreset[0]) {
         *aReason = @"it is already in use by Planet 1";
         return YES;
@@ -293,7 +280,6 @@
     return NO;
 }
 
-/* -[EVPrefsDialogController settingsChange:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController settingsChange i386 0x000d0b01 ppc 0x000dc8c4
 - (void)settingsChange:(id)sender
 {
@@ -308,7 +294,7 @@
         if (settings.shipAnimations != [_shipAnimations state]
             || settings.engineGlows != [_engineGlows state]
             || settings.runningLights != [_runningLights state]
-            || settings.weaponGlows != [_weaponGlows state]
+            || settings.weaponEffects != [_weaponGlows state]
             || settings.windowed != settings.windowedPending) {
             majorPrefsChange = YES;
             [_relaunchStatus setHidden:NO];
@@ -319,7 +305,6 @@
     }
 }
 
-/* -[EVPrefsDialogController shouldRunErrorAsSheet:] (mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: -[EVPrefsDialogController shouldRunErrorAsSheet i386 0x000d0c6c ppc 0x000dca34
 - (BOOL)shouldRunErrorAsSheet:(id)sender
 {

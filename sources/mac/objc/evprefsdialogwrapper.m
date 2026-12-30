@@ -1,20 +1,17 @@
-/* evprefsdialogwrapper.m -- the mac preferences layer: the NSUserDefaults load/save and the Cocoa entry points the Carbon engine calls; the mac 1.1.1 EVPrefsDialogWrapper.o (mac only). Notes: Research/notes/evprefsdialog.md */
+/* the preferences in NSUserDefaults, and the Cocoa calls of the Carbon engine */
 #import <Cocoa/Cocoa.h>
+#include "macport.h"
 #include "player.h"
 #include "evprefsdialog.h"
 
-extern double userSpeedSetting;
-
 static EVPrefsDialogController *dialog;
 
-/* InitCocoa (mac _InitCocoa, mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _InitCocoa i386 0x000cd3f8 ppc 0x000d9140
 void InitCocoa(void)
 {
     NSApplicationLoad();
 }
 
-/* RunPrefsDialog (mac _RunPrefsDialog, mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _RunPrefsDialog i386 0x000cd401 ppc 0x000d9144
 void RunPrefsDialog(void)
 {
@@ -30,12 +27,12 @@ void RunPrefsDialog(void)
     [pool release];
 }
 
-/* checkForUpdates (mac _checkForUpdates, mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _checkForUpdates i386 0x000cd54b ppc 0x000d9294
 BOOL checkForUpdates(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     BOOL check = YES;
+    /* BUG: the default is registered as SUCheckOnStartup */
     id value = [[[NSUserDefaultsController sharedUserDefaultsController] defaults] objectForKey:@"SUCheckAtStartup"];
 
     if (value)
@@ -46,9 +43,8 @@ BOOL checkForUpdates(void)
 
 void loadKeys(void);
 
-/* LoadPrefs (mac _LoadPrefs, mac-only: the win LoadPrefs is a different, file-based routine). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _LoadPrefs i386 0x000ce758 ppc 0x000da0bc
-void LoadPrefs(Boolean loadWindowed)
+void LoadPrefs(Boolean loadMajor)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSDictionary *initial = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -86,9 +82,11 @@ void LoadPrefs(Boolean loadWindowed)
     value = [defaults objectForKey:@"Clipping"];
     settings.clipping = value ? [value boolValue] : NO;
     value = [defaults objectForKey:@"QuickTimeMovies"];
+    /* BUG: the setting is saved negated but read as saved, so after a restart it does the opposite of its
+       check box */
     settings.noMovies = value ? [value boolValue] : NO;
     value = [defaults objectForKey:@"SmokeTrails"];
-    settings.noDebris = value ? [value boolValue] : NO;
+    settings.noSmokeTrails = value ? [value boolValue] : NO; /* BUG: as noMovies */
     value = [defaults objectForKey:@"ParallaxStarfield"];
     settings.parallaxStars = value ? [value boolValue] : YES;
     settings.yieldEvents = 0;
@@ -97,10 +95,10 @@ void LoadPrefs(Boolean loadWindowed)
     value = [defaults objectForKey:@"ShowMapBorders"];
     settings.showMapBorders = value ? [value boolValue] : YES;
     value = [defaults objectForKey:@"HyperspaceEffects"];
-    settings.noHyperGamma = value ? [value boolValue] : NO;
+    settings.noHyperGamma = value ? [value boolValue] : NO; /* BUG: as noMovies */
     value = [defaults objectForKey:@"SUAutomaticVersionCheckEnabled"];
-    settings.noVersionCheck = value ? [value boolValue] : YES;
-    if (loadWindowed) {
+    settings.noVersionCheck = value ? [value boolValue] : YES; /* BUG: the negation is missing */
+    if (loadMajor) {
         value = [defaults objectForKey:@"RunInAWindow"];
         settings.windowed = value ? [value boolValue] : NO;
         value = [defaults objectForKey:@"ShipAnimations"];
@@ -108,7 +106,7 @@ void LoadPrefs(Boolean loadWindowed)
         value = [defaults objectForKey:@"EngineGlows"];
         settings.engineGlows = value ? [value boolValue] : YES;
         value = [defaults objectForKey:@"WeaponEffects"];
-        settings.weaponGlows = value ? [value boolValue] : YES;
+        settings.weaponEffects = value ? [value boolValue] : YES;
         value = [defaults objectForKey:@"RunningLights"];
         settings.runningLights = value ? [value boolValue] : YES;
     }
@@ -124,7 +122,6 @@ void LoadPrefs(Boolean loadWindowed)
     [pool release];
 }
 
-/* loadKeys (mac _loadKeys, mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _loadKeys i386 0x000cd5f8 ppc 0x000d9340
 void loadKeys(void)
 {
@@ -133,67 +130,69 @@ void loadKeys(void)
     id value;
 
 #define LOADKEY(name, field, dflt) \
-    value = [[defaults objectForKey:[NSString stringWithFormat:@"ShortcutRecorder %@", @name]] valueForKey:@"keyCode"]; \
+    value = [[defaults objectForKey:[NSString stringWithFormat:@"ShortcutRecorder %@", \
+                                     @name]] valueForKey:@"keyCode"]; \
     keyPrefs.field = value ? [value intValue] : dflt;
 
-    LOADKEY("accelKey", accelerate, 0x7e)
-    LOADKEY("reverseKey", reverse, 0x7d)
-    LOADKEY("rightTurn", turnRight, 0x7c)
-    LOADKEY("leftTurn", turnLeft, 0x7b)
-    LOADKEY("afterburner", afterburner, 6)
-    LOADKEY("autopilot", faceTarget, 0)
-    LOADKEY("hyperMode", hyperspace, 4)
-    LOADKEY("hyperSel", nextSystem, 0x2a)
-    LOADKEY("jumpKey", jump, 0x26)
-    LOADKEY("navOff", clearTarget, 0x32)
-    LOADKEY("hailKey", hail, 0x10)
-    LOADKEY("landReq", land, 0x25)
-    LOADKEY("fireKey0", firePrimary, 0x31)
-    LOADKEY("fireKey1", fireSecondary, 0x3b)
-    LOADKEY("weapSelect", selectSecondary, 0xd)
-    LOADKEY("weapSafe", deselectSecondary, 1)
-    LOADKEY("targSel", targetNext, 0x30)
-    LOADKEY("closeTarg", targetNearest, 0xf)
-    LOADKEY("escortMenuKey", escortMenu, 0xe)
-    LOADKEY("escortCmdKey0", escortOrder[0], 3)
-    LOADKEY("escortCmdKey1", escortOrder[1], 2)
-    LOADKEY("escortCmdKey2", escortOrder[2], 9)
-    LOADKEY("escortCmdKey3", escortOrder[3], 8)
-    LOADKEY("pauseKey", pause, 0x35)
-    LOADKEY("ackComm", dismiss, 0x24)
-    LOADKEY("boardKey", board, 0xb)
-    LOADKEY("dumpCargo", jettison, 0x28)
-    LOADKEY("ejectKey", eject, 7)
-    LOADKEY("destructKey", selfDestruct, 0x1b)
-    LOADKEY("cloakKey", cloak, 0x20)
-    LOADKEY("mapKey", map, 0x2e)
-    LOADKEY("playerInfoKey", playerInfo, 0x23)
-    LOADKEY("missionInfoKey", missions, 0x22)
-    LOADKEY("framerateKey", toggleFPS, 0x6f)
-    keyPrefs.navPreset[0] = 0x7a;
-    keyPrefs.navPreset[1] = 0x78;
-    keyPrefs.navPreset[2] = 0x63;
-    keyPrefs.navPreset[3] = 0x76;
-    keyPrefs.cheatSpawn = 0x72;
-    keyPrefs.cheatKill = 0x75;
-    keyPrefs.cheatRevive = 0x73;
-    keyPrefs.cheatArmor = 0x74;
-    keyPrefs.cheatDamage = 0x79;
-    keyPrefs.cheatAmmo = 0x43;
-    keyPrefs.cheatCredits = 0x15;
-    keyPrefs.cheatSpare = 0x77;
-    keyPrefs.cheatShipNext = 0x45;
-    keyPrefs.cheatShipPrev = 0x4e;
-    keyPrefs.selfDestruct = 0x1b;
-    keyPrefs.quickKey[0] = 0x12;
-    keyPrefs.quickKey[1] = 0x13;
-    keyPrefs.quickKey[2] = 0x14;
-    keyPrefs.quickKey[3] = 0x15;
-    keyPrefs.quickKey[4] = 0x17;
+    LOADKEY("accelKey", accelerate, SC_UPARROW)
+    LOADKEY("reverseKey", reverse, SC_DOWNARROW)
+    LOADKEY("rightTurn", turnRight, SC_RIGHTARROW)
+    LOADKEY("leftTurn", turnLeft, SC_LEFTARROW)
+    LOADKEY("afterburner", afterburner, SC_Z)
+    LOADKEY("autopilot", faceTarget, SC_A)
+    LOADKEY("hyperMode", hyperspace, SC_H)
+    LOADKEY("hyperSel", nextSystem, SC_BACKSLASH)
+    LOADKEY("jumpKey", jump, SC_J)
+    LOADKEY("navOff", clearTarget, SC_TILDE)
+    LOADKEY("hailKey", hail, SC_Y)
+    LOADKEY("landReq", land, SC_L)
+    LOADKEY("fireKey0", firePrimary, SC_SPACE)
+    LOADKEY("fireKey1", fireSecondary, SC_LEFTCONTROL)
+    LOADKEY("weapSelect", selectSecondary, SC_W)
+    LOADKEY("weapSafe", deselectSecondary, SC_S)
+    LOADKEY("targSel", targetNext, SC_TAB)
+    LOADKEY("closeTarg", targetNearest, SC_R)
+    LOADKEY("escortMenuKey", escortMenu, SC_E)
+    LOADKEY("escortCmdKey0", escortOrder[0], SC_F)
+    LOADKEY("escortCmdKey1", escortOrder[1], SC_D)
+    LOADKEY("escortCmdKey2", escortOrder[2], SC_V)
+    LOADKEY("escortCmdKey3", escortOrder[3], SC_C)
+    LOADKEY("pauseKey", pause, SC_ESCAPE)
+    LOADKEY("ackComm", dismiss, SC_RETURN)
+    LOADKEY("boardKey", board, SC_B)
+    LOADKEY("dumpCargo", jettison, SC_K)
+    LOADKEY("ejectKey", eject, SC_X)
+    LOADKEY("destructKey", selfDestruct, SC_MINUS)
+    LOADKEY("cloakKey", cloak, SC_U)
+    LOADKEY("mapKey", map, SC_M)
+    LOADKEY("playerInfoKey", playerInfo, SC_P)
+    LOADKEY("missionInfoKey", missions, SC_I)
+    LOADKEY("framerateKey", toggleFPS, SC_F12)
+    keyPrefs.navPreset[0] = SC_F1;
+    keyPrefs.navPreset[1] = SC_F2;
+    keyPrefs.navPreset[2] = SC_F3;
+    keyPrefs.navPreset[3] = SC_F4;
+    keyPrefs.cheatSpawn = SC_INSERT;
+    keyPrefs.cheatKill = SC_DELETE;
+    keyPrefs.cheatRevive = SC_HOME;
+    keyPrefs.cheatArmor = SC_PAGEUP;
+    keyPrefs.cheatDamage = SC_PAGEDOWN;
+    keyPrefs.cheatAmmo = SC_KEYPADASTERISK;
+    keyPrefs.cheatCredits = SC_4;
+    keyPrefs.cheatSpare = SC_END;
+    keyPrefs.cheatShipNext = SC_KEYPADPLUS;
+    keyPrefs.cheatShipPrev = SC_KEYPADMINUS;
+    /* BUG: overwrites the key just read with minus, so a self-destruct key of your own is lost at every
+       start */
+    keyPrefs.selfDestruct = SC_MINUS;
+    keyPrefs.quickKey[0] = SC_1;
+    keyPrefs.quickKey[1] = SC_2;
+    keyPrefs.quickKey[2] = SC_3;
+    keyPrefs.quickKey[3] = SC_4;
+    keyPrefs.quickKey[4] = SC_5;
     [pool release];
 }
 
-/* SteakKnivesAndSuch (mac _SteakKnivesAndSuch, mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _SteakKnivesAndSuch i386 0x000cf01b ppc 0x000da858
 void SteakKnivesAndSuch(void)
 {
@@ -207,7 +206,6 @@ void SteakKnivesAndSuch(void)
     [pool release];
 }
 
-/* SaveMapBordersState (mac _SaveMapBordersState, mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _SaveMapBordersState i386 0x000cf110 ppc 0x000da940
 void SaveMapBordersState(void)
 {
@@ -219,7 +217,6 @@ void SaveMapBordersState(void)
     [pool release];
 }
 
-/* relative2absolute (mac _relative2absolute, mac-only). STATE: MATCH on both slices (mac gate). OPEN: none */
 // MAC: _relative2absolute i386 0x000cf1f4 ppc 0x000daa20
 NSString *relative2absolute(NSString *path)
 {

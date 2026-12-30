@@ -1,3 +1,2 @@
-/* Player.c -- the mac 1.1.1 Player.o: handleplayer.c. Notes: Research/notes/handleplayer.md */
+// WIN106 ORDER: WrapObject, WrapPlayerPosition, SetAllKeyCmdFlags, IssueNewEscortCommand before HandlePlayer
 #include "../../engine/handleplayer.c"
-int32_t bankCounter;
